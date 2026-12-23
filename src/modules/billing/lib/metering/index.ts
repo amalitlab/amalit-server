@@ -24,6 +24,7 @@ import { debitEnabled } from './switches.js';
 import { PRICE_CACHE_TTL_MS, priceCache } from './priceCache.js';
 import { ownerColumns, ownerWhere, sameOwner, type OwnedRow, type OwnerRef } from '../../../auth/lib/owner.js';
 import { appendForLiveOwner, LedgerOwnerDeletedError } from './ledgerOwner.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export { LedgerOwnerDeletedError } from './ledgerOwner.js';
 
@@ -126,7 +127,7 @@ export interface GetAiModelPriceOpts {
  * still skipped (gate ruling 1); after #5021's trigger no row can be marked.
  */
 export async function getAiModelPrice(
-  db: PrismaClient,
+  db: DbClient,
   provider: string,
   model: string,
   opts: GetAiModelPriceOpts = {},
@@ -365,7 +366,7 @@ export async function recordLlmUsage(
         if (withDebit) {
           progress.stage = 'debit';
           try {
-            await debitCredits(tx as unknown as PrismaClient, {
+            await debitCredits(tx, {
               owner: params.billableAccount!,
               amountMicroCents: debitAmount!,
               sourceType: 'usage-event',
@@ -572,7 +573,7 @@ function isSameLedgerEntry(
  * redelivery): idempotent success ONLY when {@link isSameLedgerEntry}; any
  * disagreement is {@link IdempotencyConflictError}, never silently absorbed.
  */
-async function insertOrReplay(db: PrismaClient, params: LedgerInsert) {
+async function insertOrReplay(db: DbClient, params: LedgerInsert) {
   const { owner, ...rest } = params;
   try {
     // #5352: the owner is judged under its row lock in the insert's own transaction; a deleted owner writes nothing and
@@ -626,7 +627,7 @@ export interface GrantCreditsParams {
  * a true replay (same account, amount and kind) returns the existing entry;
  * anything else throws IdempotencyConflictError.
  */
-export async function grantCredits(db: PrismaClient, params: GrantCreditsParams) {
+export async function grantCredits(db: DbClient, params: GrantCreditsParams) {
   if (params.amountMicroCents <= 0n) {
     throw new InvalidLedgerAmountError('grantCredits requires a positive amountMicroCents.');
   }
@@ -666,7 +667,7 @@ export interface AdjustCreditsParams {
  * note; replays exactly as grantCredits does (kind included). It does not refuse
  * the server-written source types: A4 and A15 call it with their own.
  */
-export async function adjustCredits(db: PrismaClient, params: AdjustCreditsParams) {
+export async function adjustCredits(db: DbClient, params: AdjustCreditsParams) {
   if (params.amountMicroCents === 0n) {
     throw new InvalidLedgerAmountError('adjustCredits requires a non-zero amountMicroCents.');
   }
@@ -703,7 +704,7 @@ export interface DebitCreditsParams {
  * ledger write, is the enforcement point (same posture as
  * recordQuotaUsage, PR-493 Codex P2).
  */
-export async function debitCredits(db: PrismaClient, params: DebitCreditsParams) {
+export async function debitCredits(db: DbClient, params: DebitCreditsParams) {
   if (params.amountMicroCents <= 0n) {
     throw new InvalidLedgerAmountError('debitCredits requires a positive amountMicroCents.');
   }
@@ -723,7 +724,7 @@ export async function debitCredits(db: PrismaClient, params: DebitCreditsParams)
 }
 
 /** An account's balance = SUM over its append-only ledger (an organization's or a person's); 0n for an empty ledger. */
-export async function creditBalance(db: PrismaClient, owner: OwnerRef): Promise<bigint> {
+export async function creditBalance(db: DbClient, owner: OwnerRef): Promise<bigint> {
   const agg = await db.creditLedgerEntry.aggregate({
     // deletedAt null: since #5010 the database refuses a soft-deleted entry (cor:dmo:170:08), so this only keeps
     // the balance unchanged where that migration refused (HDPRF) and the old schema is still served. Sanctioned

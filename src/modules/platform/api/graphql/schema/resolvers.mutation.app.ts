@@ -13,7 +13,7 @@ import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 // `team`'s record of an App key's call, asked through `platform`'s slot `hostKeys` (`platform/needs.ts`).
 import { recordedKeyCall } from '../../../lib/hostKeyNeeds.js';
@@ -75,15 +75,13 @@ import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
+import { type Context,
   requireOrgRole,
   requireOwnerOrOrgRole,
   resolveRequiredUserRef,
   APP_INCLUDE,
   requireReadableAgent,
-  assertNameNotBlank,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
@@ -223,7 +221,7 @@ async function assertNoInstallMemories(
  * can't turn user-ref resolution into an existence oracle (#816 review).
  */
 export async function callerManagesAppMembers(
-  ctx: Context,
+  ctx: ContextBase,
   app: { ownerUserId: string | null; organizationId: string | null },
   resolvedAppId: string,
 ): Promise<boolean> {
@@ -233,7 +231,7 @@ export async function callerManagesAppMembers(
 
 /** #3308: mechanism before user lookup; the original manager/self-leave predicate remains separate. */
 async function admitMemberAct(
-  ctx: Context,
+  ctx: ContextBase,
   scope: { id: string; organizationId: string | null; ownerUserId: string | null },
   instruction: ActInstruction | null | undefined,
   refuse: () => Error,
@@ -1026,7 +1024,7 @@ export const appMutations = {
       // #5817 pins rule out by asserting every key call is refused.
       const key = appKeyCaller(ctx);
       const app = key
-        ? await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
+        ? await recordedKeyCall(ctx.db, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
         : await requireUpdateAppTarget(ctx, ref);
       const resolvedId = app.id;
       // #3982: only an admitted caller learns the retained row's deleted state.
@@ -1455,7 +1453,7 @@ export const appMutations = {
       // #1734, #7044: a platform admin manages an App but does not let themselves in, nor change their own role; whoever
       // manages it in their own right (its owner, an owner-role member, an ADMIN of its organization) is judged as before.
       // Re-asked under the locks below.
-      const refuseSelfAdmission = async (c: Context): Promise<void> => {
+      const refuseSelfAdmission = async (c: ContextBase): Promise<void> => {
         if (resolvedUserId === c.userId && (await managesOnlyByPlatformRole(c, app))) throw refuse();
       };
       await refuseSelfAdmission(ctx);

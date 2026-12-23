@@ -125,6 +125,7 @@ import {
 } from '../../../../../shared/lib/urn.js';
 import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
+import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
@@ -138,8 +139,7 @@ import {
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
-import {
-  requireCallerIdentity,
+import { requireCallerIdentity,
   type Context,
   requireRole,
   requireOrgRole,
@@ -169,8 +169,7 @@ import {
   resolveRequiredMemoryRef,
   getAccessibleMemoryIds,
   type MergeMemoriesInput,
-  deriveMemorySlug,
-} from './resolvers.helpers.js';
+  deriveMemorySlug, type ContextBase } from './resolvers.helpers.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
@@ -303,7 +302,7 @@ const resolveShareMemoryRef = (ctx: Context, memoryRef: string): Promise<string>
  * missing answer.
  */
 async function refuseHiddenSubscriptionMemory(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   memoryRef: string,
 ): Promise<void> {
@@ -319,7 +318,7 @@ async function refuseHiddenSubscriptionMemory(
  * not an oracle for the memory's existence either.
  */
 async function requireMemorySubscription(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   organizationId: string,
   memoryRef: string,
@@ -1807,7 +1806,7 @@ export const memoryMutations = {
       // The parent becomes the new memory's root — its rebased loc is the
       // slug (a valid loc), and the display name is the slug the caller chose.
       const vectorIndexEnabled = newClass === 'knowledge';
-      const { memoryId } = await extractParentNodeGraph(ctx.db, {
+      const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnRead(tx, ctx, source.id),
         sourceMemoryId: source.id,
@@ -1828,7 +1827,7 @@ export const memoryMutations = {
         principal: ctx,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      });
+      }));
 
       // The extract carries the subtree's content but no vectors; stamp every
       // node pending so the sweep embeds it (no-op when not indexed).
@@ -2771,7 +2770,7 @@ export const memoryMutations = {
       });
     },
 
-    // Spec cor:api:060 — run a task by loose name (mirrors hadron_run_task MCP tool).
+    // Spec cor:api:060 — run a task by loose name (mirrors amalit_run_task MCP tool).
     // Accepts task/memory hints (case-insensitive substring match) or a fully-qualified
     // URN. Reuses the action runner: {{arg}} substitution, inlined dependencies, usage event.
     createMemoryShare: async (

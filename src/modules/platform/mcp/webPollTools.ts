@@ -31,9 +31,9 @@ const M = resolverView<{
 }>()(webPollMutations);
 
 /** The write tool, for the caller-session gate's bookkeeping and tests. */
-export const WEB_POLL_WRITE_TOOLS = ['hadron_web_poll_cancel'] as const;
+export const WEB_POLL_WRITE_TOOLS = ['amalit_web_poll_cancel'] as const;
 /** The read tool: actor-neutral (listed in ACTOR_NEUTRAL_TOOLS). */
-export const WEB_POLL_READ_TOOLS = ['hadron_web_poll_list'] as const;
+export const WEB_POLL_READ_TOOLS = ['amalit_web_poll_list'] as const;
 
 function textResult(text: string, isError = false) {
   return { ...(isError ? { isError: true as const } : {}), content: [{ type: 'text' as const, text }] };
@@ -68,7 +68,8 @@ export function registerWebPollTools(server: McpServer, deps: { db: PrismaClient
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+    userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
@@ -79,10 +80,10 @@ export function registerWebPollTools(server: McpServer, deps: { db: PrismaClient
     impersonation: auth.impersonation,
   });
   const orgOf = (given: string | undefined) => given ?? auth.organizationId ?? undefined;
-  const noOrg = () => textResult('[bad_user_input] Pass orgRef, or select an organization with hadron_set_active_org.', true);
+  const noOrg = () => textResult('[bad_user_input] Pass orgRef, or select an organization with amalit_set_active_org.', true);
 
   server.tool(
-    'hadron_web_poll_list',
+    'amalit_web_poll_list',
     'List an organization\'s active page-monitor watches (the web_poll_start jobs): id, state, the query-free URL, the App ' +
       'and run that started it, schedule and trigger counters. No credential material is returned. Org ADMIN/OWNER only, ' +
       'and the org, user and context App policy must allow tool.web_poll. One page, default 20, cap 100, exact total; pass after for keyset continuation or offset, never both.',
@@ -101,8 +102,8 @@ export function registerWebPollTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_web_poll_cancel',
-    'Stop a page-monitor watch by jobId (from hadron_web_poll_list). Same gate as the list. A job id from another ' +
+    'amalit_web_poll_cancel',
+    'Stop a page-monitor watch by jobId (from amalit_web_poll_list). Same gate as the list. A job id from another ' +
       'organization answers not_found, like a missing one. Cancelling a stopped watch succeeds and says so.',
     SHAPE_HADRON_WEB_POLL_CANCEL,
     async (args: { orgRef?: string; jobId: string }) => {
@@ -123,5 +124,5 @@ const orgRef = z.string().optional().describe('The organization id or URN. Defau
 const SHAPE_HADRON_WEB_POLL_LIST = { orgRef, first: z.number().int().optional().describe('Default 20, clamped to 1–100.'), after: z.string().optional().describe('Authenticated row-value nextCursor from the previous page; never combine with offset.'), offset: z.number().int().optional().describe('Offset alternative; never combine with after.') };
 const SHAPE_HADRON_WEB_POLL_CANCEL = {
   orgRef,
-  jobId: z.string().describe('The watch\'s jobId, as hadron_web_poll_list prints it.'),
+  jobId: z.string().describe('The watch\'s jobId, as amalit_web_poll_list prints it.'),
 };

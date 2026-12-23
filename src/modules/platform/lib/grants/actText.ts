@@ -15,7 +15,7 @@ export const ACT_TEXT_TYPE = 'act-text';
 export const ACT_TEXT_MAX_CHARACTERS = 2000;
 /**
  * What {@link isActText} refuses, in words, for the two texts that tell a caller (GraphQL `CreateGrantInput.values`, the MCP
- * `hadron_create_grant` `values`; #7742 item 3). The MCP text interpolates this sentence; the SDL text repeats it as a literal, because
+ * `amalit_create_grant` `values`; #7742 item 3). The MCP text interpolates this sentence; the SDL text repeats it as a literal, because
  * typeDefs.ts must not import this file (the SDL export's import closure, scripts/sdl-export-files.txt, is what hadron-cli builds from).
  * typeDefs.actTextWords7742.test.ts pins that BOTH texts contain it character for character, and that each group it names is refused by
  * {@link isActText} while the characters next to those groups are not. Never the bare "no invisible character": some characters that

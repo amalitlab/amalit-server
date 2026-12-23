@@ -13,7 +13,7 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  * inferring one (the agent-task rule, #1697 / #1701): a worker passes its worker
  * session and acts as the worker; a person passes a plain session and acts as
  * themselves. Reads take an optional `session`. Setting wake settings is a write
- * and follows the write rule; calling `hadron_worker_wake_settings` with nothing
+ * and follows the write rule; calling `amalit_worker_wake_settings` with nothing
  * to set reads them.
  */
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
@@ -100,16 +100,16 @@ const FW = tickerFieldResolvers.WorkerWakeSettings;
 
 /** The write tools, for the caller-session gate's bookkeeping and tests. */
 export const TICKER_WRITE_TOOLS = [
-  'hadron_ticker_create', 'hadron_ticker_update', 'hadron_ticker_delete',
-  'hadron_ticker_subscribe', 'hadron_ticker_unsubscribe', 'hadron_ack_wakes',
-  'hadron_delivery_settings_set', 'hadron_set_team_pause', 'hadron_team_chat_inbox_ack',
+  'amalit_ticker_create', 'amalit_ticker_update', 'amalit_ticker_delete',
+  'amalit_ticker_subscribe', 'amalit_ticker_unsubscribe', 'amalit_ack_wakes',
+  'amalit_delivery_settings_set', 'amalit_set_team_pause', 'amalit_team_chat_inbox_ack',
 ] as const;
 /**
  * Actor-neutral tools (listed in ACTOR_NEUTRAL_TOOLS): each takes its own
- * optional `session`. `hadron_worker_wake_settings` is a read until it is given
+ * optional `session`. `amalit_worker_wake_settings` is a read until it is given
  * something to set, and then enforces the write rule itself.
  */
-export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_agent_ticker_subscription_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
+export const TICKER_READ_TOOLS = ['amalit_ticker_list', 'amalit_agent_ticker_template_list', 'amalit_agent_ticker_subscription_list', 'amalit_worker_wake_settings', 'amalit_due_wakes', 'amalit_delivery_settings_get', 'amalit_team_chat_inbox'] as const;
 
 /** #5080: the tools keep their `channelIds` input; the GraphQL input names the same list `channelRefs`. */
 export function mcpTickerInput<T extends Record<string, unknown> & { channelIds?: unknown }>(input: T): Omit<T, 'channelIds'> & { channelRefs?: unknown } {
@@ -117,7 +117,7 @@ export function mcpTickerInput<T extends Record<string, unknown> & { channelIds?
   return channelIds === undefined ? rest : { ...rest, channelRefs: channelIds };
 }
 
-/** #5080: `hadron_team_chat_inbox_ack` keeps `through[].channelId`; the GraphQL input names it `channelRef`. */
+/** #5080: `amalit_team_chat_inbox_ack` keeps `through[].channelId`; the GraphQL input names it `channelRef`. */
 export function mcpAckThrough(through: Array<{ channelId: string; seq: number }>) {
   return through.map(({ channelId, seq }) => ({ channelRef: channelId, seq }));
 }
@@ -172,7 +172,7 @@ export async function renderTicker(t: Row, ctx: Context): Promise<string> {
 }
 
 const SESSION_WRITE = z.string().optional().describe(
-  'REQUIRED. Your session id: a worker passes its worker session (from hadron_start_session / hadron_whoami) and ' +
+  'REQUIRED. Your session id: a worker passes its worker session (from amalit_start_session / amalit_whoami) and ' +
     'acts as the worker; a person passes a plain session (one bound to no worker) and acts as themselves. A write ' +
     'without it is refused, never inferred (#1697/#1701).',
 );
@@ -196,7 +196,8 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+    userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     // #1868: the presented hdr_user_ key, so the shared authorized transaction
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
@@ -213,7 +214,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     if (!session) {
       return textResult(
         `[session_required] ${tool}: pass session. A worker passes its worker session; a person passes a plain ` +
-          'session (hadron_start_session with no worker) to act as themselves. Nothing was written.',
+          'session (amalit_start_session with no worker) to act as themselves. Nothing was written.',
         true,
       );
     }
@@ -221,14 +222,14 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     if (!valid) {
       return textResult(
         `[session_not_bound] ${tool}: session "${session}" is not one of your open sessions (it may have ended, gone ` +
-          'dormant, or belong to someone else). Nothing was written. hadron_whoami lists yours.',
+          'dormant, or belong to someone else). Nothing was written. amalit_whoami lists yours.',
         true,
       );
     }
     const ctx = ctxOf();
     try {
       // As the named session's actor, like `read` below: a tool that is actor-neutral
-      // (hadron_worker_wake_settings, hadron_ack_wakes) is not wrapped by the server's
+      // (amalit_worker_wake_settings, amalit_ack_wakes) is not wrapped by the server's
       // caller-session gate, and would otherwise act as the connection's ambient
       // worker, or as the person with their holder and manager authority.
       return textResult(await runAsActor(valid.actor, () => call(ctx)));
@@ -266,28 +267,28 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
 
   // #2025: thin over the shared manager transaction; cadence/window changes affect tickers too.
   off(
-    'hadron_set_team_pause',
+    'amalit_set_team_pause',
     'Pause or resume the WHOLE TEAM of an App, as whoever manages it (#2138). Separate from each worker\'s own pause: a worker cannot lift it and ending it clears no self-pause. While paused no worker is nudged and every worker\'s check status is PENDING (TEAM_PAUSED). Idempotent.',
     SHAPE_HADRON_SET_TEAM_PAUSE,
-    async ({ appRef, paused, session }) => write('hadron_set_team_pause', session, async (ctx) =>
+    async ({ appRef, paused, session }) => write('amalit_set_team_pause', session, async (ctx) =>
       JSON.stringify(await M.setTeamPause({}, { appRef, paused }, ctx))),
   );
   off(
-    'hadron_delivery_settings_get',
+    'amalit_delivery_settings_get',
     'Read an App’s delivery settings as a participant (cor:agt:080:05). The batching window is also the ticker cadence floor.',
     SHAPE_HADRON_DELIVERY_SETTINGS_GET,
     async ({ appRef, session }) => read(session, async (ctx) => JSON.stringify(await Q.appDeliverySettings({}, { appRef }, ctx))),
   );
   off(
-    'hadron_delivery_settings_set',
+    'amalit_delivery_settings_set',
     'Change delivery settings as the human App manager (cor:agt:080:19). Omitted preserves; null and unknown settings refuse atomically. The batching window changes ticker cadence too.',
     SHAPE_HADRON_DELIVERY_SETTINGS_SET,
-    async ({ appRef, input, session }) => write('hadron_delivery_settings_set', session, async (ctx) =>
+    async ({ appRef, input, session }) => write('amalit_delivery_settings_set', session, async (ctx) =>
       JSON.stringify(await M.setAppDeliverySettings({}, { appRef, input }, ctx))),
   );
 
   off(
-    'hadron_ticker_list',
+    'amalit_ticker_list',
     'List the live tickers of a team App, with their cadence, owner and subscribers (cor:agt:080). A ticker is a named, ' +
       'cadenced wake schedule; workers subscribe to the ones they want. Shows the permanent tick code and the register entry loc you may read, without resolving a worker task. Readable by the App\'s participants.',
     SHAPE_HADRON_TICKER_LIST,
@@ -301,44 +302,44 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   );
 
   off(
-    'hadron_ticker_create',
+    'amalit_ticker_create',
     'Create a ticker in a team App (cor:agt:080:18). Any App participant, or a session bound to a worker of the App, up to ' +
       'the App\'s live-ticker cap (20 by default). You become its owner. Its slug, and so its URN, is derived from the name ' +
       'and permanent. So is its tick code. A code without a readable register entry produces a warn-only ticker.code.unmapped after success. The cadence is in seconds, from the App\'s floor (120 by default) to 86400.',
     SHAPE_HADRON_TICKER_CREATE,
     async ({ session, appRef, ...input }) =>
-      write('hadron_ticker_create', session, async (ctx: TaskWarningsContext) => {
+      write('amalit_ticker_create', session, async (ctx: TaskWarningsContext) => {
         const t = await M.createTicker({}, { appRef, input: mcpTickerInput(input) }, ctx);
         return `Created.\n\n${await renderTicker(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`;
       }),
   );
 
   off(
-    'hadron_ticker_update',
+    'amalit_ticker_update',
     'Change a ticker, or enable or disable it (cor:agt:080:18): its owner, the holder of its owning worker, or whoever manages ' +
       'the App. Absent fields stay as they are; clearQuietHours and clearChannels remove those. The slug never changes.',
     SHAPE_HADRON_TICKER_UPDATE,
     async ({ session, ref: r, ...input }) =>
-      write('hadron_ticker_update', session, async (ctx) => {
+      write('amalit_ticker_update', session, async (ctx) => {
         const t = await M.updateTicker({}, { ref: r, input: mcpTickerInput(input) }, ctx);
         return `Updated.\n\n${await renderTicker(t, ctx)}`;
       }),
   );
 
   off(
-    'hadron_ticker_delete',
+    'amalit_ticker_delete',
     'Delete a ticker (cor:agt:080:18): its owner, the holder of its owning worker, or whoever manages the App. Its ' +
       'subscriptions end (reason TICKER_DELETED); its name may be reused, its slug never.',
     SHAPE_HADRON_TICKER_DELETE,
     async ({ session, ref: r }) =>
-      write('hadron_ticker_delete', session, async (ctx) => {
+      write('amalit_ticker_delete', session, async (ctx) => {
         await M.deleteTicker({}, { ref: r }, ctx);
         return `Deleted ${r}.`;
       }),
   );
 
   off(
-    'hadron_ticker_subscribe',
+    'amalit_ticker_subscribe',
     'Subscribe a worker to a ticker (cor:agt:080:20). Its holder and whoever manages the App, to any ticker. The worker ' +
       'itself, to any ticker of its own App with no cadence limit (the App\'s wake-rate ceiling and daily budget are the ' +
       'brake); a worker nobody holds only by a manager or the grant. A successful subscribe also clears the worker\'s own ' +
@@ -346,24 +347,24 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       'for OTHER workers (never itself); that use is announced to the team chat.',
     SHAPE_HADRON_TICKER_SUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
-      write('hadron_ticker_subscribe', session, async (ctx) =>
+      write('amalit_ticker_subscribe', session, async (ctx) =>
         subscribeText('Subscribed', await M.subscribeWorker({}, { tickerRef: r, workerRef: w }, ctx))),
   );
 
   off(
-    'hadron_ticker_unsubscribe',
-    'End a worker\'s subscription to a ticker (cor:agt:080:20): the same callers as hadron_ticker_subscribe, and a worker ' +
+    'amalit_ticker_unsubscribe',
+    'End a worker\'s subscription to a ticker (cor:agt:080:20): the same callers as amalit_ticker_subscribe, and a worker ' +
       'may always unsubscribe itself. A worker ending its OWN subscription opts itself out of that ticker, including one ' +
       'its role Agent\'s list supplies: it is no longer woken by it, the Agent\'s list and other workers are untouched, ' +
       'and a list refresh does not undo it; subscribing again does.',
     SHAPE_HADRON_TICKER_UNSUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
-      write('hadron_ticker_unsubscribe', session, async (ctx) =>
+      write('amalit_ticker_unsubscribe', session, async (ctx) =>
         subscribeText('Unsubscribed', await M.unsubscribeWorker({}, { tickerRef: r, workerRef: w }, ctx))),
   );
 
   off(
-    'hadron_worker_wake_settings',
+    'amalit_worker_wake_settings',
     'Read a worker\'s wake settings, or set them (cor:agt:080:03, :21). With nothing to set, reads: whether mentions wake ' +
       'it (IMMEDIATE or OFF), its pause, its subscriptions, its effective cadence. With mentions, pausedUntil or ' +
       'clearPause, sets them (needs session): the worker itself, its holder, or whoever manages the App. The ' +
@@ -391,15 +392,15 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       if (!sets) {
         return read(session, async (ctx) => render(ctx, await Q.workerWakeSettings({}, { workerRef: w }, ctx), null));
       }
-      return write('hadron_worker_wake_settings', session, async (ctx) =>
+      return write('amalit_worker_wake_settings', session, async (ctx) =>
         render(ctx, await M.setWorkerWakeSettings({}, { workerRef: w, input }, ctx), 'Updated'));
     },
   );
   off(
-    'hadron_due_wakes',
+    'amalit_due_wakes',
     'Which workers are due a wake right now (cor:agt:080:08-:12), for a router. Counts and message ranges only, never ' +
       'bodies, authors or mention text. Each wake merges every reason (a mention, or a ticker\'s tick) with one seq range per ' +
-      'channel and a PROOF: deliver the nudge, then pass the proof to hadron_ack_wakes. Reading wakes never moves anyone\'s ' +
+      'channel and a PROOF: deliver the nudge, then pass the proof to amalit_ack_wakes. Reading wakes never moves anyone\'s ' +
       'read position. Allowed for a worker\'s holder (their workers) and whoever manages the App (all). Never due: a retired, ' +
       'paused or dormant worker; an unavailable, unheld or session-less worker IS still due. `dormant` lists dormant workers ' +
       'with mentions waiting. A channel you cannot read is left out entirely. The server tick line names each readable role task, otherwise the code and guidance to resolve it yourself.',
@@ -435,11 +436,11 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
 
   // #2017 (S1): thin over the same resolvers as GraphQL, so the text is byte-identical on every surface.
   off(
-    'hadron_team_chat_inbox',
+    'amalit_team_chat_inbox',
     'Ready delivery batches (cor:agt:080:22, :26): your own worker through its live session, or workers registered on YOUR host with an App key ' +
       'holding attention:deliver AND host:operate. Self also admits a same-App userless, non-host-launched session through an active key that never held host:operate; existing session/memory gates still apply. Returns JSON: each batch has `id` (a signed proof), `worker`, `text` (one line, ' +
       'written by the server: type it UNCHANGED), `deliverAfter`, `busyDeadline`, `ranges` and `overflow`. Reading moves nothing; ' +
-      'Display the shared text, then call hadron_team_chat_inbox_ack separately within 15 minutes. A lost read response acknowledges nothing. ' +
+      'Display the shared text, then call amalit_team_chat_inbox_ack separately within 15 minutes. A lost read response acknowledges nothing. ' +
       'The opaque proof is returned ONLY in batches[].id; never copy it into other output, errors or logs. No credentials are returned. ' +
       'Encrypted channels are omitted, even when unlocked.',
     SHAPE_HADRON_TEAM_CHAT_INBOX,
@@ -463,8 +464,8 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       }),
   );
   off(
-    'hadron_team_chat_inbox_ack',
-    'Record that delivery batches were typed (cor:agt:080:16, :17). Pass the ids hadron_team_chat_inbox gave you. The delivered mark ' +
+    'amalit_team_chat_inbox_ack',
+    'Record that delivery batches were typed (cor:agt:080:16, :17). Pass the ids amalit_team_chat_inbox gave you. The delivered mark ' +
       'rises to the end of each rendered range; with `through` (ONE batch only) only the listed channels move, each to a rendered seq of ' +
       'its own. NEVER moves a read position. Only the receiving host key or own live session may acknowledge it, within 15 minutes; a stale, foreign or ' +
       'forged id is refused and nothing is written. A batch you do not acknowledge stays due. If the ack response is lost, retry the same ' +
@@ -475,26 +476,26 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
         const r = await M.acknowledgeDeliveryBatches({}, { batchIds, ...(through ? { through: mcpAckThrough(through) } : {}) }, session ? { ...ctx, sessionId: session, sessionBindingRefused: false } : ctx);
         return `Acknowledged ${r.acknowledged}${r.unchanged ? ` (${r.unchanged} already delivered)` : ''}.`;
       };
-      // A host key acts as itself and names no session; anyone else is a write and needs a session, like hadron_ack_wakes.
+      // A host key acts as itself and names no session; anyone else is a write and needs a session, like amalit_ack_wakes.
       if (appKeyCaller(ctxOf())) return readWakes(session, ack);
-      return write('hadron_team_chat_inbox_ack', session, ack);
+      return write('amalit_team_chat_inbox_ack', session, ack);
     },
   );
 
   // #5793: the same Agent gates as GraphQL; these names do not grant any App data access.
   server.tool(
-    'hadron_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent.',
+    'amalit_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent.',
     SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST,
     async ({ agentRef, session }) => read(session, async ctx => {
       const entries = await Q.agentTickerSubscriptions({}, { agentRef }, ctx);
       return entries.length ? entries.map(e => `- ${e.name}`).join('\n') : 'No ticker subscriptions.';
     }));
   server.tool(
-    'hadron_agent_ticker_subscription_add', 'Add a ticker name to an Agent you manage.',
+    'amalit_agent_ticker_subscription_add', 'Add a ticker name to an Agent you manage.',
     SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
     async ({ agentRef, name }) => plain(async ctx => { const r = await M.addAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Added.' : 'Already present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
   server.tool(
-    'hadron_agent_ticker_subscription_remove', 'Remove an Agent’s own ticker name; inherited names remain.',
+    'amalit_agent_ticker_subscription_remove', 'Remove an Agent’s own ticker name; inherited names remain.',
     SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
     async ({ agentRef, name }) => plain(async ctx => { const r = await M.removeAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Removed.' : 'Not present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
 
@@ -514,7 +515,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     }
   }
   off(
-    'hadron_agent_ticker_template_list',
+    'amalit_agent_ticker_template_list',
     'List the ticker templates an Agent declares (#2024). Casting a worker from the Agent creates these tickers for the worker ' +
       'and subscribes it; a template edit reaches only FUTURE casts. Shows the code future copies receive from the current template name. Readable by anyone who can read the Agent.',
     SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST,
@@ -525,21 +526,21 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     }),
   );
   off(
-    'hadron_agent_ticker_template_create',
+    'amalit_agent_ticker_template_create',
     'Declare a ticker on an Agent (#2024). Whoever may edit the Agent (ADMIN on it); an App manager is not thereby an Agent editor. ' +
       'Affects only future casts. The cast raises a cadence below the App floor to the floor; it never refuses for that.',
     SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE,
     async ({ agentRef, ...input }) => plain(async (ctx) => `Created.\n${renderTemplate(await M.createAgentTickerTemplate({}, { agentRef, input: toGraphqlTemplate(input) }, ctx))}`),
   );
   off(
-    'hadron_agent_ticker_template_update',
+    'amalit_agent_ticker_template_update',
     'Change an Agent ticker template (#2024). Omitted fields are unchanged. Pass expectedRevision from the list; a stale one is ' +
       'refused (ticker_template_revision_mismatch) and nothing is written. Affects only future casts.',
     SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE,
     async ({ id, expectedRevision, ...input }) => plain(async (ctx) => `Updated.\n${renderTemplate(await M.updateAgentTickerTemplate({}, { id, expectedRevision, input: toGraphqlTemplate(input) }, ctx))}`),
   );
   off(
-    'hadron_agent_ticker_template_delete',
+    'amalit_agent_ticker_template_delete',
     'Remove an Agent ticker template (#2024); it stays as history and its name may be reused. Pass expectedRevision from the list. ' +
       'Tickers already generated from it are untouched; only future casts omit it.',
     SHAPE_HADRON_AGENT_TICKER_TEMPLATE_DELETE,
@@ -550,8 +551,8 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   );
 
   off(
-    'hadron_ack_wakes',
-    'Record that wakes were delivered (cor:agt:080:16, :17). Pass the proofs hadron_due_wakes gave you, after delivering the ' +
+    'amalit_ack_wakes',
+    'Record that wakes were delivered (cor:agt:080:16, :17). Pass the proofs amalit_due_wakes gave you, after delivering the ' +
       'nudges. Raises each channel\'s delivered-through and records each tick; NEVER moves a read position. Only the requester ' +
       'named in a proof may acknowledge it, within 15 minutes; a stale, foreign or unknown-version proof is refused and ' +
       'nothing is written. A wake you do not acknowledge stays due.',
@@ -563,7 +564,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       };
       // An App key (#1749) acts as itself and names no session; the resolver holds the scope and session rules.
       if (appKeyCaller(ctxOf())) return readWakes(session, ack);
-      return write('hadron_ack_wakes', session, ack);
+      return write('amalit_ack_wakes', session, ack);
     },
   );
 }
@@ -668,7 +669,7 @@ const SHAPE_HADRON_TEAM_CHAT_INBOX = {
 };
 
 const SHAPE_HADRON_TEAM_CHAT_INBOX_ACK = {
-  batchIds: z.array(z.string()).describe('Batch ids from hadron_team_chat_inbox.'),
+  batchIds: z.array(z.string()).describe('Batch ids from amalit_team_chat_inbox.'),
   through: z.array(z.object({ channelId: z.string(), seq: z.number().int() })).optional().describe('Partial acknowledgement of a single batch.'),
   session: z.string().optional().describe('Self: required, the same live bound worker session that received the batch. Host key: omit session and use the receiving key.'),
 };
@@ -710,4 +711,4 @@ function toGraphqlTemplate(input: Row): Row {
   return reasons === undefined ? rest : { ...rest, reasons: (reasons as string[]).map((r) => reasonEnum(r)) };
 }
 
-const SHAPE_HADRON_ACK_WAKES = { proofs: z.array(z.string()).describe('Wake proofs from hadron_due_wakes.'), session: SESSION_WRITE };
+const SHAPE_HADRON_ACK_WAKES = { proofs: z.array(z.string()).describe('Wake proofs from amalit_due_wakes.'), session: SESSION_WRITE };

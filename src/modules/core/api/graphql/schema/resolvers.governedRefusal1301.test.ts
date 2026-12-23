@@ -117,7 +117,7 @@ describe('the register names only MCP tools that exist', () => {
     const srv = createTestableMcpServer({ roles: [], clientId: 'test' } as never);
     const tools = new Set(srv.toolNames());
     // Positive control: the lookup sees real tools at all.
-    expect(tools.has('hadron_create_node')).toBe(true);
+    expect(tools.has('amalit_create_node')).toBe(true);
     for (const entry of GOVERNED_KINDS) {
       for (const name of Object.values(entry.mcpDoors ?? {})) {
         expect(tools.has(name), `${entry.kind}: ${name}`).toBe(true);
@@ -140,7 +140,7 @@ describe('a node governed as MORE THAN ONE kind (@copilot + @codex, PR #1305)', 
     expect(r.ext).toMatchObject({ code: 'ROLE_GOVERNED', kinds: ['task', 'review'] });
     expect(r.message).toContain('governed as more than one kind (task and review)');
     expect(r.message).toContain('no current route can write it');
-    expect(r.message).not.toMatch(/hadron_update_task|hadron_update_review|routes to it by itself/);
+    expect(r.message).not.toMatch(/amalit_update_task|amalit_update_review|routes to it by itself/);
     // …and neither do the extensions, for a client routing from them.
     expect(r.ext.mcpDoor).toBeNull();
 
@@ -183,7 +183,7 @@ describe('a CREATE that would un-govern the node it resurrects (@codex, PR #1305
     const r = await refusal(M.createNode({}, { input: { memoryRef: memoryId, loc: 'tasks:gone', name: 'g', isRunnable: false } }, ctx()));
 
     expect(r.ext).toMatchObject({ code: 'ROLE_GOVERNED', kind: 'task', op: 'create', refusal: 'removes', mcpDoor: null });
-    expect(r.message).not.toMatch(/hadron_create_task|routes to it by itself/);
+    expect(r.message).not.toMatch(/amalit_create_task|routes to it by itself/);
   });
 });
 
@@ -199,18 +199,18 @@ describe('callers whose refused operation no node-write route performs (@codex, 
     expect(r.message).not.toMatch(/routes to it by itself|Over MCP/);
   });
 
-  it('MCP hadron_create_node on a LIVE governed loc offers no create door: it would hit NODE_LOC_CONFLICT', async () => {
+  it('MCP amalit_create_node on a LIVE governed loc offers no create door: it would hit NODE_LOC_CONFLICT', async () => {
     const t = await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:live', name: 'l', content: 'x', isRunnable: true } }, ctx());
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const urn = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:live`;
     // Platform ADMIN, as the #1201 MCP tests drive it: the MCP write gate is
     // not what this case is about, only the refusal's route guidance.
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
-      'hadron_create_node',
+      'amalit_create_node',
       { urn, name: 'again', content: 'y' },
     );
     expect(text).toMatch(/role_governed/);
-    expect(text).not.toContain('hadron_create_task');
+    expect(text).not.toContain('amalit_create_task');
     // CONTROL: the loc really is live, so a create door would be refused too.
     expect((await db.node.findUniqueOrThrow({ where: { id: t.id } })).deletedAt).toBeNull();
   });
@@ -225,33 +225,33 @@ describe('MCP advertises a door only when it could replay the refused call (@cod
 
   it('every field the check calls replayable is a parameter of every door tool', () => {
     const srv = adminMcp();
-    for (const tool of ['hadron_create_task', 'hadron_update_task', 'hadron_create_review', 'hadron_update_review']) {
+    for (const tool of ['amalit_create_task', 'amalit_update_task', 'amalit_create_review', 'amalit_update_review']) {
       for (const field of GOVERNED_MCP_DOOR_FIELDS) {
         expect(() => srv.toolParamDescription(tool, field), `${tool}.${field}`).not.toThrow();
       }
     }
     // CONTROL: a generic field the doors do NOT carry is detected as missing.
-    expect(() => srv.toolParamDescription('hadron_update_task', 'objectType')).toThrow();
+    expect(() => srv.toolParamDescription('amalit_update_task', 'objectType')).toThrow();
   });
 
-  it('CONTROL: a replayable update of a live task names hadron_update_task', async () => {
+  it('CONTROL: a replayable update of a live task names amalit_update_task', async () => {
     await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:ok', name: 'o', content: 'x', isRunnable: true } }, ctx());
-    const text = await adminMcp().callToolText('hadron_update_node', { urn: await taskUrn('tasks:ok'), content: 'y' });
-    expect(text).toContain('Over MCP, use hadron_update_task');
+    const text = await adminMcp().callToolText('amalit_update_node', { urn: await taskUrn('tasks:ok'), content: 'y' });
+    expect(text).toContain('Over MCP, use amalit_update_task');
   });
 
   it('an update carrying a field the door lacks (objectType) names no door', async () => {
     await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:ot', name: 'o', content: 'x', isRunnable: true } }, ctx());
-    const text = await adminMcp().callToolText('hadron_update_node', { urn: await taskUrn('tasks:ot'), objectType: 'thing' });
+    const text = await adminMcp().callToolText('amalit_update_node', { urn: await taskUrn('tasks:ot'), objectType: 'thing' });
     expect(text).toMatch(/role_governed/);
-    expect(text).not.toContain('hadron_update_task');
+    expect(text).not.toContain('amalit_update_task');
   });
 
   it('an update of a TOMBSTONED task names no door: the update doors answer NODE_NOT_FOUND too', async () => {
     const t = await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:dead', name: 'd', content: 'x', isRunnable: true } }, ctx());
     await db.node.update({ where: { id: t.id }, data: { deletedAt: new Date() } });
-    const text = await adminMcp().callToolText('hadron_update_node', { urn: await taskUrn('tasks:dead'), content: 'y' });
-    expect(text).not.toContain('hadron_update_task');
+    const text = await adminMcp().callToolText('amalit_update_node', { urn: await taskUrn('tasks:dead'), content: 'y' });
+    expect(text).not.toContain('amalit_update_task');
   });
 });
 
@@ -300,12 +300,12 @@ describe('kind signals are door-specific (@copilot + @codex, PR #1305 round 5)',
     const urn = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:sig`;
     const mcp = createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never);
 
-    const withRole = await mcp.callToolText('hadron_update_node', { urn, role: 'note' });
+    const withRole = await mcp.callToolText('amalit_update_node', { urn, role: 'note' });
     expect(withRole).toMatch(/role_governed/);
-    expect(withRole).not.toContain('hadron_update_task');
+    expect(withRole).not.toContain('amalit_update_task');
 
-    const plain = await mcp.callToolText('hadron_update_node', { urn, content: 'y' });
-    expect(plain).toContain('Over MCP, use hadron_update_task');
+    const plain = await mcp.callToolText('amalit_update_node', { urn, content: 'y' });
+    expect(plain).toContain('Over MCP, use amalit_update_task');
   });
 });
 
@@ -315,20 +315,20 @@ describe('MCP create over a TOMBSTONE offers no door (@codex, PR #1305 round 6)'
     await db.node.update({ where: { id: t.id }, data: { deletedAt: new Date() } });
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
-      'hadron_create_node',
+      'amalit_create_node',
       { urn: `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:res`, name: 'again', isRunnable: true },
     );
     expect(text).toMatch(/role_governed/);
-    expect(text).not.toContain('hadron_create_task');
+    expect(text).not.toContain('amalit_create_task');
   });
 
-  it('CONTROL: MCP create on a FREE loc still names hadron_create_task', async () => {
+  it('CONTROL: MCP create on a FREE loc still names amalit_create_task', async () => {
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     const text = await createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never).callToolText(
-      'hadron_create_node',
+      'amalit_create_node',
       { urn: `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:tasks:fresh`, name: 'n', content: 'x', isRunnable: true },
     );
-    expect(text).toContain('Over MCP, use hadron_create_task');
+    expect(text).toContain('Over MCP, use amalit_create_task');
   });
 });
 
@@ -349,14 +349,14 @@ describe('an MCP data merge DELEGATED to GraphQL keeps its MCP origin (@codex, P
 
   it('a task: names the MCP door, which takes the whole data object', async () => {
     await M.createTaskNode({}, { input: { memoryRef: memoryId, loc: 'tasks:md', name: 'm', content: 'x', isRunnable: true } }, ctx());
-    const text = await mcp().callToolText('hadron_update_node_data', { nodeUrn: await urnOf('tasks:md'), data: { a: 1 } });
+    const text = await mcp().callToolText('amalit_update_node_data', { nodeUrn: await urnOf('tasks:md'), data: { a: 1 } });
     expect(text).toContain('no door merges');
-    expect(text).toContain('Over MCP, pass the whole data object to hadron_update_task');
+    expect(text).toContain('Over MCP, pass the whole data object to amalit_update_task');
   });
 
   it('a spec: says plainly that no MCP tool writes it', async () => {
     await spec();
-    const text = await mcp().callToolText('hadron_update_node_data', { nodeUrn: await urnOf('app:onb:010'), data: { a: 1 } });
+    const text = await mcp().callToolText('amalit_update_node_data', { nodeUrn: await urnOf('app:onb:010'), data: { a: 1 } });
     expect(text).toContain('no door merges');
     expect(text).toContain('No MCP tool writes a spec node');
   });
@@ -370,16 +370,16 @@ describe('an MCP door tool delegating to GraphQL keeps its MCP origin (@codex, P
     return `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:checks:r`;
   };
 
-  it('hadron_update_task on a REVIEW names hadron_update_review, the door that can take the call', async () => {
-    const text = await mcp().callToolText('hadron_update_task', { urn: await reviewUrn(), content: 'y' });
+  it('amalit_update_task on a REVIEW names amalit_update_review, the door that can take the call', async () => {
+    const text = await mcp().callToolText('amalit_update_task', { urn: await reviewUrn(), content: 'y' });
     expect(text).toMatch(/role_governed/);
-    expect(text).toContain('Over MCP, use hadron_update_review');
+    expect(text).toContain('Over MCP, use amalit_update_review');
   });
 
   it('…but not when the call carries isRunnable, which the review door does not take', async () => {
-    const text = await mcp().callToolText('hadron_update_task', { urn: await reviewUrn(), content: 'y', isRunnable: false });
+    const text = await mcp().callToolText('amalit_update_task', { urn: await reviewUrn(), content: 'y', isRunnable: false });
     expect(text).toMatch(/role_governed/);
-    expect(text).not.toContain('hadron_update_review');
+    expect(text).not.toContain('amalit_update_review');
   });
 });
 
@@ -417,7 +417,7 @@ describe('review round 11 (@codex + @copilot, PR #1305)', () => {
     // Asked of the registered schema: the test harness's callTool skips the
     // SDK's argument parsing, which is where the preprocessing happens.
     const srv = createTestableMcpServer({ userId: uid, roles: ['ADMIN'], clientId: `user:${uid}` } as never);
-    for (const tool of ['hadron_create_task', 'hadron_update_task', 'hadron_create_review', 'hadron_update_review', 'hadron_update_node']) {
+    for (const tool of ['amalit_create_task', 'amalit_update_task', 'amalit_create_review', 'amalit_update_review', 'amalit_update_node']) {
       expect(srv.toolParamSchema(tool, 'tags').parse('a, b'), tool).toEqual(['a', 'b']);
     }
   });

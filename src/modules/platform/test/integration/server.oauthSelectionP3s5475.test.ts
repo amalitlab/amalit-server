@@ -99,12 +99,12 @@ async function call(rawKey: string, sessionId: string, name: string, args: Recor
 
 async function select(rawKey: string, app: { urn: string }, clientId?: string) {
   const sid = await connect(rawKey, clientId);
-  return call(rawKey, sid, 'hadron_set_active_app', { app: app.urn }, clientId);
+  return call(rawKey, sid, 'amalit_set_active_app', { app: app.urn }, clientId);
 }
 
 async function scopeOnReconnect(rawKey: string, clientId?: string) {
   const sid = await connect(rawKey, clientId);
-  return call(rawKey, sid, 'hadron_list_memories', {}, clientId);
+  return call(rawKey, sid, 'amalit_list_memories', {}, clientId);
 }
 
 const oauthAuth = (clientId: string) => ({ userId: user.id, roles: ['READER'], oauthClientId: clientId }) as AuthContext;
@@ -183,7 +183,7 @@ describe('#5475 item 3 — a swallowed save failure logs its step and the Prisma
     expect(await rowOf(USER_DEFAULT_CLIENT_KEY)).toBeNull();
   });
 
-  it('over MCP: hadron_set_active_app still answers success when the store write fails, with one warn line', async () => {
+  it('over MCP: amalit_set_active_app still answers success when the store write fails, with one warn line', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const original = db.mcpSessionState.upsert.bind(db.mcpSessionState);
     const missingApp = generateId();

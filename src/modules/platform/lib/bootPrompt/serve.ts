@@ -13,7 +13,7 @@ import { readInstallBootPrompt } from '../appInstallations.js';
  * The result carries the compiled text with its platform variables still unfilled: the caller fills them from what it
  * knows (a bind knows its worker, a chat only its Agent) and records the values it used.
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { newestApprovedAndSignedRevisionForServe, newestApprovedRevisionForServe } from '../../../core/lib/nodeApproval.js';
 import { resolveBootPromptPointer, type StoredBootPromptPointer } from '../bootPromptPointer.js';
 import { readCompiledRevision, sha256Hex } from '../bootCompile/provenance.js';
@@ -22,7 +22,7 @@ import { lazyRevisionSignatureCounts } from '../../../core/lib/signing/revisionS
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
 import { BOOT_PROMPT_REFUSAL_CODES, bootPromptRefusal, type BootPromptRefusalCode, type BootPromptSurface } from './refusal.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export type ServedPointerLevel = 'WORKER' | 'APP_AGENT' | 'AGENT';
 

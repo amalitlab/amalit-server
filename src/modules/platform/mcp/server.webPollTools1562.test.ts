@@ -1,6 +1,6 @@
 /**
- * #1562 — page-monitor watches on the MCP surface: hadron_web_poll_list and
- * hadron_web_poll_cancel. The rules (org ADMIN, tool.web_poll policy, org
+ * #1562 — page-monitor watches on the MCP surface: amalit_web_poll_list and
+ * amalit_web_poll_cancel. The rules (org ADMIN, tool.web_poll policy, org
  * scoping) are pinned against the resolvers in resolvers.webPoll1562.test.ts;
  * this covers the SURFACE: both tools reach those resolvers, a refusal carries
  * the GraphQL code, and the cancel is a gated writer while the list is not.
@@ -56,13 +56,13 @@ beforeEach(async () => {
   vi.mocked(cancelPoll).mockResolvedValue({ jobId: 'x', status: 'cancelled', expiresAt: '2026-11-01T00:00:00Z', triggerCount: 0, consecutiveFailures: 0 });
 });
 
-describe('hadron_web_poll_list', () => {
+describe('amalit_web_poll_list', () => {
   it('prints the org\'s watches for an admin, with the ledger URL', async () => {
     await bind(orgId, 'job-1');
     vi.mocked(listPolls).mockResolvedValue({
       jobs: [{ jobId: 'job-1', status: 'active', url: 'https://shop.example.test/stock?access_token=SECRET', expiresAt: '2026-11-01T00:00:00Z', triggerCount: 3, consecutiveFailures: 0 }],
     });
-    const t = text(await mcp(authOf(admin.id)).callTool('hadron_web_poll_list', { orgRef: orgId }));
+    const t = text(await mcp(authOf(admin.id)).callTool('amalit_web_poll_list', { orgRef: orgId }));
     expect(t).toContain('job-1');
     expect(t).toContain('https://shop.example.test/stock');
     expect(t).toContain('triggered 3x');
@@ -70,35 +70,35 @@ describe('hadron_web_poll_list', () => {
   });
 
   it('says so when there are none, and refuses a plain member with the GraphQL code', async () => {
-    expect(text(await mcp(authOf(admin.id)).callTool('hadron_web_poll_list', { orgRef: orgId }))).toBe('No active watches.\ntotal: 0\nhasMore: false');
-    expect(code(text(await mcp(authOf(member.id)).callTool('hadron_web_poll_list', { orgRef: orgId })))).toBe('FORBIDDEN');
+    expect(text(await mcp(authOf(admin.id)).callTool('amalit_web_poll_list', { orgRef: orgId }))).toBe('No active watches.\ntotal: 0\nhasMore: false');
+    expect(code(text(await mcp(authOf(member.id)).callTool('amalit_web_poll_list', { orgRef: orgId })))).toBe('FORBIDDEN');
   });
 
   it('asks for an org when none is given or selected', async () => {
-    expect(code(text(await mcp(authOf(admin.id)).callTool('hadron_web_poll_list', {})))).toBe('BAD_USER_INPUT');
+    expect(code(text(await mcp(authOf(admin.id)).callTool('amalit_web_poll_list', {})))).toBe('BAD_USER_INPUT');
   });
 });
 
-describe('hadron_web_poll_cancel', () => {
+describe('amalit_web_poll_cancel', () => {
   it('cancels an org watch, then reports it already cancelled', async () => {
     await bind(orgId, 'job-1');
     const s = mcp(authOf(admin.id));
-    expect(text(await s.callTool('hadron_web_poll_cancel', { orgRef: orgId, jobId: 'job-1' }))).toBe('Cancelled watch job-1.');
-    expect(text(await s.callTool('hadron_web_poll_cancel', { orgRef: orgId, jobId: 'job-1' }))).toBe('Watch job-1 was already cancelled.');
+    expect(text(await s.callTool('amalit_web_poll_cancel', { orgRef: orgId, jobId: 'job-1' }))).toBe('Cancelled watch job-1.');
+    expect(text(await s.callTool('amalit_web_poll_cancel', { orgRef: orgId, jobId: 'job-1' }))).toBe('Watch job-1 was already cancelled.');
     expect(cancelPoll).toHaveBeenCalledTimes(1);
   });
 
   it('reads another org\'s job as not_found and a member as forbidden', async () => {
     await bind(otherOrgId, 'job-x');
-    expect(code(text(await mcp(authOf(admin.id)).callTool('hadron_web_poll_cancel', { orgRef: orgId, jobId: 'job-x' })))).toBe('NOT_FOUND');
-    expect(code(text(await mcp(authOf(member.id)).callTool('hadron_web_poll_cancel', { orgRef: orgId, jobId: 'job-x' })))).toBe('FORBIDDEN');
+    expect(code(text(await mcp(authOf(admin.id)).callTool('amalit_web_poll_cancel', { orgRef: orgId, jobId: 'job-x' })))).toBe('NOT_FOUND');
+    expect(code(text(await mcp(authOf(member.id)).callTool('amalit_web_poll_cancel', { orgRef: orgId, jobId: 'job-x' })))).toBe('FORBIDDEN');
     expect(cancelPoll).not.toHaveBeenCalled();
   });
 
   it('is a gated writer: it takes the caller-session argument, the list does not need it', () => {
     const s = mcp(authOf(admin.id));
-    expect(s.toolDescription('hadron_web_poll_cancel')).toMatch(/Stop a page-monitor watch/);
-    expect(s.toolDescription('hadron_web_poll_list')).toMatch(/active page-monitor watches/);
+    expect(s.toolDescription('amalit_web_poll_cancel')).toMatch(/Stop a page-monitor watch/);
+    expect(s.toolDescription('amalit_web_poll_list')).toMatch(/active page-monitor watches/);
   });
 });
 
@@ -106,9 +106,9 @@ it('#4123 MCP list reports hasMore and accepts the next cursor', async () => {
   for (const id of ['page-a', 'page-b']) await bind(orgId, id);
   vi.mocked(listPolls).mockResolvedValue({ jobs: ['page-b', 'page-a'].map(jobId => ({ jobId, status: 'active', expiresAt: '2030-01-01T00:00:00Z', triggerCount: 0, consecutiveFailures: 0 })) });
   const server = mcp(authOf(admin.id));
-  const first = text(await server.callTool('hadron_web_poll_list', { orgRef: orgId, first: 1 }));
+  const first = text(await server.callTool('amalit_web_poll_list', { orgRef: orgId, first: 1 }));
   expect(first).toContain('page-a'); expect(first).not.toContain('page-b'); expect(first).toContain('hasMore: true'); expect(first).toContain('total: 2');
   const after = /nextCursor: (\S+)/.exec(first)![1];
-  const next = text(await server.callTool('hadron_web_poll_list', { orgRef: orgId, first: 1, after }));
+  const next = text(await server.callTool('amalit_web_poll_list', { orgRef: orgId, first: 1, after }));
   expect(next).toContain('page-b'); expect(next).not.toContain('page-a'); expect(next).toContain('hasMore: false'); expect(next).toContain('total: 2');
 });

@@ -13,12 +13,11 @@ import { TemplateArgsTooDeepError } from '../../modules/platform/lib/templateArg
 import { refusalText } from '../../shared/lib/refEcho.js';
 
 /**
- * A caught URN library refusal as a tool result. #700: a federated `<urn>@<instance>` is led by its code,
- * `[federation_not_supported]`; any other refusal keeps its text.
+ * #700: the URN library's federation refusal as a tool result, led by its code `[federation_not_supported]`. #7902: the
+ * one tool-facing function is `core`'s `urnRefusalResult` (`core/mcp/toolError.ts`), which asks the slot for this answer.
  */
-export function urnRefusalResult(error: unknown) {
-  const text = refusalText(error);
-  return refusalResult(isFederationRefusal(error) ? `[federation_not_supported] ${text}` : text);
+function federatedUrnResult(error: unknown) {
+  return refusalResult(`[federation_not_supported] ${refusalText(error)}`);
 }
 
 /** #5750: `args` nested past 32 levels, in the same shape at every run tool, whichever door raised it. */
@@ -33,7 +32,7 @@ function supersededResult(error: GraphQLError) {
 /** The slot `toolRefusal` of `core`: the answer for one of the three classes above, or null for any other error. */
 export function moduleToolRefusal(error: unknown): ToolRefusalResult | null {
   if (isSessionSupersededError(error)) return supersededResult(error);
-  if (isFederationRefusal(error)) return urnRefusalResult(error);
+  if (isFederationRefusal(error)) return federatedUrnResult(error);
   if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   return null;
 }

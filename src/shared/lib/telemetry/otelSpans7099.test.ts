@@ -169,13 +169,13 @@ describe('#7099 request spans', () => {
     await runInWorkScope(batch, async () => {
       noteCaller('app_key', 'bound');
       await Promise.all([
-        runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }),
+        runInChildWorkScope(async () => { nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('ok'); }),
         runInChildWorkScope(async () => { nameWork('tools/call (unknown tool)', 'tools/call'); setWorkOutcome('INVALID_PARAMS'); }),
       ]);
     });
     writeRequestLines(batch, done, 'r');
     const spans = exporter.getFinishedSpans();
-    expect(spans.map((s) => s.name).sort()).toEqual(['hadron_whoami', 'tools/call (unknown tool)']);
+    expect(spans.map((s) => s.name).sort()).toEqual(['amalit_whoami', 'tools/call (unknown tool)']);
     expect(new Set(spans.map((s) => s.spanContext().traceId)).size).toBe(2);
     for (const s of spans) expect(s.parentSpanContext).toBeUndefined();
     const unknown = spans.find((s) => s.name === 'tools/call (unknown tool)')!;

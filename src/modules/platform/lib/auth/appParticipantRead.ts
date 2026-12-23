@@ -1,6 +1,6 @@
 /** #3332: existing App participation gates, extracted without body changes. */
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
@@ -39,7 +39,7 @@ export { requireOrgRole };
  * what this returns.
  */
 export async function isAppParticipant(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   if (!ctx.userId) return false;

@@ -1,5 +1,5 @@
 /**
- * #46 seam B: the validation tools: hadron_validate and hadron_check_node_schema (#5736),
+ * #46 seam B: the validation tools: amalit_validate and amalit_check_node_schema (#5736),
  * moved out of `server.ts` with no change of behavior. The checks themselves live in the shared memory-validation and
  * schema libraries the GraphQL queries use, so the two surfaces cannot drift.
  *
@@ -22,11 +22,11 @@ import { memoizedMemoryUrnLookup, nodeUrn, resolveVisibleMemoryByUrn } from './u
 export function registerValidateTools(server: McpServer, deps: { auth: AuthContext; scopeCtx: () => Context }): void {
   const { auth, scopeCtx } = deps;
 
-  // ── hadron_validate ───────────────────────────────────────────────────────────
+  // ── amalit_validate ───────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_validate',
-    'Check a memory for broken edge references, sparse nodes (non-object nodes with no description, content or abstract; object nodes are exempt, #2516), stale-abstract warnings (spec 032 FR-011 — abstract no longer reflects current content), embedding-failure flags (spec 033 — nodes with `embedding_failed_at` set; covers BOTH in-flight transient failures awaiting retry AND terminal failures, including the #206 encrypted-no-plaintext perma-fail class), and property-schema conformance (#725 — a node whose objectType/properties violate the memory\'s declared schema; catches records written before the schema was defined/tightened, a non-destructive audit). The memory URN MUST be fully qualified. On encrypted memories the stale-abstract check is skipped in v1 (hadron_validate does not decrypt; tracked by #206).',
+    'amalit_validate',
+    'Check a memory for broken edge references, sparse nodes (non-object nodes with no description, content or abstract; object nodes are exempt, #2516), stale-abstract warnings (spec 032 FR-011 — abstract no longer reflects current content), embedding-failure flags (spec 033 — nodes with `embedding_failed_at` set; covers BOTH in-flight transient failures awaiting retry AND terminal failures, including the #206 encrypted-no-plaintext perma-fail class), and property-schema conformance (#725 — a node whose objectType/properties violate the memory\'s declared schema; catches records written before the schema was defined/tightened, a non-destructive audit). The memory URN MUST be fully qualified. On encrypted memories the stale-abstract check is skipped in v1 (amalit_validate does not decrypt; tracked by #206).',
     SHAPE_HADRON_VALIDATE,
     async ({ memoryUrn }) => {
       // Spec 022: qualification at the API boundary.
@@ -60,11 +60,11 @@ export function registerValidateTools(server: McpServer, deps: { auth: AuthConte
     },
   );
 
-  // ── hadron_check_node_schema (#5736) ──────────────────────────────────────────
+  // ── amalit_check_node_schema (#5736) ──────────────────────────────────────────
 
   server.tool(
-    'hadron_check_node_schema',
-    'Check ONE node against its memory\'s declared property schema, without scanning the memory (hadron_validate caps its findings, so a node\'s own violation can be cut off there). Answers one of: `Schema check: conforms. <urn>`; `[schema] <urn> — <violation>` (the same sentence hadron_validate reports for the node); or `Schema check did not apply: <this memory has no schema | this node has no object type>. This is not a conformance result.` A check that did not apply is NOT conformance. The node URN MUST be fully qualified. A missing, deleted or unreadable node answers `Node not found.`',
+    'amalit_check_node_schema',
+    'Check ONE node against its memory\'s declared property schema, without scanning the memory (amalit_validate caps its findings, so a node\'s own violation can be cut off there). Answers one of: `Schema check: conforms. <urn>`; `[schema] <urn> — <violation>` (the same sentence amalit_validate reports for the node); or `Schema check did not apply: <this memory has no schema | this node has no object type>. This is not a conformance result.` A check that did not apply is NOT conformance. The node URN MUST be fully qualified. A missing, deleted or unreadable node answers `Node not found.`',
     SHAPE_HADRON_CHECK_NODE_SCHEMA,
     async ({ nodeUrn }) => {
       try {

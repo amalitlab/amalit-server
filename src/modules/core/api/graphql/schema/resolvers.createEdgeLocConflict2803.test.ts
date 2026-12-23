@@ -8,7 +8,7 @@
  *     exactly one edge exists;
  *  2. a caller who cannot read the memory gets what an unreadable memory gets
  *     today (NODE_NOT_FOUND), never a loc-occupied answer (no loc oracle);
- *  3. MCP `hadron_create_edge` (addEdge) keeps its contract on the duplicate;
+ *  3. MCP `amalit_create_edge` (addEdge) keeps its contract on the duplicate;
  *  4. a different loc still succeeds (control).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -97,7 +97,7 @@ describe('#2803 createEdge onto an occupied loc', () => {
     expect(dup).toBe(fresh);
   });
 
-  it('3. MCP hadron_create_edge: a duplicate loc with a different payload is [edge_loc_conflict]', async () => {
+  it('3. MCP amalit_create_edge: a duplicate loc with a different payload is [edge_loc_conflict]', async () => {
     const c = await ownerCtx();
     const first = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'routes-to' }, c);
     const auth = { userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` } as never;

@@ -5,7 +5,7 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -18,7 +18,7 @@ import { liveCaller } from '../../modules/auth/lib/auth/liveCaller.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { lapsedResumeDecision, markOwnTeamChatRead } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { ownsSession } from '../../modules/platform/lib/sessionOwnership.js';
-import { acceptWorkerSessionCredential } from '../../modules/platform/lib/workerSessionCredential.js';
+import { acceptWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -42,6 +42,7 @@ beforeAll(async () => {
 });
 afterAll(() => closeServerIfStarted(server));
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   provideAuthNeeds();
 });
@@ -57,6 +58,7 @@ async function bind(name: string, agentId: string) {
 beforeEach(async () => {
   process.env[SWITCH] = 'true';
   await cleanDb(db);
+  resetCredentialSwitchOnMemo();
   const s = generateId().slice(-8);
   holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER', 'ADMIN'] } })).id;
   orgId = (await db.organization.create({ data: { name: 'wca', urn: `wca-${s}.test` } })).id;
@@ -142,6 +144,19 @@ describe('#1880 S3: who the credential is', () => {
     expect(codeOf(await gql(a.raw, '{ sessions { id } }'))).toBe('UNAUTHENTICATED');
   });
 
+  it('answers 503 AUTH_STORE_BUSY when the switch-on transaction expired, and records nothing (#8088)', async () => {
+    await db.workerSessionCredentialSwitchOn.deleteMany({});
+    resetCredentialSwitchOnMemo();
+    const expired = vi.spyOn(db, '$transaction').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 't' }) as never,
+    );
+    const r = await gql(a.raw, STATUS);
+    expect([r.status, codeOf(r)]).toEqual([503, 'AUTH_STORE_BUSY']);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expired.mockRestore();
+    expect(await db.workerSessionCredentialSwitchOn.count()).toBe(0);
+  });
+
   it('is not called bad when the store cannot answer', async () => {
     authNeeds.provide('checkWorkerSessionCredential', 'platform', async () => { throw new Prisma.PrismaClientKnownRequestError('pool', { code: 'P2024', clientVersion: 't' }); });
     const r = await gql(a.raw, STATUS);
@@ -177,25 +192,25 @@ describe('#1880 S3: never another session (QMC)', () => {
 
   for (const mode of ['sessionless', 'sessionful'] as const) {
     it(`MCP (${mode}) refuses another session in the header and in an argument, and acts as its own worker`, async () => {
-      const whoami = await tool(mode, a.raw, 'hadron_whoami');
+      const whoami = await tool(mode, a.raw, 'amalit_whoami');
       expect(said(whoami)).toContain('Ann');
-      expect(said(await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': a.sessionId }))).toContain('Ann');
-      expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': b.sessionId })).status).toBe(403);
-      expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-amalit-session': b.sessionId })).status).toBe(403);
-      const ended = await tool(mode, a.raw, 'hadron_end_session', { id: b.sessionId });
+      expect(said(await tool(mode, a.raw, 'amalit_whoami', {}, { 'x-hadron-session': a.sessionId }))).toContain('Ann');
+      expect((await tool(mode, a.raw, 'amalit_whoami', {}, { 'x-hadron-session': b.sessionId })).status).toBe(403);
+      expect((await tool(mode, a.raw, 'amalit_whoami', {}, { 'x-amalit-session': b.sessionId })).status).toBe(403);
+      const ended = await tool(mode, a.raw, 'amalit_end_session', { id: b.sessionId });
       expect(said(ended)).toContain('[worker_credential_other_session]');
       // The `session` argument most tools take. The arguments are valid, so the refusal is the guard's and not the schema's.
       const node = { urn: 'hrn:node:wca.test:none:x', name: 'x' };
-      const named = await tool(mode, a.raw, 'hadron_create_node', { ...node, session: b.sessionId });
+      const named = await tool(mode, a.raw, 'amalit_create_node', { ...node, session: b.sessionId });
       if (mode === 'sessionless') expect([named.status, named.json.code]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
       else expect(said(named)).toContain('[worker_credential_other_session]');
-      expect(said(await tool(mode, a.raw, 'hadron_create_node', { ...node, session: a.sessionId }))).toContain('Memory not found');
+      expect(said(await tool(mode, a.raw, 'amalit_create_node', { ...node, session: a.sessionId }))).toContain('Memory not found');
       expect((await db.session.findUniqueOrThrow({ where: { id: b.sessionId } })).endedAt).toBeNull();
     });
   }
 
   it.each(['sessionless', 'sessionful'] as const)('MCP (%s) refuses to write a resume claim, a person\'s act, and leaves the session open, as GraphQL does', async (mode) => {
-    const byTool = await tool(mode, a.raw, 'hadron_end_session', { id: a.sessionId, resumeClaim: true });
+    const byTool = await tool(mode, a.raw, 'amalit_end_session', { id: a.sessionId, resumeClaim: true });
     expect(said(byTool)).toContain('[worker_credential_surface]');
     const byField = await gql(a.raw, 'mutation($id: ID!) { endSession(id: $id, resumeClaim: true) { id } }', { id: a.sessionId });
     expect(byField.json.errors[0].extensions).toMatchObject({ code: 'FORBIDDEN', reason: 'WORKER_CREDENTIAL_SURFACE' });
@@ -234,7 +249,7 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
 
   it('MCP refuses an unlisted tool, in both serving modes', async () => {
     for (const mode of ['sessionless', 'sessionful'] as const) {
-      expect(said(await tool(mode, a.raw, 'hadron_set_active_app', { app: appId })), mode).toContain('[worker_credential_surface]');
+      expect(said(await tool(mode, a.raw, 'amalit_set_active_app', { app: appId })), mode).toContain('[worker_credential_surface]');
     }
   });
 
@@ -243,7 +258,7 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
     const r = await http('/mcp', key, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-session-id': await open(key) });
     const tools: string[] = r.json.result.tools.map((x: { name: string }) => x.name);
     expect(Object.keys(WORKER_CREDENTIAL_SURFACE.tool).filter((t) => !tools.includes(t))).toEqual([]);
-    const persons = ['hadron_start_session', 'hadron_set_active_app', 'hadron_answer_question', 'hadron_create_memory'];
+    const persons = ['amalit_start_session', 'amalit_set_active_app', 'amalit_answer_question', 'amalit_create_memory'];
     expect(persons.filter((t) => !tools.includes(t) || t in WORKER_CREDENTIAL_SURFACE.tool)).toEqual([]);
   });
 
@@ -296,7 +311,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     const refused = await gql(a.raw, RUN, { n: task.id, a: appId, s: true });
     expect(refused.json.errors[0].extensions).toMatchObject({ code: 'FORBIDDEN', reason: 'WORKER_CREDENTIAL_SURFACE' });
     for (const mode of ['sessionless', 'sessionful'] as const) {
-      expect(said(await tool(mode, a.raw, 'hadron_run_task', { urn: task.urn, appRef: appId, runAsSelf: true })), mode).toContain('[worker_credential_surface]');
+      expect(said(await tool(mode, a.raw, 'amalit_run_task', { urn: task.urn, appRef: appId, runAsSelf: true })), mode).toContain('[worker_credential_surface]');
     }
     // A door that sets it by itself (`importNode` into a personal memory) meets the resolver's own refusal.
     await expect(M.runTask({}, { nodeRef: task.id, appRef: appId, runAsSelf: true }, own())).rejects.toThrow(/may not start a run as its holder/);
@@ -318,7 +333,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     for (const other of [await ask(b.raw), await ask(key)]) {
       expect(codeOf(await withdraw(a.raw, other))).toBe('QUESTION_NOT_ASKER');
       for (const mode of ['sessionless', 'sessionful'] as const) {
-        const r = await tool(mode, a.raw, 'hadron_withdraw_question', { ref: other, reason: 'x', expectedRevision: (await row(other)).revSeq });
+        const r = await tool(mode, a.raw, 'amalit_withdraw_question', { ref: other, reason: 'x', expectedRevision: (await row(other)).revSeq });
         expect(said(r), mode).toContain('Only the asker of');
       }
       expect((await row(other)).data).toMatchObject({ status: 'open' });
@@ -354,22 +369,28 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     await db.orgMember.create({ data: { organizationId: otherOrg, userId: holder, role: 'ADMIN' } });
     const away = await M.createMemory(null, { orgRef: otherOrg, name: `away-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
     const mine = await db.memory.create({ data: { name: 'mine', urn: `wca-mine-${generateId().slice(-6)}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } });
+    // #7999 item 6: PUBLIC knowledge of another organization is in the credential's reach to list (the rule admits it), so the
+    // expected set below counts it; one is seeded so the expectation is not met by an empty case.
+    const open = await db.memory.create({ data: { name: 'open', urn: `wca-open-${generateId().slice(-6)}.test:open`, organizationId: otherOrg, class: 'knowledge', visibility: 'PUBLIC' } });
     const list = async (token: string, headers = {}) => {
       const r = await gql(token, '{ memories { items { id } } }', {}, headers);
       expect(r.json.errors).toBeUndefined();
+      // Sorted here, so the comparisons below do not depend on the order the list happens to come in (#7999 item 6).
       return r.json.data.memories.items.map((m: { id: string }) => m.id).sort();
     };
     const holders = await list(key, { 'x-amalit-session': a.sessionId });
     expect(holders.length).toBeGreaterThan(0);
     // #1880 S4 (QMG A): what the holder lists in the App's organization, without the holder's personal or private ones.
-    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true } });
+    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true, visibility: true } });
     const inReach = rows
-      .filter((m) => m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+      .filter((m) => (m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+        || (m.class === 'knowledge' && m.visibility === 'PUBLIC'))
       .map((m) => m.id).sort();
     expect(inReach.length).toBeGreaterThan(0);
-    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id]));
+    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id, open.id]));
     const credentials = await list(a.raw);
     expect(credentials).toEqual(inReach);
+    expect(credentials).toContain(open.id);
     expect(credentials).not.toContain(away.id);
     expect(credentials).not.toContain(mine.id);
   });
@@ -405,7 +426,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
       delete process.env.MCP_SERVING_MODE;
       const init = await http('/mcp', token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }, { 'x-amalit-client-id': 'client-1' });
       const id = init.headers.get('mcp-session-id')!;
-      return said(await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_whoami', arguments: {} } }, { 'x-amalit-client-id': 'client-1', 'mcp-session-id': id }));
+      return said(await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_whoami', arguments: {} } }, { 'x-amalit-client-id': 'client-1', 'mcp-session-id': id }));
     };
     expect(await whoami(key)).toContain('chosen by the person');
     expect(await whoami(a.raw)).toContain('active memory: none');

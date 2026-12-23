@@ -100,29 +100,29 @@ describe('#40 GraphQL writes warn, never refuse', () => {
 });
 
 describe('#40 MCP writes warn, never refuse', () => {
-  it('hadron_create_node and hadron_update_node save and append the warning', async () => {
+  it('amalit_create_node and amalit_update_node save and append the warning', async () => {
     const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:mcp`;
     const big = '{{x}} ' + 'a'.repeat(40);
-    const created = await client.callToolText('hadron_create_node', { urn, name: 'MCP', content: big });
+    const created = await client.callToolText('amalit_create_node', { urn, name: 'MCP', content: big });
     expect(created).toMatch(/Node (saved|created)/);
     expect(created).toContain(`Warning [${CODE}]`);
-    const updated = await client.callToolText('hadron_update_node', { urn, content: big + 'b' });
+    const updated = await client.callToolText('amalit_update_node', { urn, content: big + 'b' });
     expect(updated).toContain('Node updated');
     expect(updated).toContain(`Warning [${CODE}]`);
-    expect(await client.callToolText('hadron_update_node', { urn, content: '{{x}} ok' })).not.toContain(CODE);
+    expect(await client.callToolText('amalit_update_node', { urn, content: '{{x}} ok' })).not.toContain(CODE);
   });
 
-  it('hadron_replace_text commits an edit that takes the text over the limit and appends the warning', async () => {
+  it('amalit_replace_text commits an edit that takes the text over the limit and appends the warning', async () => {
     const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:rt`;
-    await client.callToolText('hadron_create_node', { urn, name: 'RT', content: '{{x}} ok' });
-    const replaced = await client.callToolText('hadron_replace_text', { nodeUrns: [urn], oldText: 'ok', newText: 'a'.repeat(40), fields: ['content'] });
+    await client.callToolText('amalit_create_node', { urn, name: 'RT', content: '{{x}} ok' });
+    const replaced = await client.callToolText('amalit_replace_text', { nodeUrns: [urn], oldText: 'ok', newText: 'a'.repeat(40), fields: ['content'] });
     expect(replaced).toMatch(/^Replaced 1 occurrence/);
     expect(replaced).toContain(`Warning [${CODE}]`);
     const row = await db.node.findFirst({ where: { memoryId, loc: 'rt' }, select: { content: true } });
     expect(row?.content).toBe('{{x}} ' + 'a'.repeat(40));
-    const back = await client.callToolText('hadron_replace_text', { nodeUrns: [urn], oldText: 'a'.repeat(40), newText: 'ok', fields: ['content'] });
+    const back = await client.callToolText('amalit_replace_text', { nodeUrns: [urn], oldText: 'a'.repeat(40), newText: 'ok', fields: ['content'] });
     expect(back).not.toContain(CODE);
   });
 });

@@ -42,7 +42,8 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+    userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     ...mcpContextSessionFields(auth),
@@ -53,7 +54,7 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
   });
 
   server.tool(
-    'hadron_set_asset_public_link',
+    'amalit_set_asset_public_link',
     'Switch an asset\'s anonymous public link on or off (cor:dmo:060:15). Only whoever manages the asset\'s memory may; writing to the memory is not enough, and in a personal or private memory only its owner. Every asset starts off. The link also needs the deployment switch and a live, scanned asset in an unencrypted memory, so turning it on may still leave publicUrl empty; the result says which. A worker session on an App memory\'s asset passes `instruction` and is judged as its holder (#3322).',
     SHAPE_HADRON_SET_ASSET_PUBLIC_LINK,
     async ({ asset, enabled, instruction }) => {

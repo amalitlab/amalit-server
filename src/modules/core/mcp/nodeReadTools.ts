@@ -1,5 +1,5 @@
 /**
- * `core`'s node reads over MCP: `hadron_get_node`, `hadron_get_nodes`, `hadron_get_next_node` and `hadron_list_nodes`
+ * `core`'s node reads over MCP: `amalit_get_node`, `amalit_get_nodes`, `amalit_get_next_node` and `amalit_list_nodes`
  * (#7499, PR 2 of 4: moved from the composition's MCP server).
  *
  * What they asked of the modules above now goes through what `core` already declares: a base's inherited node through
@@ -60,7 +60,7 @@ import {
  * appends `(the ref at index N)`.
  */
 const MALFORMED_BATCH_REF_REFUSAL =
-  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
+  'amalit_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
 
 export function registerNodeReadTools(
   server: AmalitMcpServer,
@@ -76,10 +76,10 @@ export function registerNodeReadTools(
   const validationReadCtx = (): Context => mcpValidationReadCtx(auth);
   const resolveEventCodeEntryRef = eventCodeEntry;
 
-  // ── hadron_get_node ──────────────────────────────────────────────────────────
+  // ── amalit_get_node ──────────────────────────────────────────────────────────
 
   /**
-   * The read tail shared by hadron_get_node's two address forms — the node URN
+   * The read tail shared by amalit_get_node's two address forms — the node URN
    * path and the #2610 action-URN path — so one projection, one reconcile, one
    * usage event and one lint pass serve both of a node's addresses and cannot
    * drift (the same rule cor:api:040:01 holds the batch to).
@@ -138,7 +138,7 @@ export function registerNodeReadTools(
       // Spec 041: decrypt when this session holds the key; mark locked
       // otherwise (blanked fields + Locked meta line, never raw ciphertext).
       const lockState = mcpDecryptOrMark(current);
-      // Shared with hadron_get_nodes (batch) so the per-node projection can never
+      // Shared with amalit_get_nodes (batch) so the per-node projection can never
       // drift between the single-read and batch-read surfaces (cor:api:040:01).
       // #2041 — include tags resolve with the caller's own read access; `raw` skips it.
       // #5412: a branch-only node serves its stored text (an include can name any node of the memory).
@@ -174,7 +174,7 @@ export function registerNodeReadTools(
       // after it was written: `bindSession` takes both principal shapes, and a
       // user principal binds a session attributed to them. The real gap was
       // narrower and outlived it: a desktop caller's session is created
-      // mid-conversation by `hadron_start_session`, so it can never reach an
+      // mid-conversation by `amalit_start_session`, so it can never reach an
       // `X-Amalit-Session` header on a connection that already exists, leaving
       // `auth.sessionId` null and every event here unattributed. #1081 gives
       // that caller an explicit heartbeat instead (`heartbeatSession`).
@@ -200,8 +200,8 @@ export function registerNodeReadTools(
   };
 
   server.tool(
-    'hadron_get_node',
-    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
+    'amalit_get_node',
+    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via amalit_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
     SHAPE_HADRON_GET_NODE,
     async ({ urn: rawUrn, contentScope, raw }) => {
       // #2610 — an event code URN is a register entry's SECOND address, not a node
@@ -234,7 +234,7 @@ export function registerNodeReadTools(
       // reported below rather than silently serving the parent.
       const { memoryUrn, loc, fragment, literalLoc } = splitNodeUrnTolerant(rawUrn);
       // #5891 (cor:urn:030:02, ruling 0221; cor:api:140:03): a memory prefix held by several live memories refuses as
-      // ambiguous when this caller reads ANY claimant, the same refusal as hadron_list_nodes / hadron_find_nodes. Only
+      // ambiguous when this caller reads ANY claimant, the same refusal as amalit_list_nodes / amalit_find_nodes. Only
       // when it reads none is the ambiguity concealed (null): the node reference below then answers exactly as before,
       // 'Memory not found.' unless a moved node's alias names a node it reads. "Reads" is this door's own predicate for
       // one memory: whole-memory read, or a `branch` grant (#5412 section 5), since this door serves a node inside one.
@@ -371,14 +371,14 @@ export function registerNodeReadTools(
     },
   );
 
-  // ── hadron_get_nodes (batch multi-node read) ──────────────────────────────────
+  // ── amalit_get_nodes (batch multi-node read) ──────────────────────────────────
 
   server.tool(
-    'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with hadron_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    'amalit_get_nodes',
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to amalit_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with amalit_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
-      // Defensive contentScope validation — parity with hadron_get_node (covers
+      // Defensive contentScope validation — parity with amalit_get_node (covers
       // direct-handler callers that bypass the transport's zod parsing).
       if (
         contentScope !== undefined &&
@@ -397,7 +397,7 @@ export function registerNodeReadTools(
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
         return refusalResult(
-          'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
+          'amalit_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
 
@@ -435,7 +435,7 @@ export function registerNodeReadTools(
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
             return refusalResult(
-              `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
+              `amalit_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
           for (const r of rows) branchNodeIds.add(r.id);
@@ -448,7 +448,7 @@ export function registerNodeReadTools(
         // Count cap (cor:api:040:02): take MAX+1 to detect overflow, then fail
         // loud rather than silently returning a truncated subtree.
         // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
-        // reads as its effective memory, as hadron_list_nodes does.
+        // reads as its effective memory, as amalit_list_nodes does.
         const inheritance = await effectiveScope(db, [mem.id]);
         prefixInheritance = inheritance;
         const rows = await db.node.findMany({
@@ -466,7 +466,7 @@ export function registerNodeReadTools(
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
           return refusalResult(
-            `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
+            `amalit_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
         ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
@@ -477,7 +477,7 @@ export function registerNodeReadTools(
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
           return refusalResult(
-            `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
+            `amalit_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
         // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
@@ -497,7 +497,7 @@ export function registerNodeReadTools(
           if (typeErr) {
             // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
             const kindRefusal = typeErr.replace(`got ${urnPrefix('memory')}`, `got ${urnPrefix('mem')}`);
-            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
+            return refusalResult(`amalit_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
@@ -546,7 +546,7 @@ export function registerNodeReadTools(
           // loop only splits refs whose type screen passed.
           try {
             assertFullyQualifiedUrn(raw, 'node');
-            // Tolerant, exactly as hadron_get_node is: cor:api:040:01 promises
+            // Tolerant, exactly as amalit_get_node is: cor:api:040:01 promises
             // this batch produces the SAME per-node projection as the single
             // read, and a corrupt stored loc containing `#` readable one way
             // and a "malformed ref" the other breaks that promise for the rows
@@ -566,7 +566,7 @@ export function registerNodeReadTools(
         }
 
         // The per-node projection every fetch below must produce, identical to
-        // hadron_get_node's (cor:api:040:01) — kept in one place so the PK and
+        // amalit_get_node's (cor:api:040:01) — kept in one place so the PK and
         // URN paths cannot drift apart.
         const projectionInclude = readProjectionInclude;
 
@@ -586,7 +586,7 @@ export function registerNodeReadTools(
           // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
           // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
           // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
-          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          // memory: whole read, or a `branch` grant (#5412), as amalit_get_node's (#5891).
           const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
           const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
@@ -681,7 +681,7 @@ export function registerNodeReadTools(
         const movedRowById = new Map(movedRows.map((n) => [n.id, n]));
         // #1885 (cor:dmo:050:14) — a ref with no live node and no moved one
         // reads through an Agent's system memory to the nearest base that
-        // passes one down, exactly as hadron_get_node does (cor:api:040:01).
+        // passes one down, exactly as amalit_get_node does (cor:api:040:01).
         const childReadable = new Map<string, string | null>();
         for (const r of movedFallbacks) {
           const id = movedIdByRef.get(r.raw);
@@ -775,7 +775,7 @@ export function registerNodeReadTools(
       // stop and flag `truncated` (cor:api:040:02) — never a silent short read.
       // At least one node always renders so a single oversize node still
       // returns. One `read` UsageEvent per RETURNED node (cor:api:040:01 —
-      // per-node parity with hadron_get_node).
+      // per-node parity with amalit_get_node).
       const blocks: string[] = [];
       const omitted: string[] = [];
       // hadron-internal#40: nodes whose resolved read is over a resolution limit, with the limit (never partial text).
@@ -817,7 +817,7 @@ export function registerNodeReadTools(
         shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
         if (shownLinks > BATCH_READ_MAX_EDGES) {
           return refusalResult(
-            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+            `[bad_user_input] amalit_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with amalit_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
           );
         }
         visible.push(n);
@@ -874,7 +874,7 @@ export function registerNodeReadTools(
         // body with provenance selected for an older revision. Only raced rows
         // fall back to the single renderer's current provenance reads.
         const provenance = n.revSeq === metadata.revSeq ? batchProvenance : undefined;
-        const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as hadron_get_node
+        const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as amalit_get_node
         let served = n;
         if (lockState !== 'locked' && !raw && !byBranch) {
           try {
@@ -913,7 +913,7 @@ export function registerNodeReadTools(
         readEvents.push({ id: n.id, loc: n.loc, memoryId: n.memoryId });
       }
       // One batched insert for all returned nodes' read events, fire-and-forget
-      // (parity with hadron_get_node's non-blocking single create). A per-node
+      // (parity with amalit_get_node's non-blocking single create). A per-node
       // create loop would fire up to BATCH_READ_MAX_NODES concurrent unawaited
       // inserts and pressure the connection pool — createMany is one round-trip
       // (PR #283 review). Only nodes that made it into the response are pushed
@@ -951,10 +951,10 @@ export function registerNodeReadTools(
     },
   );
 
-  // ── hadron_get_next_node ─────────────────────────────────────────────────────
+  // ── amalit_get_next_node ─────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_get_next_node',
+    'amalit_get_next_node',
     'Read the next sibling node under a parent, ordered by `seq`. Returns the first child if current is omitted. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
     SHAPE_HADRON_GET_NEXT_NODE,
     async ({ parent: rawParent, current: rawCurrent, raw }) => {
@@ -1043,7 +1043,7 @@ export function registerNodeReadTools(
       const node = await concealUnreadableEdgeEnds(auth, nextRow); // #1647
 
       // #1061 — this tool returns the node's full content, exactly as
-      // hadron_get_node does, so it records the same single read. Its GraphQL
+      // amalit_get_node does, so it records the same single read. Its GraphQL
       // twin (`nextNode`) gets there by delegating to `node(ref:)`; this one has
       // its own projection, so it records here.
       nodesUsed(db, 'read', { id: node.id, loc: node.loc, memoryId: node.memoryId }, auth);
@@ -1055,13 +1055,13 @@ export function registerNodeReadTools(
         // #322: surface the target's stable PK alongside the URN.
         return `  - ${targetUrn} (id: ${e.target.id}) (${e.target.name}) — ${e.name ?? e.loc}${governedKindAnnotation((e as { governedKind?: unknown }).governedKind)}`;
       }));
-      // #186: nodeType in the meta block, mirroring hadron_get_node's format.
-      // #881 — parity with hadron_get_node, including the fallback-URN omission.
+      // #186: nodeType in the meta block, mirroring amalit_get_node's format.
+      // #881 — parity with amalit_get_node, including the fallback-URN omission.
       const nextPortalUrl = urnFellBack ? null : portalUrlForUrn(urn);
       const meta = [
         `**${node.name}**`,
         urn,
-        // #322: stable PK (immutable across move/rename) — see hadron_get_node.
+        // #322: stable PK (immutable across move/rename) — see amalit_get_node.
         `ID: ${node.id}`,
         nextPortalUrl ? `URL: ${nextPortalUrl}` : '',
         node.description ? `> ${node.description}` : '',
@@ -1078,10 +1078,10 @@ export function registerNodeReadTools(
     },
   );
 
-  // ── hadron_list_nodes ─────────────────────────────────────────────────────────
+  // ── amalit_list_nodes ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_list_nodes',
+    'amalit_list_nodes',
     'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
     SHAPE_HADRON_LIST_NODES,
     async ({ parentRel, memoryUrn, depth, isRunnable }) => {
@@ -1092,7 +1092,7 @@ export function registerNodeReadTools(
         throw e;
       }
 
-      // Normalize parentRel once (matches the hadron_find_nodes pattern).
+      // Normalize parentRel once (matches the amalit_find_nodes pattern).
       const trimmedParentRel = parentRel?.trim();
 
       // Spec 022 (FR-003): no fallback to `activeMemoryUrn`. Caller MUST
@@ -1131,14 +1131,14 @@ export function registerNodeReadTools(
           );
           if (!mem) {
             return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+              `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
             );
           }
           // #188 (Gemini): canReadMemory gate — same shape as the
-          // hadron_find_nodes memoryUrn branch.
+          // amalit_find_nodes memoryUrn branch.
           if (!branches.has(mem.id) && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
             return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+              `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
             );
           }
           memoryId = mem.id;
@@ -1152,7 +1152,7 @@ export function registerNodeReadTools(
       // soft-deleted — the synthesize-parent pass below operates on the
       // filtered set.)
       // #1608 (cor:dmo:110:08) — the content tree: comments are feedback beside
-      // it, found with hadron_find_nodes nodeKind COMMENTS (GraphQL contentScope).
+      // it, found with amalit_find_nodes nodeKind COMMENTS (GraphQL contentScope).
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
@@ -1353,7 +1353,7 @@ export function registerNodeReadTools(
         }
         // Synthesized intermediate. Surface the gap explicitly rather
         // than silently rendering it as a real row.
-        return `${indent}├── ${nUrn} — (missing — use hadron_create_parent_node to materialize)${childInfo}`;
+        return `${indent}├── ${nUrn} — (missing — use amalit_create_parent_node to materialize)${childInfo}`;
       }));
 
       const header = `Tree: ${prefix || memoryUrn}`;

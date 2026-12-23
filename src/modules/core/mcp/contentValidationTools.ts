@@ -1,5 +1,5 @@
 /**
- * `core`'s content-validation reports over MCP: `hadron_record_content_validation` (#7499, PR 3 of 4: moved from the
+ * `core`'s content-validation reports over MCP: `amalit_record_content_validation` (#7499, PR 3 of 4: moved from the
  * composition's MCP server).
  *
  * The check of a session the call names belongs to the connection, so the host answers it (`sessionBinding`).
@@ -30,10 +30,10 @@ export function registerContentValidationTools(
   // computed once. The reporter is never an argument: a bound worker session reports as that
   // worker, otherwise the caller's own user or App key does.
   server.tool(
-    'hadron_record_content_validation',
+    'amalit_record_content_validation',
     'Record the result of running a node\'s validation task on one revision of the node (cor:dmo:160:01). Advisory: it never edits the node or blocks a write. '
-      + 'validationTaskRef is a task the node\'s rules name now (the "Validation tasks" line of hadron_get_node lists them), and validationTaskRevision the task revision that ran. Any writer of the memory may report except the author of that node revision; '
-      + 'if you started a worker session with hadron_start_session, the report is recorded as that worker. runId makes a retry idempotent (same runId, same reporter, same revisions returns the first report); '
+      + 'validationTaskRef is a task the node\'s rules name now (the "Validation tasks" line of amalit_get_node lists them), and validationTaskRevision the task revision that ran. Any writer of the memory may report except the author of that node revision; '
+      + 'if you started a worker session with amalit_start_session, the report is recorded as that worker. runId makes a retry idempotent (same runId, same reporter, same revisions returns the first report); '
       + 'any other reuse is refused [content_validation_run_id_conflict]. A [conflict] means the node changed during the call: nothing was written, re-read it and decide whether to report again.',
     SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
     async ({ nodeRef, nodeRevision, validationTaskRef, validationTaskRevision, outcome, runId, session }) => {
@@ -45,7 +45,9 @@ export function registerContentValidationTools(
       const argumentRefused = typeof session === 'string' && session.length > 0
         && !(await sessionBinding(session));
       const ctx: Context = {
-        db, userId: auth.userId, workerCredential: auth.workerCredential, clientId: auth.clientId,
+        db, userId: auth.userId,
+        workerCredential: auth.workerCredential,
+        clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...requestSession,
         sessionBindingRefused: requestSession.sessionBindingRefused || argumentRefused,
@@ -65,7 +67,7 @@ export function registerContentValidationTools(
         );
       } catch (e) {
         if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${refusalText(e)}`);
-        return toolErrorResult(e, () => codedRefusalText(e), 'hadron_record_content_validation:resolver');
+        return toolErrorResult(e, () => codedRefusalText(e), 'amalit_record_content_validation:resolver');
       }
     },
   );

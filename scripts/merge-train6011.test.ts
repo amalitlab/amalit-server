@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { execSuiteCommand, runBuiltSuite, testTrain } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
 
 const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
 const A_FAILING = "import { it, expect } from 'vitest';\nit('a fails', () => { expect(1).toBe(2); });\n";
@@ -46,7 +48,7 @@ describe('#6011 unhandled Vitest error', () => {
     try {
       let reruns = 0;
       const run = realRunner(dir, () => { reruns++; writeFileSync(join(dir, 'src/a.test.ts'), A_PASSING); });
-      const runSuite = (b: unknown, files: string[] | null) => runBuiltSuite(b, files, { isolate: passThrough, run, tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
+      const runSuite = (b: unknown, files: string[] | null) => runBuiltSuite(b, files, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
       const result = await testTrain(batchFor(dir), { runSuite, rebuild: async () => { throw new Error('unexpected rebuild'); } });
       expect(reruns).toBe(0); // the unhandled error stops the batch before any focused retry
       expect(result.suite).not.toBe('PASS');
@@ -60,7 +62,7 @@ describe('#6011 unhandled Vitest error', () => {
     try {
       let reruns = 0;
       const run = realRunner(dir, () => { reruns++; writeFileSync(join(dir, 'src/a.test.ts'), A_PASSING); });
-      const runSuite = (b: unknown, files: string[] | null) => runBuiltSuite(b, files, { isolate: passThrough, run, tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
+      const runSuite = (b: unknown, files: string[] | null) => runBuiltSuite(b, files, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
       const result = await testTrain(batchFor(dir), { runSuite, rebuild: async () => { throw new Error('unexpected rebuild'); } });
       expect(reruns).toBe(1);
       expect(result.suite).toBe('PASS');
@@ -71,7 +73,7 @@ describe('#6011 unhandled Vitest error', () => {
   it('fails closed on an unhandled error even when no test failed', async () => {
     const dir = checkout(A_PASSING, B_UNHANDLED);
     try {
-      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, run: realRunner(dir), tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
+      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, databaseUrl: CHECKED_DB, run: realRunner(dir), tmpdir: dir, reportPath: join(dir, 'report.json'), workers: 1 });
       expect(result.status).toBe('ERROR');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 120_000);
@@ -80,7 +82,7 @@ describe('#6011 unhandled Vitest error', () => {
 describe('#6011 fail closed when the distinction is unavailable', () => {
   const report = { numTotalTests: 1, numFailedTestSuites: 0, numFailedTests: 0, testResults: [{ name: '/w/src/a.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'a' }] }] };
   const batch = { worktree: '/w' };
-  const go = (unhandled: string | undefined) => runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough,
+  const go = (unhandled: string | undefined) => runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB,
     run: async () => ({ code: 0, report: JSON.stringify(report), unhandledReport: unhandled }), tmpdir: '/t', reportPath: '/t/r.json' });
   it('refuses a missing, malformed or negative record and accepts only a readable zero', async () => {
     for (const bad of [undefined, '', 'nope', '{}', JSON.stringify({ version: 1, unhandledErrors: -1 }), JSON.stringify({ version: 2, unhandledErrors: 0 }), JSON.stringify({ version: 1, unhandledErrors: 1.5 })]) {
@@ -104,7 +106,7 @@ describe('#6011 sidecar hygiene (blind review of a912fee5)', () => {
         if (!r.cleanupError) started++;
         return r;
       };
-      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, run, tmpdir: dir, reportPath, workers: 1 });
+      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: dir, reportPath, workers: 1 });
       expect(result.status).toBe('ERROR');
       expect(result.reason).toMatch(/cannot clear .*report\.json\.unhandled/);
       expect(started).toBe(0);
@@ -123,7 +125,7 @@ describe('#6011 sidecar hygiene (blind review of a912fee5)', () => {
         if (!o.report) return { code: 0 };
         return execSuiteCommand(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(reportPath)}, ${JSON.stringify(report)})`], o);
       };
-      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, run, tmpdir: dir, reportPath, workers: 1 });
+      const result = await runBuiltSuite(batchFor(dir), null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: dir, reportPath, workers: 1 });
       expect(result.status).toBe('ERROR');
       expect(result.reason).toMatch(/unhandled-error record/);
     } finally { rmSync(dir, { recursive: true, force: true }); }

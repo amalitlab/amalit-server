@@ -37,7 +37,7 @@ import { findEffectiveNodeIdByLoc } from './effectiveSystemMemory.js';
 import { seedContainerParents } from '../../core/lib/containerParents.js';
 import { DEFINITION_PARENT_NODE_TYPE } from './definitionParentNodeType.js';
 
-type Db = Prisma.TransactionClient | PrismaClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** One skeleton parent. `nodeType` absent means the default (`info`). */
 export type SkeletonNode = { loc: string; name: string; description: string; nodeType?: 'system' };

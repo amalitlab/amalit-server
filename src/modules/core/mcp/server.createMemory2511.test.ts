@@ -1,5 +1,5 @@
 /**
- * hadron_create_memory (#2511): the MCP door onto the createMemory mutation's
+ * amalit_create_memory (#2511): the MCP door onto the createMemory mutation's
  * own core. Every refusal is pinned against the mutation's answer for the same
  * principal and input, so MCP can never do what the API refuses.
  */
@@ -26,7 +26,7 @@ const ctxFor = (userId: string | undefined, extra: Partial<Context> = {}): Conte
 const authFor = (userId: string): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
 const appKeyAuth = (): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` });
 const callAs = (auth: AuthContext, args: Record<string, unknown>): Promise<string> =>
-  createTestableMcpServer(auth).callToolText('hadron_create_memory', args);
+  createTestableMcpServer(auth).callToolText('amalit_create_memory', args);
 // The tool names the organization `org`; the mutation takes it as `orgRef`.
 const mutate = (ctx: Context, { org, ...rest }: Record<string, unknown>) =>
   (resolvers.Mutation as any).createMemory({}, { ...rest, ...(org ? { orgRef: org } : {}) }, ctx);
@@ -55,7 +55,7 @@ beforeEach(async () => {
   appId = app.id;
 });
 
-describe('hadron_create_memory round-trip', () => {
+describe('amalit_create_memory round-trip', () => {
   const cases: Array<{ cls: string; args: Record<string, unknown>; as: () => string }> = [
     { cls: 'knowledge', args: { org: true, memoryClass: 'knowledge' }, as: () => adminId },
     { cls: 'group', args: { org: true, memoryClass: 'group' }, as: () => adminId },
@@ -77,8 +77,8 @@ describe('hadron_create_memory round-trip', () => {
         expect(await db.memoryMember.count({ where: { memoryId: row.id, userId: uid, role: 'owner' } })).toBe(1);
       }
       const server = createTestableMcpServer(auth);
-      expect(await server.callToolText('hadron_list_memories', {})).toContain(row.urn);
-      expect(await server.callToolText('hadron_set_active_memory', { memoryUrn: row.urn })).toMatch(/Active memory set/);
+      expect(await server.callToolText('amalit_list_memories', {})).toContain(row.urn);
+      expect(await server.callToolText('amalit_set_active_memory', { memoryUrn: row.urn })).toMatch(/Active memory set/);
     });
   }
 
@@ -94,14 +94,14 @@ describe('hadron_create_memory round-trip', () => {
     });
 
     const selecting = serverFor('cm-selected');
-    await selecting.callToolText('hadron_set_active_memory', { memoryUrn: other.urn });
+    await selecting.callToolText('amalit_set_active_memory', { memoryUrn: other.urn });
     expect(await selectionOf('cm-selected')).toBe(other.id);
-    // The live (in-process) selection is what hadron_run_task defaults to, so
+    // The live (in-process) selection is what amalit_run_task defaults to, so
     // probe it too: a volatile-only auto-select would persist nothing.
-    const runBefore = await selecting.callToolText('hadron_run_task', {});
+    const runBefore = await selecting.callToolText('amalit_run_task', {});
     expect(runBefore).toContain('already-selected');
-    await selecting.callToolText('hadron_create_memory', { name: 'unselected', memoryClass: 'personal' });
-    expect(await selecting.callToolText('hadron_run_task', {})).toBe(runBefore);
+    await selecting.callToolText('amalit_create_memory', { name: 'unselected', memoryClass: 'personal' });
+    expect(await selecting.callToolText('amalit_run_task', {})).toBe(runBefore);
     const row = await db.memory.findFirstOrThrow({ where: { name: 'unselected' } });
     expect(row.appId).toBeNull();
     expect(row.userMemoryOfAgentId).toBeNull();
@@ -110,9 +110,9 @@ describe('hadron_create_memory round-trip', () => {
     // With nothing selected beforehand, creating still selects nothing.
     const fresh = serverFor('cm-fresh');
     expect(await selectionOf('cm-fresh')).toBeNull();
-    await fresh.callToolText('hadron_create_memory', { name: 'unselected-2', memoryClass: 'personal' });
+    await fresh.callToolText('amalit_create_memory', { name: 'unselected-2', memoryClass: 'personal' });
     expect(await selectionOf('cm-fresh')).toBeNull();
-    expect(await fresh.callToolText('hadron_set_active_memory', { memoryUrn: row.urn })).toMatch(/Active memory set/);
+    expect(await fresh.callToolText('amalit_set_active_memory', { memoryUrn: row.urn })).toMatch(/Active memory set/);
     expect(await selectionOf('cm-fresh')).toBe(row.id);
   });
 
@@ -232,7 +232,7 @@ describe('refusal parity with the createMemory mutation', () => {
     // The unsupported owner arguments are ignored, not honored: creation
     // succeeds and the row belongs to the caller. An unrelated failure fails here.
     const server = createTestableMcpServer(authFor(memberId));
-    const text = await server.callToolText('hadron_create_memory', {
+    const text = await server.callToolText('amalit_create_memory', {
       name: 'foreign', memoryClass: 'personal', userId: adminId, ownerUserId: adminId,
     });
     expect(text).toMatch(/Memory created/);

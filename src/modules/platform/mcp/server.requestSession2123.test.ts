@@ -97,28 +97,28 @@ async function call(transport: string, name: string, args: Record<string, unknow
   const body = JSON.parse(raw.split('\n').find(line => line.startsWith('data:'))?.slice(5) ?? raw);
   return { status: response.status, result: body.result, text: body.result?.content?.[0]?.text ?? '' };
 }
-// #3082: the team tools this suite used as its probes (hadron_update_worker, hadron_task_create, hadron_ticker_create,
-// hadron_stop_signal_lift, the inbox pair, hadron_due_wakes) are disabled on MCP. The request-local session refusal is a
+// #3082: the team tools this suite used as its probes (amalit_update_worker, amalit_task_create, amalit_ticker_create,
+// amalit_stop_signal_lift, the inbox pair, amalit_due_wakes) are disabled on MCP. The request-local session refusal is a
 // property of the transport and the shared session gate, so it is probed with a core session-gated write tool instead:
-// hadron_create_node into the App's shared memory. `nodeCount` is the independent read of "nothing was written".
+// amalit_create_node into the App's shared memory. `nodeCount` is the independent read of "nothing was written".
 let memoryUrn: string;
 let memoryId: string;
 const write = (transport: string, name: string, session?: string, namedSession?: string, bearer = token) =>
-  call(transport, 'hadron_create_node', { urn: `hrn:node:${memoryUrn}:probe:${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`, name,
+  call(transport, 'amalit_create_node', { urn: `hrn:node:${memoryUrn}:probe:${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`, name,
     ...(namedSession ? { session: namedSession } : {}) }, session, bearer);
 const nodeCount = () => db.node.count({ where: { memoryId, loc: { startsWith: 'probe:' } } });
 
 
 // #3082: deleted, with the reason in each case:
 //  - 'a user-manager edit' / 'cannot become an unbound human-manager edit' / the edit leg of 'every write consumer':
-//    hadron_update_worker is disabled; the manager gate they hit is resolvers.updateWorker's, pinned in resolvers.worker.test.ts.
+//    amalit_update_worker is disabled; the manager gate they hit is resolvers.updateWorker's, pinned in resolvers.worker.test.ts.
 //  - the late/sticky invalid-header refusals: they were enforced by the team tools' own session gate; a core write tool
-//    (hadron_create_node) does not refuse an unusable header session (probed: it writes as the caller), so there is no
+//    (amalit_create_node) does not refuse an unusable header session (probed: it writes as the caller), so there is no
 //    enabled tool that carries that rule and it cannot be re-asserted here. NOT PRESERVED.
 //  - task / ticker / stop-signal writes: disabled tools; the same late/sticky header rule is asserted above on a core write.
-//  - 'App-key N5 ... task and ticker reads': hadron_task_list / hadron_due_wakes are disabled; the key-vs-session rule is pinned in
+//  - 'App-key N5 ... task and ticker reads': amalit_task_list / amalit_due_wakes are disabled; the key-vs-session rule is pinned in
 //    resolvers.agentTaskAppKey1755.test.ts ('a key carrying a session is refused') and src/lib/appKeyScopes/appKeyScopes.test.ts.
-//  - 'self inbox' / 'S1 explicit-body read and ack': hadron_team_chat_inbox(_ack) are disabled; delivery atomicity and refusal
+//  - 'self inbox' / 'S1 explicit-body read and ack': amalit_team_chat_inbox(_ack) are disabled; delivery atomicity and refusal
 //    floors are pinned in resolvers.deliveryBatchSelf.test.ts and src/lib/tickers/batchAck.test.ts.
 // #3082: 'queued requests keep their own bearer/header decision' was suspended inside the team tools' session heartbeat, which
 // no enabled tool reaches; its foreign-bearer-on-another's-transport leg (404) is pinned in server.appKeyScope1749.test.ts.

@@ -110,6 +110,22 @@ export async function assertNoKeptRecordsAmong(db: NodeFamilyReader, nodeIds: st
   for (const family of families()) await family.keptRecords?.refuseAmong(db, nodeIds, op);
 }
 
+/**
+ * The refusal {@link assertNoKeptRecordsAmong} would throw, for a door that answers it instead (#7499 PR 4: the MCP
+ * delete, which returns it inside its transaction): the family's refusal naming its records among `nodeIds`, live or
+ * soft-deleted, or null when there are none. Reads the rows the family's own `refuseAmong` reads, by its `where`.
+ */
+export async function keptRecordRefusalAmong(db: NodeFamilyReader, nodeIds: string[], op: KeptRecordOp): Promise<Error | null> {
+  if (nodeIds.length === 0) return null;
+  for (const family of families()) {
+    const kept = family.keptRecords;
+    if (!kept) continue;
+    const records = await db.node.findMany({ where: { id: { in: nodeIds }, ...kept.where }, select: { id: true, loc: true } });
+    if (records.length > 0) return kept.refusal(op, records.map((row) => row.loc));
+  }
+  return null;
+}
+
 /** Refuse placing a node at an address a kept record of `memoryId` reserves for its family's own door. */
 export async function assertNotPlacedAtReservedLoc(
   db: NodeFamilyReader, memoryId: string, loc: string, op: KeptRecordOp,

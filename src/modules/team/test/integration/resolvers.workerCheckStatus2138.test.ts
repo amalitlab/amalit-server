@@ -1,8 +1,8 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #2138 §3.4 — the worker check status on the surfaces that read it: the team
- * roster and the single-worker read on GraphQL, and hadron_team_roster,
- * hadron_list_workers and hadron_get_worker on MCP. The rules themselves are
+ * roster and the single-worker read on GraphQL, and amalit_team_roster,
+ * amalit_list_workers and amalit_get_worker on MCP. The rules themselves are
  * pinned in src/lib/workerCheckStatus.test.ts; this file pins the INPUTS each
  * surface feeds them: the live session, open tasks, `usesTasks`, the worker's
  * own pause, the team pause, and `lastCheckedAt` on the App's TEAM channel only.
@@ -221,5 +221,5 @@ describe('who may read it', () => {
   });
 });
 
-// #3082: the 'MCP renderings' block (hadron_team_roster / hadron_list_workers / hadron_get_worker text) is removed: those tools are
+// #3082: the 'MCP renderings' block (amalit_team_roster / amalit_list_workers / amalit_get_worker text) is removed: those tools are
 // disabled on MCP. The status values themselves stay pinned above through Worker.checkStatus / the roster resolvers.

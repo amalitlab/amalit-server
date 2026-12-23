@@ -1,5 +1,5 @@
 /**
- * #46 seam B: the run tools (spec cor:api:060): hadron_run_action, hadron_get_run and hadron_run_task, with the run core
+ * #46 seam B: the run tools (spec cor:api:060): amalit_run_action, amalit_get_run and amalit_run_task, with the run core
  * they share (loading a node for a run, rendering its bundle, by-name resolution), moved out of `server.ts` with no
  * change of behavior.
  *
@@ -15,8 +15,7 @@ import { parseUrnInput, assertFullyQualifiedUrn, splitNodeUrn, normalizeUrnForLo
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../../modules/core/lib/urnAlias.js';
 import { db } from '../../shared/integrations/db/client.js';
-import { reservedJsonKeyRefusal, refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
-import { urnRefusalResult } from './toolRefusals.js';
+import { reservedJsonKeyRefusal, refusalResult, toolErrorResult, urnRefusalResult } from '../../modules/core/mcp/toolError.js';
 import { federationRefusalOf } from '../../modules/fed/lib/federationRefusal.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_RUN_ACTION, SHAPE_HADRON_GET_RUN, SHAPE_HADRON_RUN_TASK } from '../../modules/platform/mcp/platformToolShapes.js';
@@ -38,7 +37,7 @@ type RunToolsDeps = {
   auth: AuthContext;
   sessionless: boolean;
   isReconnect: boolean;
-  /** The connection's active memory URN, read at call time (it changes with `hadron_set_active_memory`). */
+  /** The connection's active memory URN, read at call time (it changes with `amalit_set_active_memory`). */
   getActiveMemoryUrn: () => string | undefined;
   scopeCtx: () => Context;
   chatCtx: () => Context;
@@ -50,10 +49,10 @@ type RunToolsDeps = {
   ) => Promise<{ id: string; memoryId: string; loc: string } | null>;
 };
 
-/** Cap on any one JSON field hadron_get_run renders, so a large envelope or trail cannot blow the MCP result ceiling (#1041). */
+/** Cap on any one JSON field amalit_get_run renders, so a large envelope or trail cannot blow the MCP result ceiling (#1041). */
 const RUN_FIELD_RENDER_CAP = 20_000;
 
-/** Render one JSON field for hadron_get_run, capped with an honest truncation note. */
+/** Render one JSON field for amalit_get_run, capped with an honest truncation note. */
 function renderRunJson(label: string, value: unknown): string {
   if (value === null || value === undefined) return `${label}: (none)`;
   const text = JSON.stringify(value, null, 2);
@@ -61,7 +60,7 @@ function renderRunJson(label: string, value: unknown): string {
   return `${label} (truncated to ${RUN_FIELD_RENDER_CAP} of ${text.length} characters; read it in full via GraphQL appRun(ref:)):\n${text.slice(0, RUN_FIELD_RENDER_CAP)}`;
 }
 
-/** #1561 — the plain-text view of an AppRun row that hadron_get_run returns. */
+/** #1561 — the plain-text view of an AppRun row that amalit_get_run returns. */
 function renderAppRun(run: Record<string, unknown>): string {
   const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v ?? '—');
   const hops = Array.isArray(run.hops) ? run.hops : null;
@@ -89,10 +88,10 @@ function renderAppRun(run: Record<string, unknown>): string {
 export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
   const { auth, sessionless, isReconnect, getActiveMemoryUrn, scopeCtx, chatCtx, EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE, resolveEventCodeEntryRef } = deps;
 
-  // ── hadron_run_action ─────────────────────────────────────────────────────────
+  // ── amalit_run_action ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_run_action',
+    'amalit_run_action',
     'Load an action node and resolve its dependencies. Returns the prompt a run of the node executes (hrn:node:hadronmemory.com:specs:cor:api:060:05): its instructions with {{placeholders}} filled from args and then from the memory default data (an unsupplied placeholder renders empty), followed by the content of every referenced node you can read. The next-step edges of a flow (next, next.<label>) are routing, not references, and are not included. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted: it is a register entry\'s second address, resolved to that entry and run exactly as by its node URN, under the same memory read gate (the event code address additionally needs the Agent\'s system memory to be readable, so a refusal reads as not found). The retired hrn:action spelling names nothing.',
     SHAPE_HADRON_RUN_ACTION,
     async ({ urn: rawUrn, args }) => {
@@ -103,7 +102,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       // ONE message naming nothing (cor:api:140:03): other tenant, unreadable
       // memory, unknown Agent, missing or malformed code all read alike.
       if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
-      // #700: as hadron_get_node, ahead of both address forms, so `<urn>@<instance>` is never answered as a miss.
+      // #700: as amalit_get_node, ahead of both address forms, so `<urn>@<instance>` is never answered as a miss.
       const federated = federationRefusalOf(rawUrn);
       if (federated) return urnRefusalResult(federated);
       if (EVENT_CODE_REF_RE.test(rawUrn)) {
@@ -119,7 +118,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
         if ('error' in viaEntry) return unreadable();
         return runBundleResult(viaEntry.node, viaEntry.loc, args);
       }
-      // Spec 022 qualification + loading + rendering are shared with hadron_run_task
+      // Spec 022 qualification + loading + rendering are shared with amalit_run_task
       // (cor:api:060) via loadNodeForRun / renderRunNode below.
       const loaded = await loadNodeForRun(rawUrn);
       if ('error' in loaded) return refusalResult(loaded.error);
@@ -127,13 +126,13 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     },
   );
 
-  // ── Shared run core (hadron_run_action + hadron_run_task, spec cor:api:060) ──────────
+  // ── Shared run core (amalit_run_action + amalit_run_task, spec cor:api:060) ──────────
   //
   // Loading a node for execution and rendering its run-bundle are factored out
-  // so the direct-URN runner (hadron_run_action, above) and the by-name runner
-  // (hadron_run_task, below) produce a byte-identical bundle and record the same
+  // so the direct-URN runner (amalit_run_action, above) and the by-name runner
+  // (amalit_run_task, below) produce a byte-identical bundle and record the same
   // action-run usage event. These are hoisted function declarations, so the
-  // thinned hadron_run_action handler above resolves them at call time.
+  // thinned amalit_run_action handler above resolves them at call time.
 
   type RunNode = Prisma.NodeGetPayload<{
     include: { outgoingEdges: { include: { target: true } } };
@@ -285,10 +284,10 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
           type: 'action-run',
           nodeLoc: loc,
           nodeId: node.id,
-          memoryId: node.memoryId, // #796 (as in hadron_get_node's event)
+          memoryId: node.memoryId, // #796 (as in amalit_get_node's event)
           appId: auth.appId ?? null,
           appKeyId: usageAppKeyOf(auth), // #2944
-          // 046-usage-metering FR-001 (as in hadron_get_node's event).
+          // 046-usage-metering FR-001 (as in amalit_get_node's event).
           userId: auth.userId ?? null,
           createdBy: auth.clientId ?? null,
           sessionId: auth.sessionId ?? null,
@@ -312,7 +311,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     return rendered;
   }
 
-  // ── hadron_run_task name resolution (spec cor:api:060) ─────────────────────────
+  // ── amalit_run_task name resolution (spec cor:api:060) ─────────────────────────
 
   type RunTaskMem = { id: string; urn: string; name: string };
   type RunTaskNode = {
@@ -461,14 +460,14 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
    *
    * Dropping one candidate also beats the status quo, where a single
    * un-emittable loc anywhere in the match set throws and takes down the whole
-   * hadron_run_task call.
+   * amalit_run_task call.
    */
   function runTaskCandidate(mem: RunTaskMem, node: RunTaskNode): RunTaskCandidate | null {
     try {
       return { urn: nodeUrnFromMem(mem.urn, node.loc), label: node.name, description: node.description };
     } catch (err) {
       console.warn(
-        `[hadron_run_task] skipping candidate ${JSON.stringify(node.loc)} in memory ` +
+        `[amalit_run_task] skipping candidate ${JSON.stringify(node.loc)} in memory ` +
           `"${mem.urn}" — its loc has no v2 URN, so it cannot be addressed to run:`,
         err,
       );
@@ -528,7 +527,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       (c, i) => `${i + 1}. ${c.label}${c.description ? ` — ${c.description}` : ''}\n   urn: ${c.urn}`,
     );
     return textResult(
-      `${header}\n\n${lines.join('\n')}\n\nRe-run hadron_run_task with \`urn\` set to your choice.`,
+      `${header}\n\n${lines.join('\n')}\n\nRe-run amalit_run_task with \`urn\` set to your choice.`,
     );
   }
 
@@ -577,7 +576,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     const mems = await listRunnableMemories();
     if (mems.length === 0) {
       return {
-        done: textResult('No memories you can read. Use hadron_list_memories to see what is available.'),
+        done: textResult('No memories you can read. Use amalit_list_memories to see what is available.'),
       };
     }
     const asRankable = (m: RunTaskMem) => ({ ...m, alias: null, loc: m.urn, description: null });
@@ -595,7 +594,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       if (matches.length === 0) {
         return {
           done: textResult(
-            `No memory matches. Use hadron_list_memories to see what is available.`,
+            `No memory matches. Use amalit_list_memories to see what is available.`,
           ),
         };
       }
@@ -615,7 +614,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       const lines = matches.map((m, i) => `${i + 1}. ${m.name}\n   memory: ${m.urn}`);
       return {
         done: textResult(
-          `Multiple memories match "${hint}":\n\n${lines.join('\n')}\n\nRe-run hadron_run_task with \`memory\` set to one of these.`,
+          `Multiple memories match "${hint}":\n\n${lines.join('\n')}\n\nRe-run amalit_run_task with \`memory\` set to one of these.`,
         ),
       };
     }
@@ -643,7 +642,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     const names = mems.slice(0, RUN_TASK_PICK_CAP).map((m) => m.name).join(', ');
     return {
       done: textResult(
-        `Pass a \`memory\` hint (or set an active memory with hadron_set_active_memory). You can reach: ${names}.` +
+        `Pass a \`memory\` hint (or set an active memory with amalit_set_active_memory). You can reach: ${names}.` +
           // #1009: the active-memory selection is per-connection, so after a
           // transparent reconnect this refusal appears for a caller who DID set
           // one. Without this line the only reading available is "the tool
@@ -672,12 +671,12 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
     return rankByHint(nodes, hint).map((n) => ({ mem: memById.get(n.memoryId)!, node: n }));
   }
 
-  // ── hadron_run_task ─────────────────────────────────────────────────────────────
+  // ── amalit_run_task ─────────────────────────────────────────────────────────────
 
-  // ── hadron_get_run ──────────────────────────────────────────────────────────
+  // ── amalit_get_run ──────────────────────────────────────────────────────────
 
   /**
-   * #1561 — read an app run: the counterpart of hadron_run_task, which starts
+   * #1561 — read an app run: the counterpart of amalit_run_task, which starts
    * one and replies with its id. Delegates to GraphQL `appRun(ref:)`
    * (findings:node-write-surface-invariants: MCP tools delegate, never
    * re-implement), so the gate is exactly that resolver's: a platform admin, a
@@ -689,13 +688,13 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
    * same answer as a missing run, so the tool is no existence oracle.
    */
   server.tool(
-    'hadron_get_run',
-    "Read an app run you started (or may read): its status, where it is or stopped (curNodeUrn), why it failed (failure), what it extracted (data, the run envelope) and the path it walked (hops: one entry per completed hop, with the edge it took). Pass the run id or hrn:apprun URN that hadron_run_task printed. Gated like appRun: you may read a run if you are a READER in its organization, or you manage the App a person owns (its owner or an owner-role member); if it runs on your behalf or you started it manually, while you keep a live relationship with its App (App member or active subscriber); or if you hold that App's own key. A run you cannot read answers 'not found', the same as one that does not exist. Read-only.",
+    'amalit_get_run',
+    "Read an app run you started (or may read): its status, where it is or stopped (curNodeUrn), why it failed (failure), what it extracted (data, the run envelope) and the path it walked (hops: one entry per completed hop, with the edge it took). Pass the run id or hrn:apprun URN that amalit_run_task printed. Gated like appRun: you may read a run if you are a READER in its organization, or you manage the App a person owns (its owner or an owner-role member); if it runs on your behalf or you started it manually, while you keep a live relationship with its App (App member or active subscriber); or if you hold that App's own key. A run you cannot read answers 'not found', the same as one that does not exist. Read-only.",
     SHAPE_HADRON_GET_RUN,
     async ({ ref }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const runRef = typeof ref === 'string' ? ref.trim() : '';
-      if (!runRef) return textResult('Pass the run id or hrn:apprun URN that hadron_run_task printed.');
+      if (!runRef) return textResult('Pass the run id or hrn:apprun URN that amalit_run_task printed.');
       let run: Record<string, unknown> | null;
       try {
         // #5077 (F3a-2): the read gate refuses an impersonated session and a refused session binding (isRefusedPrincipal) a
@@ -714,7 +713,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
   );
 
   server.tool(
-    'hadron_run_task',
+    'amalit_run_task',
     "Render or execute a node. By-name task discovery, resolution and listing require isRunnable=true (hrn:node:hadronmemory.com:specs:cor:api:060:01); an explicit fully-qualified `urn` skips resolution and does not require that flag. Give `task` (and optionally `memory`); the server resolves both against what you can read and runs the match. When a name is ambiguous or omitted you get a list to choose from (an interactive picker where the client supports it, otherwise a numbered list to re-invoke with `urn`). Pass a fully-qualified `urn` to skip resolution and run directly. By DEFAULT this RENDERS the task — returns the assembled instructions (placeholders filled, referenced nodes inlined; the same prompt an execution runs) for YOU to execute. Pass `appRef` to EXECUTE server-side instead (#529): the server mints a MANUAL app run and returns the run id to poll. Spec cor:api:060.",
     SHAPE_HADRON_RUN_TASK,
     async (rawArgs) => {
@@ -744,7 +743,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       // #542 — in EXECUTE mode (appRef set) delegate to the GraphQL runTask
       // resolver with the resolved `nodeRef`, which mints a MANUAL app run via
       // the spec-040 kernel and returns the run id (#529). Without appRef,
-      // RENDER the assembled prompt like hadron_run_action. Both modes now share
+      // RENDER the assembled prompt like amalit_run_action. Both modes now share
       // MCP's resolution UX — execute mode gets the picker too.
       const runOrRender = async (nodeUrn: string): Promise<ToolText> => {
         if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
@@ -752,7 +751,8 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
           const ctx: Context = {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+            userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             roles: auth.roles as Context['roles'],
@@ -769,12 +769,12 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
               ctx,
             );
             return textResult(
-              `Run started: ${runId}\nRead its status, output and path with hadron_get_run(ref: "${runId}").`,
+              `Run started: ${runId}\nRead its status, output and path with amalit_get_run(ref: "${runId}").`,
             );
           } catch (err) {
             // #2735: the one typed refusal an agent must be able to act on by name.
             const typed = (err as { extensions?: { code?: unknown } }).extensions?.code === 'RUN_AGENT_REQUIRED' ? '[RUN_AGENT_REQUIRED] ' : '';
-            return toolErrorResult(err, () => `Could not start run: ${typed}${(err as Error).message}`, 'hadron_run_task');
+            return toolErrorResult(err, () => `Could not start run: ${typed}${(err as Error).message}`, 'amalit_run_task');
           }
         }
         const loaded = await loadNodeForRun(nodeUrn);
@@ -782,7 +782,7 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
         return runBundleResult(loaded.node, loaded.loc, args);
       };
 
-      // URN bypass — run directly, exactly like hadron_run_action (cor:api:060:02).
+      // URN bypass — run directly, exactly like amalit_run_action (cor:api:060:02).
       if (directUrn) {
         return runOrRender(directUrn);
       }

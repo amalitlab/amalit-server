@@ -8,28 +8,28 @@
  * a `group` one (cor:acl:010:01). The MCP gate folded org-readable rows to
  * READ_ONLY, so the same caller, token and memory were refused over MCP and
  * labelled `(read-only)`. The MCP access map now promotes exactly this set, so
- * `canWriteToMemory` and `hadron_list_memories` follow from one answer.
+ * `canWriteToMemory` and `amalit_list_memories` follow from one answer.
  *
  * Same shape as the GraphQL arm, no wider: free-standing only (`appId` null —
  * an app-scoped row is App-internal, #653), org-owned, not user-owned, not a
  * per-user holding, and membership must be live (a revoked one grants nothing).
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from './memorySubscriptionAccess.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The organizations this user is a live CONTRIBUTOR or above of. */
-async function contributorOrgIds(db: PrismaClient, userId: string, memo?: MembershipReads): Promise<string[]> {
+async function contributorOrgIds(db: DbClient, userId: string, memo?: MembershipReads): Promise<string[]> {
   return (await liveMembershipsOf(db, userId, undefined, memo))
     .filter((m) => orgRoleAtLeast(m.role, 'CONTRIBUTOR')).map((m) => m.organizationId);
 }
 
 export async function getOrgWritableMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   onlyMemoryId?: OnlyMemoryIds,
   /** #7053: the request's membership memo, when the caller holds one. */
@@ -66,7 +66,7 @@ export async function getOrgWritableMemoryIds(
 
 /** #3280: independent subscription WRITE on live item-eligible rows, matching the GraphQL user gate's role rule. */
 export async function getSubscribedWritableMemoryIds(
-  db: PrismaClient, userId: string, onlyMemoryId?: OnlyMemoryIds, memo?: MembershipReads,
+  db: DbClient, userId: string, onlyMemoryId?: OnlyMemoryIds, memo?: MembershipReads,
 ): Promise<string[]> {
   if (!userId) return [];
   const orgIds = await contributorOrgIds(db, userId, memo);

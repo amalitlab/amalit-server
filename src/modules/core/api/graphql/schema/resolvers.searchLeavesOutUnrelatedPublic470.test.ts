@@ -1,7 +1,7 @@
 /**
  * #470 (cor:api:100:01, "Omitted, in a search"): a search that names no memory leaves out the PUBLIC memories the caller
- * has no tie to, for everyone (a platform admin included), on `globalSearch`, `findNodes` and the MCP `hadron_search` /
- * `hadron_find_nodes`. A search that names the memory still searches it; direct reads do not change.
+ * has no tie to, for everyone (a platform admin included), on `globalSearch`, `findNodes` and the MCP `amalit_search` /
+ * `amalit_find_nodes`. A search that names the memory still searches it; direct reads do not change.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -109,9 +109,9 @@ describe('#470 an unscoped search leaves out public memories without a tie', () 
 });
 
 describe('#470 the MCP surfaces', () => {
-  it('hadron_search leaves it out for Ana and for the MCP admin (null scope), and keeps the tied ones', async () => {
+  it('amalit_search leaves it out for Ana and for the MCP admin (null scope), and keeps the tied ones', async () => {
     for (const a of [authOf(ana.id, ['READER']), authOf(admin.id, ['ADMIN']), authOf(loner.id, ['ADMIN'])]) {
-      const text = await createTestableMcpServer(a).callToolText('hadron_search', { query: 'pub', entityTypes: ['memory'], fields: ['name'] });
+      const text = await createTestableMcpServer(a).callToolText('amalit_search', { query: 'pub', entityTypes: ['memory'], fields: ['name'] });
       expect(text).not.toContain(betaMem.urn);
       // The admin in no organization has no tie to any public memory: none is found (a role is not a tie).
       if (a.userId === loner.id) for (const m of [ownMem, subMem]) expect(text).not.toContain(m.urn);
@@ -119,13 +119,13 @@ describe('#470 the MCP surfaces', () => {
     }
   });
 
-  it('hadron_find_nodes allMemories leaves it out, and memoryUrn still searches it', async () => {
+  it('amalit_find_nodes allMemories leaves it out, and memoryUrn still searches it', async () => {
     for (const a of [authOf(ana.id, ['READER']), authOf(admin.id, ['ADMIN']), authOf(loner.id, ['ADMIN'])]) {
       const srv = createTestableMcpServer(a);
-      const all = await srv.callToolText('hadron_find_nodes', { query: TERM, allMemories: true });
+      const all = await srv.callToolText('amalit_find_nodes', { query: TERM, allMemories: true });
       expect(all).not.toContain(betaMem.urn);
       if (a.userId !== loner.id) expect(all).toContain(ownMem.urn);
-      const named = await srv.callToolText('hadron_find_nodes', { query: TERM, memoryUrn: betaMem.urn });
+      const named = await srv.callToolText('amalit_find_nodes', { query: TERM, memoryUrn: betaMem.urn });
       expect(named).toContain(betaMem.urn);
     }
   });

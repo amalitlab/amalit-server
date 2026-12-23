@@ -141,7 +141,7 @@ import { afterWaits, anchorNow } from '../../../../shared/lib/clockAnchor.js';
 import { projNeeds } from '../../needs.js';
 import { createAlarmSchedule, updateAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** #6889: `team`'s answers about stopped and held workers (`proj/needs.ts`, `stoppedAndHeld`), read where they are used. */
 const stoppedAndHeld = () => projNeeds.use('stoppedAndHeld')();

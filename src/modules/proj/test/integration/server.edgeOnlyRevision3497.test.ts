@@ -11,7 +11,7 @@ import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
 import * as taskReadGate from '../../../core/mcp/taskReadGate.js';
 import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
-// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (core's mcpRecoveryCtx); only the #3558 describes below install it, and each restores just this spy.
+// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (core's mcpRecoveryCtx); only the #3558 describe below installs it, and restores just this spy.
 const reader = { calls: 0, override: null as boolean | null };
 const realReadsTask = taskReadGate.mcpReadsTask;
 let userId:string,memoryId:string,source:any,a:any,b:any;
@@ -31,34 +31,34 @@ describe('#3497 MCP inline edges',()=>{
  it('changed and identical edge-only writes preserve revision/history',async()=>{
   const before=await state(),client=mcp();
   for(const e of [edges(a),edges(a),[]]){
-   expect(await client.callToolText('hadron_update_node',{urn:urn(source),edges:e})).toContain('Node updated:');
+   expect(await client.callToolText('amalit_update_node',{urn:urn(source),edges:e})).toContain('Node updated:');
    expect(await state()).toEqual({...before,edges:e.length?[{targetId:a.id,name:'uses'}]:[]});
   }
  });
  it('identical inline edges alone append no revision',async()=>{
-  const client=mcp();expect(await client.callToolText('hadron_create_edge',{sourceUrn:urn(source),targetUrn:urn(a),name:'uses'})).toContain('Edge saved:');
-  const before=await state();expect(await client.callToolText('hadron_update_node',{urn:urn(source),edges:edges(a)})).toContain('Node updated:');
+  const client=mcp();expect(await client.callToolText('amalit_create_edge',{sourceUrn:urn(source),targetUrn:urn(a),name:'uses'})).toContain('Edge saved:');
+  const before=await state();expect(await client.callToolText('amalit_update_node',{urn:urn(source),edges:edges(a)})).toContain('Node updated:');
   expect(await state()).toEqual(before);
  });
  it('reuses the current token for changed edges; stale token refuses with no writes',async()=>{
   const before=await state(),client=mcp();
   for(const target of [a,b]){
-   expect(await client.callToolText('hadron_update_node',{urn:urn(source),expectedRevision:before.revision,edges:edges(target)})).toContain('Node updated:');
+   expect(await client.callToolText('amalit_update_node',{urn:urn(source),expectedRevision:before.revision,edges:edges(target)})).toContain('Node updated:');
    expect(await state()).toEqual({...before,edges:[{targetId:target.id,name:'uses'}]});
   }
-  expect(await client.callToolText('hadron_update_node',{urn:urn(source),content:'advance revision'})).toContain('Node updated:');
+  expect(await client.callToolText('amalit_update_node',{urn:urn(source),content:'advance revision'})).toContain('Node updated:');
   const after=await state();expect(after.revision).toBe(before.revision+1);
-  expect(await client.callToolText('hadron_update_node',{urn:urn(source),expectedRevision:before.revision,edges:edges(a)})).toMatch(/^\[node_write_conflict\]/);
+  expect(await client.callToolText('amalit_update_node',{urn:urn(source),expectedRevision:before.revision,edges:edges(a)})).toMatch(/^\[node_write_conflict\]/);
   expect(await state()).toEqual(after);
  });
  it.each([false,true])('mixed scalar+edges appends exactly one revision (guarded=%s)',async guarded=>{
   const before=await state(),client=mcp();
-  expect(await client.callToolText('hadron_update_node',{urn:urn(source),content:'changed',edges:edges(a),...(guarded?{expectedRevision:before.revision}:{})})).toContain('Node updated:');
+  expect(await client.callToolText('amalit_update_node',{urn:urn(source),content:'changed',edges:edges(a),...(guarded?{expectedRevision:before.revision}:{})})).toContain('Node updated:');
   const after=await state();expect(after).toEqual({revision:before.revision+1,count:before.count+1,edges:[{targetId:a.id,name:'uses'}]});
-  if(guarded){expect(await client.callToolText('hadron_update_node',{urn:urn(source),expectedRevision:before.revision,content:'stale',edges:edges(b)})).toMatch(/^\[node_write_conflict\]/);expect(await state()).toEqual(after);}
+  if(guarded){expect(await client.callToolText('amalit_update_node',{urn:urn(source),expectedRevision:before.revision,content:'stale',edges:edges(b)})).toMatch(/^\[node_write_conflict\]/);expect(await state()).toEqual(after);}
  });
  it('standalone MCP create edge remains revision-free',async()=>{
-  const before=await state();expect(await mcp().callToolText('hadron_create_edge',{sourceUrn:urn(source),targetUrn:urn(a),name:'uses'})).toContain('Edge saved:');
+  const before=await state();expect(await mcp().callToolText('amalit_create_edge',{sourceUrn:urn(source),targetUrn:urn(a),name:'uses'})).toContain('Edge saved:');
   expect(await state()).toEqual({...before,edges:[{targetId:a.id,name:'uses'}]});
  });
 });
@@ -78,7 +78,7 @@ describe('#3558 MCP governed node: edge-only needs no attestation', () => {
  const claim = () => ({ task: taskId, revision: 1 });
  const gedges = (t: any) => [{ targetUrn: gurn(t.loc), name: 'uses' }];
  const stamp = (r: any) => ({ k: r.authorshipKind, t: r.authoredByTask, v: r.authoredByRevision, h: r.authoredByHuman, at: r.authoredAt });
- const call = (args: Record<string, unknown>) => mcp().callToolText('hadron_update_node', { urn: gurn('gov'), ...args });
+ const call = (args: Record<string, unknown>) => mcp().callToolText('amalit_update_node', { urn: gurn('gov'), ...args });
  async function gstate() {
   const row = await db.node.findUniqueOrThrow({ where: { id: gov.id } });
   return { stamp: stamp(row), content: row.content, revSeq: row.revSeq, count: await db.nodeRevision.count({ where: { nodeId: gov.id } }),
@@ -93,7 +93,7 @@ describe('#3558 MCP governed node: edge-only needs no attestation', () => {
   await db.nodeRoleRule.create({ data: { id: generateId(), configId, role: 'guide', authorTaskId: taskId, authorTaskRequired: true } });
   const client = mcp();
   for (const [loc, extra] of [['gov', { role: 'guide', authoredWith: claim() }], ['tgt', {}], ['other', {}]] as const) {
-   expect(await client.callToolText('hadron_create_node', { urn: gurn(loc), name: loc, content: 'body', ...extra })).toContain('Node saved:');
+   expect(await client.callToolText('amalit_create_node', { urn: gurn(loc), name: loc, content: 'body', ...extra })).toContain('Node saved:');
   }
   const rows = await db.node.findMany({ where: { memoryId: govMemoryId, loc: { in: ['gov', 'tgt', 'other'] } } });
   gov = rows.find((r) => r.loc === 'gov'); tgt = rows.find((r) => r.loc === 'tgt'); other = rows.find((r) => r.loc === 'other');

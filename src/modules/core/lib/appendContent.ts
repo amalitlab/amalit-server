@@ -1,5 +1,5 @@
 /**
- * #340 — the join behind `appendContent` / `prependContent` on hadron_update_node.
+ * #340 — the join behind `appendContent` / `prependContent` on amalit_update_node.
  *
  * Only the NON-EMPTY parts among the prepended text, the existing body and the
  * appended text are joined, with `separator` (default {@link DEFAULT_APPEND_SEPARATOR},

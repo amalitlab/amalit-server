@@ -234,7 +234,7 @@ describe('MCP parity: the tools take alarmReasons and pass them to the same reso
     expect(mcpTickerInput({ alarmReasons: [] })).toEqual({ alarmReasons: [] });
   });
 
-  it('hadron_ticker_create / _update and the template tools declare alarmReasons', () => {
+  it('amalit_ticker_create / _update and the template tools declare alarmReasons', () => {
     const src = readFileSync(new URL('../../../mcp/tickerTools.ts', import.meta.url), 'utf8');
     for (const shape of ['SHAPE_HADRON_TICKER_CREATE', 'SHAPE_HADRON_TICKER_UPDATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE']) {
       const body = src.slice(src.indexOf(`const ${shape} = {`));

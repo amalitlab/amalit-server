@@ -40,14 +40,14 @@ const viaRunTask: Door = async (loc, args) =>
   (await resolvers.Mutation.runTask({}, { nodeRef: nodeUrn(loc), args }, ctx())) as string;
 const viaPreview: Door = async (loc, args) =>
   (await resolvers.Query.renderRunNode({}, { nodeRef: nodeUrn(loc), args }, ctx())) as string;
-const viaMcp = (tool: 'hadron_run_action' | 'hadron_run_task'): Door => (loc, args) =>
+const viaMcp = (tool: 'amalit_run_action' | 'amalit_run_task'): Door => (loc, args) =>
   createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn(loc), ...(args ? { args } : {}) });
 
 const doors: Array<[string, Door]> = [
   ['runTask (render only)', viaRunTask],
   ['renderRunNode', viaPreview],
-  ['hadron_run_action', viaMcp('hadron_run_action')],
-  ['hadron_run_task (render path)', viaMcp('hadron_run_task')],
+  ['amalit_run_action', viaMcp('amalit_run_action')],
+  ['amalit_run_task (render path)', viaMcp('amalit_run_task')],
 ];
 
 async function task(loc: string, content: string): Promise<void> {
@@ -122,7 +122,7 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
 
   it('a top-level __proto__ argument is never a source of other names', async () => {
     const args = JSON.parse('{"__proto__":{"ghost":"from-proto"},"s":"str"}') as Args;
-    if (_name.startsWith('hadron_')) {
+    if (_name.startsWith('amalit_')) {
       // #5751: the MCP run tools refuse the key itself, after the read gate and before the render (gate ruling,
       // issuecomment-7346424529); the GraphQL doors, out of that issue's scope, drop it at the render.
       const loc = `tasks:t-${generateId()}`;
@@ -139,7 +139,7 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
   });
 });
 
-describe.each(['hadron_run_action', 'hadron_run_task'] as const)('#5700 %s: the input schema', (tool) => {
+describe.each(['amalit_run_action', 'amalit_run_task'] as const)('#5700 %s: the input schema', (tool) => {
   const schema = () => createTestableMcpServer(auth()).toolParamSchema(tool, 'args');
 
   it('admits any JSON value as an argument, unchanged', () => {
@@ -179,7 +179,7 @@ describe('#5700 runTask: what is recorded and executed', () => {
     });
   });
 
-  it.each(['hadron_run_action', 'hadron_run_task'] as const)('A7: %s stores string values too', async (tool) => {
+  it.each(['amalit_run_action', 'amalit_run_task'] as const)('A7: %s stores string values too', async (tool) => {
     await task('tasks:rec', '{{a.b}}');
     await viaMcp(tool)('tasks:rec', { a: { b: 'x' }, n: 3, nil: null });
     await vi.waitFor(async () => {

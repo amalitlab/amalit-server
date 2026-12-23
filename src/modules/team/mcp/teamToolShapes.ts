@@ -15,7 +15,7 @@ export const SHAPE_HADRON_REGISTER_LIST = {
 };
 
 export const SHAPE_HADRON_REGISTER_ADD = {
-  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN hadron_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
+  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN amalit_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
   attendee: z.string().optional().describe('A Worker or Agent (URN or id). Omit = every attendee in the owner\'s context.'),
   owner: z.string().optional().describe('An App or organization (URN or id). Defaults to the active App.'),
   role: z.enum(['WATCH', 'POST', 'BOTH']).optional().describe('Default BOTH.'),
@@ -23,4 +23,4 @@ export const SHAPE_HADRON_REGISTER_ADD = {
   description: z.string().optional().describe('Why — the human\'s intent.'),
 };
 
-export const SHAPE_HADRON_REGISTER_REMOVE = { entry: z.string().describe('The register entry id (from hadron_register_list).') };
+export const SHAPE_HADRON_REGISTER_REMOVE = { entry: z.string().describe('The register entry id (from amalit_register_list).') };

@@ -204,47 +204,47 @@ type Probe = {
 };
 
 const MEMORY_REF: Probe[] = [
-  { name: 'hadron_set_active_memory', tool: 'hadron_set_active_memory', args: (m) => ({ memoryUrn: memUrn(m) }) },
-  { name: 'hadron_validate', tool: 'hadron_validate', args: (m) => ({ memoryUrn: memUrn(m) }) },
-  { name: 'hadron_sync_graph', tool: 'hadron_sync_graph', args: (m) => ({ memoryUrn: memUrn(m) }) },
-  // #3082: hadron_create_channel is off over MCP; its probe (unreadable ≡ missing, reader keeps the denial, no side
+  { name: 'amalit_set_active_memory', tool: 'amalit_set_active_memory', args: (m) => ({ memoryUrn: memUrn(m) }) },
+  { name: 'amalit_validate', tool: 'amalit_validate', args: (m) => ({ memoryUrn: memUrn(m) }) },
+  { name: 'amalit_sync_graph', tool: 'amalit_sync_graph', args: (m) => ({ memoryUrn: memUrn(m) }) },
+  // #3082: amalit_create_channel is off over MCP; its probe (unreadable ≡ missing, reader keeps the denial, no side
   // effect) runs on the GraphQL createChannel entry of GQL_PROBES below, unchanged.
   {
-    name: 'hadron_replace_text(memoryUrns)',
-    tool: 'hadron_replace_text',
+    name: 'amalit_replace_text(memoryUrns)',
+    tool: 'amalit_replace_text',
     args: (m) => ({ oldText: 'needle', newText: 'pin', fields: ['content'], memoryUrns: [memUrn(m)] }),
   },
 ];
 
 const NODE_URN_DOORS: Probe[] = [
-  { name: 'hadron_create_node', tool: 'hadron_create_node', args: (m) => ({ urn: nodeUrn(m, 'fresh'), name: 'x' }) },
-  { name: 'hadron_create_parent_node', tool: 'hadron_create_parent_node', args: (m) => ({ urn: nodeUrn(m, 'fresh-parent') }) },
-  { name: 'hadron_update_node', tool: 'hadron_update_node', loc: PROBE, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
-  { name: 'hadron_create_task', tool: 'hadron_create_task', args: (m) => ({ urn: nodeUrn(m, 'fresh-task'), name: 'x' }) },
-  { name: 'hadron_update_task', tool: 'hadron_update_task', loc: TASK, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
-  { name: 'hadron_create_review', tool: 'hadron_create_review', args: (m) => ({ urn: nodeUrn(m, 'fresh-review'), name: 'x' }) },
-  { name: 'hadron_update_review', tool: 'hadron_update_review', loc: REVIEW, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
+  { name: 'amalit_create_node', tool: 'amalit_create_node', args: (m) => ({ urn: nodeUrn(m, 'fresh'), name: 'x' }) },
+  { name: 'amalit_create_parent_node', tool: 'amalit_create_parent_node', args: (m) => ({ urn: nodeUrn(m, 'fresh-parent') }) },
+  { name: 'amalit_update_node', tool: 'amalit_update_node', loc: PROBE, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
+  { name: 'amalit_create_task', tool: 'amalit_create_task', args: (m) => ({ urn: nodeUrn(m, 'fresh-task'), name: 'x' }) },
+  { name: 'amalit_update_task', tool: 'amalit_update_task', loc: TASK, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
+  { name: 'amalit_create_review', tool: 'amalit_create_review', args: (m) => ({ urn: nodeUrn(m, 'fresh-review'), name: 'x' }) },
+  { name: 'amalit_update_review', tool: 'amalit_update_review', loc: REVIEW, args: (m, l) => ({ urn: nodeUrn(m, l), name: 'renamed' }) },
 ];
 
 const NODE_ORACLE: Probe[] = [
-  { name: 'hadron_update_node_data', tool: 'hadron_update_node_data', loc: PROBE, args: (m, l) => ({ nodeUrn: nodeUrn(m, l), data: { k: 2 } }) },
-  { name: 'hadron_update_object', tool: 'hadron_update_object', loc: PROBE, args: (m, l) => ({ ref: nodeUrn(m, l), fields: { k: 2 } }) },
-  { name: 'hadron_delete_object', tool: 'hadron_delete_object', loc: PROBE, args: (m, l) => ({ ref: nodeUrn(m, l) }) },
+  { name: 'amalit_update_node_data', tool: 'amalit_update_node_data', loc: PROBE, args: (m, l) => ({ nodeUrn: nodeUrn(m, l), data: { k: 2 } }) },
+  { name: 'amalit_update_object', tool: 'amalit_update_object', loc: PROBE, args: (m, l) => ({ ref: nodeUrn(m, l), fields: { k: 2 } }) },
+  { name: 'amalit_delete_object', tool: 'amalit_delete_object', loc: PROBE, args: (m, l) => ({ ref: nodeUrn(m, l) }) },
   {
-    name: 'hadron_replace_text(nodeUrns)',
-    tool: 'hadron_replace_text',
+    name: 'amalit_replace_text(nodeUrns)',
+    tool: 'amalit_replace_text',
     loc: PROBE,
     args: (m, l) => ({ oldText: 'needle', newText: 'pin', fields: ['content'], nodeUrns: [nodeUrn(m, l)] }),
   },
   {
-    name: 'hadron_create_edge(source)',
-    tool: 'hadron_create_edge',
+    name: 'amalit_create_edge(source)',
+    tool: 'amalit_create_edge',
     loc: PROBE,
     args: (m, l) => ({ sourceUrn: nodeUrn(m, l), targetUrn: outsiderTargetUrn, name: 'links' }),
   },
   {
-    name: 'hadron_move_node',
-    tool: 'hadron_move_node',
+    name: 'amalit_move_node',
+    tool: 'amalit_move_node',
     loc: PROBE,
     args: (m, l) => ({ urn: nodeUrn(m, l), targetUrn: `${outsiderTargetUrn}-moved` }),
   },
@@ -282,7 +282,7 @@ describe('#1316 MCP controls', () => {
   // would only take away the actionable answer. Their refusal must stay a
   // refusal and must NOT be the missing branch's text.
   it.each(
-    ALL.filter((p) => !['hadron_set_active_memory', 'hadron_validate'].includes(p.name)).map(
+    ALL.filter((p) => !['amalit_set_active_memory', 'amalit_validate'].includes(p.name)).map(
       (p) => [p.name, p] as const,
     ),
   )('%s: a reader who may read but not write keeps an actionable denial', async (_n, p) => {
@@ -293,7 +293,7 @@ describe('#1316 MCP controls', () => {
     expect(await sideEffects()).toEqual(before);
   });
 
-  it.each(['hadron_set_active_memory', 'hadron_validate'])('%s: a reader still reads', async (tool) => {
+  it.each(['amalit_set_active_memory', 'amalit_validate'])('%s: a reader still reads', async (tool) => {
     const r = await call('reader', tool, { memoryUrn: memUrn(victimSlug) });
     expect(text(r)).not.toMatch(/not found|denied/i);
   });
@@ -304,10 +304,10 @@ describe('#1316 MCP: the other ends of an address', () => {
   // Checkpoint 2 recorded only the move's SOURCE; the destination leaked the
   // same way ("Write access denied for target memory" vs "Target memory not
   // found"), measured on unmodified main.
-  it('hadron_move_node: an unreadable TARGET memory answers as a missing one', async () => {
+  it('amalit_move_node: an unreadable TARGET memory answers as a missing one', async () => {
     const before = await sideEffects();
     const into = (slug: string) =>
-      call('outsider', 'hadron_move_node', { urn: outsiderTargetUrn, targetUrn: nodeUrn(slug, 'moved-in') });
+      call('outsider', 'amalit_move_node', { urn: outsiderTargetUrn, targetUrn: nodeUrn(slug, 'moved-in') });
     const existing = await into(victimSlug);
     const missing = await into(absentSlug);
     expect(text(missing)).toMatch(/^Target memory not found/);
@@ -317,14 +317,14 @@ describe('#1316 MCP: the other ends of an address', () => {
 
   // The PK form of the source: ids are not guessable the way URNs are, but an
   // id learned anywhere must not be confirmable by someone who cannot read it.
-  it('hadron_create_edge: a source node id in an unreadable memory answers as a missing id', async () => {
+  it('amalit_create_edge: a source node id in an unreadable memory answers as a missing id', async () => {
     const before = await sideEffects();
     const victimNode = await db.node.findUniqueOrThrow({
       where: { loc_memoryId: { loc: PROBE, memoryId: victimId } },
       select: { id: true },
     });
     const absentId = generateId();
-    const byId = (id: string) => call('outsider', 'hadron_create_edge', { sourceUrn: id, targetUrn: outsiderTargetUrn });
+    const byId = (id: string) => call('outsider', 'amalit_create_edge', { sourceUrn: id, targetUrn: outsiderTargetUrn });
     const existing = text(await byId(victimNode.id)).split(victimNode.id).join('<ID>');
     const missing = text(await byId(absentId)).split(absentId).join('<ID>');
     expect(missing).toMatch(/^Source node not found/);
@@ -433,9 +433,9 @@ describe('#1316 GraphQL: the delegated resolvers conceal too', () => {
 // Last: these succeed, so they move the side-effect baseline.
 describe('#1316 permitted callers are never narrowed', () => {
   it('a writer still writes through MCP and GraphQL', async () => {
-    const created = await call('writer', 'hadron_create_node', { urn: nodeUrn(victimSlug, 'writer-made'), name: 'w' });
+    const created = await call('writer', 'amalit_create_node', { urn: nodeUrn(victimSlug, 'writer-made'), name: 'w' });
     expect(text(created)).not.toMatch(/not found|denied/i);
-    const merged = await call('writer', 'hadron_update_node_data', { nodeUrn: nodeUrn(victimSlug, PROBE), data: { k: 3 } });
+    const merged = await call('writer', 'amalit_update_node_data', { nodeUrn: nodeUrn(victimSlug, PROBE), data: { k: 3 } });
     expect(text(merged)).not.toMatch(/not found|denied|forbidden/i);
     const viaGql = await gql('writer', GQL_PROBES[0]!.query, GQL_PROBES[0]!.vars(victimSlug, PROBE));
     expect(viaGql.errors).toBeUndefined();

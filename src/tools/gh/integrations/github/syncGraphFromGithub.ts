@@ -40,7 +40,11 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
-import { DEFAULT_EDGE_TYPE, EDGE_TYPE_MAX_LENGTH } from '../../../../modules/core/lib/edgeType.js';
+import {
+  DEFAULT_EDGE_TYPE,
+  EDGE_TYPE_MAX_LENGTH,
+  normalizeRoutingEdgeWrite,
+} from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -92,7 +96,7 @@ class GitSyncUnsettledParking extends Error {
 }
 
 /** #1566: an old blank-read sync may have adopted write-branch-only nodes. #2808: a typed refusal (its locs are the memory's own). */
-class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
+export class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
   constructor(locs: string[]) {
     super(
       `GIT_SYNC_REVIEW_REQUIRED: ${locs.length} repo-owned node(s) are absent from the default read branch ` +
@@ -356,7 +360,7 @@ const syncGraphFromGithubAsSystem = async (
   graph: MemoryWithOrg,
   /**
    * #5015 (cor:acl:150:04) — `ownerLimitCaller`: the person whose act this sync is, for the form of the owner-limit
-   * refusal it RETURNS (`ownerLimitError`). The user from `syncMemory` and `hadron_sync_graph`; null (the default) from
+   * refusal it RETURNS (`ownerLimitError`). The user from `syncMemory` and `amalit_sync_graph`; null (the default) from
    * the push webhook and the boot sync, which have nobody to tell. What the memory stores is the no-number form either way.
    */
   opts: { ownerLimitCaller?: { userId: string } | null } = {},
@@ -366,14 +370,14 @@ const syncGraphFromGithubAsSystem = async (
   notAttemptedReason?: SyncNotAttemptedReason;
   error?: string;
   errorCode?: 'BAD_USER_INPUT' | 'OWNER_LIMIT_REACHED' | typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
-  /** #5015 — the owner-limit refusal in the caller's own form (its extensions), for `syncMemory` and `hadron_sync_graph` to throw. */
+  /** #5015 — the owner-limit refusal in the caller's own form (its extensions), for `syncMemory` and `amalit_sync_graph` to throw. */
   ownerLimitError?: OwnerLimitReachedError;
   /** #1789: `error` is an unexpected exception's text (driver, filesystem, git), not a typed refusal; callers must not echo it. */
   fault?: true;
   nodeCount?: number;
   /**
    * #1061 — the nodes this run actually wrote, for a caller that HAS a
-   * principal to attribute them to (the `hadron_sync_graph` tool). Deliberately
+   * principal to attribute them to (the `amalit_sync_graph` tool). Deliberately
    * returned rather than recorded here: this function is also driven by the
    * webhook and the startup batch loop, where there is no caller at all, and
    * usage attributed to nobody is worse than usage not recorded. An unattended
@@ -1703,6 +1707,9 @@ const syncGraphFromGithubAsSystem = async (
       }
 
       for (const edge of edges) {
+        // #721 slice 2, the temporary write-time shim: a `rel:` that is a bare routing name with no `type:` gives `next` (the
+        // type only, never a priority); an explicit `type:` wins.
+        const fileType = normalizeRoutingEdgeWrite({ name: edge.name, type: edge.type }).type ?? edge.type;
         if (edge.sourceFile && readmeCollisions.has(edge.sourceFile)) continue;
         if (refusedRoleLocs.has(edge.sourceLoc) || deferredLocs.has(edge.sourceLoc) || refusedMoveLocs.has(edge.sourceLoc)) continue;
         if (!fileIdToRowId.has(edge.targetId) && unappliedFileIds.has(edge.targetId)) continue;
@@ -1745,7 +1752,7 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
-            type: edge.type,
+            type: fileType,
           });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
@@ -1763,7 +1770,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
-              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
+              ...(fileType !== undefined ? { type: fileType } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1798,12 +1805,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
-              ...(edge.type !== undefined ? { type: edge.type } : {}),
+              ...(fileType !== undefined ? { type: fileType } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
-              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
+              type: fileType ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },

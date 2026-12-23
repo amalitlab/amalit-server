@@ -19,7 +19,8 @@
  * {@link endCredentialsHolderMayNotHold} and {@link endCredentialsOfApp}.
  */
 import { createHash, randomBytes } from 'crypto';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { AuthStoreBusyError } from '../../auth/lib/authStoreBusy.js';
 import { AuthoritySnapshotStale } from '../../auth/lib/auth/authorityAnchors.js';
 import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
 import { WORKER_SESSION_CREDENTIAL_PREFIX } from '../../auth/middleware/auth.js';
@@ -32,7 +33,7 @@ import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession
 
 const RAW_PATTERN = /^hdr_wsc_[0-9a-f]{64}$/;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** What the person's own credential on the bind was, so that "withdrawn" can be told apart from "expired" (QMH). */
 export type WorkerSessionCredentialLineage =
@@ -272,12 +273,58 @@ const SWITCH_ON_ID = 'platform';
  */
 export async function recordCredentialSwitchOn(db: PrismaClient): Promise<{ ended: number } | null> {
   if (!workerSessionCredentialEnabled()) return null;
-  if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) return { ended: 0 };
+  if (switchOnRecorded) return { ended: 0 };
+  if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) {
+    switchOnRecorded = true;
+    return { ended: 0 };
+  }
+  const result = await runSwitchOnTransaction(db);
+  switchOnRecorded = true;
+  return result;
+}
+
+/**
+ * The record only ever goes from absent to present (the row is written once and kept), so once this process has seen it, a
+ * presentation need not read it again (#7702 item 3). Only a recording that committed, or a row found, is remembered; a fault
+ * leaves it unset. Per process, never per platform: a second replica reads the row once itself.
+ *
+ * A row removed afterwards (an operator's reset; nothing in the database refuses it) is deliberately not noticed: this process
+ * neither records the switch-on again nor ends anything until it restarts. Restart every process after a reset.
+ */
+let switchOnRecorded = false;
+
+/** Forget that the switch-on was seen, so the next call reads the row again. For tests that empty the table. */
+export function resetCredentialSwitchOnMemo(): void {
+  switchOnRecorded = false;
+}
+
+/**
+ * The transaction that waits for the table lock. It gives up in two ways, and either is the retryable AUTH_STORE_BUSY like
+ * a busy store, never a server error and never a refused credential (#7702 item 5). Sending it again is safe because it is
+ * idempotent: the row is written once (`skipDuplicates`), and only the call that wrote it ends anything.
+ *  - Postgres's 55P03, from the transaction's `lock_timeout`: the lock was not free in time (#8088). Prisma's timeout does
+ *    not interrupt a statement already waiting, so without it the answer came only when the holder let go. It is 4 s, BELOW
+ *    Prisma's 5 s transaction timeout, so that the cancel arrives first and as itself.
+ *  - Prisma's P2028: it could not start (no connection within `maxWait`), or it outlasted its timeout.
+ * Both share the reason `POOL_WAIT`; a separate one would change the answer's body. Any other fault keeps its own error.
+ */
+async function runSwitchOnTransaction(db: PrismaClient): Promise<{ ended: number }> {
+  try {
+    return await switchOnTransaction(db);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError
+      && (error.code === 'P2028' || (error.code === 'P2010' && error.meta?.code === '55P03'))) throw new AuthStoreBusyError(error, 'POOL_WAIT');
+    throw error;
+  }
+}
+
+async function switchOnTransaction(db: PrismaClient): Promise<{ ended: number }> {
   return db.$transaction(async (tx) => {
     // #7701 item 9: EXCLUSIVE, not SHARE ROW EXCLUSIVE. SHARE ROW EXCLUSIVE does not conflict with the ROW SHARE a
     // `SELECT … FOR UPDATE` takes, so a door holding a credential row FOR UPDATE could get in first and then wait on this
     // transaction's update of that row while this one waits on it. EXCLUSIVE conflicts with ROW SHARE (and admits only
     // plain reads), so such a door waits here instead.
+    await tx.$executeRaw`SET LOCAL lock_timeout = '4s'`;
     await tx.$executeRaw`LOCK TABLE worker_session_credentials IN EXCLUSIVE MODE`;
     const at = new Date();
     const { count: first } = await tx.workerSessionCredentialSwitchOn.createMany({ data: [{ id: SWITCH_ON_ID, firstOnAt: at }], skipDuplicates: true });
@@ -305,7 +352,7 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
     select: { startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, app: { select: { organizationId: true, sessionDormancyDays: true } } },
   });
   if (!session?.app) return { live: false, reason: 'session-deleted' };
-  const lastEvent = (await loadLastEventBySession(db as never, [check.credential.sessionId])).get(check.credential.sessionId);
+  const lastEvent = (await loadLastEventBySession(db, [check.credential.sessionId])).get(check.credential.sessionId);
   if (isSessionDormant(session, lastEvent, session.app.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS, now)) return { live: false, reason: 'session-dormant' };
   return { live: true, credential: { ...check.credential, organizationId: session.app.organizationId } };
 }

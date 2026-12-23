@@ -79,8 +79,7 @@ import {
   Prisma,
   type AgentVisibility,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
+import { type Context,
   requireOrgRole,
   requireAgentAccess,
   requireReadableAgent,
@@ -89,8 +88,7 @@ import {
   requireMemoryWriteAccess,
   AGENT_INCLUDE,
   suppliedSlug,
-  assertNameNotBlank,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
 import {
@@ -100,6 +98,7 @@ import {
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import type { TxContext } from '../../../../auth/lib/auth/authRequest.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
@@ -259,7 +258,7 @@ function systemMemoryClaimedError(): GraphQLError {
  *
  * Owner congruence and the already-claimed check stay at the call sites.
  */
-async function assertPromotableSystemMemory(ctx: Context, target: PromotionTarget | null, callerRef: string): Promise<void> {
+async function assertPromotableSystemMemory(ctx: ContextBase, target: PromotionTarget | null, callerRef: string): Promise<void> {
   const notFound = () => promotionTargetNotFound(callerRef);
   if (!target || target.deletedAt) throw notFound();
   const readable = await getAccessibleMemoryIds(ctx, target.id);
@@ -372,7 +371,7 @@ async function fencedPromotionCtx(
   tx: Prisma.TransactionClient,
   observed: PromotionOwner,
   locked: PromotionOwner | null,
-): Promise<Context> {
+): Promise<ContextBase> {
   if (locked && (locked.organizationId !== observed.organizationId
     || locked.ownerUserId !== observed.ownerUserId || locked.userId !== observed.userId)) {
     throw new PromotionOwnerDriftError();
@@ -1075,7 +1074,7 @@ export const agentMutations = {
         if (!rejudged && promotionAnchors.length > 0) {
           await lockAuthorityAnchors(tx, promotionAnchors, 'shared');
         }
-        let live: Context | undefined;
+        let live: TxContext<Context> | undefined;
         if (rejudged) {
           const anchors: AuthorityAnchor[] = [
             { kind: 'agent', id },
@@ -2235,7 +2234,7 @@ async function loadAiConfigByRef(ctx: Context, ref: string) {
 }
 
 async function requireAgentOrgGrantRevokeRole(
-  ctx: Context,
+  ctx: ContextBase,
   subscriberOrgId: string,
   agentOwner: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<void> {

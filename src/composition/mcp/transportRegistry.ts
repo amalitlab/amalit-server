@@ -11,7 +11,7 @@
  */
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
 import { noteMcpCaller } from './requestWorkName.js';
-import { respondSessionSuperseded } from '../../modules/platform/lib/sessionSuperseded.js';
+import { respondSessionRefused } from '../../modules/platform/lib/sessionSuperseded.js';
 import { randomUUID } from 'crypto';
 import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
@@ -350,7 +350,7 @@ export function mcpTransportStateForTests(): {
 /**
  * Spec 026 — per-MCP-session active App, used by both regime (b)
  * (directory-aware, seeded from `initialize` capability parameter) and
- * regime (c) (session-scoped, set by the `hadron_set_active_app` tool).
+ * regime (c) (session-scoped, set by the `amalit_set_active_app` tool).
  * Keyed by transport `sessionId`. Cleaned up in `transport.onclose`
  * alongside `transports.delete(sid)`. Single-replica only per spec 026
  * §Clarifications Q3; horizontal scale-out requires either sticky
@@ -404,7 +404,7 @@ export const activeAppByMcpSession = new Map<
 
 /**
  * DAC (Holger, 2026-10-05; #1610 follow-on): the Amalit sessions
- * `hadron_start_session` bound on this MCP connection, oldest first. Later
+ * `amalit_start_session` bound on this MCP connection, oldest first. Later
  * requests on the connection write as the bound Worker / Agent, re-validated
  * every time through the same ownership check as the X-Amalit-Session header,
  * so a session that has since ended or changed hands stops attributing at
@@ -641,7 +641,7 @@ export async function authenticateBoundMcpSession(
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
-    if (!respondSessionSuperseded(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    if (!respondSessionRefused(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;
   }
   return presented;
@@ -673,7 +673,7 @@ function unregisterMcpTransport(
  */
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   try { await dispatchMcpRequest(req, res); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
 }
 
 async function dispatchMcpRequest(req: Request, res: Response): Promise<void> {
@@ -829,7 +829,7 @@ async function prepareMcpPrincipal(
   // **Spec-026 change** (relative to spec-025):
   // - The legacy `multiple_apps_resolved` HTTP 409 NO LONGER fires here at
   //   session-init time. Spec 026 requires multi-App sessions to OPEN so
-  //   the user can call `hadron_list_apps` + `hadron_set_active_app` to pick an App.
+  //   the user can call `amalit_list_apps` + `amalit_set_active_app` to pick an App.
   // - For multi-App users, `auth.appId` is left unset at session-init and
   //   the resolution is cached for per-tool-call dispatch.
   // - Single-App users continue to get `auth.appId` populated here (regime
@@ -1101,7 +1101,7 @@ async function openOrRejectMcpSession(
 //     one slot per message or is refused whole, and a tool call holds its slot until its work settles or passes the call
 //     deadline, even after its client left. Code that ignores the abort signal can still run past its slot.
 //     `subscriptions/listen`, a long-lived SSE response over POST, is refused outright.
-//   - Encrypted memories cannot be unlocked: `hadron_unlock_memory` and `hadron_lock_memory` hold the key per
+//   - Encrypted memories cannot be unlocked: `amalit_unlock_memory` and `amalit_lock_memory` hold the key per
 //     connection and answer "No active MCP session." here.
 //   - Turning the mode back off strands connected clients: they send no `Mcp-Session-Id`, and the sessionful path
 //     answers a non-initialize request without one with the SDK's 400 "Server not initialized", which clients treat
@@ -1220,7 +1220,7 @@ export async function handleMcpSessionlessRequest(req: Request, res: Response): 
     }
   }
   try { await dispatchMcpSessionlessRequest(req, res, slot); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
   finally { slot?.releaseIfEnded(); }
 }
 
@@ -1289,7 +1289,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',
-        error: { code: -32600, message: `This request does not name one session consistently: the ${MCP_SESSION_HEADER_NAME} header, the session argument of its calls and a hadron_end_session id must all name the same session. A call that names none runs on your stored selection, so in a batch either every call names the session or one ${MCP_SESSION_HEADER_NAME} header names it for all. Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
+        error: { code: -32600, message: `This request does not name one session consistently: the ${MCP_SESSION_HEADER_NAME} header, the session argument of its calls and an amalit_end_session id must all name the same session. A call that names none runs on your stored selection, so in a batch either every call names the session or one ${MCP_SESSION_HEADER_NAME} header names it for all. Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
         id: singleRequestId(req.body),
       });
       return;
@@ -1339,7 +1339,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
-    if (respondSessionSuperseded(res, error)) return;
+    if (respondSessionRefused(res, error)) return;
     const kind = sessionlessFaultKind(error);
     mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
     // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code

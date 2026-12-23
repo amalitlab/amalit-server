@@ -3,7 +3,7 @@
  *
  * A chat message delivered to a reader is not a node read the platform meters:
  * the five delivery doors (GraphQL `teamChatMessages` / `channelMessages`, MCP
- * `hadron_team_chat_read` / `hadron_channel_read`, run tool `team_chat_read`)
+ * `amalit_team_chat_read` / `amalit_channel_read`, run tool `team_chat_read`)
  * stop recording `read` usage events; writes stay recorded and history is not
  * rewritten. This file pins the GraphQL doors and the usage-aggregation
  * surfaces; `server.teamChatUsage5606.test.ts` pins the MCP doors over the real

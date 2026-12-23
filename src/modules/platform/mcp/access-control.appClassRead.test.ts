@@ -6,7 +6,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * Before the fix, `getAppMemoryAccess` reached memories only by walking the
  * App's installed **Agents**, so it never saw a row linked by `Memory.appId`.
  * `canReadMemory` falls through to that map for every non-personal class, so a
- * plain App member's `hadron_get_node` on `chats:team` answered the
+ * plain App member's `amalit_get_node` on `chats:team` answered the
  * no-existence-oracle `Memory not found` — indistinguishable from a mistyped
  * URN, which is why it read as caller error for so long. A global ADMIN passed
  * only via the bypass sitting ABOVE the map check, so an admin-run probe could
@@ -121,10 +121,10 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await getMemoryAccess(db, auth)).has(shared.id)).toBe(true);
     expect(await canReadMemory(db, auth, shared.id)).toBe(true);
 
-    const listed = await createTestableMcpServer(auth).callToolText('hadron_list_memories', {});
+    const listed = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {});
     expect(listed).toContain('eng-team-shared');
 
-    const read = await createTestableMcpServer(auth).callToolText('hadron_get_node', {
+    const read = await createTestableMcpServer(auth).callToolText('amalit_get_node', {
       urn: `hrn:node:${orgId}:eng-team-shared:chats:team`,
     });
     expect(read).not.toContain('Memory not found');
@@ -221,7 +221,7 @@ describe('#1003 — App members can read the App team space', () => {
     // A pure App-key principal with an active session is hard-isolated to
     // sessionScopedMemoryIds — the session memory plus the bound agent's reach.
     // Unlike the GraphQL getAccessibleMemoryIds, this module has no session
-    // branch (hadron_get_node gates on canReadMemory alone), so the team-space
+    // branch (amalit_get_node gates on canReadMemory alone), so the team-space
     // fold has to opt out for that shape or an anonymous end-user session could
     // read chats:team by URN.
     const { agent, app, shared } = await fixture();
@@ -239,7 +239,7 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await getMemoryAccess(db, appKeyInSession)).has(shared.id)).toBe(false);
     expect(await canReadMemory(db, appKeyInSession, shared.id)).toBe(false);
 
-    const read = await createTestableMcpServer(appKeyInSession).callToolText('hadron_get_node', {
+    const read = await createTestableMcpServer(appKeyInSession).callToolText('amalit_get_node', {
       urn: `hrn:node:${orgId}:eng-team-shared:chats:team`,
     });
     expect(read).toContain('Memory not found');
@@ -323,7 +323,7 @@ describe('#1003 — App members can read the App team space', () => {
     expect(await canReadMemory(db, coMemberAuth, shared.id)).toBe(true);
     expect(await canWriteToMemory(db, coMemberAuth, shared.id)).toBe(true);
     const listed = await createTestableMcpServer(coMemberAuth).callToolText(
-      'hadron_list_memories',
+      'amalit_list_memories',
       {},
     );
     expect(listed).toContain('solo-app-shared');
@@ -337,7 +337,7 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await getMemoryAccess(db, coMemberAuth)).has(notes.id)).toBe(false);
     expect(await canReadMemory(db, coMemberAuth, notes.id)).toBe(false);
     expect(await canWriteToMemory(db, coMemberAuth, notes.id)).toBe(false);
-    expect(await createTestableMcpServer(coMemberAuth).callToolText('hadron_list_memories', {})).not.toContain('solo-owner-notes');
+    expect(await createTestableMcpServer(coMemberAuth).callToolText('amalit_list_memories', {})).not.toContain('solo-owner-notes');
   });
 
   it('a user-owned App Worker holder reaches only their working memory (#1513)', async () => {
@@ -377,9 +377,9 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await getMemoryAccess(db, holderAuth)).get(working.id)).toBe('READ_WRITE');
     expect(await canReadMemory(db, holderAuth, working.id)).toBe(true);
     expect(await canWriteToMemory(db, holderAuth, working.id)).toBe(true);
-    expect(await createTestableMcpServer(holderAuth).callToolText('hadron_list_memories', {}))
+    expect(await createTestableMcpServer(holderAuth).callToolText('amalit_list_memories', {}))
       .toContain('personal-worker');
-    expect(await createTestableMcpServer(holderAuth).callToolText('hadron_get_node', {
+    expect(await createTestableMcpServer(holderAuth).callToolText('amalit_get_node', {
       urn: `hrn:node:${owner.id}:personal-worker:note`,
     })).toContain('Worker note');
     expect(await getAccessibleMemoryIds({ db, ...holderAuth } as Context, working.id)).toContain(working.id);

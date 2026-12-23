@@ -12,7 +12,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.js';
 import { coreNeeds } from '../needs.js';
@@ -20,6 +20,10 @@ import { resolveNodeRef } from './entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, EntityNotFoundError, UrnNotQualifiedError } from '../../../shared/lib/entityRef/errors.js';
 import { currentActor } from '../../../shared/lib/requestActor.js';
 import { taskUsedStorage, type TaskUsedScope } from '../../../shared/lib/taskUsedScope.js';
+import { TaskUsedError } from './attestationRefusal.js';
+
+// The refusal lives in `attestationRefusal.ts`, so the error boundary can name it without this file's graph (#8004).
+export { TaskUsedError, type TaskUsedRefusalCode } from './attestationRefusal.js';
 
 /** `authoredWith` as a write door takes it. `task` may be the literal `none`, with a reason and no revision. */
 export interface AuthoredWithInput {
@@ -30,22 +34,6 @@ export interface AuthoredWithInput {
 
 export const NO_TASK = 'none';
 export const TASK_USED_REASON_MAX_LEN = 500;
-
-export type TaskUsedRefusalCode = 'TASK_USED_NOT_IN_LIST' | 'TASK_USED_NONE_NEEDS_REASON' | 'TASK_USED_REQUIRED';
-
-/** Fixed text: no node, memory, Agent or reason (cor:agt:110:02 item 4). */
-const REFUSAL_TEXT: Record<TaskUsedRefusalCode, string> = {
-  TASK_USED_NOT_IN_LIST: 'authoredWith names no role task you may record.',
-  TASK_USED_NONE_NEEDS_REASON: 'authoredWith with task "none" requires a reason.',
-  TASK_USED_REQUIRED: 'This write requires authoredWith: the task you followed, or task "none" with a reason.',
-};
-
-export class TaskUsedError extends GraphQLError {
-  constructor(public readonly code: TaskUsedRefusalCode) {
-    super(REFUSAL_TEXT[code], { extensions: { code } });
-    this.name = 'TaskUsedError';
-  }
-}
 
 export type TaskUsedEnforcement = 'accept' | 'warn' | 'refuse';
 
@@ -186,7 +174,7 @@ export function claimingDoor<A, R>(
 async function runnableTask(tx: Prisma.TransactionClient, ref: string): Promise<{ id: string; memoryId: string; loc: string } | null> {
   let id: string;
   try {
-    ({ id } = await resolveNodeRef(tx as PrismaClient, ref));
+    ({ id } = await resolveNodeRef(tx, ref));
   } catch (error) {
     if (error instanceof EntityNotFoundError || error instanceof AmbiguousLegacyUrnError || error instanceof UrnNotQualifiedError) return null;
     throw error;

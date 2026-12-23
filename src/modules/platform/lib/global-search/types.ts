@@ -1,6 +1,6 @@
 /**
  * Global search — shared types for the cross-entity search engine that backs
- * both the GraphQL `globalSearch` query and the MCP `hadron_search` tool.
+ * both the GraphQL `globalSearch` query and the MCP `amalit_search` tool.
  *
  * Lives in `src/modules/platform/lib/` with NO MCP / GraphQL deps (mirrors `src/modules/core/lib/search.ts`)
  * so both consumers import from a leaf module. Each surface builds a
@@ -16,7 +16,7 @@ export const ALL_ENTITY_TYPES = [
   'app',
   'aiServiceConfig',
   'user',
-  // #3945 (cor:api:050): GraphQL only. MCP hadron_search keeps its seven-value enum and never sets `taskReadGate`.
+  // #3945 (cor:api:050): GraphQL only. MCP amalit_search keeps its seven-value enum and never sets `taskReadGate`.
   'agentTask',
 ] as const;
 export type SearchEntityType = (typeof ALL_ENTITY_TYPES)[number];

@@ -34,7 +34,7 @@ const graphQL = async (userId: string) => {
   return res.body.singleResult;
 };
 const mcp = (userId: string) => createTestableMcpServer(signIn(userId))
-  .callToolText('hadron_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` });
+  .callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${memory.urn}` });
 
 beforeEach(async () => {
   await cleanDb(db);

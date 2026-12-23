@@ -15,7 +15,7 @@ import { publishActor, publishUser } from '../../../shared/lib/requestActor.js';
 import {
   resolveCredentialContextWithStatus, type AuthContext, type CredentialStatus,
 } from '../../auth/middleware/auth.js';
-import { refuseSupersededSession, supersededRefusalOf } from './sessionSuperseded.js';
+import { CredentialBindingRefusal, refuseSupersededSession, supersededRefusalOf } from './sessionSuperseded.js';
 import { loadSessionBinding, type SessionBinding } from './sessionBinding.js';
 import { ownsSession } from './sessionOwnership.js';
 import { normalizeSessionHandle } from './sessionHandle.js';
@@ -50,10 +50,10 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
 /** #1880 (S3): a worker session's credential named another session. Typed and never dropped; says nothing about that session. */
 export const WORKER_CREDENTIAL_OTHER_SESSION = 'WORKER_CREDENTIAL_OTHER_SESSION';
 
-export function otherSessionRefusal(): GraphQLError {
-  return new GraphQLError(
+export function otherSessionRefusal(): CredentialBindingRefusal {
+  return new CredentialBindingRefusal(
     'This credential belongs to one worker session, and the request names another. Leave the session out, or name its own.',
-    { extensions: { code: WORKER_CREDENTIAL_OTHER_SESSION, http: { status: 403 } } },
+    WORKER_CREDENTIAL_OTHER_SESSION, 403,
   );
 }
 
@@ -66,7 +66,7 @@ export function otherSessionRefusal(): GraphQLError {
 async function bindCredentialSession(db: PrismaClient, ctx: AuthContext, own: string, named: string | undefined): Promise<void> {
   if (named && named.trim() !== own) throw otherSessionRefusal();
   const { binding } = await loadSessionBinding(db, ctx, own);
-  if (!binding) throw new GraphQLError('Authentication required', { extensions: { code: 'UNAUTHENTICATED', http: { status: 401 } } });
+  if (!binding) throw new CredentialBindingRefusal('Authentication required', 'UNAUTHENTICATED', 401);
   ctx.sessionId = binding.sessionId;
   publishActor(binding.actor);
 }
@@ -229,7 +229,7 @@ export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, nam
 
 /**
  * The ONE ownership check behind every session binding (#934): the header
- * above, and the MCP connection binding `hadron_start_session` sets (DAC,
+ * above, and the MCP connection binding `amalit_start_session` sets (DAC,
  * #1610 follow-on), which re-validates it on every request. An active session
  * (not ended, not past a hard expiry, not DORMANT) of the caller's own: an App
  * key's own App's session, or a user's own session, never under

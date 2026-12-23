@@ -79,7 +79,7 @@ describe('#2087 development diagnostic boundaries',()=>{
   // #3082: the real-MCP delivery-settings get/set concealment tests were removed with the tools (off over MCP). The same
   // foreign/absent concealment, stable code and no state change is pinned at the GraphQL boundary above (it.each [query, mutation]).
   it.each([
-    ['hadron_get_comment','comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'}],
+    ['amalit_get_comment','comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'}],
   ])('MCP %s also strips diagnostics without changing public fields',async(name,resolver,args)=>{
     const id=await mcpOpen();
     const spy=vi.spyOn(commentQueries as any,resolver).mockRejectedValueOnce(new GraphQLError('refused',{extensions:{code:'FORBIDDEN',appRef:absent,...diagnostics}}));
@@ -90,8 +90,8 @@ describe('#2087 development diagnostic boundaries',()=>{
   it('MCP typed-error mapping strips supplied diagnostic extensions, preserving public extras',async()=>{
     const id=await mcpOpen();
     const spy=vi.spyOn(commentQueries as any,'comment').mockRejectedValueOnce(new GraphQLError('App not found.',{extensions:{code:'APP_NOT_FOUND',appRef:absent,...diagnostics}}));
-    // #3082: hadron_delivery_settings_get is off over MCP; hadron_get_comment exercises the same typed-error mapping.
-    const result=await tool(id,'hadron_get_comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'});
+    // #3082: amalit_delivery_settings_get is off over MCP; amalit_get_comment exercises the same typed-error mapping.
+    const result=await tool(id,'amalit_get_comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'});
     spy.mockRestore(); expect(result.isError).toBe(true); expect(result.content[0].text).toContain(`appRef: ${absent}`); noDiagnostics(result);
   });
 });

@@ -158,13 +158,13 @@ describe('hadron-internal#94 the write gates bound an organization App\'s rows t
     for (const p of principals.filter((x) => !x.name.startsWith('platform'))) {
       const mcp = createTestableMcpServer(p.auth());
       const loc = `m${principals.indexOf(p)}`;
-      await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${own.urn}:${loc}`, name: 'ok', content: 'x' });
+      await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${own.urn}:${loc}`, name: 'ok', content: 'x' });
       expect(await db.node.count({ where: { memoryId: own.id, loc } }), p.name).toBe(1);
-      const refused = await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${foreign.urn}:${loc}`, name: 'no', content: 'x' });
-      const missing = await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${missingUrn}:${loc}`, name: 'no', content: 'x' });
+      const refused = await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${foreign.urn}:${loc}`, name: 'no', content: 'x' });
+      const missing = await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${missingUrn}:${loc}`, name: 'no', content: 'x' });
       expect(refused.replaceAll(foreign.urn, '<ref>'), p.name).toBe(missing.replaceAll(missingUrn, '<ref>'));
-      const upd = await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
-      const updMissing = await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${missingUrn}:doc`, content: 'no' });
+      const upd = await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
+      const updMissing = await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${missingUrn}:doc`, content: 'no' });
       expect(upd.replaceAll(foreign.urn, '<ref>'), `${p.name}: update`).toBe(updMissing.replaceAll(missingUrn, '<ref>'));
     }
     expect(await db.node.count({ where: { memoryId: foreign.id } })).toBe(1);
@@ -177,11 +177,11 @@ describe('hadron-internal#94 the write gates bound an organization App\'s rows t
     const both = await user(8, ['ADMIN']);
     await db.orgMember.create({ data: { organizationId: org.id, userId: both, role: 'CONTRIBUTOR' } as never });
     const mcp = createTestableMcpServer(userAuth(both, ['ADMIN']));
-    const text = await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
+    const text = await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
     expect(text).toContain('Write access denied for this memory.');
     expect(text).not.toContain('You participate in this memory\'s App');
     expect(text).not.toContain('This memory belongs to an App');
-    expect(text).not.toContain('hadron_set_active_app');
+    expect(text).not.toContain('amalit_set_active_app');
     expect((await db.node.findFirstOrThrow({ where: { memoryId: foreign.id, loc: 'doc' } })).content).toBe('body foreign');
   }, 30_000);
 
@@ -351,7 +351,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 4,
-  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 29,
+  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 32,
   'src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 3,
@@ -374,16 +374,17 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  // #6352: hadron_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
-  // gate is the one that carries the bound); #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate)
-  // for the access labels of read-only rows. #7499 PR 2 moved hadron_list_memories, unchanged, to core: its three calls
-  // left server.ts (11 -> 8) for memoryListTools.ts; the total is unchanged. #7499 PR 3 moved hadron_create_parent_node,
-  // hadron_create_node and hadron_update_node, unchanged: three more left (8 -> 5), same total.
-  'src/composition/mcp/server.ts': 5,
-  'src/modules/core/mcp/memoryListTools.ts': 3, // #6352, #6715: hadron_list_memories, as above
-  'src/modules/core/mcp/nodeWriteTools.ts': 2, // #7499 PR 3: hadron_create_node and hadron_update_node, one each
-  'src/modules/core/mcp/parentNodeTools.ts': 1, // #7499 PR 3: hadron_create_parent_node, as above
-  'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: hadron_sync_graph's canWriteToMemory moved with the tool
+  // #6352: amalit_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
+  // gate is the one that carries the bound); #6715: amalit_list_memories asks filterWritableMemoryIds (the batch write gate)
+  // for the access labels of read-only rows. #7499 PR 2 moved amalit_list_memories, unchanged, to core: its three calls
+  // left server.ts (11 -> 8) for memoryListTools.ts; the total is unchanged. #7499 PR 3 moved amalit_create_parent_node,
+  // amalit_create_node and amalit_update_node, unchanged: three more left (8 -> 5), same total. #7499 PR 4 moved
+  // amalit_delete_node and amalit_move_node, unchanged: the last five left (5 -> 0) for nodeDeleteMoveTools.ts.
+  'src/modules/core/mcp/nodeDeleteMoveTools.ts': 5, // #7499 PR 4: delete 2, move 3, as above
+  'src/modules/core/mcp/memoryListTools.ts': 3, // #6352, #6715: amalit_list_memories, as above
+  'src/modules/core/mcp/nodeWriteTools.ts': 2, // #7499 PR 3: amalit_create_node and amalit_update_node, one each
+  'src/modules/core/mcp/parentNodeTools.ts': 1, // #7499 PR 3: amalit_create_parent_node, as above
+  'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: amalit_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 // #6715: filterWritableMemoryIds is the batch form of canWriteToMemory (the same row gate), so its callers are listed too.

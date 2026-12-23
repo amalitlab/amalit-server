@@ -25,7 +25,7 @@
  * shared lifecycle gate (`resumeOwnLapsedSessionInTx`), and starting the next one through startSession's.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient, SessionType } from '../../../generated/prisma/index.js';
+import type { Prisma, SessionType } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { isSessionLive, loadLastEventBySession, OPEN_SESSION_SCAN_CAP, recentlyTouchedFilter } from './sessionActivity.js';
 
@@ -38,7 +38,7 @@ export const RESUME_CLAIM_TTL_MS = 60_000;
  */
 const CANDIDATE_CAP = 50;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The one refusal for "nothing to resume": absent, expired, used, someone else's and unauthenticated alike. */
 export const nothingToResume = () =>
@@ -81,7 +81,7 @@ export async function writeResumeClaim(
       data: { id: generateId(), appId: s.appId, sessionId: s.sessionId, workerId: s.workerId, holderUserId: s.holderUserId, issuedAt: now, expiresAt },
     });
   };
-  if ('$transaction' in db) await (db as PrismaClient).$transaction(write);
+  if ('$transaction' in db) await db.$transaction(write);
   else await write(db as Prisma.TransactionClient);
   return { expiresAt };
 }
@@ -134,7 +134,7 @@ export async function consumeResumeClaim(db: Db, claimId: string, holderUserId: 
         AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')`;
     return n === 1;
   };
-  return '$transaction' in db ? (db as PrismaClient).$transaction(run) : run(db as Prisma.TransactionClient);
+  return '$transaction' in db ? db.$transaction(run) : run(db as Prisma.TransactionClient);
 }
 
 /** The fast path cannot decide: more possibly-live sessions than one scan holds. */

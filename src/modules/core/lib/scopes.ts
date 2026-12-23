@@ -27,7 +27,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { Prisma, Scope } from '../../../generated/prisma/index.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
   isOrgMemberOrAdmin,
@@ -52,6 +52,7 @@ import { forbiddenError } from '../../../shared/lib/refusals.js';
 import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
 import { OrganizationNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isAppRefResolutionFailure } from '../../../shared/lib/entityRef/appRefResolutionFailure.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The ladder's built-in tokens (D-2026-09-13-002); a scope may not take either name. */
 export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set(['global', 'app']);
@@ -165,7 +166,7 @@ export async function requireScopeWrite(ctx: Context, scope: ScopeOwnerColumns):
  * brings — the same reach `resolveScopeByNameInApp` gives it — and nothing
  * else.
  */
-export async function canReadScope(ctx: Context, scope: ScopeOwnerColumns): Promise<boolean> {
+export async function canReadScope(ctx: ContextBase, scope: ScopeOwnerColumns): Promise<boolean> {
   if (!ctx.userId && ctx.appId) {
     const reach = await keyScopeReach(ctx, ctx.appId);
     return (
@@ -199,7 +200,7 @@ export interface ScopeContext extends OwnerContext {
  * `scopes(filter.appRef)` list so the gate cannot be omitted by one of them
  * (plan §8, `a-gate-a-caller-can-omit`).
  */
-export async function scopeContextIfReadable(ctx: Context, id: string): Promise<ScopeContext | null> {
+export async function scopeContextIfReadable(ctx: ContextBase, id: string): Promise<ScopeContext | null> {
   const kind = contextOwnerKind();
   if (!kind) return null;
   const context = await kind.context!.of({ ctx, id });
@@ -219,7 +220,7 @@ function registeredBrings(brought: OwnerContext['brings']): OwnerContext['brings
  * registered context kind.
  */
 async function keyScopeReach(
-  ctx: Context,
+  ctx: ContextBase,
   id: string,
 ): Promise<{ own: { column: OwnerColumn; id: string } | null; organizationId: string | null; brings: OwnerContext['brings'] }> {
   const kind = contextOwnerKind();
@@ -296,7 +297,7 @@ export async function resolveScopeMemoryRefs(ctx: Context, memoryRefs: string[])
 }
 
 /** The scope's ordered memory ids, as stored (no access applied — see explainScope). */
-export async function scopeMemoryIds(db: Context['db'], scopeId: string): Promise<string[]> {
+export async function scopeMemoryIds(db: DbClient, scopeId: string): Promise<string[]> {
   // Live memories only: deleteMemory soft-deletes, so the FK cascade never
   // runs and the join row survives its memory (Codex on PR #1160). A tombstone
   // must not be counted, hidden or "dropped" — for every caller it is gone.
@@ -316,7 +317,7 @@ export async function scopeMemoryIds(db: Context['db'], scopeId: string): Promis
  * part, so a shadowed scope the caller cannot see neither wins nor is listed.
  */
 export async function resolveScopeByNameInApp(
-  ctx: Context,
+  ctx: ContextBase,
   name: string,
   appId: string,
 ): Promise<{ winner: Scope | null; shadowed: Scope[]; ambiguousAmong: Scope[] }> {
@@ -371,7 +372,7 @@ export interface ScopeExplanation {
  * stubbed task-customization operation will consume (D-2026-09-13-005: search
  * itself never uses the order and never dedupes).
  */
-export async function explainScope(ctx: Context, scopeId: string, loc?: string | null): Promise<ScopeExplanation> {
+export async function explainScope(ctx: ContextBase, scopeId: string, loc?: string | null): Promise<ScopeExplanation> {
   const ordered = await scopeMemoryIds(ctx.db, scopeId);
   const accessible = await getAccessibleMemoryIds(ctx);
   const { kept, droppedIds } = narrowToAccessible(ordered, new Set(accessible));
@@ -426,7 +427,7 @@ export interface SearchScopeResolution {
  * still intersected with the gate's output by the caller (plan §4.2 step 3).
  * System-class memories are left out, as the broad search leaves them out.
  */
-export async function appScopeMemoryIds(db: Context['db'], appId: string): Promise<string[]> {
+export async function appScopeMemoryIds(db: DbClient, appId: string): Promise<string[]> {
   const kind = contextOwnerKind();
   return kind ? kind.context!.listedMemories({ db, id: appId }) : [];
 }
@@ -461,7 +462,7 @@ export interface ResolveSearchScopeArgs {
  * to nothing the caller may read.
  */
 export async function resolveSearchScope(
-  ctx: Context,
+  ctx: ContextBase,
   args: ResolveSearchScopeArgs,
 ): Promise<SearchScopeResolution | null> {
   const named = args.scopeArg?.trim() || null;
@@ -530,7 +531,7 @@ export async function resolveSearchScope(
  * claims throws {@link OwnerKindMissingError}, as {@link ownerTypeOf} does: the gates never hand on such a row, so reaching
  * it is a wiring fault, never an answer (#7755; it answered null before).
  */
-export async function scopeOwnerUrn(db: Context['db'], scope: ScopeOwnerColumns): Promise<string | null> {
+export async function scopeOwnerUrn(db: DbClient, scope: ScopeOwnerColumns): Promise<string | null> {
   const column = ownerColumnOf(scope);
   if (column) {
     const kind = ownerKindByColumn(column);
@@ -541,7 +542,7 @@ export async function scopeOwnerUrn(db: Context['db'], scope: ScopeOwnerColumns)
   return null;
 }
 
-async function scopeView(ctx: Context, scope: Scope, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
+async function scopeView(ctx: ContextBase, scope: Scope, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
   const ex = await explainScope(ctx, scope.id);
   const ownerUrn = await scopeOwnerUrn(ctx.db, scope);
   return {
@@ -555,7 +556,7 @@ async function scopeView(ctx: Context, scope: Scope, source: SearchScopeResoluti
   };
 }
 
-async function appView(ctx: Context, appId: string, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
+async function appView(ctx: ContextBase, appId: string, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
   const urn = (await contextOwnerKind()?.urnOf({ db: ctx.db, id: appId, includeRemoved: false })) ?? null;
   const listed = await appScopeMemoryIds(ctx.db, appId);
   const accessible = await getAccessibleMemoryIds(ctx);
@@ -579,7 +580,7 @@ async function appView(ctx: Context, appId: string, source: SearchScopeResolutio
  * accessible set still bounds the list, so nothing outside the key's reach can enter. An organization's App never
  * reaches here (its `global` is the org view), and a deleted or orphaned App names no owner.
  */
-async function userOwnedViewOwner(ctx: Context): Promise<string | null> {
+async function userOwnedViewOwner(ctx: ContextBase): Promise<string | null> {
   if (ctx.userId) return ctx.userId;
   if (!ctx.appId) return null;
   const app = await ctx.db.app.findFirst({
@@ -590,7 +591,7 @@ async function userOwnedViewOwner(ctx: Context): Promise<string | null> {
 }
 
 async function globalView(
-  ctx: Context,
+  ctx: ContextBase,
   activeOrg: ActiveOrgResolution | null,
   source: SearchScopeResolution['source'],
 ): Promise<SearchScopeResolution> {
@@ -632,7 +633,7 @@ async function globalView(
     throw new GraphQLError(
       namedNotMember
         ? 'The named organization is not one you are a member of.'
-        // #1173: `orgId` is a GraphQL argument and `hadron_set_active_org` an
+        // #1173: `orgId` is a GraphQL argument and `amalit_set_active_org` an
         // MCP tool — a CLI user can type neither, and a portal user can click
         // neither. State the condition all three surfaces share.
         : `You belong to ${activeOrg.memberOrgIds.length} organizations and none is active.`,
@@ -680,7 +681,7 @@ async function globalView(
  * its App. Shared by `findNodes` and `globalSearch` so the two cannot drift.
  */
 export async function resolveNamedScopeForQuery(
-  ctx: Context,
+  ctx: ContextBase,
   scopeArg: string,
   appRef: string | null,
   orgId: string | null,
@@ -759,7 +760,7 @@ export interface RunScopeSnapshot {
  * organization. A scope from elsewhere would let a trigger author smuggle a
  * lens the App never had; refused as input, with no existence tell.
  */
-export async function resolveScopeForTrigger(ctx: Context, appId: string, scopeRef: string): Promise<string> {
+export async function resolveScopeForTrigger(ctx: ContextBase, appId: string, scopeRef: string): Promise<string> {
   const ref = scopeRef.trim();
   const refuse = () => badInput("No readable scope matches in this App's context.");
   const context = await scopeContextIfReadable(ctx, appId);
@@ -785,7 +786,7 @@ export async function resolveScopeForTrigger(ctx: Context, appId: string, scopeR
 }
 
 /** Snapshot a trigger's scope for a run at mint; null when the scope is gone (⇒ `app`). */
-export async function snapshotScopeForTrigger(db: Context['db'], scopeId: string): Promise<RunScopeSnapshot | null> {
+export async function snapshotScopeForTrigger(db: DbClient, scopeId: string): Promise<RunScopeSnapshot | null> {
   // ONE statement for the row and its ordered list, so a concurrent
   // updateScope cannot land between them and leave a snapshot that pairs old
   // metadata with a new list (Copilot on PR #1163). Live memories only, as
@@ -864,7 +865,7 @@ export function mergeDegraded(existing: string | null | undefined, extra: string
 }
 
 /** The GraphQL / MCP projection of a resolution: URNs only for readable memories. */
-export async function scopeInfoOf(ctx: Context, r: SearchScopeResolution) {
+export async function scopeInfoOf(ctx: ContextBase, r: SearchScopeResolution) {
   const memoryUrns = r.memoryIds
     ? (await ctx.db.memory.findMany({ where: { id: { in: r.memoryIds } }, select: { id: true, urn: true } }))
         .sort((a, b) => r.memoryIds!.indexOf(a.id) - r.memoryIds!.indexOf(b.id))

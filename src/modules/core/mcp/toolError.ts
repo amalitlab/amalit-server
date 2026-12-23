@@ -8,7 +8,7 @@ import { isPrismaClientError } from '../../../shared/lib/prismaErrors.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
-import { attestationRefusalResult } from '../lib/authoringAttestation.js';
+import { attestationRefusalResult } from '../lib/attestationRefusal.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
@@ -20,7 +20,7 @@ import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { NODE_URN_PREFIX } from '../../../shared/lib/urnScheme.js';
-import { throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
+import { throwOnInvalidEntryCondition } from '../lib/edge-conditions/throwOnInvalidEntryCondition.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
@@ -72,9 +72,8 @@ export function refusalResult(text: string) {
 
 /**
  * #700: a caught URN library refusal as a tool result. A federated `<urn>@<instance>` is led by its code,
- * `[federation_not_supported]`; any other refusal keeps its text. #7499: the composition's `urnRefusalResult`
- * (`composition/mcp/toolRefusals.ts`) for `core`'s tools, with the same answer: the federated one is the slot
- * `toolRefusal`'s, whose filler answers it with that very function.
+ * `[federation_not_supported]`; any other refusal keeps its text. The federated answer is the slot `toolRefusal`'s
+ * (#7499; its filler is `composition/mcp/toolRefusals.ts`). #7902: the only one; the composition's tools use it too.
  */
 export function urnRefusalResult(error: UrnParseError | UrnNotQualifiedError): ToolRefusalResult {
   return moduleRefusalResult(error) ?? refusalResult(refusalText(error));

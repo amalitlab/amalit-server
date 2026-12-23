@@ -13,10 +13,10 @@
 import { GraphQLError } from 'graphql';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
 import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
-import { managesApp } from '../auth/appManagement.js';
+import { managesApp, managesOnlyByPlatformRole } from '../auth/appManagement.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { requireSecretReadClientIssuer } from '../secrets/readClientIssuer.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from './memoryManager.js';
@@ -27,7 +27,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
  * also needs a manager of that Agent (hadron-internal#135, hrn:node:hadronmemory.com:specs:cor:dmo:050:13), the rule the grant's
  * use already judges (`signerStillEligible`, bootPromptGrant.ts); every other node-specific part is judged there alone.
  */
-async function requireAppManager(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireAppManager(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
@@ -44,11 +44,22 @@ async function requireAppManager(ctx: Context, appRef: string, values?: unknown)
   }
 }
 
+/**
+ * hadron-internal#162 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): {@link requireAppManager}, and the signer manages the App
+ * in their own right, not by a platform role alone.
+ */
+async function requireAppManagerInOwnRight(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
+  await requireAppManager(ctx, appRef, values);
+  const { id } = await resolveAppRef(ctx.db, appRef);
+  const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  if (!app || (await managesOnlyByPlatformRole(ctx, app))) throw authorizationDenied();
+}
+
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */
-type IssuerGate = (ctx: Context, appRef: string, values?: unknown) => Promise<unknown>;
+type IssuerGate = (ctx: ContextBase, appRef: string, values?: unknown) => Promise<unknown>;
 
 /** The read-client issuer rule (plan R4): judged on the secret the grant names, in the App the grant is for. Any mismatch is the one refusal. */
-async function requireSecretReadIssuer(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireSecretReadIssuer(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const id = values && typeof values === 'object' && !Array.isArray(values) ? (values as Record<string, unknown>).secret : undefined;
   if (typeof id !== 'string') throw authorizationDenied();
   const { id: appId } = await resolveAppRef(ctx.db, appRef);
@@ -70,7 +81,7 @@ function valueOf(values: unknown, name: string): unknown {
  *    `managesGrantMemory`). A member who only reads one cannot, and one unmanaged memory refuses the whole grant.
  * Unknown, deleted, unmanaged, empty and mixed values are the one refusal.
  */
-async function requireMemoryReadApprover(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireMemoryReadApprover(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const v = valueOf(values, 'memory');
   const ids = Array.isArray(v) ? v : [v];
   if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string' && x !== '*') || !ctx.userId) throw authorizationDenied();
@@ -96,7 +107,7 @@ async function requireMemoryReadApprover(ctx: Context, appRef: string, values?: 
  * form, so a value naming the App's organization is refused here as at creation. Unknown, deleted, unmanaged and empty values are the
  * one refusal.
  */
-async function requireMemoryWriteApprover(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireMemoryWriteApprover(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   const v = valueOf(values, 'memory');
   const ids = Array.isArray(v) ? v : [v];
   if (ids.length === 0 || !ids.every((x): x is string => typeof x === 'string' && x !== '*') || !ctx.userId) throw authorizationDenied();
@@ -112,6 +123,7 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
   APP_SCHEDULE_ADMIN: requireScheduleAdmin,
   APP_WEBHOOK_ADMIN: requireScheduleAdmin,
   APP_MANAGER: requireAppManager,
+  APP_MANAGER_OWN_RIGHT: requireAppManagerInOwnRight,
   SECRET_READ_CLIENT: requireSecretReadIssuer,
   MEMORY_READ_APPROVER: requireMemoryReadApprover,
   MEMORY_WRITE_APPROVER: requireMemoryWriteApprover,
@@ -125,7 +137,7 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
  * App is necessary, never sufficient. An unknown action, or one whose rule has no gate, has NO issuer: it refuses everyone,
  * platform admins included. Never answers for a caller it cannot identify.
  */
-export async function requireActionIssuer(ctx: Context, actionName: string, appRef: string, values?: unknown): Promise<void> {
+export async function requireActionIssuer(ctx: ContextBase, actionName: string, appRef: string, values?: unknown): Promise<void> {
   const action = PLATFORM_ACTIONS.find((a) => a.name === actionName);
   // #3730 item 1: an OWN-property hit on the closed record only — a plain Record lookup would answer an inherited property
   // name ('toString' is a function that never refuses; '__proto__' an object that is not callable), so a rule key that only

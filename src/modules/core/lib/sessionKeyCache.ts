@@ -77,7 +77,7 @@ export function sessionKeyReleasedHint(): string {
   const hours = Math.round((ttlMs() / 3_600_000) * 10) / 10;
   return (
     `If this memory was unlocked earlier, its key was released after ${hours}h unused ` +
-    '(the key-cache TTL, a security setting); unlock it again with hadron_unlock_memory.'
+    '(the key-cache TTL, a security setting); unlock it again with amalit_unlock_memory.'
   );
 }
 
@@ -174,7 +174,7 @@ export class SessionKeyCache {
   }
 
   /**
-   * Release ONE memory's key from a session (spec 041 hadron_lock_memory)
+   * Release ONE memory's key from a session (spec 041 amalit_lock_memory)
    * without touching the session's other keys. Removes the key entirely
    * when this was the last holding session.
    */

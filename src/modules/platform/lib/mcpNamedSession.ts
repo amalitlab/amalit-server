@@ -28,6 +28,7 @@ import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { currentToolName } from '../../../shared/mcp/renamedToolNames.js';
 
 /** Every tools/call message of a request body (one, or a batch). */
 function toolCalls(body: unknown): Array<{ params: { name?: unknown; arguments?: Record<string, unknown> } }> {
@@ -45,12 +46,12 @@ function trimmedName(value: unknown): string | null {
   return t.length > 0 ? t : null;
 }
 
-/** `hadron_end_session` names its session in `id` (the same table the tool gate reads: `SESSION_ARGUMENT`). */
-const END_SESSION_TOOL = 'hadron_end_session';
+/** `amalit_end_session` names its session in `id` (the same table the tool gate reads: `SESSION_ARGUMENT`). */
+const END_SESSION_TOOL = 'amalit_end_session';
 
 /**
  * What a request SAYS about its session, before any name is resolved: the header, the `session` argument of each tool
- * call, how many tool calls name none, and the `id` of each `hadron_end_session` (a target, judged only for agreement).
+ * call, how many tool calls name none, and the `id` of each `amalit_end_session` (a target, judged only for agreement).
  */
 export function sessionNamesOfRequest(headerValue: string | string[] | undefined, body: unknown) {
   const header = trimmedName(Array.isArray(headerValue) ? headerValue[0] : headerValue);
@@ -61,7 +62,7 @@ export function sessionNamesOfRequest(headerValue: string | string[] | undefined
     const arg = trimmedName(call.params.arguments?.session);
     if (arg) args.add(arg);
     else unnamedCalls += 1;
-    if (call.params.name === END_SESSION_TOOL) {
+    if (currentToolName(call.params.name) === END_SESSION_TOOL) {
       const id = trimmedName(call.params.arguments?.id);
       if (id) endIds.add(id);
     }
@@ -77,7 +78,7 @@ export function sessionNamesOfRequest(headerValue: string | string[] | undefined
  *   - the header and an argument, or two calls of one batch, that name different sessions;
  *   - a batch where some tool calls name a session and others name none, with no header over them all (the unnamed ones
  *     would run in the named one's selection instead of the stored one they ask for);
- *   - a `hadron_end_session` whose `id` is not the session the request names.
+ *   - an `amalit_end_session` whose `id` is not the session the request names.
  * A name that does not resolve stands for itself, so two different unresolvable names still conflict.
  */
 export async function namedSessionOfRequest(
@@ -93,7 +94,7 @@ export async function namedSessionOfRequest(
   // The SAME resolver binding uses (id first, then handle), so the conflict check and the bind agree on every name.
   // Each name is resolved ONCE here and never again: `binding` null means it resolved to no session of the caller's, so
   // it stands for itself, and `supersededRefusal` carries the one refusal this name owes, already built, to be raised after the comparison.
-  // One resolution per RAW name, even when a selector and a `hadron_end_session` id repeat it.
+  // One resolution per RAW name, even when a selector and an `amalit_end_session` id repeat it.
   const seen = new Map<string, NamedSessionOutcome>();
   const resolveOnce = async (raw: string): Promise<NamedSessionOutcome> => {
     const known = seen.get(raw);
@@ -158,7 +159,8 @@ export async function deriveSessionSelection(
   const ctx = {
     db,
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId, workerCredential: auth.workerCredential,
+    userId: auth.userId,
+    workerCredential: auth.workerCredential,
     appId: auth.appId,
     sessionId: auth.sessionId,
     roles: auth.roles as Context['roles'],
@@ -214,7 +216,7 @@ export async function deriveSessionSelection(
   return restored;
 }
 
-/** What `hadron_set_active_*` writes onto a named session (the sessionless counterpart of the stored client selection). */
+/** What `amalit_set_active_*` writes onto a named session (the sessionless counterpart of the stored client selection). */
 export interface SessionSelectionPatch {
   appId?: string | null;
   memoryId?: string | null;
@@ -240,10 +242,10 @@ export async function saveSessionSelection(db: PrismaClient, sessionId: string, 
 }
 
 /**
- * #6233 (cor:sec:040:04): hold a memory's key under a NAMED session, for `hadron_unlock_memory` on sessionless `/mcp`.
+ * #6233 (cor:sec:040:04): hold a memory's key under a NAMED session, for `amalit_unlock_memory` on sessionless `/mcp`.
  *
  * The holder is the Session record id itself, in a namespace apart from the sessionful `mcp:<transport id>` holder, so
- * the two never release each other's holding. Every path that ends a session (`hadron_end_session` and `endSession`,
+ * the two never release each other's holding. Every path that ends a session (`amalit_end_session` and `endSession`,
  * a supersede on rebind, the reaper's hard expiry, the host and restart doors) already evicts by that id, and the
  * cache's own idle TTL applies as to any holding.
  *

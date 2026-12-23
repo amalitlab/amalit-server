@@ -10,9 +10,9 @@ import { lockAppInstallations } from './appInstallations.js';
  * joinApp's categorical refusal to self-grant `owner`.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** What a new Agent offers (R211). Existing Agents keep what they have; nothing backfills. */
 export const DEFAULT_MEMBER_ROLES: readonly string[] = ['owner', 'member'];

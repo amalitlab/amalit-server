@@ -83,7 +83,7 @@ describe('#1036 no-reap hard expiry', () => {
     const row = await session();
     expect(await preserveHeartbeatIfLapsed(db as never, row.id)).toEqual({ updatedAt: row.updatedAt });
   });
-  // #3082: hadron_team_chat_post is off over MCP; the same refusal is pinned at the two resolvers it delegated to.
+  // #3082: amalit_team_chat_post is off over MCP; the same refusal is pinned at the two resolvers it delegated to.
   it.each([false, true])('post refuses expiry with no heartbeat through the resolver (channel=%s)', async (channelPath) => {
     const row = await session();
     const memory = await db.memory.create({ data: { organizationId: (await db.app.findUniqueOrThrow({ where: { id: app.id } })).organizationId,
@@ -98,7 +98,7 @@ describe('#1036 no-reap hard expiry', () => {
   it('MCP whoami reports hard expiry, not a resumable idle lapse', async () => {
     const row = await session();
     const tool = createTestableMcpServer({ userId: holder.id, roles: ['READER'], clientId: `user:${holder.id}` });
-    const out = await tool.callToolText('hadron_whoami', {});
+    const out = await tool.callToolText('amalit_whoami', {});
     expect(out).toContain(row.id);
     expect(out).toContain('liveness: EXPIRED');
     expect(out).not.toContain('RESUMES it');

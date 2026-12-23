@@ -19,7 +19,7 @@ import { typeDefs } from './typeDefs.js';
 const FORBIDDEN: ReadonlyArray<{ readonly name: string; readonly pattern: RegExp }> = [
   { name: 'a person', pattern: /\bHolger\b/ },
   { name: 'a ruling label', pattern: /\bR\d+\b|\b[Rr]ulings? [0-9]|\bruling [A-D]\b|\bruling \([a-d]\)|\bRuling [A-Z]{2}-\d|\b[Oo]ption [A-D]\b/ },
-  { name: 'a decision label', pattern: /\bD-\d{4}-\d{2}-\d{2}|\bV\d{2}\b/ },
+  { name: 'a decision label', pattern: /\bD-\d{4}-\d{2}-\d{2}|\bV\d{2}\b|\bdecision [A-Z]\d/ },
   { name: 'a question code', pattern: /\bQ(?!R\b)[A-Z]{1,3}\d*\b|\bQ\d\b/ },
 ];
 
@@ -103,6 +103,7 @@ describe('#7894 published GraphQL descriptions', () => {
     ['a ruling label', 'Typed so (option A).'],
     ['a decision label', 'Scope (D-2026-09-13-004).'],
     ['a decision label', 'Cited as V56.'],
+    ['a decision label', 'A typed launcher profile (decision G1).'],
     ['a question code', 'Answered (QEG).'],
     ['a question code', 'Answered QPX.'],
     ['a question code', 'Answered Q1.'],

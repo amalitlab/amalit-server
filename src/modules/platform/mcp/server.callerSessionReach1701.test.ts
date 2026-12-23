@@ -65,7 +65,7 @@ describe('#1701 case 8: the session ARGUMENT attributes, it never grants reach',
   it('an UNBOUND App key naming its session in the call still cannot write that session\'s memory', async () => {
     const { app, session } = await appWithSession('unbound');
     const s = await session('s');
-    const text = await createTestableMcpServer(appKey(app.id)).callToolText('hadron_create_node', {
+    const text = await createTestableMcpServer(appKey(app.id)).callToolText('amalit_create_node', {
       urn: `hrn:node:${orgId}:unbound-s:widened`, name: 'widened', session: s.session.id,
     });
     // The session VALIDATES (it is the App's own), so the refusal is the
@@ -79,13 +79,13 @@ describe('#1701 case 8: the session ARGUMENT attributes, it never grants reach',
     const mine = await session('mine');
     const theirs = await session('theirs');
     const server = createTestableMcpServer(appKey(app.id, mine.session.id));
-    await server.callToolText('hadron_create_node', {
+    await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${orgId}:bound-theirs:crossed`, name: 'crossed', session: theirs.session.id,
     });
     expect(await nodeIn(theirs.memory.id, 'crossed')).toBeNull();
     // Its own bound memory is still writable, and the write is credited to
     // the session it names.
-    await server.callToolText('hadron_create_node', {
+    await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${orgId}:bound-mine:own`, name: 'own', session: mine.session.id,
     });
     expect(await nodeIn(mine.memory.id, 'own')).not.toBeNull();
@@ -95,7 +95,7 @@ describe('#1701 case 8: the session ARGUMENT attributes, it never grants reach',
     const a = await appWithSession('appa');
     const b = await appWithSession('appb');
     const foreign = await b.session('s');
-    const text = await createTestableMcpServer(appKey(a.app.id)).callToolText('hadron_create_node', {
+    const text = await createTestableMcpServer(appKey(a.app.id)).callToolText('amalit_create_node', {
       urn: `hrn:node:${orgId}:appb-s:foreign`, name: 'foreign', session: foreign.session.id,
     });
     expect(text).toContain('[session_not_bound]');

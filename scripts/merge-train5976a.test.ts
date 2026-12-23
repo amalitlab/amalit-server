@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error — plain .mjs module without declarations
-import { testTrain, runBuiltSuite, execSuiteCommand } from './merge-train-test.mjs';
+import { BISECT_CULPRIT_NOTE, testTrain, runBuiltSuite, execSuiteCommand } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
 
 const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
 const REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
@@ -38,7 +40,7 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.suite).toBe('FAIL');
     expect(result.failures).toEqual([A, B]);
-    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('does not invent a culprit for an interaction-only failure', async () => {
     const runSuite = suiteBy((n) => (n.includes(1) && n.includes(3) ? [A] : []));
@@ -55,12 +57,12 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     const runSuite = suiteBy((n) => [B, ...(n.includes(1) ? [A] : [])]);
     const result = await testTrain(batch, { runSuite, rebuild });
     // B is on the base and A is not, so PR 1 owns A alone.
-    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('finds a regression in the second half when the base fails B and both halves reproduce B', async () => {
     const runSuite = suiteBy((n) => [B, ...(n.includes(3) ? [A] : [])]);
     const result = await testTrain(batch, { runSuite, rebuild });
-    expect(result.culprit).toEqual({ number: 3, head: '3'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 3, head: '3'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('keeps a stable failure that sits beside a flaky one on the base', async () => {
     // B flakes on the base only; PR 2 consistently fails A and B.
@@ -76,7 +78,7 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     };
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(baseRuns).toBe(2);
-    expect(result.culprit).toEqual({ number: 2, head: '2'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 2, head: '2'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('names the flake reason when everything the batch failed flakes on the base', async () => {
     const runSuite = async (b: { merged: Pr[] }, files: string[] | null) => {
@@ -174,7 +176,7 @@ describe('#5976 item 3: runner failures', () => {
   it('an unknown exit status is an ERROR even beside a readable passing report', async () => {
     for (const code of [null, undefined, 'x', NaN]) {
       const run = async (_c: string, _a: string[], o: { report?: string }) => ({ code, report: o.report ? JSON.stringify(report) : undefined });
-      const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run, ...opts });
+      const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...opts });
       expect(r.status).toBe('ERROR');
       expect(r.reason).toMatch(/exit status unknown/);
       expect(r.failures).toEqual([]);
@@ -182,13 +184,13 @@ describe('#5976 item 3: runner failures', () => {
   });
   it('names the signal or spawn error that left the exit status unknown', async () => {
     const run = async () => ({ code: null, signal: 'SIGTERM', error: 'spawn pnpm ENOENT', report: JSON.stringify(report) });
-    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run, ...opts });
+    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...opts });
     expect(r.reason).toMatch(/signal SIGTERM, error: spawn pnpm ENOENT/);
   });
   it('a real vitest-shaped report passes through runBuiltSuite, skipped tests excluded from executed', async () => {
     const real = { ...report, numTotalTests: 2, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }, { status: 'skipped', fullName: 'later' }] }] };
     const run = async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? JSON.stringify(real) : undefined, unhandledReport: CLEAN });
-    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run, ...opts });
+    const r = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...opts });
     expect(r).toEqual({ status: 'PASS', failures: [], executed: [{ file: 'src/a.test.ts', tests: ['ok'] }] });
   });
   it('a child killed by a signal reports no exit code, not exit 1', () => {
@@ -221,14 +223,14 @@ describe('#5976 item 3: runner failures', () => {
       calls.push(a);
       return { code: 0, unhandledReport: CLEAN, report: o.report ? JSON.stringify({ ...report, testResults: [{ name: '/disk/train/src/a b.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }, { name: '/disk/train/src/c.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'ok' }] }] }) : undefined };
     };
-    const r = await runBuiltSuite(batch, ['src/a b.test.ts', 'src/c.test.ts'], { isolate: passThrough, run, ...opts });
+    const r = await runBuiltSuite(batch, ['src/a b.test.ts', 'src/c.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...opts });
     expect(r.status).toBe('PASS');
     expect(calls).toEqual([['vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/r.json', 'src/a b.test.ts', 'src/c.test.ts']]);
   });
   it('refuses an option-like or traversing file argument before running anything', async () => {
     const run = vi.fn();
     for (const bad of ['--bail', '-x', '../x.test.ts', 'src/../../x', '/etc/passwd']) {
-      expect((await runBuiltSuite(batch, [bad], { isolate: passThrough, run, ...opts })).status).toBe('ERROR');
+      expect((await runBuiltSuite(batch, [bad], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...opts })).status).toBe('ERROR');
     }
     expect(run).not.toHaveBeenCalled();
   });

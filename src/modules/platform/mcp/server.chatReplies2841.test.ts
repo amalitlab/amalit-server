@@ -37,7 +37,7 @@ beforeEach(async () => {
     await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id });
     release = (await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:release', name: 'release', createdBy: admin.id })).channel;
 });
-// #3082: hadron_team_chat_post / hadron_team_chat_read are disabled on MCP, so the fixture posts through the GraphQL
+// #3082: amalit_team_chat_post / amalit_team_chat_read are disabled on MCP, so the fixture posts through the GraphQL
 // resolver the tool delegated to (Mutation.createTeamChatMessage), as the human with no session (the old `asMe: true`).
 function server(userId: string) {
     return {
@@ -58,12 +58,12 @@ const Q = resolvers.Query as any;
 const context = (userId = admin.id) => ({ db, userId, roles: ['READER'] });
 async function fixture(encrypted: boolean) {
     const s = server(admin.id);
-    await s.callToolText('hadron_team_chat_post', { asMe: true, body: 'target' });
+    await s.callToolText('amalit_team_chat_post', { asMe: true, body: 'target' });
     const author = await db.user.findUniqueOrThrow({ where: { id: admin.id } });
-    await s.callToolText('hadron_team_chat_post', { asMe: true, body: `reply A @${author.handle}`, replyToSeq: 1 });
-    await s.callToolText('hadron_team_chat_post', { asMe: true, body: 'unrelated' });
-    await s.callToolText('hadron_team_chat_post', { asMe: true, body: 'reply B', replyToSeq: 1 });
-    await s.callToolText('hadron_team_chat_post', { asMe: true, body: 'nested', replyToSeq: 2 });
+    await s.callToolText('amalit_team_chat_post', { asMe: true, body: `reply A @${author.handle}`, replyToSeq: 1 });
+    await s.callToolText('amalit_team_chat_post', { asMe: true, body: 'unrelated' });
+    await s.callToolText('amalit_team_chat_post', { asMe: true, body: 'reply B', replyToSeq: 1 });
+    await s.callToolText('amalit_team_chat_post', { asMe: true, body: 'nested', replyToSeq: 2 });
     const channel = await db.channel.findFirstOrThrow({ where: { memory: { appId: app.id }, name: 'team' } });
     if (encrypted) {
         const key = generateDataKey();
@@ -172,8 +172,8 @@ for (const pinned of [false, true])
         const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
         const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Reply reader', slug: 'reply-reader' } });
         const session = await db.session.create({ data: { id: generateId(), userId: admin.id, appId: app.id, agentId: agent.id, workerId: worker.id } });
-        await s.callToolText('hadron_team_chat_post', { asMe: true, body: '@reply-reader a reply mention', replyToSeq: 1 });
-        await s.callToolText('hadron_team_chat_post', { asMe: true, body: '@reply-reader an unseen non-reply mention' });
+        await s.callToolText('amalit_team_chat_post', { asMe: true, body: '@reply-reader a reply mention', replyToSeq: 1 });
+        await s.callToolText('amalit_team_chat_post', { asMe: true, body: '@reply-reader an unseen non-reply mention' });
         const args = { channelRef: channel.id, sinceSeq: 0, mentionsRef: worker.id, ...(pinned ? { expectedIncarnation: channel.incarnation } : {}) };
         const ctx = { ...context(), sessionId: session.id };
         const page = await Q.channelMessages({}, { ...args, replyToSeq: 1 }, ctx);

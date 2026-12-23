@@ -1,5 +1,5 @@
 /**
- * #7755 (F1 of the blind review of #7741): how `hadron_list_scopes` reads the URNs of the Apps and Agents that own the
+ * #7755 (F1 of the blind review of #7741): how `amalit_list_scopes` reads the URNs of the Apps and Agents that own the
  * scopes of a page, and what it does when no module registered the owner's kind.
  *
  * - THE COST. `ownerUrns` asks the owner kind once per distinct owner and does not batch: the measured cost is still small,
@@ -16,7 +16,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { coreNeeds } from '../needs.js';
-import { OwnerKindMissingError, ownerKindByColumn } from '../lib/ownerKinds.js';
+import { OwnerKindMissingError } from '../lib/ownerKinds.js';
 import { scopeOwnerUrn } from '../lib/scopes.js';
 import { ownerUrns } from './scopeTools.js';
 
@@ -59,15 +59,16 @@ beforeAll(async () => {
 }, 120_000);
 
 describe('#7755 the cost of the owners\' URNs (F1)', () => {
-  it.each(['agentId', 'appId'] as const)(`the %s kind reads ${OWNERS} distinct owners in at most 3 statements, a removed owner\'s included`, async (column) => {
-    const kind = ownerKindByColumn(column)!;
+  it.each(['agentId', 'appId'] as const)(`the %s kind reads ${OWNERS} distinct owners through ownerUrns in at most 3 statements, a removed owner\'s included`, async (column) => {
     const ids = (column === 'agentId' ? w.agents : w.apps).map((o: { id: string }) => o.id) as string[];
     const statements = await statementsOf(async (client) => {
-      const urns = await Promise.all(ids.map((id) => kind.urnOf({ db: client as never, id, includeRemoved: true })));
-      expect(urns.every((u) => typeof u === 'string')).toBe(true);
+      const urns = await ownerUrns(client as never, column, ids);
+      expect(urns.size).toBe(OWNERS);
     });
     expect(ids).toHaveLength(OWNERS);
     expect(statements.length).toBeGreaterThan(0);
+    // The measured cost is 2 to 3 statements (#7755: Prisma combines the `findUnique` calls of one tick per model, and a
+    // combined read may be cut into a few); one per owner would be 40.
     expect(statements.length).toBeLessThanOrEqual(3);
   });
 
@@ -94,8 +95,12 @@ describe('#7755 an owner kind nobody registered is a fault (F1, second half)', (
 
   it('a scope owned by an organization needs no kind', async () => {
     const scope = await db.scope.create({ data: { name: `org-scope-${s}`, organizationId: w.org.id } });
-    coreNeeds.provide('ownerKinds', 'platform', () => []);
-    expect(await scopeOwnerUrn(db, scope)).toBe(w.org.urn);
+    try {
+      coreNeeds.provide('ownerKinds', 'platform', () => []);
+      expect(await scopeOwnerUrn(db, scope)).toBe(w.org.urn);
+    } finally {
+      await db.scope.delete({ where: { id: scope.id } });
+    }
   });
 
   it.each(['agentId', 'appId'] as const)('ownerUrns of a page that names %s owners throws when the column is unregistered, and an empty page needs no kind', async (column) => {

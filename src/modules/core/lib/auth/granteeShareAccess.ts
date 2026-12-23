@@ -11,7 +11,7 @@ import { mcpRequestSessionContext } from '../../../auth/mcp/requestSession.js';
  * a bound or refused session (a worker's call through its holder's credential; cor:agt:050:08, as the owner's own arm
  * left bound sessions on the App and subscription checks, #5773). GraphQL's share fold (`getAccessibleMemoryIds`, both
  * user branches) asks this half alone (Rook's SECURITY P2 on #6774), so a worker session finds no share through
- * `hadron_find_nodes` or `hadron_search` either.
+ * `amalit_find_nodes` or `amalit_search` either.
  */
 export function refusedShareArm(auth: AuthContext): boolean {
   const binding = mcpRequestSessionContext(auth);

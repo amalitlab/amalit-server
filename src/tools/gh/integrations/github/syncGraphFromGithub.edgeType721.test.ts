@@ -65,4 +65,48 @@ describe('#721 a Git-synced edge parked as pending carries its type', () => {
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await parkedType()).toBe('relation');
   });
+
+  it('slice 2: a file whose `rel:` is a bare routing name and has no `type:` parks as next; an explicit `type:` wins', async () => {
+    write({ id: MISSING_ID, rel: 'next.2.high-confidence' });
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await parkedType()).toBe('next');
+    write({ id: MISSING_ID, rel: 'next.2.high-confidence', type: 'relation' });
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await parkedType()).toBe('relation');
+  });
+});
+
+describe('#721 slice 2: a Git-synced edge whose target is synced too (a resolved edge, not a parked one)', () => {
+  const A_ID = 'aaaa0721000000000000000000000002';
+  const B_ID = 'aaaa0721000000000000000000000003';
+  const writeResolved = (edges: Array<Record<string, unknown>>) => {
+    for (const [loc, meta] of [
+      ['source', { id: SOURCE_ID, name: 'source', nodes: edges }],
+      ['a', { id: A_ID, name: 'a' }],
+      ['b', { id: B_ID, name: 'b' }],
+    ] as const) {
+      const dir = join(repoRoot(), loc);
+      mkdirSync(dir, { recursive: true });
+      writeNodeFiles(dir, meta as never);
+    }
+  };
+  const stored = async () => (await db.edge.findMany({ where: { sourceId: SOURCE_ID, deletedAt: null }, include: { target: { select: { loc: true } } } }))
+    .map((e) => [e.target.loc, e.name, e.type, e.priority]).sort();
+
+  it('a bare routing `rel:` with no `type:` is stored as next on create; an explicit `type:` wins; a plain name stays relation', async () => {
+    writeResolved([{ id: A_ID, rel: 'next.2' }, { id: B_ID, rel: 'next.3', type: 'relation' }]);
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await stored()).toEqual([['a', 'next.2', 'next', 0], ['b', 'next.3', 'relation', 0]]);
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined(); // a re-sync of the same files changes nothing
+    expect(await stored()).toEqual([['a', 'next.2', 'next', 0], ['b', 'next.3', 'relation', 0]]);
+  });
+
+  it('a re-sync never replaces the type an existing edge holds (the importer creates and does not reconcile an existing edge)', async () => {
+    writeResolved([{ id: A_ID, rel: 'next.2', type: 'mentions' }, { id: B_ID, rel: 'uses' }]);
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await stored()).toEqual([['a', 'next.2', 'mentions', 0], ['b', 'uses', 'relation', 0]]);
+    writeResolved([{ id: A_ID, rel: 'next.2' }, { id: B_ID, rel: 'uses' }]); // the file dropped `type:` on a routing name
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await stored()).toEqual([['a', 'next.2', 'mentions', 0], ['b', 'uses', 'relation', 0]]);
+  });
 });

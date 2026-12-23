@@ -65,35 +65,35 @@ describe('#6933 GraphQL doors', () => {
 });
 
 describe('#6933 MCP doors', () => {
-  it('hadron_create_edge takes 64 and refuses 65, writing nothing', async () => {
+  it('amalit_create_edge takes 64 and refuses 65, writing nothing', async () => {
     const client = mcp();
-    expect(await client.callToolText('hadron_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: AT_CAP })).toMatch(/^Edge /);
-    expect(await client.callToolText('hadron_create_edge', { sourceUrn: a.id, targetUrn: c.id, type: OVER_CAP })).toContain(`[bad_user_input] ${REFUSAL}`);
+    expect(await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: AT_CAP })).toMatch(/^Edge /);
+    expect(await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: c.id, type: OVER_CAP })).toContain(`[bad_user_input] ${REFUSAL}`);
     expect(await edgesOf(a.id)).toEqual([[b.id, null, AT_CAP]]);
   });
 
-  it('hadron_update_edge takes 64 and refuses 65, changing nothing', async () => {
+  it('amalit_update_edge takes 64 and refuses 65, changing nothing', async () => {
     const e = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, name: 'uses' }, ctx());
     const client = mcp();
-    expect(await client.callToolText('hadron_update_edge', { edgeRef: e.id, type: AT_CAP })).toMatch(/^Edge updated: /);
-    expect(await client.callToolText('hadron_update_edge', { edgeRef: e.id, name: 'renamed', type: OVER_CAP })).toContain(REFUSAL);
+    expect(await client.callToolText('amalit_update_edge', { edgeRef: e.id, type: AT_CAP })).toMatch(/^Edge updated: /);
+    expect(await client.callToolText('amalit_update_edge', { edgeRef: e.id, name: 'renamed', type: OVER_CAP })).toContain(REFUSAL);
     expect(await edgesOf(a.id)).toEqual([[b.id, 'uses', AT_CAP]]);
   });
 
-  it('hadron_create_node edges take 64 and refuse 65 with the whole node', async () => {
+  it('amalit_create_node edges take 64 and refuse 65 with the whole node', async () => {
     const client = mcp();
-    await client.callToolText('hadron_create_node', { urn: urn('ok'), name: 'ok', edges: [{ targetUrn: urn('b'), type: AT_CAP }] });
+    await client.callToolText('amalit_create_node', { urn: urn('ok'), name: 'ok', edges: [{ targetUrn: urn('b'), type: AT_CAP }] });
     const ok = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'ok' } });
     expect(await edgesOf(ok.id)).toEqual([[b.id, null, AT_CAP]]);
-    expect(await client.callToolText('hadron_create_node', { urn: urn('long'), name: 'long', edges: [{ targetUrn: urn('b'), type: OVER_CAP }] })).toContain(REFUSAL);
+    expect(await client.callToolText('amalit_create_node', { urn: urn('long'), name: 'long', edges: [{ targetUrn: urn('b'), type: OVER_CAP }] })).toContain(REFUSAL);
     expect(await db.node.count({ where: { memoryId, loc: 'long' } })).toBe(0);
   });
 
-  it.each(['edges', 'addEdges'])('hadron_update_node %s take 64 and refuse 65, keeping the node and its edges', async (arg) => {
+  it.each(['edges', 'addEdges'])('amalit_update_node %s take 64 and refuse 65, keeping the node and its edges', async (arg) => {
     const client = mcp();
-    await client.callToolText('hadron_update_node', { urn: urn('a'), [arg]: [{ targetUrn: urn('b'), type: AT_CAP }] });
+    await client.callToolText('amalit_update_node', { urn: urn('a'), [arg]: [{ targetUrn: urn('b'), type: AT_CAP }] });
     expect(await edgesOf(a.id)).toEqual([[b.id, null, AT_CAP]]);
-    expect(await client.callToolText('hadron_update_node', { urn: urn('a'), name: 'renamed', [arg]: [{ targetUrn: urn('c'), type: OVER_CAP }] })).toContain(REFUSAL);
+    expect(await client.callToolText('amalit_update_node', { urn: urn('a'), name: 'renamed', [arg]: [{ targetUrn: urn('c'), type: OVER_CAP }] })).toContain(REFUSAL);
     expect(await edgesOf(a.id)).toEqual([[b.id, null, AT_CAP]]);
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).name).toBe('a');
   });

@@ -117,13 +117,13 @@ export interface RestoredMcpSelection {
   organizationId?: string | null;
   memoryUrn?: string;
   /**
-   * Spec 049 Phase 1 — the EXPLICIT `hadron_set_active_org` selection, present
+   * Spec 049 Phase 1 — the EXPLICIT `amalit_set_active_org` selection, present
    * only while the caller is still a member of it. Distinct from
    * `organizationId` above, which is derived from the App and outranks this in
    * the ladder (`lib/auth/activeOrg.ts`).
    */
   activeOrgId?: string;
-  /** Spec 049 Phase 3 — the `hadron_set_active_scope` selection, present only while the caller may still read it. */
+  /** Spec 049 Phase 3 — the `amalit_set_active_scope` selection, present only while the caller may still read it. */
   activeScopeId?: string;
 }
 
@@ -173,7 +173,8 @@ export async function loadMcpSessionState(
       const ctx = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId, workerCredential: auth.workerCredential,
+        userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context;
@@ -195,7 +196,8 @@ export async function loadMcpSessionState(
       const ctx = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId, workerCredential: auth.workerCredential,
+        userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context;

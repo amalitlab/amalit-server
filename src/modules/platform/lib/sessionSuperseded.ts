@@ -1,9 +1,9 @@
 import { GraphQLError } from 'graphql';
 import { noteSessionRefused, setWorkOutcome } from '../../../shared/lib/telemetry/workScope.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** #3818 V24/V25: use the session read predicate, never possession of an old session id, for successor disclosure. */
-async function readableSession(ctx: Context, id: string) {
+async function readableSession(ctx: ContextBase, id: string) {
   // Lazy import keeps auth's shared binding gate independent of resolver-module initialization.
   const { sessionScopeFilter } = await import('../api/graphql/schema/resolvers.helpers.session.js');
   return ctx.db.session.findFirst({
@@ -27,7 +27,7 @@ export async function readableSupersedingSessionId(
  * Current-open details have their own read gate.
  */
 export async function supersededRefusalOf(
-  ctx: Context, sessionId: string,
+  ctx: ContextBase, sessionId: string,
   owns?: (row: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
 ): Promise<GraphQLError | null> {
   // #3818 review P2: classify an execution binding only for its accepted principal shapes, never a credential failure.
@@ -54,7 +54,7 @@ export async function supersededRefusalOf(
 
 /** #3818 V24: refuse an eligible execution principal whose session was superseded (see {@link supersededRefusalOf}). */
 export async function refuseSupersededSession(
-  ctx: Context, sessionId: string, owns?: Parameters<typeof supersededRefusalOf>[2],
+  ctx: ContextBase, sessionId: string, owns?: Parameters<typeof supersededRefusalOf>[2],
 ): Promise<void> {
   const refusal = await supersededRefusalOf(ctx, sessionId, owns);
   if (refusal) throw refusal;
@@ -71,16 +71,30 @@ export function sessionSupersededEnvelope(error: GraphQLError) {
     ...(typeof sessionId === 'string' && typeof startedAt === 'string' ? { sessionId, startedAt } : {}) };
 }
 
-/** The codes `bindCredentialSession` (`./requestSessionBinding.ts`) refuses with, and their HTTP status. */
-const CREDENTIAL_BINDING_STATUS: Record<string, number | undefined> = { WORKER_CREDENTIAL_OTHER_SESSION: 403, UNAUTHENTICATED: 401 };
+/**
+ * #1880 (S3), #7702 item 1: the refusal of a worker session credential's own binding (it named another session, or its
+ * session stopped binding). A class of its own, so {@link respondSessionRefused} answers exactly these as a refused session
+ * and never any other GraphQL `UNAUTHENTICATED` error that reaches it.
+ */
+export class CredentialBindingRefusal extends GraphQLError {
+  readonly status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message, { extensions: { code, http: { status } } });
+    this.status = status;
+  }
+}
 
-export function respondSessionSuperseded(res: import('express').Response, error: unknown): boolean {
+/**
+ * Answer a refused session binding on a transport that has no GraphQL envelope: a credential binding's refusal (403 or 401,
+ * {@link CredentialBindingRefusal}) or a superseded session (409). Returns whether it answered.
+ */
+export function respondSessionRefused(res: import('express').Response, error: unknown): boolean {
   // #1880 (S3): the other typed refusal of a session binding, a worker session's credential that named another session or
   // whose own stopped binding. Same answer on every transport that has no GraphQL envelope.
-  const status = error instanceof GraphQLError ? CREDENTIAL_BINDING_STATUS[String(error.extensions?.code)] : undefined;
-  if (status && !res.headersSent) {
+  if (error instanceof CredentialBindingRefusal) {
+    if (res.headersSent) return false;
     noteSessionRefused();
-    res.status(status).json({ error: (error as GraphQLError).message, code: (error as GraphQLError).extensions.code });
+    res.status(error.status).json({ error: error.message, code: error.extensions.code });
     return true;
   }
   if (!isSessionSupersededError(error)) return false;

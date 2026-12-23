@@ -62,9 +62,9 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
     await expectOldVectorsGone();
   });
 
-  it('MCP hadron_create_node', async () => {
+  it('MCP amalit_create_node', async () => {
     const server = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-    const text = await server.callToolText('hadron_create_node', {
+    const text = await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${memory.urn}:reused`, name: 'New', content: 'replacement only',
     });
     expect(text).toMatch(/Node saved/);
@@ -82,7 +82,7 @@ describe('revival clears prior vectors without an embedding endpoint', () => {
   it('does not queue embedding when MCP revives in an unindexed memory', async () => {
     await db.memory.update({ where: { id: memory.id }, data: { vectorIndexEnabled: false } });
     const server = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-    const text = await server.callToolText('hadron_create_node', {
+    const text = await server.callToolText('amalit_create_node', {
       urn: `hrn:node:${memory.urn}:reused`, name: 'New', content: 'replacement only',
     });
     expect(text).toMatch(/Node saved/);

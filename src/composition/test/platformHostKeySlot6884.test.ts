@@ -274,7 +274,7 @@ describe('where host keys are asked about, and with what', () => {
     expect((ownership.match(/\brecordHostKeyUseApart\(/g) ?? []).length).toBe(1);
     // `updateApp`: an App key's whole call, recorded from the outer client.
     const appFile = text(APP);
-    expect(count(appFile, "await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)")).toBe(1);
+    expect(count(appFile, "await recordedKeyCall(ctx.db, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)")).toBe(1);
     expect((appFile.match(/\brecordedKeyCall\(/g) ?? []).length).toBe(1);
   });
 });
