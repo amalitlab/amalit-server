@@ -811,6 +811,9 @@ describe('#6600: E001\'s LOCAL delta at b7db1861', () => {
     ['a tab break after two empty items', '</textarea>\n-\n-\n *  \t**\n\tc\n   ~~~'],
     ['a bullet-like tab break under `1.\\t>`', '</textarea>\n-\n1.\t>\n *  \t**\n\tc\n   ~~~'],
     ['`--` / `_\\t__` / `-`: heading text', '</textarea>\n-\n--\n_\t__\n-\n  ~~~'],
+    // The second run: ` -  \t--` is no heading text (a bullet and a space), so `- ` under it is no underline either.
+    ['a bullet-like tab break, `- `, a tab-led line', '</textarea>\n -  \t--\n- \n\tc\n  ~~~'],
+    ['a bullet-like tab break, `- `, indented code', '</textarea>\n -  \t--\n- \n\t\tcode\n  ~~~'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);

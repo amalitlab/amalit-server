@@ -2050,12 +2050,12 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // fc3f77cd). marked's list loop tests a line with spaces only, so one with a tab ends an open item only where the item ends there anyway:
     // it takes no lazy line, or the line starts like a bullet (`* `, `- `: its next-item test). A lazy line stays the item's (`_\t__` under
     // `* >`: E001's LOCAL delta at b7db1861, F1). Under a paragraph with a setext underline ahead in this range, `lheading` may take the line
-    // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`).
+    // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`); not a line `lheading` refuses (` -  \t--`: a bullet and a space).
     const shapeAt = line.slice(indent);
     let endsShape = ENDS_ITEM_SHAPE.exec(shapeAt);
     if (endsShape === null && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
       const top = ENDS_TOP_SHAPE.exec(shapeAt);
-      if (top !== null && !(underParagraph && underlineAhead(e))) endsShape = top;
+      if (top !== null && !(underParagraph && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
     }
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
