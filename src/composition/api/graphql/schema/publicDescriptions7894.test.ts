@@ -103,6 +103,7 @@ describe('#7894 published GraphQL descriptions', () => {
     ['a ruling label', 'Typed so (option A).'],
     ['a decision label', 'Scope (D-2026-09-13-004).'],
     ['a decision label', 'Cited as V56.'],
+    ['a decision label', 'A typed launcher profile (decision G1).'],
     ['a question code', 'Answered (QEG).'],
     ['a question code', 'Answered QPX.'],
     ['a question code', 'Answered Q1.'],
