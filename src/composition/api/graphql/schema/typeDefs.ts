@@ -3136,7 +3136,9 @@ const restTypeDefs = `#graphql
     task.referenceKinds, task.referenceUrls, task.requiredRole and task.weight (never the task's properties), with the
     edge-condition operators, and no clock. A failure or a missing (null) input gives weight 1; every result is held to
     0.1..100. Null when there is none, AND for every reader who does not manage the Agent: only whoever manages it (the
-    updateAgent gate) reads it back. Set by whoever manages the Agent, like openTaskLimit.
+    updateAgent gate) reads it back. Set by whoever manages the Agent, like openTaskLimit. There is no `if`: choose a
+    weight with and/or, as {"or":[{"and":[{"in":["github.com",{"var":"task.source"}]},3]},1]} (3 for a task whose
+    source names the tracker, else 1). Arithmetic on a true/false gives no number, so it weighs every task 1.
     """
     weightExpression: String
     "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the home a chat takes when startChat names neither memoryRef nor scope. Null (the default) keeps the behaviour from before this field existed. Set by whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like usesTasks."
