@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import ts from 'typescript';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,9 +35,9 @@ import {
   type Safety,
   type ScanTiming,
 } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, readCatalog, removedDigest } from './keep-organizations/engine.js';
+import { inputDigest, type KeepInput, movedDigest, readCatalog, removedDigest } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
-import { scannable } from './keep-organizations/rename.js';
+import { type Moved, scannable } from './keep-organizations/rename.js';
 import { RULES } from './keep-organizations/rules.js';
 
 /** `check` with its lines only. Every argument is given: `removed` has no default (#8000 item 1); `null` is no plan. */
@@ -50,6 +51,8 @@ vi.setConfig({ testTimeout: 60_000 });
 // a host load of 147 (#7931).
 const CLI_TIMEOUT = 180_000;
 
+// The repository root, from this file: the test runs from any working directory (#8132 item 2).
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // vitest.config.ts always sets it, to the test cluster. This file only makes and drops databases of its own there.
 const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
@@ -184,11 +187,15 @@ INSERT INTO credit_ledger_entries (id, organization_id, kind, amount_micro_cents
 beforeAll(async () => {
   await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE}`);
   await sql(at(TEMPLATE), 'CREATE EXTENSION IF NOT EXISTS vector');
-  execFileSync('node_modules/.bin/prisma', ['db', 'push', '--skip-generate'], {
+  execFileSync(join(ROOT, 'node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], {
+    cwd: ROOT,
     env: { ...process.env, DATABASE_URL: at(TEMPLATE) },
     stdio: 'pipe',
   });
-  execFileSync('psql', [at(TEMPLATE), '-v', 'ON_ERROR_STOP=1', '-q', '-f', 'prisma/post-push.sql'], { stdio: 'pipe' });
+  execFileSync('psql', [at(TEMPLATE), '-v', 'ON_ERROR_STOP=1', '-q', '-f', 'prisma/post-push.sql'], {
+    cwd: ROOT,
+    stdio: 'pipe',
+  });
   await sql(at(TEMPLATE), SEED);
 }, 180_000);
 beforeEach(async () => {
@@ -618,6 +625,9 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       { kind: 'agent', old: 'gone.test:top', new: 'client.test:top' },
       { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys' },
     ]);
+    // #8135 item 2: the hash a real plan writes is the one `check` computes from the plan file's `moved` (read back
+    // from JSON), so a plan with renames is accepted, not only one with none.
+    expect(p.movedHash).toBe(movedDigest(JSON.parse(JSON.stringify(p)).moved));
     await markCopy(url, SAFE);
     await apply(url, SHARED, p.hash, SAFE);
     expect(
@@ -654,9 +664,17 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       RENAMED,
     );
     expect(found).toEqual(['agent_tasks.title names a renamed URN: 1', 'nodes.content names a renamed URN: 1']);
-    expect(await checked(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, [])).toEqual([
-      'agent_tasks.title names a renamed URN: 1',
-    ]);
+    // #8135 item 1 (F9): a leftover old URN FAILS the check. `checked` drops the flag, so read it with `failures`.
+    expect(
+      failures(
+        await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, RENAMED),
+      ),
+    ).toEqual(['agent_tasks.title names a renamed URN: 1', 'nodes.content names a renamed URN: 1']);
+    // With no plan's renames, the named Agents' own old URNs (`keepAgents`: gone.test:top) are still looked for, so the
+    // title that names gone.test:top still fails.
+    expect(
+      failures(await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, [])),
+    ).toEqual(['agent_tasks.title names a renamed URN: 1']);
   });
 
   it('rewrites every form of a mention, in text, JSON, lists, references and history', async () => {
@@ -923,6 +941,17 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       await column(`SELECT right(data->>'a', 18) || ' ' || (data->>'n') || ' ' || length(data->>'a') AS v FROM nodes WHERE id = 'n-k-client'`),
     ).toEqual([` client.test:agent 1.10 ${big.length + 18}`]);
   });
+  it('the hash of moved changes with an entry, its order and its kind (#8135 item 2)', () => {
+    const a: Moved = { kind: 'agent', old: 'gone.test:a', new: 'client.test:a' };
+    const m: Moved = { kind: 'memory', old: 'gone.test:m', new: 'client.test:m' };
+    const hashes = [[], [a], [a, m], [m, a], [{ ...a, kind: 'memory' as const }], [{ ...a, new: 'client.test:b' }]].map(
+      (list) => movedDigest(list),
+    );
+    expect(new Set(hashes).size).toBe(hashes.length);
+    // Key order in the file does not matter: the hash reads the three fields by name.
+    expect(movedDigest([{ new: a.new, old: a.old, kind: a.kind }])).toBe(movedDigest([a]));
+  });
+
   it('names, for every derived column, a trigger the rename runs', () => {
     for (const [column, trigger] of Object.entries(DERIVED_COLUMNS))
       expect([column, REWRITE_TRIGGERS[trigger]]).toEqual([column, 'run']);
@@ -1257,7 +1286,8 @@ describe('keep-organizations: the guards', () => {
   function cli() {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
     const command = (to: string, ...args: string[]) =>
-      spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], {
+      spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
+        cwd: ROOT,
         env: { ...process.env, DATABASE_URL: to },
         encoding: 'utf8',
       });
@@ -1343,13 +1373,34 @@ describe('keep-organizations: the guards', () => {
       expect(
         command(url, 'check', good, safe, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr,
       ).toContain('not a list of counts');
-      // #7862: an input and a plan from before keepAgents still match; with keepAgents set, check needs a plan that lists
-      // the renames.
+      // #7862: an input from before keepAgents still matches. A plan without `moved` no longer does (#8135 item 2): it
+      // has no `movedHash` that matches, and a plan from before keepAgents has none at all.
       const { keepAgents: _none, ...before } = INPUT;
+      expect(command(url, 'check', file('before.json', before), safe, join(dir, 'plan.json')).status).toBe(0);
       expect(
         command(url, 'check', file('before.json', before), safe, file('unrenamed.json', { ...p, moved: undefined }))
-          .status,
-      ).toBe(0);
+          .stderr,
+      ).toContain('moved is not a list of renames');
+      // #8135 item 2 (F10): a plan file whose `moved` was edited is refused, as one whose `removed` was (#8000 item 2);
+      // a plan without `movedHash` is older than the check: make it again.
+      const lostRename = { ...p, moved: [{ kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' }] };
+      expect(p.moved).toEqual([]);
+      expect(command(url, 'check', good, safe, file('movedEdited.json', lostRename)).stderr).toContain(
+        'moved was edited: make the plan again',
+      );
+      expect(
+        command(url, 'check', good, safe, file('movedOldHash.json', { ...lostRename, movedHash: p.movedHash }))
+          .stderr,
+      ).toContain('moved was edited: make the plan again');
+      expect(
+        command(url, 'check', good, safe, file('noMovedHash.json', { ...p, movedHash: undefined })).stderr,
+      ).toContain('the plan has no movedHash: make the plan again');
+      // The stated limit: whoever rewrites `moved` and writes its hash too gets past this guard (no tamper guard).
+      const rehashed = { ...lostRename, movedHash: movedDigest(lostRename.moved as Moved[]) };
+      expect(command(url, 'check', good, safe, file('movedRehashed.json', rehashed)).stderr).not.toContain(
+        'moved was edited',
+      );
+      expect(p.movedHash).toBe(movedDigest([]));
       const sharing = file('sharing.json', { ...INPUT, keepAgents: ['gone.test:agent'] });
       const sharingPlan = { ...p, input: inputDigest({ ...INPUT, keepAgents: ['gone.test:agent'] }), moved: undefined };
       expect(command(url, 'check', sharing, safe, file('unrenamed2.json', sharingPlan)).stderr).toContain(
@@ -1861,6 +1912,22 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     ]);
   });
 
+  it('an allowance with no hit is shown and does not fail (#8132 item 1)', async () => {
+    const p = await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    const found = await check(
+      url,
+      { ...INPUT, allowReferences: ['agents.boot_prompt_urn:2'] },
+      SAFE,
+      broken,
+      undefined,
+      p.removed,
+      [],
+    );
+    expect(found).toEqual([{ line: 'agents.boot_prompt_urn accepted: 0 of 2 allowed', failing: false }]);
+    expect(failures(found)).toEqual([]);
+  });
+
   it('a finding carries whether it fails, whatever its words end in (#8000 item 4)', async () => {
     const p = await cut();
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
@@ -1896,7 +1963,8 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     expect(ran.seconds).toBeGreaterThanOrEqual(0);
     // Neither tsconfig reads a test file under scripts/, so the omission is compiled here, with the compiler, where
     // `@ts-expect-error` is enforced: a default on `removed` turns each directive into TS2578 (unused) and fails this.
-    const virtual = join(process.cwd(), 'scripts/db/keep-organizations/removedRequired8000.snippet.ts');
+    // #8132 item 2: the paths come from this file (ROOT), not from where vitest was started.
+    const virtual = join(ROOT, 'scripts/db/keep-organizations/removedRequired8000.snippet.ts');
     const snippet = [
       "import { check, findings } from './apply.js';",
       'declare const u: string; declare const i: never; declare const s: never; declare const c: never;',
@@ -1906,9 +1974,13 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       'export const omitted = () => check(u, i, s, undefined, undefined);',
       '// @ts-expect-error removed has no default (#8000 item 1)',
       'export const omittedFindings = () => findings(c, k, i);',
+      '// @ts-expect-error renamed has no default (#7862, #8135 item 1)',
+      'export const omittedRenamed = () => check(u, i, s, undefined, undefined, null);',
+      '// @ts-expect-error renamed has no default (#7862, #8135 item 1)',
+      'export const omittedRenamedFindings = () => findings(c, k, i, null);',
     ].join('\n');
-    const config = ts.readConfigFile('tsconfig.scripts.json', ts.sys.readFile).config;
-    const options = ts.parseJsonConfigFileContent(config, ts.sys, process.cwd()).options;
+    const config = ts.readConfigFile(join(ROOT, 'tsconfig.scripts.json'), ts.sys.readFile).config;
+    const options = ts.parseJsonConfigFileContent(config, ts.sys, ROOT).options;
     const host = ts.createCompilerHost({ ...options, noEmit: true });
     const { getSourceFile, fileExists, readFile } = host;
     host.fileExists = (f) => f === virtual || fileExists.call(host, f);

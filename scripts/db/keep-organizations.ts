@@ -11,10 +11,11 @@
  * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before
  * the wipe count as findings too,
  * and the scan of the kept rows for a removed organization's id and URN does not run (the plan file holds what they
- * were: keep it private). `check` refuses a plan file whose `removed` no longer fits its `removedHash` (a guard against
- * an accidental edit, not against someone who writes the hash too).
+ * were: keep it private). `check` refuses a plan file whose `removed` no longer fits its `removedHash`, or whose `moved`
+ * no longer fits its `movedHash` (#8135; a guard against an accidental edit, not against someone who writes the hash
+ * too). A plan file made before `movedHash` is refused: make the plan again.
  * `allowReferences` in input.json lists `table.column:count` entries: that many hits of that scan, which you have read,
- * pass; one more fails.
+ * pass; one more fails. An entry with no hit is shown as `accepted: 0 of M allowed` (#8132) and does not fail.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
  * text, other spellings): run the search for mentions.
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
@@ -48,7 +49,15 @@ import {
   type Safety,
   type ScanTiming,
 } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, KeepRefusal, type Removed, removedDigest } from './keep-organizations/engine.js';
+import {
+  inputDigest,
+  type KeepInput,
+  KeepRefusal,
+  movedDigest,
+  type Removed,
+  removedDigest,
+} from './keep-organizations/engine.js';
+import type { Moved } from './keep-organizations/rename.js';
 
 function readJson(path: string): unknown {
   let text: string;
@@ -116,6 +125,7 @@ function readPlan(
     removed?: unknown;
     moved?: unknown;
     removedHash?: unknown;
+    movedHash?: unknown;
   } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
   const links = p.alreadyBroken;
@@ -145,10 +155,16 @@ function readPlan(
   if (p.removedHash === undefined) throw new KeepRefusal(`${path}: the plan has no removedHash: make the plan again`);
   if (p.removedHash !== removedDigest(names as Removed))
     throw new KeepRefusal(`${path}: removed was edited: make the plan again`);
-  // The old URNs of the rename (#7862): the check looks for every one of them.
-  const moved = p.moved === undefined && !input.keepAgents.length ? [] : p.moved;
+  // The old URNs of the rename (#7862): the check looks for every one of them. Every plan lists them, also an empty
+  // list: one without `moved` predates #7862, and so has no `movedHash` either.
+  const moved = p.moved;
   if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string'))
     throw new KeepRefusal(`${path}: moved is not a list of renames: run plan again`);
+  // #8135 item 2: as for `removed`, a plan file that lost or changed a rename is refused, not run: the check would no
+  // longer look for that old URN. A plan from before the hash is refused too. A guard against mistakes, not tampering.
+  if (p.movedHash === undefined) throw new KeepRefusal(`${path}: the plan has no movedHash: make the plan again`);
+  if (p.movedHash !== movedDigest(moved as Moved[]))
+    throw new KeepRefusal(`${path}: moved was edited: make the plan again`);
   return {
     alreadyBroken: links as Record<string, number>,
     identity: who as Identity,
