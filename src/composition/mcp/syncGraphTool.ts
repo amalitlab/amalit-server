@@ -1,5 +1,5 @@
 /**
- * `hadron_sync_graph`: an on-demand Git sync of one memory. #7499: it stood in `validateTools.ts` beside core's validation
+ * `amalit_sync_graph`: an on-demand Git sync of one memory. #7499: it stood in `validateTools.ts` beside core's validation
  * tools, which moved into core; this one stays here because it calls the Git integration (`src/tools/gh`).
  *
  * `scopeCtx` arrives through `deps`, as for the other tool families of `server.ts`.
@@ -24,10 +24,10 @@ import { resolveVisibleMemoryByUrn } from '../../modules/core/mcp/urnResolution.
 export function registerSyncGraphTool(server: McpServer, deps: { auth: AuthContext; scopeCtx: () => Context }): void {
   const { auth, scopeCtx } = deps;
 
-  // ── hadron_sync_graph ─────────────────────────────────────────────────────────
+  // ── amalit_sync_graph ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_sync_graph',
+    'amalit_sync_graph',
     'Trigger an on-demand sync for a memory from its GitHub source. The memory URN MUST be fully qualified.',
     SHAPE_HADRON_SYNC_GRAPH,
     async ({ memoryUrn }) => {

@@ -59,6 +59,7 @@ import { leadWorkerIds } from './leads.js';
 import { loadWorkerWorkStates, matchingTeamPool } from './matcher.js';
 import { isSerializationFailure } from './stall.js';
 import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 /** Ruling 0094 A: 60 minutes, fixed for now (a per-App setting is out of scope). */
@@ -81,7 +82,7 @@ const COUNTED_TYPES_SQL = Prisma.raw(COUNTED_ASSIGNMENT_EVENT_TYPES.map((t) => `
  * a lead assigned a minute ago or never. main's `groupBy` was served by no index: a sequential scan of the whole table,
  * once per App and once more per lead on every stall pass. Exported for #7161's pins.
  */
-export async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
+export async function lastCountedAssignments(db: DbClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
   if (workerIds.length === 0) return new Map();
   const rows = await db.$queryRaw<{ workerId: string; last: Date | null }[]>`
     SELECT w AS "workerId",
@@ -91,7 +92,7 @@ export async function lastCountedAssignments(db: PrismaClient, appId: string, wo
   return new Map(rows.filter((r) => r.last).map((r) => [r.workerId, r.last as Date]));
 }
 
-async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promise<Map<string, Date>> {
+async function firstSessionStarts(db: DbClient, workerIds: string[]): Promise<Map<string, Date>> {
   // #4273: each worker's earliest start from one end of sessions_worker_started_idx, not a read of all its sessions.
   const rows = await db.$queryRaw<{ workerId: string; first: Date | null }[]>`
     SELECT w AS "workerId", (SELECT min(s.started_at) FROM sessions s WHERE s.worker_id = w AND s.deleted_at IS NULL) AS "first"
@@ -100,7 +101,7 @@ async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promis
 }
 
 /** Record the first pass that saw each worker as a lead. Never updated: `ON CONFLICT DO NOTHING`, so concurrent passes agree. */
-async function observe(db: PrismaClient, appId: string, workerIds: string[], now: Date): Promise<Map<string, Date>> {
+async function observe(db: DbClient, appId: string, workerIds: string[], now: Date): Promise<Map<string, Date>> {
   if (workerIds.length === 0) return new Map();
   await db.$executeRaw`
     INSERT INTO lead_cadence_clocks (worker_id, app_id, observed_at)
@@ -111,7 +112,7 @@ async function observe(db: PrismaClient, appId: string, workerIds: string[], now
 }
 
 /** True only when the App's latest report says external tasks exist; never reported (null) and none (false) are both off. */
-async function externalTasksExist(db: PrismaClient, appId: string): Promise<boolean> {
+async function externalTasksExist(db: DbClient, appId: string): Promise<boolean> {
   const row = await db.app.findUnique({ where: { id: appId }, select: { externalTasksExist: true } });
   return row?.externalTasksExist === true;
 }
@@ -123,7 +124,7 @@ type Late = { workerId: string; lastAssignedAt: Date | null; freeWorkerCount: nu
  * it). Every input is read through `db`, so the raise transaction can call it again on its own connection. A lead that
  * already has an open episode is the caller's concern (the unique index decides a race).
  */
-async function decide(db: PrismaClient, appId: string, workerId: string, now: Date, passLeads?: ReadonlySet<string>): Promise<Late | null> {
+async function decide(db: DbClient, appId: string, workerId: string, now: Date, passLeads?: ReadonlySet<string>): Promise<Late | null> {
   // The lead set (cor:agt:020:12, `./leads.ts`) decides whether this worker is watched at all and which pool workers do
   // not count as free. A pass hands in the snapshot it already read for the App, so its candidates share one read
   // (#4950). The raise transaction hands in none, so it reads the set again on its own connection: that read is part of
@@ -168,7 +169,7 @@ async function raise(db: PrismaClient, app: App, late: Late, now: Date): Promise
       // The decision is re-derived HERE, inside the SERIALIZABLE transaction, so its reads are the ones Postgres checks for a
       // read-write cycle: an assignment, pause or lane change that commits between the pass's reads and this insert makes
       // one side abort (or is seen now), and nothing is published or woken on a stale decision.
-      const again = await decide(tx as unknown as PrismaClient, app.id, late.workerId, now);
+      const again = await decide(tx, app.id, late.workerId, now);
       if (!again) return null;
       late = again;
       chainEmpty = chain.length === 0;

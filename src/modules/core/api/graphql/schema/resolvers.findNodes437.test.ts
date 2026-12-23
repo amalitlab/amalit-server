@@ -4,7 +4,7 @@
  * before any mode path runs, so no caller can request an unbounded hydrated
  * page (multi-GB include + batch decryption → OOM) or push a negative
  * LIMIT/OFFSET into SQL (raw "LIMIT must not be negative" surfaced as
- * INTERNAL_SERVER_ERROR). The MCP `hadron_find_nodes` tool and the
+ * INTERNAL_SERVER_ERROR). The MCP `amalit_find_nodes` tool and the
  * `findObjects` sugar both delegate to this core and inherit the clamp; the
  * MCP wire pins live in src/mcp/server.findNodes437.test.ts.
  */

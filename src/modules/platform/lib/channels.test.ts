@@ -607,7 +607,7 @@ describe('protection (S4)', () => {
           userId: admin.id,
           roles: ['ADMIN'],
           clientId: `user:${admin.id}`,
-        }).callToolText('hadron_delete_node', {
+        }).callToolText('amalit_delete_node', {
           urn: `hrn:node:${appMem.urn}:${messages.loc}`,
           recursive: true,
         });
@@ -835,7 +835,7 @@ describe('protection (S4)', () => {
   it("a dead Channel's refusal does not name an operation that cannot be reached (#1226)", async () => {
     // The issue's third requirement, and it survived the op carve-out: a dead
     // Channel still refuses `create`, and the old remedy offered
-    // createTeamChatMessage / hadron_team_chat_post — which resolve only LIVE
+    // createTeamChatMessage / amalit_team_chat_post — which resolve only LIVE
     // Channels (@copilot, PR #1257).
     const ch = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     const target = ch.items.find((c: { loc: string }) => c.loc === 'chats:team')!;
@@ -851,7 +851,7 @@ describe('protection (S4)', () => {
     expect(err.message).toContain('createChannel');
     // ...and not the operations of a Channel that is gone.
     expect(err.message).not.toContain('createTeamChatMessage');
-    expect(err.message).not.toContain('hadron_team_chat_post');
+    expect(err.message).not.toContain('amalit_team_chat_post');
   });
 
   it("a LIVE Channel's refusal still names its own posting operation (#1226 control)", async () => {

@@ -16,7 +16,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface
- * (hadron_server_info / hadron_set_active_memory success message); also
+ * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
  * Bump when the MCP/API surface changes in a way callers should be
@@ -702,19 +702,23 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // where it answered `AppCreated { app: App!, rawKey }`. `app` is the App as its own read answers the caller, and null when the caller may not read it; `rawKey` is
 // unchanged. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
 // `AppCreated` for this mutation reads the new name, and one that relied on `app` being non-null reads null where it may not read the App. No migration, no MCP change.
-// 0.122.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
+// 0.122.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
+// (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
+// before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
+// later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
+// 0.123.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
 // impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an impersonated session is, before the door runs; it never gets the
 // PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
 // and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
 // gates and every answer are unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.122.0';
+export const HADRON_SERVER_VERSION = '0.123.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
  * stated rather than inferred.
  *
  * The motivating failure was silent. A deployment lagging behind `main` served
- * a `hadron_start_session` schema with no `workerRef`, and MCP drops unknown
+ * an `amalit_start_session` schema with no `workerRef`, and MCP drops unknown
  * arguments — so a client following current instructions called it, got a
  * healthy-looking session back, and was never told the worker binding had not
  * happened. Every such session is unattributable, which quietly breaks the
@@ -743,11 +747,11 @@ export const HADRON_SERVER_VERSION = '0.122.0';
  * they described are disabled on MCP, so a client that tests for one learns correctly that the surface is not there.
  * The "additive and permanent" rule above is about a feature the surface still honours; this feature was removed on
  * purpose, and the absence of `worker-model` already means "bind with the CLI". The deliberate removal is the one
- * exception, recorded here. #7430 brought the bind back through `hadron_start_session`; its `agent` argument in
+ * exception, recorded here. #7430 brought the bind back through `amalit_start_session`; its `agent` argument in
  * `tools/list` is what a client tests for, and no token returned with it.
  */
 export const MCP_SURFACE_CAPABILITIES = [
-  /** Spec 026 — hadron_list_apps / hadron_set_active_app selection regimes. */
+  /** Spec 026 — amalit_list_apps / amalit_set_active_app selection regimes. */
   'app-selection',
   /** #1009 — refusals caused by a reconnect say so instead of reading as a client limit. */
   'reconnect-notice',
@@ -758,7 +762,7 @@ export const MCP_SURFACE_CAPABILITIES = [
    */
   'client-session-state',
   /**
-   * Spec 049 Phase 1 — `hadron_set_active_org` and the active-organization
+   * Spec 049 Phase 1 — `amalit_set_active_org` and the active-organization
    * ladder (D-2026-09-13-003). Absent ⇒ the org view is portal-only on this
    * build; name the org per call instead.
    */
@@ -767,9 +771,9 @@ export const MCP_SURFACE_CAPABILITIES = [
 
 /**
  * Diagnostics surface — answers "which hadron-server am I talking to?"
- * from the agent side. Agents can call hadron_server_info (this exact object,
+ * from the agent side. Agents can call amalit_server_info (this exact object,
  * formatted) to see the bound deployment URL + version;
- * hadron_set_active_memory's success message also includes it inline.
+ * amalit_set_active_memory's success message also includes it inline.
  *
  * Motivated by #187 / #190 (dual-MCP-namespace divergence): when
  * `mcp__hadron__*` and `mcp__claude_ai_Hadron__*` are bound to different
@@ -824,7 +828,7 @@ export function getDeploymentInfo(): DeploymentInfo {
   // pattern in src/auth/oauth.ts which special-cases `BASE_URL === '/'`
   // (a known sentinel left by Vitest's globalSetup when no explicit
   // value is configured). Without this guard a single empty/`"/"`
-  // value silently propagates into `server: ` lines and hadron_server_info
+  // value silently propagates into `server: ` lines and amalit_server_info
   // output — exactly the wrong-server-but-no-way-to-tell symptom this
   // surface exists to fix. Gemini review caught this on PR-191.
   const raw = process.env.BASE_URL;

@@ -15,7 +15,7 @@
 import { raiseWakeBudgetAlarm, recordCeilingHolds, runAlarmInBackground } from '../../../lib/agentTasks/wakeLimitAlarms.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, loadApp, resolveParticipatedApp, resolveTaskActor, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { admitInstructedRead, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { appendManagerInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
@@ -319,7 +319,7 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
     // Decided INSIDE the acknowledgement's transaction, on `txCtx` (platform roles re-read under the authority anchors
     // of every App in the batch), with the holder's row and the caller's memberships held, so a release, a demotion,
     // an uninstall or an ownership change that commits first is seen and one that comes later waits.
-    mayReadWorker: async (p: WakeProof, tx: Prisma.TransactionClient, txCtx: Context) => {
+    mayReadWorker: async (p: WakeProof, tx: Prisma.TransactionClient, txCtx: ContextBase) => {
       const app = await loadApp(txCtx, p.appId);
       if (!app || app.deletedAt || app.uninstalledAt) return false;
       await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${userId} FOR SHARE`;

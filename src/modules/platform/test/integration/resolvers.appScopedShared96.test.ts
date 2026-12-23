@@ -213,11 +213,11 @@ describe('hadron-internal#96 knowledge: no write door admits a write into a fore
     const missingUrn = `${generateId().slice(-8)}:foreign`;
     for (const p of principals) {
       const mcp = createTestableMcpServer(p.auth());
-      const refused = await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${foreign.urn}:x`, name: 'no', content: 'x' });
-      const missing = await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${missingUrn}:x`, name: 'no', content: 'x' });
+      const refused = await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${foreign.urn}:x`, name: 'no', content: 'x' });
+      const missing = await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${missingUrn}:x`, name: 'no', content: 'x' });
       expect(refused.replaceAll(foreign.urn, '<ref>'), `${p.name}: create`).toBe(missing.replaceAll(missingUrn, '<ref>'));
-      const upd = await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
-      const updMissing = await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${missingUrn}:doc`, content: 'no' });
+      const upd = await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${foreign.urn}:doc`, content: 'no' });
+      const updMissing = await mcp.callToolText('amalit_update_node', { urn: `hrn:node:${missingUrn}:doc`, content: 'no' });
       expect(upd.replaceAll(foreign.urn, '<ref>'), `${p.name}: update`).toBe(updMissing.replaceAll(missingUrn, '<ref>'));
     }
     expect(await db.node.count({ where: { memoryId: foreign.id } })).toBe(1);

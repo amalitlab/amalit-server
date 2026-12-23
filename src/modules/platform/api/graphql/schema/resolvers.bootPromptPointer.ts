@@ -175,7 +175,7 @@ export const bootPromptPointerFieldResolvers = {
 
 /**
  * #3843 (cor:agt:040:05, :10; cor:dmo:150:08) — `Query.agentServedBootPrompt`, and through it MCP
- * `hadron_agent_boot_prompt`: the compiled boot prompt a chat or run with this Agent (in this App) would be given NOW,
+ * `amalit_agent_boot_prompt`: the compiled boot prompt a chat or run with this Agent (in this App) would be given NOW,
  * rendered, for a caller that binds no worker (an MCP-only agent; cor:agt:020:03 is untouched because nothing binds).
  *
  * A pure read. It calls the serve resolver every surface uses (`resolveServedBootPrompt`, #2047) with no worker, fills

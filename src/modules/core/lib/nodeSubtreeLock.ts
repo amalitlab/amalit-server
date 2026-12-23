@@ -1,6 +1,6 @@
 // Subtree-path coordination between node creates and ancestor deletes (#664).
 //
-// A non-recursive deleteNode / hadron_delete_node refuses to delete a node that
+// A non-recursive deleteNode / amalit_delete_node refuses to delete a node that
 // still has descendants: it counts `loc startsWith 'N:'`, then acts. That count
 // is only race-safe if a concurrent create of a descendant is serialized
 // against it — otherwise the create can commit between the count and the

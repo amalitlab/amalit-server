@@ -41,7 +41,7 @@ export const mcpScopeCtx = (auth: AuthContext): Context => callerCtx(auth);
  * #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate. The recovery writer refuses an
  * impersonating caller by reading `ctx.impersonation` (`recoveryPrincipal`, resolvers.recovery.ts). The field arrives twice, from the
  * line below and from `callerCtx`'s last spread (`mcpDelegatedPrincipal`); `platform/mcp/server.recoveryImpersonation7770.test.ts`
- * pins `hadron_restore_node` and the recovery reads under impersonation and fails only when both sources go (#7770).
+ * pins `amalit_restore_node` and the recovery reads under impersonation and fails only when both sources go (#7770).
  */
 export const mcpRecoveryCtx = (auth: AuthContext): Context => ({ ...mcpScopeCtx(auth), appKeyId: auth.appKeyId ?? undefined,
   impersonation: auth.impersonation ?? undefined });

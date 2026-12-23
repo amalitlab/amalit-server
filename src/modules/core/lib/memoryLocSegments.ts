@@ -14,9 +14,9 @@
  * identifies every row, so following the continuation returns each row once.
  */
 import { Buffer } from 'node:buffer';
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The indexed key expression (nodes_memory_segment_key_idx); the walk query inlines it and must match it unchanged. */
 export const SEGMENT_KEY_SQL = `(replace(loc, ':', chr(1))) COLLATE "C"`;

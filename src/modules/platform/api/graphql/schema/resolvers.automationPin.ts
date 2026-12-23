@@ -15,7 +15,7 @@ import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOwnerOrOrgRole, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 import { isOwnedBy, requireOwnerRefOf, sameOwnerRef } from '../../../../auth/lib/owner.js';
 
@@ -45,7 +45,7 @@ const badInput = (message: string) => new GraphQLError(message, { extensions: { 
  * person acting as themselves. No user, an impersonation, a run principal and a worker-bound session are refused. A
  * worker-bound session is read from the request's published actor AND from the session row, never from a client flag.
  */
-export async function requireAdopterContext(ctx: Context): Promise<string> {
+export async function requireAdopterContext(ctx: ContextBase): Promise<string> {
   if (!ctx.userId || ctx.impersonation || isRunPrincipal(ctx)) throw denied();
   // An ambiguous MCP actor (several live worker bindings, none named), a refused session binding and a session row that
   // names a worker are worker shapes too: the same refusals as the boot-prompt pointer gate (assertMayWriteBootPromptPointer).
@@ -69,7 +69,7 @@ const triggerOwner = (row: { organizationId: string | null; ownerUserId?: string
  * cor:agt:010:01, and resolvers.automationPin2436.test.ts pins the refusal so the gap stays visible, not
  * silent. Each call decides fresh, including the adoption door's in-transaction reload under the lock.
  */
-async function canAdopt(ctx: Context, app: App, row: TriggerRow): Promise<boolean> {
+async function canAdopt(ctx: ContextBase, app: App, row: TriggerRow): Promise<boolean> {
   if (row.userId !== null) return isStrictOwner(ctx, row.userId) && await hasAppRelationship(ctx.db, row.appId, row.userId);
   try {
     await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
@@ -80,7 +80,7 @@ async function canAdopt(ctx: Context, app: App, row: TriggerRow): Promise<boolea
   }
 }
 /** The live App behind a trigger. An org-owned App must be the trigger's own org; a user-owned App has no organization (#2441), so any trigger org is accepted and the owner's strict-owner gate decides. */
-async function liveApp(ctx: Context, row: { appId: string; organizationId: string | null; ownerUserId?: string | null }) {
+async function liveApp(ctx: ContextBase, row: { appId: string; organizationId: string | null; ownerUserId?: string | null }) {
   const app = await ctx.db.app.findFirst({ where: { id: row.appId, deletedAt: null, uninstalledAt: null } });
   if (!app) return null;
   // #5077: a person's run (a MANUAL row with no organization) belongs to an App that same person owns, compared by owner
@@ -88,7 +88,7 @@ async function liveApp(ctx: Context, row: { appId: string; organizationId: strin
   if (row.organizationId === null) return isOwnedBy(app, triggerOwner(row)) ? app : null;
   return app.organizationId === null || app.organizationId === row.organizationId ? app : null;
 }
-async function load(ctx: Context, input: AutomationTriggerRef) {
+async function load(ctx: ContextBase, input: AutomationTriggerRef) {
   const actorId = await requireAdopterContext(ctx);
   const where = { id: input.triggerRef };
   const row = input.triggerKind === 'SCHEDULE'
@@ -109,7 +109,7 @@ async function load(ctx: Context, input: AutomationTriggerRef) {
  * resolving, and the id is never hashed as an address. */
 const entryRefOf = (row: TriggerRow, format: AutomationPinFormat) =>
   format === 'hadron-automation-pin-v3' ? row.entryNodeUrn : row.entryNodeId ?? row.entryNodeUrn;
-async function preview(ctx: Context, row: Awaited<ReturnType<typeof load>>, format: AutomationPinFormat = 'hadron-automation-pin-v4') {
+async function preview(ctx: ContextBase, row: Awaited<ReturnType<typeof load>>, format: AutomationPinFormat = 'hadron-automation-pin-v4') {
   const pin = await captureAutomationPin(ctx.db, row.appId, row.userId, entryRefOf(row, format), triggerOwner(row), ctx, configSelection(row), { format });
   const memories = new Set(Object.values(pin.nodes).map(n => String(n.state.memoryId)));
   for (const id of memories) if (!await canReadMemory(ctx.db, ctx, id)) throw callerCannotRead();
@@ -269,7 +269,7 @@ type Row = Awaited<ReturnType<typeof load>>;
  * in the same transaction as the consent change. `reAdoptAutomation`, `approveAutomation` and `declineAutomation` are
  * thin resolvers over it, never over one another, so a call writes exactly one event and no more.
  */
-async function adoptionDoor<T>(ctx: Context, input: AutomationTriggerRef, write: (tx: Prisma.TransactionClient, txCtx: Context, row: Row) => Promise<T>): Promise<T> {
+async function adoptionDoor<T>(ctx: Context, input: AutomationTriggerRef, write: (tx: Prisma.TransactionClient, txCtx: ContextBase, row: Row) => Promise<T>): Promise<T> {
   const observed = await load(ctx, input);
   let row = observed;
   const observedOwner = triggerOwner(observed);

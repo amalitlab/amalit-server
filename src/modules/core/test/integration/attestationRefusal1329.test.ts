@@ -92,7 +92,7 @@ const viaMcp = async (authoredWith?: { task: string; revision: number }) => {
   }));
   try {
     const result = await client.callTool({
-      name: 'hadron_create_node',
+      name: 'amalit_create_node',
       arguments: { urn: 'hrn:node:attest-1329:mem:a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}) },
     });
     return result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error: Record<string, unknown> } };
@@ -141,7 +141,7 @@ const RECOVERY = {
   taskRevision: 3,
   load: {
     graphql: `node(ref: "${READABLE_URN}")`,
-    mcp: `hadron_get_node(urn: "${READABLE_URN}")`,
+    mcp: `amalit_get_node(urn: "${READABLE_URN}")`,
     cli: `amalit node get ${READABLE_URN}`,
   },
 };
@@ -168,13 +168,13 @@ describe('#1329 a readable task', () => {
     expect(await db.node.count({ where: { memoryId, loc: 'a' } })).toBe(0);
   });
 
-  it('names the route the caller has: the CLI on GraphQL, hadron_get_node on MCP', async () => {
+  it('names the route the caller has: the CLI on GraphQL, amalit_get_node on MCP', async () => {
     const wire = await viaCliWire();
     expect(wire.errors?.[0]?.message).toContain(`amalit node get ${READABLE_URN}`);
     expect(wire.errors?.[0]?.message).toContain('revision 3');
     const mcp = await viaMcp();
     expect(mcp.content[0]!.text).toMatch(/^\[authoring_attestation_missing\] /);
-    expect(mcp.content[0]!.text).toContain(`hadron_get_node(urn: "${READABLE_URN}")`);
+    expect(mcp.content[0]!.text).toContain(`amalit_get_node(urn: "${READABLE_URN}")`);
     expect(mcp.content[0]!.text).not.toMatch(/(hadron|amalit) node get/);
   });
 
@@ -214,13 +214,13 @@ describe('#1329 every MCP writer carries the structured refusal', () => {
   const T = 'hrn:node:attest-1329:mem:t';
   const live = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc, deletedAt: null } });
   const tools: Array<[string, string, () => Record<string, unknown>, () => Promise<unknown>]> = [
-    ['hadron_create_node', 'a fresh create', () => ({ urn: `${A}-new`, name: 'n', content: 'x', role: 'guide' }), async () => expect(await live('a-new')).toMatchObject({ name: 'n', content: 'x', authoredByTask: readableTaskId })],
-    ['hadron_create_node', 'over a tombstone', () => ({ urn: T, name: 't', content: 'x', role: 'guide' }), async () => expect(await live('t')).toMatchObject({ content: 'x', authoredByTask: readableTaskId })],
-    ['hadron_update_node', 'an edit', () => ({ urn: A, content: 'changed' }), async () => expect(await live('a')).toMatchObject({ content: 'changed', authoredByTask: readableTaskId })],
-    ['hadron_update_node_data', 'a data merge', () => ({ nodeUrn: A, data: { k: 1 } }), async () => expect(await live('a')).toMatchObject({ data: { k: 1 }, authoredByTask: readableTaskId })],
-    ['hadron_replace_text', 'a replace', () => ({ nodeUrns: [A], oldText: 'first', newText: 'second', fields: ['content'] }), async () => expect(await live('a')).toMatchObject({ content: 'second', authoredByTask: readableTaskId })],
-    ['hadron_create_parent_node', 'a section re-save', () => ({ urn: P, description: 'renamed' }), async () => expect(await live('p')).toMatchObject({ description: 'renamed', authoredByTask: readableTaskId })],
-    ['hadron_move_node', 'a rename', () => ({ urn: A, targetUrn: `${A}-moved`, renameToLeaf: true }), async () => expect(await live('a-moved')).toMatchObject({ name: 'a-moved', authoredByTask: readableTaskId })],
+    ['amalit_create_node', 'a fresh create', () => ({ urn: `${A}-new`, name: 'n', content: 'x', role: 'guide' }), async () => expect(await live('a-new')).toMatchObject({ name: 'n', content: 'x', authoredByTask: readableTaskId })],
+    ['amalit_create_node', 'over a tombstone', () => ({ urn: T, name: 't', content: 'x', role: 'guide' }), async () => expect(await live('t')).toMatchObject({ content: 'x', authoredByTask: readableTaskId })],
+    ['amalit_update_node', 'an edit', () => ({ urn: A, content: 'changed' }), async () => expect(await live('a')).toMatchObject({ content: 'changed', authoredByTask: readableTaskId })],
+    ['amalit_update_node_data', 'a data merge', () => ({ nodeUrn: A, data: { k: 1 } }), async () => expect(await live('a')).toMatchObject({ data: { k: 1 }, authoredByTask: readableTaskId })],
+    ['amalit_replace_text', 'a replace', () => ({ nodeUrns: [A], oldText: 'first', newText: 'second', fields: ['content'] }), async () => expect(await live('a')).toMatchObject({ content: 'second', authoredByTask: readableTaskId })],
+    ['amalit_create_parent_node', 'a section re-save', () => ({ urn: P, description: 'renamed' }), async () => expect(await live('p')).toMatchObject({ description: 'renamed', authoredByTask: readableTaskId })],
+    ['amalit_move_node', 'a rename', () => ({ urn: A, targetUrn: `${A}-moved`, renameToLeaf: true }), async () => expect(await live('a-moved')).toMatchObject({ name: 'a-moved', authoredByTask: readableTaskId })],
   ];
   it.each(tools)('%s, %s', async (name, _label, args, written) => {
     const claim = { task: readableTaskId, revision: 3 };
@@ -241,12 +241,12 @@ describe('#1329 every MCP writer carries the structured refusal', () => {
 
 describe('#1329 every MCP writer asks whether the task is readable', () => {
   it.each([
-    ['hadron_update_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', content: 'changed' })],
-    ['hadron_update_node_data', () => ({ nodeUrn: 'hrn:node:attest-1329:mem:a', data: { k: 1 } })],
-    ['hadron_replace_text', () => ({ nodeUrns: ['hrn:node:attest-1329:mem:a'], oldText: 'first', newText: 'second', fields: ['content'] })],
-    ['hadron_create_parent_node', () => ({ urn: 'hrn:node:attest-1329:mem:p', description: 'renamed' })],
-    ['hadron_move_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', targetUrn: 'hrn:node:attest-1329:mem:a-moved', renameToLeaf: true })],
-    ['hadron_create_node', () => ({ urn: 'hrn:node:attest-1329:mem:t', name: 't', content: 'x', role: 'guide' })],
+    ['amalit_update_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', content: 'changed' })],
+    ['amalit_update_node_data', () => ({ nodeUrn: 'hrn:node:attest-1329:mem:a', data: { k: 1 } })],
+    ['amalit_replace_text', () => ({ nodeUrns: ['hrn:node:attest-1329:mem:a'], oldText: 'first', newText: 'second', fields: ['content'] })],
+    ['amalit_create_parent_node', () => ({ urn: 'hrn:node:attest-1329:mem:p', description: 'renamed' })],
+    ['amalit_move_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', targetUrn: 'hrn:node:attest-1329:mem:a-moved', renameToLeaf: true })],
+    ['amalit_create_node', () => ({ urn: 'hrn:node:attest-1329:mem:t', name: 't', content: 'x', role: 'guide' })],
   ] as Array<[string, () => Record<string, unknown>]>)('%s, an exact claim on an unreadable task', async (name, args) => {
     await repoint(hiddenTaskId);
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'a', name: 'a', content: 'first', role: 'guide' } });
@@ -360,10 +360,10 @@ describe('#1329 a failure while judging readability', () => {
 /**
  * Xan's ruling 6661007376, option (a). The MCP read gate and GraphQL's disagree for
  * user-backed principals (hadron-server#3519). On MCP, READABLE promises that
- * hadron_get_node loads the task, so the MCP gate decides there; GraphQL keeps its
+ * amalit_get_node loads the task, so the MCP gate decides there; GraphQL keeps its
  * own gate. The memory here: a holding the writer created, in an App they aren't in.
  */
-describe('#1329 on MCP, readable means hadron_get_node can load it', () => {
+describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
   const HOLDING_URN = 'hrn:node:attest-1329:holding:task';
   const claim = { task: HOLDING_URN, revision: 4 };
   let holdingMemoryId: string;
@@ -403,7 +403,7 @@ describe('#1329 on MCP, readable means hadron_get_node can load it', () => {
     const cli = await viaCliWire();
     expect(cli.errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHORING_ATTESTATION_MISSING', taskAccess: 'READABLE', task: HOLDING_URN }));
 
-    expect((await call('hadron_get_node', { urn: HOLDING_URN })).content[0]!.text).toContain('Memory not found');
+    expect((await call('amalit_get_node', { urn: HOLDING_URN })).content[0]!.text).toContain('Memory not found');
     const mcp = await viaMcp();
     expect(mcp.isError).toBe(true);
     expect(mcp.structuredContent?.error).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', ...NO_RECOVERY }));
@@ -453,7 +453,7 @@ describe('#1329 on MCP, readable means hadron_get_node can load it', () => {
     await db.memory.update({ where: { id: holdingMemoryId }, data: { appId: elsewhere.id } });
     const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: install.id } });
     await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: holdingTaskId, authorTaskRequired: true } });
-    const result = await call('hadron_create_node', {
+    const result = await call('amalit_create_node', {
       urn: 'hrn:node:attest-1329:install:new', name: 'n', content: 'x', role: 'guide', install: { app: app.id, agent: agent.id }, authoredWith: claim,
     });
     expect(result.structuredContent?.error ?? result.content[0]!.text).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', ...NO_RECOVERY }));
@@ -461,19 +461,19 @@ describe('#1329 on MCP, readable means hadron_get_node can load it', () => {
 
   const M = 'hrn:node:attest-1329:mem';
   const writers: Array<[string, string, Record<string, unknown>]> = [
-    ['hadron_create_node', 'a fresh create', { urn: `${M}:new`, name: 'n', content: 'x', role: 'guide', authoredWith: claim }],
-    ['hadron_create_node', 'over a tombstone', { urn: `${M}:t`, name: 't', content: 'x', role: 'guide', authoredWith: claim }],
-    ['hadron_update_node', 'an edit', { urn: `${M}:a`, content: 'changed', authoredWith: claim }],
-    ['hadron_update_node_data', 'a data merge, delegated', { nodeUrn: `${M}:a`, data: { k: 1 }, authoredWith: claim }],
-    ['hadron_replace_text', 'a replace, delegated', { nodeUrns: [`${M}:a`], oldText: 'first', newText: 'second', fields: ['content'], authoredWith: claim }],
-    ['hadron_create_parent_node', 'a section re-save', { urn: `${M}:p`, description: 'renamed', authoredWith: claim }],
-    ['hadron_move_node', 'a rename', { urn: `${M}:a`, targetUrn: `${M}:a-moved`, renameToLeaf: true, authoredWith: claim }],
-    ['hadron_move_node', 'a same-slot rename', { urn: `${M}:b`, targetUrn: `${M}:b`, renameToLeaf: true, authoredWith: claim }],
-    ['hadron_create_task', 'the task door, delegated', { urn: `${M}:new-task`, name: 'n', content: 'x', authoredWith: claim }],
-    ['hadron_update_task', 'the task door, delegated', { urn: `${M}:rt`, content: 'changed', authoredWith: claim }],
-    ['hadron_create_review', 'the review door, delegated', { urn: `${M}:new-review`, name: 'n', content: 'x', authoredWith: claim }],
-    ['hadron_update_review', 'the review door, delegated', { urn: `${M}:rv`, content: 'changed', authoredWith: claim }],
-    ['hadron_update_object', 'an object merge, delegated, no claim', { ref: `${M}:a`, fields: { k: 1 } }],
+    ['amalit_create_node', 'a fresh create', { urn: `${M}:new`, name: 'n', content: 'x', role: 'guide', authoredWith: claim }],
+    ['amalit_create_node', 'over a tombstone', { urn: `${M}:t`, name: 't', content: 'x', role: 'guide', authoredWith: claim }],
+    ['amalit_update_node', 'an edit', { urn: `${M}:a`, content: 'changed', authoredWith: claim }],
+    ['amalit_update_node_data', 'a data merge, delegated', { nodeUrn: `${M}:a`, data: { k: 1 }, authoredWith: claim }],
+    ['amalit_replace_text', 'a replace, delegated', { nodeUrns: [`${M}:a`], oldText: 'first', newText: 'second', fields: ['content'], authoredWith: claim }],
+    ['amalit_create_parent_node', 'a section re-save', { urn: `${M}:p`, description: 'renamed', authoredWith: claim }],
+    ['amalit_move_node', 'a rename', { urn: `${M}:a`, targetUrn: `${M}:a-moved`, renameToLeaf: true, authoredWith: claim }],
+    ['amalit_move_node', 'a same-slot rename', { urn: `${M}:b`, targetUrn: `${M}:b`, renameToLeaf: true, authoredWith: claim }],
+    ['amalit_create_task', 'the task door, delegated', { urn: `${M}:new-task`, name: 'n', content: 'x', authoredWith: claim }],
+    ['amalit_update_task', 'the task door, delegated', { urn: `${M}:rt`, content: 'changed', authoredWith: claim }],
+    ['amalit_create_review', 'the review door, delegated', { urn: `${M}:new-review`, name: 'n', content: 'x', authoredWith: claim }],
+    ['amalit_update_review', 'the review door, delegated', { urn: `${M}:rv`, content: 'changed', authoredWith: claim }],
+    ['amalit_update_object', 'an object merge, delegated, no claim', { ref: `${M}:a`, fields: { k: 1 } }],
   ];
   it.each(writers)('%s, %s', async (name, _label, args) => {
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'a', name: 'a', content: 'first', role: 'guide' } });

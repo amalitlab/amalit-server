@@ -1,5 +1,5 @@
 /**
- * #5749 pin 6: both recorders (GraphQL `runTask`; MCP `hadron_run_action` / `hadron_run_task`) store the JSON form of an
+ * #5749 pin 6: both recorders (GraphQL `runTask`; MCP `amalit_run_action` / `amalit_run_task`) store the JSON form of an
  * object or array argument. The reader side is unchanged and stays pinned by resolvers.usageEventsIdentity3688.test.ts
  * (`actionArgs` null on a row that is not the caller's own, ruling 0246). The pure formatter pins are in
  * templateArgs.usageActionArgs5749.test.ts. #6258 (ruling QBN A): both also cut a long text argument, in the record only.
@@ -50,7 +50,7 @@ describe('#5749 6. both recorders store the JSON form', () => {
     });
   });
 
-  it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
+  it.each(['amalit_run_action', 'amalit_run_task'] as const)('MCP %s', async (tool) => {
     await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:rec'), args: ARGS });
     await vi.waitFor(async () => {
       expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
@@ -75,7 +75,7 @@ describe('#6258 both recorders cut a long text argument, and the run still gets 
     });
   });
 
-  it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
+  it.each(['amalit_run_action', 'amalit_run_task'] as const)('MCP %s', async (tool) => {
     expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:long'), args: { s: long } })).toContain(`[${long}]`);
     await vi.waitFor(async () => {
       expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(cut);
@@ -106,7 +106,7 @@ describe('#6533 both recorders keep the event when an argument holds an unpaired
     });
   });
 
-  it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
+  it.each(['amalit_run_action', 'amalit_run_task'] as const)('MCP %s', async (tool) => {
     expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:lone'), args: ARGS }), 'the run did not receive the original value')
       .toContain('[\ud800x|a\u0000b]');
     await vi.waitFor(async () => {

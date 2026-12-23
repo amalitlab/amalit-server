@@ -57,7 +57,7 @@ import {
   type ObservedProcess,
 } from './types.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 export type ContextResetRow = Prisma.ContextResetGetPayload<Record<string, never>>;
 
 export const CHECKPOINT_CONTENT_MAX_BYTES = 65_536;
@@ -646,7 +646,7 @@ export async function registerContextResetRecovery(
     checkpointNodeUrn = emitNodeUrnV2(memory.urn, loc);
   } else {
     if (typeof ref.checkpointNode !== 'string' || ref.checkpointNode.trim() === '') throw invalid('Name the checkpoint node.');
-    try { nodeId = (await resolveNodeRef(tx as unknown as PrismaClient, ref.checkpointNode.trim())).id; } catch { nodeId=null; }
+    try { nodeId = (await resolveNodeRef(tx, ref.checkpointNode.trim())).id; } catch { nodeId=null; }
     const node = nodeId ? await tx.node.findFirst({where:{id:nodeId,deletedAt:null},select:{memoryId:true,loc:true,memory:{select:{urn:true}}}}) : null;
     if (!node || node.memoryId !== worker.memoryId) throw invalid("The checkpoint is a live node in the worker's own working memory.");
     checkpointNodeUrn = emitNodeUrnV2(node.memory.urn, node.loc);

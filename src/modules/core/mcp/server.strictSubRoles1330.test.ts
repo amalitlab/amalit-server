@@ -1,7 +1,7 @@
 /**
  * #1330 — the MCP node writers are PARITY implementations of writeNodeCore,
  * not delegates, so the H1 strict-sub-role gate is repeated in them.
- * hadron_create_node and hadron_update_node must refuse an undeclared
+ * amalit_create_node and amalit_update_node must refuse an undeclared
  * sub-role under a strict parent exactly as the GraphQL path does.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -29,21 +29,21 @@ beforeEach(async () => {
 });
 
 describe('#1330 — MCP writers enforce strictSubRoles', () => {
-  it('hadron_create_node refuses an undeclared sub-role and writes nothing; a declared one saves', async () => {
+  it('amalit_create_node refuses an undeclared sub-role and writes nothing; a declared one saves', async () => {
     const srv = createTestableMcpServer(auth());
-    const refused = await srv.callToolText('hadron_create_node', { urn: urn('a'), name: 'A', role: 'doc.unknown', content: 'x' });
+    const refused = await srv.callToolText('amalit_create_node', { urn: urn('a'), name: 'A', role: 'doc.unknown', content: 'x' });
     expect(refused).toMatch(/^\[role_not_declared\].*"doc\.unknown".*"doc"/);
     expect(await db.node.count({ where: { memoryId: memory.id, loc: 'a' } })).toBe(0);
-    expect(await srv.callToolText('hadron_create_node', { urn: urn('b'), name: 'B', role: 'doc.guide', content: 'x' })).toMatch(/Node saved/);
+    expect(await srv.callToolText('amalit_create_node', { urn: urn('b'), name: 'B', role: 'doc.guide', content: 'x' })).toMatch(/Node saved/);
   });
 
-  it('hadron_update_node refuses assigning one, and leaves a legacy role alone on an unrelated edit', async () => {
+  it('amalit_update_node refuses assigning one, and leaves a legacy role alone on an unrelated edit', async () => {
     const srv = createTestableMcpServer(auth());
     await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'n', name: 'N', role: 'doc.legacy', content: 'x' } });
-    const refused = await srv.callToolText('hadron_update_node', { urn: urn('n'), role: 'doc.other' });
+    const refused = await srv.callToolText('amalit_update_node', { urn: urn('n'), role: 'doc.other' });
     expect(refused).toMatch(/^\[role_not_declared\]/);
     expect((await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'n' } })).role).toBe('doc.legacy');
-    expect(await srv.callToolText('hadron_update_node', { urn: urn('n'), content: 'edited' })).toMatch(/Node updated/);
+    expect(await srv.callToolText('amalit_update_node', { urn: urn('n'), content: 'edited' })).toMatch(/Node updated/);
   });
 
   it('a resurrection judges the tombstone as LOCKED: a role changed underneath by a lock-free writer is not read stale (#1400 review)', async () => {
@@ -68,7 +68,7 @@ describe('#1330 — MCP writers enforce strictSubRoles', () => {
     );
     await holding;
     // Naming the tombstone's OLD role: read stale, it would look unchanged.
-    const pending = srv.callToolText('hadron_create_node', { urn: urn('t'), name: 'T', role: 'doc.legacy', content: 'back' });
+    const pending = srv.callToolText('amalit_create_node', { urn: urn('t'), name: 'T', role: 'doc.legacy', content: 'back' });
     await new Promise((r) => setTimeout(r, 300));
     release();
     await sync;

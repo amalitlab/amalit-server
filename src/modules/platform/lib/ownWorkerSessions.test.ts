@@ -318,11 +318,11 @@ describe('worker-owned ordinary reads', () => {
   });
 });
 
-// #3082: this block drove the MCP tools hadron_team_chat_read / hadron_channel_read / hadron_team_chat_mark_read, which are disabled
+// #3082: this block drove the MCP tools amalit_team_chat_read / amalit_channel_read / amalit_team_chat_mark_read, which are disabled
 // on MCP. The same rules are pinned here on the resolvers those tools delegated to (teamChatMessages, channelMessages,
 // markOwnTeamChatRead), with the Worker session presented as the request's session (ctx.sessionId), as the transport did.
 // Removed without a replacement: 'a blank explicit session is no session' (the MCP wrapper's argument trimming of a disabled
-// tool; a resolver never sees a blank session) and the two hadron_server_info capability tests ('stops advertising the
+// tool; a resolver never sees a blank session) and the two amalit_server_info capability tests ('stops advertising the
 // capability...', 'lists the tools for any user principal...'): no team capability is advertised any more, pinned by
 // the 'no team capability is advertised' test in src/mcp/server.mcpTeamCut3082.test.ts.
 describe('worker session reads and mark-read (resolver level; was the MCP parity block)', () => {

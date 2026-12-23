@@ -1,5 +1,5 @@
 /**
- * #589 — what `matchPaths` / `hadron_match_paths` reach: a `branch` grant does not open this door (#5412),
+ * #589 — what `matchPaths` / `amalit_match_paths` reach: a `branch` grant does not open this door (#5412),
  * and an Agent's system memory reads with what it inherits (hrn:node:hadronmemory.com:specs:cor:dmo:050:14). In
  * `platform` because it fills both: the grants and the inheritance.
  */
@@ -48,7 +48,7 @@ describe('a `branch` grant (#5412: a branch opens point read, listing and search
       expect(res.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
     }
     const { urn } = await db.memory.findUniqueOrThrow({ where: { id: m.id } });
-    const call = (memoryUrn: string) => createTestableMcpServer(keyAuth()).callToolText('hadron_match_paths', { memoryUrn, paths: ['a.dart'] });
+    const call = (memoryUrn: string) => createTestableMcpServer(keyAuth()).callToolText('amalit_match_paths', { memoryUrn, paths: ['a.dart'] });
     expect(await call(`hrn:mem:${urn}`)).toBe(await call(`hrn:mem:${urn}-gone`));
   });
 

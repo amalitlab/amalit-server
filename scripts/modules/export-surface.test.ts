@@ -116,7 +116,7 @@ describe('#6865 pnpm modules:surface', () => {
   it('lists a tool with its name, description and input schema, sorted by name', async () => {
     const list = (await mcpToolList(buildMcpServer(MCP_SURFACE_PRINCIPALS.user))) as Array<Record<string, unknown>>;
     expect(list.map((tool) => tool.name)).toEqual(list.map((tool) => tool.name).sort());
-    const info = list.find((tool) => tool.name === 'hadron_server_info');
+    const info = list.find((tool) => tool.name === 'amalit_server_info');
     expect(info).toBeDefined();
     expect(typeof info!.description).toBe('string');
     expect(info!.inputSchema).toMatchObject({ type: 'object' });

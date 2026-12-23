@@ -62,7 +62,7 @@ async function keyedConnection(userId: string) {
   const { userApiKey } = await mintUserApiKey(db, { userId, createdBy: userId, label: 'presented key', issuedVia: 'portal' });
   const auth = { userId, apiKeyId: userApiKey.id, roles: ['READER'], clientId: `user:${userId}` } as AuthContext;
   const mcp = createTestableMcpServer(auth, { sessionId: `k-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-  // #3082: hadron_task_create / hadron_ack_wakes / hadron_set_worker_reports_to are disabled on MCP, so those pins call the
+  // #3082: amalit_task_create / amalit_ack_wakes / amalit_set_worker_reports_to are disabled on MCP, so those pins call the
   // resolver with the same Context the MCP wrapper built (userId + apiKeyId, the presented session as sessionId).
   const gql = (sessionId?: string): Context => ({ db, userId, apiKeyId: userApiKey.id, roles: ['READER'], ...(sessionId ? { sessionId } : {}) });
   return { mcp, gql, revoke: () => M.revokeUserApiKey(null, { id: userApiKey.id }, as(userId)) };
@@ -73,11 +73,11 @@ const codeOf = async (p: Promise<unknown>) => {
 };
 
 describe('#1868: a revoked hdr_user_ key cannot write through the delegating MCP tools', () => {
-  it('commentTools: hadron_create_comment is refused and writes no comment', async () => {
+  it('commentTools: amalit_create_comment is refused and writes no comment', async () => {
     const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 't:1', name: 'Target', content: 'Body' } });
     const { mcp, revoke } = await keyedConnection(member.id);
     await revoke();
-    const t = text(await mcp.callTool('hadron_create_comment', { targetRef: target.id, body: 'after revocation' }));
+    const t = text(await mcp.callTool('amalit_create_comment', { targetRef: target.id, body: 'after revocation' }));
     expect(code(t)).toBe('FORBIDDEN');
     expect(await db.node.count({ where: { nodeType: 'comment' } })).toBe(0);
   });
@@ -110,7 +110,7 @@ describe('#1868: a revoked hdr_user_ key cannot write through the delegating MCP
     const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 't:2', name: 'Target', content: 'Body' } });
     const plain = await db.session.create({ data: { id: generateId(), userId: member.id }, select: { id: true } });
     const { mcp, gql } = await keyedConnection(member.id);
-    expect(code(text(await mcp.callTool('hadron_create_comment', { targetRef: target.id, body: 'live key' })))).toBe('NO_ERROR');
+    expect(code(text(await mcp.callTool('amalit_create_comment', { targetRef: target.id, body: 'live key' })))).toBe('NO_ERROR');
     expect(await codeOf(M.createAgentTask({}, { input: { appRef: app.id, title: 'live key' } }, gql(plain.id)))).toBe('NO_ERROR');
     expect((await M.acknowledgeWakes({}, { proofs: [proofFor(member.id)] }, gql(plain.id))).acknowledged).toBeGreaterThanOrEqual(0);
   });

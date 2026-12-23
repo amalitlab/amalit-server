@@ -103,7 +103,7 @@ test('a 429 that is not T3\'s typed refusal is an error, labelled by what it lac
   const r = await go(c, srv, { clients: 1, durationMs: 300_000 });
   expect(r.active.shed).toBe(0);
   expect(r.active.errors).toBe(2);
-  expect(r.active.errorCodes).toEqual({ 'hadron_get_node:http_429|retry-after=none|MCP_IN_FLIGHT_LIMIT': 1, 'hadron_get_node:http_429|retry-after=5|untyped': 1 });
+  expect(r.active.errorCodes).toEqual({ 'amalit_get_node:http_429|retry-after=none|MCP_IN_FLIGHT_LIMIT': 1, 'amalit_get_node:http_429|retry-after=5|untyped': 1 });
 });
 
 test('a sessionless error is labelled by its envelope data.code; a 404 is an error, never an eviction', async () => {
@@ -112,7 +112,7 @@ test('a sessionless error is labelled by its envelope data.code; a 404 is an err
   const srv = fakeSessionless({ onCall: (b, n) => (n === 1 ? reply(200, deadline(b.id)) : n === 2 ? reply(404, '{}') : reply(200, okBody(b.id))) });
   const r = await go(c, srv, { clients: 1, durationMs: 300_000 });
   expect(r.active.evicted).toBe(0);
-  expect(r.active.errorCodes).toEqual({ 'hadron_get_node:MCP_CALL_DEADLINE': 1, 'hadron_get_node:http_404': 1 });
+  expect(r.active.errorCodes).toEqual({ 'amalit_get_node:MCP_CALL_DEADLINE': 1, 'amalit_get_node:http_404': 1 });
   expect(r.active.total).toBe(30);   // the client kept calling after the 404
 });
 
@@ -158,7 +158,7 @@ test('the sessionful active path is unchanged: no servingMode block, a 429 call 
   const r = await c.drive(run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 60_000, cap: 10, clients: 1, ratePerMin: 6, memory, fetchImpl, now: c.now, sleep: c.sleep }));
   expect(r.active.servingMode).toBeUndefined();
   expect(r.active.shed).toBeUndefined();
-  expect(r.active.errorCodes).toEqual({ 'hadron_get_node:http_429': 6 });
+  expect(r.active.errorCodes).toEqual({ 'amalit_get_node:http_429': 6 });
 });
 
 test('a sessionless load record is accepted only with its shed counters and no session issued', async () => {

@@ -1,6 +1,6 @@
 # Team-chat inbox and acknowledgement (retired on MCP)
 
-**Retired on MCP (#3082).** The MCP inbox tools (`hadron_team_chat_inbox`, `hadron_team_chat_inbox_ack`) and the
+**Retired on MCP (#3082).** The MCP inbox tools (`amalit_team_chat_inbox`, `amalit_team_chat_inbox_ack`) and the
 rest of the agent-team MCP tools are disabled: the agent team works through the CLI and the portal, and MCP carries
 agents, not workers. A call to one answers the MCP unknown-tool error. Use the CLI:
 

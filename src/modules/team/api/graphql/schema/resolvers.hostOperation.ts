@@ -30,7 +30,7 @@ import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import type { CheckpointWrite } from '../../../lib/contextReset/contextReset.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { pageArgs, pageEnvelope, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   actorManagesApp,
   recordInstructedManagerAct,
@@ -894,7 +894,7 @@ async function issueWorkerStart(
 
 /** cor:agt:070:05 — create or remove a worktree: the holder, the worker it reports to, or whoever manages the App. */
 async function mayIssueWorktreeOp(
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   target: { heldByUserId: string | null; reportsToWorkerId: string | null },
@@ -934,7 +934,7 @@ async function loadRegistrationView(ctx: Context, appId: string, hostId: string)
 }
 
 /** #2213 S3: `page` takes one window of the same `hostId asc` order (unique per App), so a page is a slice of the full list. */
-async function loadRegistrationViews(ctx: Context, appId: string, hostId?: string, page?: { take: number; skip: number }) {
+async function loadRegistrationViews(ctx: ContextBase, appId: string, hostId?: string, page?: { take: number; skip: number }) {
   const regs = await ctx.db.hostRegistration.findMany({
     where: { appId, ...(hostId ? { hostId } : {}) },
     include: { workers: { orderBy: { workerId: 'asc' } } },
@@ -1057,7 +1057,7 @@ export const hostOperationQueries = {
  * Is the caller an App key that has ever been granted host:operate, live or revoked? Such a key is a host key for the
  * listing's refusal, so revoking the scope never opens the App-wide read (#1894; it replaces #1884's host binding).
  */
-async function wasEverHostKey(c: Context): Promise<boolean> {
+async function wasEverHostKey(c: ContextBase): Promise<boolean> {
   const key = appKeyCaller(c);
   return key ? keyEverHeldHostOperate(c.db, key.appKeyId) : false;
 }

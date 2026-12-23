@@ -10,6 +10,7 @@ import {
   type EncryptionKey,
 } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache, sessionKeyReleasedHint } from './sessionKeyCache.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * Fields on a Node that are encrypted at rest when the memory is encrypted.
@@ -20,7 +21,7 @@ import { sessionKeyCache, sessionKeyReleasedHint } from './sessionKeyCache.js';
  * paragraph-length summary of `content`, so leaking it plaintext on an
  * encrypted memory would defeat the encryption guarantee for the most
  * informative ~2000 chars per node (the same data the RAG follow-up will
- * vectorize). Trade-off: hadron_find_nodes previews and any future RAG/preview
+ * vectorize). Trade-off: amalit_find_nodes previews and any future RAG/preview
  * surface on encrypted memories require an active session key, the same
  * way `content` reads already do. Documented in PR-201 review round-2.
  *
@@ -246,7 +247,7 @@ export async function getMemoryEncryptionInfo(
  */
 export async function decryptNodesBatch<
   T extends Partial<EncryptedNodeFields> & { memoryId: string },
->(db: PrismaClient, nodes: T[]): Promise<T[]> {
+>(db: DbClient, nodes: T[]): Promise<T[]> {
   if (nodes.length === 0) return nodes;
   const memoryIds = [...new Set(nodes.map((n) => n.memoryId))];
   const memories = await db.memory.findMany({

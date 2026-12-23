@@ -70,7 +70,7 @@ beforeEach(async () => {
   memUrn = mem.urn;
   await M.updateMemory(null, { ref: memId, schema: { objectTypes: { rec: { fields: { a: { type: 'text' } } } } } }, ctx());
   for (const loc of ['one', 'two']) {
-    const r = await call(adminId, 'hadron_create_node', JSON.stringify({ urn: n(loc), name: loc }));
+    const r = await call(adminId, 'amalit_create_node', JSON.stringify({ urn: n(loc), name: loc }));
     expect(r.isError, r.text).toBe(false);
   }
   const [one, two] = await Promise.all(['one', 'two'].map((loc) => db.node.findFirstOrThrow({ where: { memoryId: memId, loc } })));
@@ -80,20 +80,20 @@ beforeEach(async () => {
 
 /** tool, the call's JSON with a top-level `__proto__` in the input under test, the refusal path. */
 const CASES: Array<[string, () => string, string]> = [
-  ['hadron_create_node properties', () => `{"urn":"${n('three')}","name":"three","properties":${P}}`, 'properties.__proto__'],
-  ['hadron_create_node data', () => `{"urn":"${n('three')}","name":"three","data":${P}}`, 'data.__proto__'],
-  ['hadron_update_node properties', () => `{"urn":"${n('one')}","properties":${P}}`, 'properties.__proto__'],
-  ['hadron_update_node data', () => `{"urn":"${n('one')}","data":${P}}`, 'data.__proto__'],
-  ['hadron_update_node_data data', () => `{"nodeUrn":"${n('one')}","data":${P}}`, 'data.__proto__'],
-  ['hadron_create_object fields', () => `{"memoryUrn":"${memUrn}","type":"rec","fields":${P}}`, 'properties.__proto__'],
-  ['hadron_update_object fields', () => `{"ref":"${objectId}","fields":${P}}`, 'properties.__proto__'],
-  ['hadron_update_edge data', () => `{"edgeRef":"${edgeId}","data":${P}}`, 'data.__proto__'],
-  ['hadron_run_action args', () => `{"urn":"${n('one')}","args":${P}}`, 'args.__proto__'],
-  ['hadron_run_task args', () => `{"urn":"${n('one')}","args":${P}}`, 'args.__proto__'],
-  ['hadron_create_task properties', () => `{"urn":"${n('tasks:t')}","name":"t","properties":${P}}`, 'properties.__proto__'],
-  ['hadron_create_task data', () => `{"urn":"${n('tasks:t')}","name":"t","data":${P}}`, 'data.__proto__'],
-  ['hadron_create_review properties', () => `{"urn":"${n('reviews:r')}","name":"r","properties":${P}}`, 'properties.__proto__'],
-  ['hadron_create_review data', () => `{"urn":"${n('reviews:r')}","name":"r","data":${P}}`, 'data.__proto__'],
+  ['amalit_create_node properties', () => `{"urn":"${n('three')}","name":"three","properties":${P}}`, 'properties.__proto__'],
+  ['amalit_create_node data', () => `{"urn":"${n('three')}","name":"three","data":${P}}`, 'data.__proto__'],
+  ['amalit_update_node properties', () => `{"urn":"${n('one')}","properties":${P}}`, 'properties.__proto__'],
+  ['amalit_update_node data', () => `{"urn":"${n('one')}","data":${P}}`, 'data.__proto__'],
+  ['amalit_update_node_data data', () => `{"nodeUrn":"${n('one')}","data":${P}}`, 'data.__proto__'],
+  ['amalit_create_object fields', () => `{"memoryUrn":"${memUrn}","type":"rec","fields":${P}}`, 'properties.__proto__'],
+  ['amalit_update_object fields', () => `{"ref":"${objectId}","fields":${P}}`, 'properties.__proto__'],
+  ['amalit_update_edge data', () => `{"edgeRef":"${edgeId}","data":${P}}`, 'data.__proto__'],
+  ['amalit_run_action args', () => `{"urn":"${n('one')}","args":${P}}`, 'args.__proto__'],
+  ['amalit_run_task args', () => `{"urn":"${n('one')}","args":${P}}`, 'args.__proto__'],
+  ['amalit_create_task properties', () => `{"urn":"${n('tasks:t')}","name":"t","properties":${P}}`, 'properties.__proto__'],
+  ['amalit_create_task data', () => `{"urn":"${n('tasks:t')}","name":"t","data":${P}}`, 'data.__proto__'],
+  ['amalit_create_review properties', () => `{"urn":"${n('reviews:r')}","name":"r","properties":${P}}`, 'properties.__proto__'],
+  ['amalit_create_review data', () => `{"urn":"${n('reviews:r')}","name":"r","data":${P}}`, 'data.__proto__'],
 ];
 
 describe('#5751 a top-level __proto__ on a stored MCP JSON input reaches the guard', () => {
@@ -115,30 +115,30 @@ describe('#5751 a top-level __proto__ on a stored MCP JSON input reaches the gua
     expect(withKey.text).not.toMatch(/json_key_reserved/);
   });
 
-  it('hadron_update_edge condition: a top-level __proto__ is a JSONLogic operator, refused as one (as GraphQL does), not stored as {}', async () => {
+  it('amalit_update_edge condition: a top-level __proto__ is a JSONLogic operator, refused as one (as GraphQL does), not stored as {}', async () => {
     // On main the key was stripped and the remaining `{}` is a valid, always-firing condition, stored silently. The key now
     // reaches the condition validator, which runs before the access gate for every condition and answers from the input
     // alone (INVALID_EDGE_CONDITION, DISALLOWED_OPERATOR), the same answer the GraphQL door gives the same JSON.
     const before = await snapshot();
     const json = `{"edgeRef":"${edgeId}","condition":{"__proto__":{"x":1}}}`;
-    const r = await call(adminId, 'hadron_update_edge', json);
+    const r = await call(adminId, 'amalit_update_edge', json);
     expect(r).toEqual({ isError: true, text: "operator '__proto__' is not in the v1 allowlist" });
     expect(await snapshot()).toEqual(before);
-    expect(await call(outsiderId, 'hadron_update_edge', json)).toEqual(r);
+    expect(await call(outsiderId, 'amalit_update_edge', json)).toEqual(r);
   });
 
   it('a non-object is still refused as input, and null still clears where it did', async () => {
-    const arr = await call(adminId, 'hadron_update_node_data', `{"nodeUrn":"${n('one')}","data":[1]}`);
+    const arr = await call(adminId, 'amalit_update_node_data', `{"nodeUrn":"${n('one')}","data":[1]}`);
     expect(arr.isError).toBe(true);
     expect(arr.text).toMatch(/expected record, received array/);
-    const nul = await call(adminId, 'hadron_update_node_data', `{"nodeUrn":"${n('one')}","data":null}`);
+    const nul = await call(adminId, 'amalit_update_node_data', `{"nodeUrn":"${n('one')}","data":null}`);
     expect(nul.text).toMatch(/expected record, received null/);
-    const cleared = await call(adminId, 'hadron_update_edge', `{"edgeRef":"${edgeId}","condition":null,"data":null}`);
+    const cleared = await call(adminId, 'amalit_update_edge', `{"edgeRef":"${edgeId}","condition":null,"data":null}`);
     expect(cleared.isError, cleared.text).toBe(false);
   });
 
   it('control: the same object without the key is stored', async () => {
-    const r = await call(adminId, 'hadron_update_node_data', `{"nodeUrn":"${n('one')}","data":{"keep":1}}`);
+    const r = await call(adminId, 'amalit_update_node_data', `{"nodeUrn":"${n('one')}","data":{"keep":1}}`);
     expect(r.isError, r.text).toBe(false);
     expect((await db.node.findFirstOrThrow({ where: { memoryId: memId, loc: 'one' } })).data).toMatchObject({ keep: 1 });
   });

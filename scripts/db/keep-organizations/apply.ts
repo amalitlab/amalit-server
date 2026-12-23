@@ -9,6 +9,7 @@ import {
   type KeepInput,
   KeepRefusal,
   makePlan,
+  moveToServer,
   type Plan,
   quoteIdent,
   readCatalog,
@@ -16,6 +17,7 @@ import {
   refuseInput,
   removeTheRest,
 } from './engine.js';
+import { applyRename, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -203,7 +205,10 @@ export async function apply(
       const now = await makePlan(c, cat, input, me);
       if (now.hash !== planHash) throw new KeepRefusal('the plan has changed: run plan again and read it');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${quoteIdent(t)} DISABLE TRIGGER USER`);
+      await moveToServer(c, input);
       await removeTheRest(c, cat, now);
+      // After the delete, so only kept rows are rewritten; the plan's counts must be met exactly (#7862).
+      await applyRename(c, cat, now);
       // After the delete: a row that goes is not rewritten first (#7930). The passkey, schedule and run lines stay
       // before
       // SET CONSTRAINTS ALL IMMEDIATE below, as the kept rows they change are judged there.
@@ -214,7 +219,14 @@ export async function apply(
       const wrong = failures([
         ...failing(await countsDiffer(c, cat, now)),
         ...failing(await newlyBroken(c, cat, now.alreadyBroken)),
-        ...(await findings(c, cat, input, now.removed, scan)),
+        ...(await findings(
+          c,
+          cat,
+          input,
+          now.removed,
+          now.moved.map((m) => m.old),
+          scan,
+        )),
       ]);
       if (wrong.length)
         throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
@@ -387,12 +399,15 @@ const failing = (lines: string[]): Finding[] => lines.map((line) => ({ line, fai
  * The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself.
  * `removed` is what the plan says went, or `null` when there is no plan and so nothing says what to scan for: the scan
  * does not run. It has no default, so a caller cannot leave the scan out by leaving the argument out (#8000 item 1).
+ * `renamed` is the old URNs of the moved Agents and memories (#7862): no row of any table may still name one. It has no
+ * default either: without a plan, only the named Agents' are known.
  */
 export async function findings(
   c: Client,
   cat: Catalog,
   input: KeepInput,
   removed: Removed | null,
+  renamed: readonly string[],
   scan?: ScanTiming,
 ): Promise<Finding[]> {
   const out: string[] = [];
@@ -497,6 +512,14 @@ export async function findings(
     WHERE o.id = s.organization_id AND o.urn = $2)`,
     [input.serverUrl, input.serverOrganization],
   );
+  await count(
+    'named Agents that are not owned by the server organization',
+    `SELECT count(*) AS n FROM unnest($1::text[]) want(urn) WHERE NOT EXISTS (SELECT 1 FROM agents a
+    JOIN organizations o ON o.id = a.organization_id
+    WHERE lower(a.urn) = lower($2 || substr(want.urn, strpos(want.urn, ':'))) AND o.urn = $2)`,
+    [input.keepAgents, input.serverOrganization],
+  );
+  out.push(...(await renameFindings(c, cat, [...new Set([...renamed, ...input.keepAgents])])));
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
   return [...failing(out), ...(removed ? await removedValues(c, cat, input, removed, scan) : [])];
 }
@@ -621,6 +644,7 @@ export async function removedValues(
  * broken link counts as a finding. `removed` is the plan's too, and has no default (#8000 item 1): `null` is "there is
  * no plan, so the scan for a removed organization's values did not run", because after the wipe nothing else says
  * what they were. `scan` is told how long that scan took.
+ * `renamed` is the plan's old URNs (#7862); without them only the named Agents' are looked for.
  */
 export async function check(
   url: string,
@@ -629,6 +653,7 @@ export async function check(
   alreadyBroken: Plan['alreadyBroken'] | undefined,
   planFor: Identity | undefined,
   removed: Removed | null,
+  renamed: readonly string[],
   scan?: ScanTiming,
 ): Promise<Finding[]> {
   refuseInput(input);
@@ -643,7 +668,7 @@ export async function check(
       const cat = await readCatalog(c);
       return [
         ...failing(await newlyBroken(c, cat, alreadyBroken ?? {})),
-        ...(await findings(c, cat, input, removed, scan)),
+        ...(await findings(c, cat, input, removed, renamed, scan)),
       ];
     } finally {
       await c.query('ROLLBACK').catch(() => {});

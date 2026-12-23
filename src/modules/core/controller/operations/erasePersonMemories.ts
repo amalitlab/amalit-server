@@ -6,7 +6,7 @@
  *
  * Every function runs in the caller's SERIALIZABLE transaction and has no effect outside the database.
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { collectAssetKeysForMemories, type CollectedAssetKeys } from '../../lib/asset/purge.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../lib/memoryRemoval.js';
 
@@ -58,7 +58,7 @@ export async function collectPersonMemoryAssetKeys(tx: Prisma.TransactionClient,
     select: { id: true },
   });
   return collectAssetKeysForMemories(
-    tx as unknown as PrismaClient,
+    tx,
     doomedMemories.map((m) => m.id),
   );
 }

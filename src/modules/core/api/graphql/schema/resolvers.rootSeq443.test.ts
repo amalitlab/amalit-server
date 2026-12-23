@@ -44,7 +44,7 @@ afterEach(() => vi.restoreAllMocks());
 async function create(surface: string, loc: string, mem = memoryId, memName = 'rootseq443') {
   if (surface === 'graphql') return resolvers.Mutation.createNode(null, { input: { memoryRef: mem, loc, name: loc } }, ctx());
   const srv = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` } as AuthContext);
-  return srv.callToolText('hadron_create_node', { urn: `hrn:node:${orgUrn}:${memName}:${loc}`, name: loc });
+  return srv.callToolText('amalit_create_node', { urn: `hrn:node:${orgUrn}:${memName}:${loc}`, name: loc });
 }
 const seqOf = async (loc: string, mem = memoryId) =>
   (await db.node.findUniqueOrThrow({ where: { loc_memoryId: { memoryId: mem, loc } } })).seq;
@@ -382,7 +382,7 @@ describe('call-site pin #443', () => {
       }
     };
     walk(join(process.cwd(), 'src'));
-    // #7499 PR 3: hadron_create_node moved from the composition's MCP server to core/mcp/nodeWriteTools.ts.
+    // #7499 PR 3: amalit_create_node moved from the composition's MCP server to core/mcp/nodeWriteTools.ts.
     expect(hits.sort()).toEqual([
       'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts:lockRootSiblings',
       'src/modules/core/mcp/nodeWriteTools.ts:lockRootSiblings',

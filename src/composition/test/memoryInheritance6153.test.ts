@@ -196,8 +196,8 @@ async function askDoors(): Promise<Record<string, unknown>> {
     };
     return { related: section('Related:'), referencedBy: section('Referenced by:') };
   };
-  out['MCP hadron_get_node: the child\'s URN for processes:release, its edges'] = await answer(async () => edgeLines(await mcp.callToolText('hadron_get_node', { urn: childUrn('processes:release') })));
-  out['MCP hadron_get_node: the child\'s own notes:own, its edges'] = await answer(async () => edgeLines(await mcp.callToolText('hadron_get_node', { urn: childUrn('notes:own') })));
+  out['MCP amalit_get_node: the child\'s URN for processes:release, its edges'] = await answer(async () => edgeLines(await mcp.callToolText('amalit_get_node', { urn: childUrn('processes:release') })));
+  out['MCP amalit_get_node: the child\'s own notes:own, its edges'] = await answer(async () => edgeLines(await mcp.callToolText('amalit_get_node', { urn: childUrn('notes:own') })));
   // Any id left in an answer (a segment's memory, an edge line's node id) is written as its name in the table.
   let text = JSON.stringify(out);
   for (const [id, name] of label) text = text.split(id).join(`<${name}>`);
@@ -290,7 +290,7 @@ describe('#6153 who answers what a memory inherits', () => {
     // reader's, who reads the plain memory and not the closed one. (A second check after it conceals the same ends.)
     let gate: ((memoryId: string) => Promise<boolean>) | null = null;
     fillWith({ ...agentBaseInheritance, inheritedEdges: (async (client: InheritedEdgesReader, ask: InheritedEdgesAsk) => { gate = ask.canReadMemory; return agentBaseInheritance.inheritedEdges(client, ask); }) as MemoryInheritance['inheritedEdges'] });
-    await createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('hadron_get_node', { urn: childUrn('processes:release') });
+    await createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('amalit_get_node', { urn: childUrn('processes:release') });
     expect(gate).not.toBeNull();
     expect([await gate!(plain.id), await gate!(closed.id), await gate!(backend.mem), await gate!(engineer.mem)]).toEqual([true, false, true, false]);
 
@@ -383,6 +383,6 @@ describe('#6153 a server composed without the Agent side', () => {
   it('an inherited node, should one be handed to the read projection, shows no edges', async () => {
     fillWith(NO_INHERITANCE);
     const got = await askDoors();
-    expect(got["MCP hadron_get_node: the child's URN for processes:release, its edges"]).toEqual({ related: null, referencedBy: null });
+    expect(got["MCP amalit_get_node: the child's URN for processes:release, its edges"]).toEqual({ related: null, referencedBy: null });
   }, ALL_DOORS_MS);
 });

@@ -43,7 +43,7 @@ const reasonOf = (id: string, ctx: unknown) => db.appRun.findUniqueOrThrow({ whe
 const PLAIN = (r: unknown) => {
   const t = JSON.stringify(r);
   expect(t).not.toMatch(/[0-9a-f]{16,}/); // no row ids or hashes
-  expect(t).not.toMatch(/hrn:|hadron_|AUTOMATION_|ACTIVATION_/); // no urns, tool names or codes
+  expect(t).not.toMatch(/hrn:|(?:hadron|amalit)_|AUTOMATION_|ACTIVATION_/); // no urns, tool names or codes
 };
 
 /**

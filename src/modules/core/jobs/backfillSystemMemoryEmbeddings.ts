@@ -126,7 +126,7 @@ export async function backfillSystemMemoryEmbeddings(
     while (remaining > 0) {
       const step = await db.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${BACKFILL_STATEMENT_TIMEOUT_MS}`);
-        return stampMemoryEmbeddingsBatch(tx as unknown as PrismaClient, memory.id, {
+        return stampMemoryEmbeddingsBatch(tx, memory.id, {
           limit: Math.min(batch, remaining), afterNodeId, dryRun: !apply,
         });
       }, { timeout: BACKFILL_STATEMENT_TIMEOUT_MS + 5_000 });

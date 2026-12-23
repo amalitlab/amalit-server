@@ -17,6 +17,8 @@
  * pass; one more fails.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
  * text, other spellings): run the search for mentions.
+ * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
+ * URN.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
  * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and
@@ -27,7 +29,8 @@
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
  * Both name real organizations and clusters: keep them out of this public repository.
  *
- * The queries may use several GB of memory (work_mem is 1 GB per step): run it on a host that serves nobody.
+ * The queries may use several GB of memory (work_mem is 1 GB per step), and the rename of #7862 reads every row with a
+ * mention into this process: run it on a host that serves nobody.
  * Output and refusals name organizations, Apps, Agents and handles: keep them out of public places too.
  *
  * Deleted rows stay in free space and WAL. Hand over a fresh dump of the result, not this database's files.
@@ -83,8 +86,8 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
 }
 /** The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot
  * skip it. */
-const readInput = (path: string): KeepInput =>
-  read<KeepInput>(path, {
+function readInput(path: string): KeepInput {
+  const input = read<KeepInput>(path, {
     keepOrganizations: 'list',
     fullPeopleOf: 'list',
     people: 'list',
@@ -95,18 +98,23 @@ const readInput = (path: string): KeepInput =>
     serverOrganization: 'text',
     serverUrl: 'text',
     allowReferences: 'list?',
+    keepAgents: 'list?',
   });
+  // `keepAgents` (#7862) may be left out: an input written before it means none.
+  return { ...input, keepAgents: input.keepAgents ?? [] };
+}
 /** The links `plan` found broken, from a plan made for this same input and, in `check`, this same database: any other
  * file could hide a new one. */
 function readPlan(
   path: string,
   input: KeepInput,
-): { alreadyBroken: Record<string, number>; identity: Identity; removed: Removed } {
+): { alreadyBroken: Record<string, number>; identity: Identity; removed: Removed; renamed: string[] } {
   const p = readJson(path) as {
     input?: unknown;
     alreadyBroken?: unknown;
     identity?: unknown;
     removed?: unknown;
+    moved?: unknown;
     removedHash?: unknown;
   } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
@@ -137,7 +145,16 @@ function readPlan(
   if (p.removedHash === undefined) throw new KeepRefusal(`${path}: the plan has no removedHash: make the plan again`);
   if (p.removedHash !== removedDigest(names as Removed))
     throw new KeepRefusal(`${path}: removed was edited: make the plan again`);
-  return { alreadyBroken: links as Record<string, number>, identity: who as Identity, removed: names as Removed };
+  // The old URNs of the rename (#7862): the check looks for every one of them.
+  const moved = p.moved === undefined && !input.keepAgents.length ? [] : p.moved;
+  if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string'))
+    throw new KeepRefusal(`${path}: moved is not a list of renames: run plan again`);
+  return {
+    alreadyBroken: links as Record<string, number>,
+    identity: who as Identity,
+    removed: names as Removed,
+    renamed: moved.map((m) => m.old as string),
+  };
 }
 /**
  * What the scan for a removed organization's values did, and what it leaves out (#7929, #8000 items 3 and 6). `null` is
@@ -183,11 +200,14 @@ async function main(argv: string[]): Promise<number> {
   const input = readInput(rest[0]);
   const safety = readSafety(rest[1]);
   if (verb === 'check') {
+    // Without the plan, only the named Agents' old URNs could be looked for, not those of what they extend or import.
+    if (input.keepAgents.length && !rest[2])
+      throw new KeepRefusal('keepAgents is set: give check the plan file, which names every renamed URN');
     const planned = rest[2] ? readPlan(rest[2], input) : undefined;
     const scan: ScanTiming = {};
     // Without the plan nothing says what the removed organizations were: `null`, the scan does not run.
-    const { alreadyBroken, identity, removed } = planned ?? {};
-    const found = await check(url, input, safety, alreadyBroken, identity, removed ?? null, scan);
+    const { alreadyBroken, identity, removed, renamed } = planned ?? {};
+    const found = await check(url, input, safety, alreadyBroken, identity, removed ?? null, renamed ?? [], scan);
     for (const f of found) console.log(f.line);
     console.log(scanNote(planned?.removed ?? null, scan));
     const failed = failures(found);
@@ -219,6 +239,19 @@ async function main(argv: string[]): Promise<number> {
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);
+  for (const m of p.moved) console.log(`moves to ${input.serverOrganization}: ${m.kind} ${m.old} becomes ${m.new}`);
+  for (const [column, n] of Object.entries(p.rewrites)) console.log(`renamed URN rewritten: ${column}: ${n}`);
+  for (const name of p.approvalsSuperseded)
+    console.log(`approval superseded, approve again on the target: node ${name}`);
+  for (const name of p.approvalSnapshotRewritten)
+    console.log(`approved revision rewritten, reads TAMPERED until approved again on the target: node ${name}`);
+  for (const name of p.recompileOnTarget)
+    console.log(
+      `compiled boot prompt rewritten, recompile and approve on the target before it is served: node ${name}`,
+    );
+  for (const name of p.notScanned) console.log(`not scanned for renamed URNs, encrypted: memory ${name}`);
+  if (p.embeddingsDropped)
+    console.log(`vectors of rewritten nodes dropped, built again on the target: ${p.embeddingsDropped}`);
   if (verb === 'apply') console.log(scanNote(p.removed, scan));
   console.log(verb === 'plan' ? `plan ${p.hash}` : `applied, check passed\n${MENTIONS}`);
   return 0;

@@ -33,7 +33,7 @@ import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession
 
 const RAW_PATTERN = /^hdr_wsc_[0-9a-f]{64}$/;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** What the person's own credential on the bind was, so that "withdrawn" can be told apart from "expired" (QMH). */
 export type WorkerSessionCredentialLineage =

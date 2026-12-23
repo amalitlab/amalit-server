@@ -1,5 +1,5 @@
 /**
- * #6116 — `hadron_get_nodes(refs:)` names the FIRST bad reference by its zero-based position in the caller's list, whatever
+ * #6116 — `amalit_get_nodes(refs:)` names the FIRST bad reference by its zero-based position in the caller's list, whatever
  * its kind (ruling QDG A, Holger 2026-12-13): a malformed or unqualified ref and a wrong-type ref are judged in the caller's
  * ORIGINAL order, before the deduplication, and the whole batch is refused on the first. The refusal text ends
  * `(the ref at index N)` and never echoes the caller's reference (cor:api:140:01). A federated URN keeps its own typed
@@ -49,7 +49,7 @@ const nodeUrn = (loc: string) => `${MEM_URN}::${loc}`;
 const wrongType = () => `hrn:mem:${MEM_URN}`;
 
 function batchRead(params: Record<string, unknown>) {
-  return createTestableMcpServer(adminAuth()).callToolText('hadron_get_nodes', params);
+  return createTestableMcpServer(adminAuth()).callToolText('amalit_get_nodes', params);
 }
 
 async function addNode(loc: string) {
@@ -58,7 +58,7 @@ async function addNode(loc: string) {
 
 const SENTINEL = 'sentinel-6116-ref';
 
-describe('hadron_get_nodes — a malformed ref is named by position (#6116)', () => {
+describe('amalit_get_nodes — a malformed ref is named by position (#6116)', () => {
   it('the first malformed ref among good ones ends (the ref at index N), in the ORIGINAL list', async () => {
     await addNode('one');
     const out = await batchRead({ refs: [nodeUrn('one'), nodeUrn('one'), SENTINEL, nodeUrn('one')] });
@@ -80,7 +80,7 @@ describe('hadron_get_nodes — a malformed ref is named by position (#6116)', ()
   });
 });
 
-describe('hadron_get_nodes — mixed malformed and wrong-type: the first in caller order wins (#6116)', () => {
+describe('amalit_get_nodes — mixed malformed and wrong-type: the first in caller order wins (#6116)', () => {
   it('a malformed ref BEFORE a wrong-type ref is the one named', async () => {
     const out = await batchRead({ refs: [SENTINEL, wrongType()] });
     expect(out).toContain('neither a node id nor a fully-qualified node URN');
@@ -110,7 +110,7 @@ describe('hadron_get_nodes — mixed malformed and wrong-type: the first in call
   });
 });
 
-describe('hadron_get_nodes — no caller-supplied reference is echoed (#6116, cor:api:140:01)', () => {
+describe('amalit_get_nodes — no caller-supplied reference is echoed (#6116, cor:api:140:01)', () => {
   it.each([
     ['malformed', [SENTINEL]],
     ['malformed after good', [nodeUrn('one'), SENTINEL]],
@@ -128,7 +128,7 @@ describe('hadron_get_nodes — no caller-supplied reference is echoed (#6116, co
 /** Syntactically malformed node-prefixed URNs (not a bare unqualified word): the shared parser refuses each as unqualified. */
 const MALFORMED_URNS = ['hrn:node:%%%:x', 'hrn:node:onlyone:x', 'hrn:node::x', 'hrn:node:acme:mem:', 'acme::mem'];
 
-describe('hadron_get_nodes — genuinely malformed node URNs are named by position (#6116)', () => {
+describe('amalit_get_nodes — genuinely malformed node URNs are named by position (#6116)', () => {
   it.each(MALFORMED_URNS)('%s: the malformed refusal at its index, nothing echoed', async (bad) => {
     await addNode('one');
     const out = await batchRead({ refs: [nodeUrn('one'), bad, nodeUrn('one')] });
@@ -147,9 +147,9 @@ describe('hadron_get_nodes — genuinely malformed node URNs are named by positi
   });
 });
 
-describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and caller order decides among refusals (#6116, #700)', () => {
+describe('amalit_get_nodes — a federated URN keeps its own typed refusal, and caller order decides among refusals (#6116, #700)', () => {
   const FED = 'hrn:node:acme.test:mem:loc@other.example';
-  const call = (refs: string[]) => createTestableMcpServer(adminAuth()).callTool('hadron_get_nodes', { refs }) as Promise<any>;
+  const call = (refs: string[]) => createTestableMcpServer(adminAuth()).callTool('amalit_get_nodes', { refs }) as Promise<any>;
 
   it('alone or in a batch: an error result with the federation refusal, no position, no echo', async () => {
     for (const refs of [[FED], [FED, nodeUrn('one')], [FED, wrongType()], [FED, SENTINEL]]) {
@@ -175,7 +175,7 @@ describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and 
 /** A ref the library accepts as qualified but the read's tolerant node split refuses: an empty loc before a fragment. */
 const EMPTY_LOC_FRAGMENT = 'hrn:node:acme:mem:#bad';
 
-describe('hadron_get_nodes — the pre-pass uses the read\'s own tolerant split (#6116)', () => {
+describe('amalit_get_nodes — the pre-pass uses the read\'s own tolerant split (#6116)', () => {
   it('an empty loc before a fragment is named at its own index, alone and before or after a wrong-type ref', async () => {
     const alone = await batchRead({ refs: [EMPTY_LOC_FRAGMENT] });
     expect(alone).toContain('neither a node id');
@@ -201,9 +201,9 @@ describe('hadron_get_nodes — the pre-pass uses the read\'s own tolerant split 
   });
 });
 
-describe('hadron_get_nodes — the tool description states the contract (#6116)', () => {
+describe('amalit_get_nodes — the tool description states the contract (#6116)', () => {
   it('no longer promises an unqualified-only batch has no position, and says malformed refs are named too', () => {
-    const text = createTestableMcpServer(adminAuth()).toolDescription('hadron_get_nodes');
+    const text = createTestableMcpServer(adminAuth()).toolDescription('amalit_get_nodes');
     expect(text).not.toContain('no-position refusal');
     expect(text).toContain('malformed');
     expect(text).toMatch(/FIRST bad ref[^.]*0-based position/);

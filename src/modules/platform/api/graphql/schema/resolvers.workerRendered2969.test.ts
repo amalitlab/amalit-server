@@ -130,5 +130,5 @@ describe('#2969 user-owned Agent: exactly the callers Worker.prompt reaches', ()
   });
 });
 
-// #3082: the 'MCP parity' block is removed (hadron_get_worker is disabled on MCP). The rendered values and their masking for a
+// #3082: the 'MCP parity' block is removed (amalit_get_worker is disabled on MCP). The rendered values and their masking for a
 // non-internals reader stay pinned on Worker.renderedSignature/Trailer by the tests above.

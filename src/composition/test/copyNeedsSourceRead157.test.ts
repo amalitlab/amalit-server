@@ -191,9 +191,9 @@ describe('the other doors that carry content between memories', () => {
     await expect(refer('rita', 'file-b')).resolves.toBeTruthy();
   });
 
-  it('hadron_move_node refuses as moveNode does, and moves for a caller with their own read', async () => {
+  it('amalit_move_node refuses as moveNode does, and moves for a caller with their own read', async () => {
     const server = (id: string) => createTestableMcpServer({ userId: id, roles: ['ADMIN'], clientId: `user:${id}` } as AuthContext, { sessionId: `m157-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-    const call = async (id: string) => JSON.stringify(await (server(id) as any).callTool('hadron_move_node', {
+    const call = async (id: string) => JSON.stringify(await (server(id) as any).callTool('amalit_move_node', {
       urn: 'hrn:node:acme157:shared:shared-sec', targetUrn: 'hrn:node:beta157:target:arrived',
     }));
     const before = await state();

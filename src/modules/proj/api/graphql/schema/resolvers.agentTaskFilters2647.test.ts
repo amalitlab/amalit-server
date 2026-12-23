@@ -78,7 +78,7 @@ it('exposes the filters in executable GraphQL and the resolver', async () => {
     const result = await api.executeOperation({ query: `query($app:ID!){agentTasks(appRef:$app,tagsAny:["red"],tagsAll:["blue"],source:"issue:exact",createdAfter:"2026-01-03T00:00:00Z",createdBefore:"2026-01-03T00:00:00Z"){title}}`, variables: { app: appId } }, { contextValue: ctx() });
     expect(result.body.kind).toBe('single');
     if (result.body.kind === 'single') { expect(result.body.singleResult.errors).toBeUndefined(); expect(result.body.singleResult.data).toEqual({ agentTasks: [{ title: 'both' }] }); }
-    // #3082: the hadron_task_list MCP leg is gone with the tool; the resolver answers the same filters.
+    // #3082: the amalit_task_list MCP leg is gone with the tool; the resolver answers the same filters.
     expect(titles(await list({ tagsAny: ['red'], tagsAll: ['blue'], source: 'issue:exact', createdAfter: day(3), createdBefore: day(3) }))).toEqual(['both']);
     for (const args of [{ overdue: true }, { startedAfter: day(1) }, { startedBefore: day(9) }, { finishedAfter: day(1) }, { finishedBefore: day(9) }, { source: 'issue:' }]) {
       expect(await list(args)).toEqual([]);

@@ -1,5 +1,5 @@
 /**
- * #860 — `hadron_update_node` had one way to change a node's edges: `edges`, which REPLACES the whole outgoing set (#835
+ * #860 — `amalit_update_node` had one way to change a node's edges: `edges`, which REPLACES the whole outgoing set (#835
  * made the hazard legible and gave single-edge tools; this makes the safe thing the easy thing). Holger's ruling (option 2,
  * additive): `addEdges` and `removeEdges` next to `edges`, refused together with it, `edges` itself unchanged.
  *
@@ -86,7 +86,7 @@ beforeEach(async () => {
 
 describe('addEdges (#860)', () => {
   it('adds an edge and keeps every sibling (edges: would have dropped them)', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t4.id, name: 'seen-with' }],
     });
@@ -97,14 +97,14 @@ describe('addEdges (#860)', () => {
 
   it('an idempotent re-add reads unchanged, not created, and leaves one row', async () => {
     const args = { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'seen-with' }] };
-    expect(await call('hadron_update_node', args)).toMatch(/1 added, 0 unchanged/);
-    const again = await call('hadron_update_node', args);
+    expect(await call('amalit_update_node', args)).toMatch(/1 added, 0 unchanged/);
+    const again = await call('amalit_update_node', args);
     expect(again).toMatch(/edges: 0 added, 1 unchanged, 0 removed/);
     expect((await edgesOf()).filter((e) => e.name === 'seen-with')).toHaveLength(1);
   });
 
   it('an occupied loc with a different edge refuses the whole call and writes nothing', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t4.id, name: 'fresh-one' }, { targetUrn: t4.id, name: 'x', loc: e1.loc }],
     });
@@ -115,7 +115,7 @@ describe('addEdges (#860)', () => {
   it('the same loc aimed at a DIFFERENT target is a conflict, not an idempotent re-add (Rook P3)', async () => {
     // e1 sits at e1.loc with target t1; the same loc, name and fields but target t4 is another edge.
     const row = await db.edge.findUniqueOrThrow({ where: { id: e1.id } });
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t4.id, name: row.name ?? undefined, loc: e1.loc }],
     });
@@ -126,7 +126,7 @@ describe('addEdges (#860)', () => {
   });
 
   it('an unresolvable target refuses the whole call and writes nothing', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t4.id, name: 'ok' }, { targetUrn: generateId(), name: 'ghost' }],
     });
@@ -146,14 +146,14 @@ describe('addEdges far-end read gate and re-add identity (#860, Juniper)', () =>
     const auth: AuthContext = { userId: u3.id, roles: ['READER'], clientId: `user:${u3.id}` };
     const urn = `${own.urn.replace(':', '::')}::mine`;
     // t1 lives in the admin's memory, which this writer cannot read: the same text as a target that does not exist.
-    const hidden = await callAs(auth, 'hadron_update_node', { urn, addEdges: [{ targetUrn: t1.id, name: 'peek' }] });
-    const ghost = await callAs(auth, 'hadron_update_node', { urn, addEdges: [{ targetUrn: generateId(), name: 'peek' }] });
+    const hidden = await callAs(auth, 'amalit_update_node', { urn, addEdges: [{ targetUrn: t1.id, name: 'peek' }] });
+    const ghost = await callAs(auth, 'amalit_update_node', { urn, addEdges: [{ targetUrn: generateId(), name: 'peek' }] });
     expect(hidden).toMatch(/^Edge target not found/);
     const norm = (text: string) => text.replace(/"[^"]+"/, '"<ref>"');
     expect(norm(hidden)).toBe(norm(ghost));
     expect(await db.edge.count({ where: { sourceId: mine.id } })).toBe(0);
     // Control: a target the writer can read is added.
-    const ok = await callAs(auth, 'hadron_update_node', { urn, addEdges: [{ targetUrn: mine2.id, name: 'friend' }] });
+    const ok = await callAs(auth, 'amalit_update_node', { urn, addEdges: [{ targetUrn: mine2.id, name: 'friend' }] });
     expect(ok).toMatch(/1 added/);
     expect(await db.edge.count({ where: { sourceId: mine.id } })).toBe(1);
   });
@@ -164,7 +164,7 @@ describe('addEdges far-end read gate and re-add identity (#860, Juniper)', () =>
     ['isRunnable', { isRunnable: true }],
   ])('re-adding the same loc and target with a different %s is a conflict, not unchanged', async (_field, change) => {
     const row = await db.edge.findUniqueOrThrow({ where: { id: e1.id } });
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t1.id, name: row.name ?? undefined, loc: e1.loc, ...change }],
     });
@@ -177,7 +177,7 @@ describe('addEdges far-end read gate and re-add identity (#860, Juniper)', () =>
 
   it('re-adding the identical edge (same loc, target, name, description, isRunnable) is unchanged', async () => {
     const row = await db.edge.findUniqueOrThrow({ where: { id: e1.id } });
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       addEdges: [{ targetUrn: t1.id, name: row.name ?? undefined, loc: e1.loc }],
     });
@@ -187,13 +187,13 @@ describe('addEdges far-end read gate and re-add identity (#860, Juniper)', () =>
 
 describe('removeEdges (#860)', () => {
   it('removes only the named edge, by id', async () => {
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] });
     expect(out).toMatch(/edges: 0 added, 0 unchanged, 1 removed/);
     expect(await namesOf()).toEqual(['applies-when', 'relates-to']);
   });
 
-  it('accepts an hrn:edge URN, as hadron_delete_edge does', async () => {
-    const out = await call('hadron_update_node', {
+  it('accepts an hrn:edge URN, as amalit_delete_edge does', async () => {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       removeEdges: [`${memUrn.replace(':', '::')}::${e3.loc}`],
     });
@@ -202,7 +202,7 @@ describe('removeEdges (#860)', () => {
   });
 
   it('naming the same edge twice removes it once', async () => {
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, e1.id] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, e1.id] });
     expect(out).toMatch(/1 removed/);
     expect(await namesOf()).toEqual(['documented-by', 'relates-to']);
   });
@@ -219,7 +219,7 @@ describe('removeEdges (#860)', () => {
     const hidden = await db.edge.create({ data: { id: generateId(), memoryId: mem2.id, sourceId: s2.id, targetId: t2b.id, name: 'hidden', loc: 's:hidden:t' } });
 
     const norm = (text: string, ref: string) => text.split(ref).join('<ref>');
-    const ask = async (ref: string) => call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [ref] });
+    const ask = async (ref: string) => call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [ref] });
     const unknown = generateId();
     const outs = [
       norm(await ask(unknown), unknown),
@@ -230,7 +230,7 @@ describe('removeEdges (#860)', () => {
     expect(outs[1]).toBe(outs[0]);
     expect(outs[2]).toBe(outs[0]);
     // deleteEdge's own answer for the same unknown ref is the same text.
-    const del = await call('hadron_delete_edge', { edgeRef: unknown });
+    const del = await call('amalit_delete_edge', { edgeRef: unknown });
     expect(norm(del, unknown)).toBe(outs[0]);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by', 'relates-to']);
     expect(await namesOf(other)).toEqual(['foreign']);
@@ -238,7 +238,7 @@ describe('removeEdges (#860)', () => {
   });
 
   it('one refused item refuses the whole call: nothing removed, nothing added', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       removeEdges: [e1.id, generateId()],
       addEdges: [{ targetUrn: t4.id, name: 'never' }],
@@ -252,8 +252,8 @@ describe('removeEdges (#860)', () => {
     const inc = await db.edge.create({
       data: { id: generateId(), memoryId: memId, sourceId: source.id, targetId: t4.id, name: 'include', loc: `${source.loc}:include:x`, governedKind: 'INCLUDE' },
     });
-    const viaDelete = await call('hadron_delete_edge', { edgeRef: inc.id });
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, inc.id] });
+    const viaDelete = await call('amalit_delete_edge', { edgeRef: inc.id });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, inc.id] });
     expect(out).toBe(viaDelete.replace(/^/, ''));
     expect(await db.edge.count({ where: { id: { in: [e1.id, inc.id] } } })).toBe(2);
   });
@@ -262,7 +262,7 @@ describe('removeEdges (#860)', () => {
     const pending = await db.pendingEdge.create({
       data: { id: generateId(), sourceId: source.id, targetId: 'not:there:yet', name: 'later', loc: `${source.loc}:later:nt` },
     });
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [pending.id] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [pending.id] });
     expect(out).toBe('Edge not found');
     expect(await db.pendingEdge.count({ where: { id: pending.id } })).toBe(1);
   });
@@ -287,7 +287,7 @@ describe('removeEdges re-checks the source under the edge lock and takes deleteE
   });
 
   it('removeEdges calls the shared door with this node as the expected source and the EDGE\'s own memory (BLIND P2-1, P2-3)', async () => {
-    await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, e2.id] });
+    await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, e2.id] });
     const calls = vi.mocked(deleteEdgeInDoorTx).mock.calls.map((c) => c[2]);
     expect(calls).toHaveLength(2);
     for (const c of calls) {
@@ -309,7 +309,7 @@ describe('removeEdges re-checks the source under the edge lock and takes deleteE
     }, { timeout: 20_000 });
     await held;
     let done = false;
-    const removing = call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] }).then((out) => { done = true; return out; });
+    const removing = call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] }).then((out) => { done = true; return out; });
     await new Promise((r) => setTimeout(r, 600));
     expect(done).toBe(false);          // blocked behind the memory row lock
     signalRelease();
@@ -321,8 +321,8 @@ describe('removeEdges re-checks the source under the edge lock and takes deleteE
 
 describe('removeEdges\' refusal mappings are scoped to the removal loop (#860, BLIND delta N1)', () => {
   it('a combined remove + content call keeps an unrelated include refusal in its own format', async () => {
-    const withRemove = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), content: '{{> no-such-node-860}}', removeEdges: [e1.id] });
-    const withoutRemove = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), content: '{{> no-such-node-860}}' });
+    const withRemove = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), content: '{{> no-such-node-860}}', removeEdges: [e1.id] });
+    const withoutRemove = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), content: '{{> no-such-node-860}}' });
     expect(withoutRemove).toMatch(/^\[include_|^\[invalid_include|include/i);
     expect(withRemove).toBe(withoutRemove);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by', 'relates-to']);
@@ -334,7 +334,7 @@ describe('removeEdges\' refusal mappings are scoped to the removal loop (#860, B
     const mem4 = await resolvers.Mutation.createMemory({}, { orgRef: org4.id, name: 'other-mem' }, admin());
     // An edge of `source` whose own memory column names another memory (never written by the product; a damaged or legacy row).
     const odd = await db.edge.create({ data: { id: generateId(), memoryId: mem4.id, sourceId: source.id, targetId: t4.id, name: 'odd', loc: `${source.loc}:odd:x` } });
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [odd.id] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [odd.id] });
     expect(out).toBe('Edge not found');
     expect(await db.edge.count({ where: { id: odd.id } })).toBe(1);
   });
@@ -345,7 +345,7 @@ describe('pending edges are left alone (#860, Victor\'s FIT)', () => {
     const pending = await db.pendingEdge.create({
       data: { id: generateId(), sourceId: source.id, targetId: 'not:there:yet', name: 'later', loc: `${source.loc}:later:nt` },
     });
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       removeEdges: [e1.id],
       addEdges: [{ targetUrn: t4.id, name: 'seen-with' }],
@@ -353,18 +353,18 @@ describe('pending edges are left alone (#860, Victor\'s FIT)', () => {
     expect(out).toMatch(/edges: 1 added, 0 unchanged, 1 removed/);
     expect(await db.pendingEdge.count({ where: { id: pending.id } })).toBe(1);
     // Add alone and remove alone likewise.
-    await call('hadron_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'again' }] });
-    await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] });
+    await call('amalit_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'again' }] });
+    await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e2.id] });
     expect(await db.pendingEdge.count({ where: { id: pending.id } })).toBe(1);
     // The replace path is the one that drops it (the contract the tool text states).
-    await call('hadron_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }] });
+    await call('amalit_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }] });
     expect(await db.pendingEdge.count({ where: { id: pending.id } })).toBe(0);
   });
 });
 
 describe('add and remove together (#860)', () => {
   it('removes first, then adds, in one call and one event', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       removeEdges: [e1.id],
       addEdges: [{ targetUrn: t4.id, name: 'seen-with' }],
@@ -375,7 +375,7 @@ describe('add and remove together (#860)', () => {
   });
 
   it('the same edge in both stands as added (it is re-created)', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       removeEdges: [e1.id],
       addEdges: [{ targetUrn: t1.id, name: 'applies-when', loc: e1.loc }],
@@ -388,7 +388,7 @@ describe('add and remove together (#860)', () => {
 
   it('does not touch the node\'s revision or content', async () => {
     const before = await db.node.findUnique({ where: { id: source.id } });
-    await call('hadron_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'seen-with' }] });
+    await call('amalit_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'seen-with' }] });
     const after = await db.node.findUnique({ where: { id: source.id } });
     expect(after?.content).toBe(before?.content);
     expect(after?.name).toBe(before?.name);
@@ -398,7 +398,7 @@ describe('add and remove together (#860)', () => {
 describe('the argument rules (#860)', () => {
   it('edges together with addEdges or removeEdges is refused, and nothing is written', async () => {
     for (const extra of [{ addEdges: [{ targetUrn: t4.id, name: 'x' }] }, { removeEdges: [e1.id] }]) {
-      const out = await call('hadron_update_node', {
+      const out = await call('amalit_update_node', {
         urn: nodeUrnOf(source.loc),
         edges: [{ targetUrn: t1.id, name: 'applies-when' }],
         ...extra,
@@ -409,7 +409,7 @@ describe('the argument rules (#860)', () => {
   });
 
   it('edges alone is unchanged: it still replaces the whole set (the #835 contract)', async () => {
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: nodeUrnOf(source.loc),
       edges: [{ targetUrn: t1.id, name: 'applies-when-renamed' }],
     });
@@ -420,7 +420,7 @@ describe('the argument rules (#860)', () => {
   it('a caller without write access learns nothing from the refusals', async () => {
     const reader = await db.user.create({ data: { githubId: 8603, githubUsername: 'e860-reader', roles: ['READER'] } });
     const auth: AuthContext = { userId: reader.id, roles: ['READER'], clientId: `user:${reader.id}` };
-    const out = await callAs(auth, 'hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id], addEdges: [{ targetUrn: t4.id }] });
+    const out = await callAs(auth, 'amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id], addEdges: [{ targetUrn: t4.id }] });
     expect(out).not.toMatch(/Edge not found|Edge target not found|1 added/);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by', 'relates-to']);
   });

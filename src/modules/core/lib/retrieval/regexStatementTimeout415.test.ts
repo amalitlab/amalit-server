@@ -199,7 +199,7 @@ describe('#415 regex search statement budget', () => {
   }, 20_000);
 });
 
-describe('#415 through GraphQL findNodes and delegated MCP hadron_find_nodes (no broker)', () => {
+describe('#415 through GraphQL findNodes and delegated MCP amalit_find_nodes (no broker)', () => {
   // #5549: since #5486 a caller has one regex statement in flight per process (cor:api:090:01), so two legs run as
   // ONE principal race for that slot and the loser is refused RATE_LIMITED before it reaches the budget. Each
   // surface therefore names its caller; the held-statement test runs its legs as two principals.
@@ -209,7 +209,7 @@ describe('#415 through GraphQL findNodes and delegated MCP hadron_find_nodes (no
   const mcpServer = (userId = adminId) =>
     createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
   const mcp = (args: Record<string, unknown>, userId = adminId) =>
-    mcpServer(userId).callToolText('hadron_find_nodes', args);
+    mcpServer(userId).callToolText('amalit_find_nodes', args);
   const leak = /57014|statement_timeout|statement timeout|prisma|~\*/i;
 
   let otherId: string;
@@ -289,7 +289,7 @@ describe('#415 through GraphQL findNodes and delegated MCP hadron_find_nodes (no
       expect(JSON.stringify(res.body.singleResult)).not.toMatch(leak);
 
       // MCP: the same refusal, as structured data and text.
-      const out = (await mcpServer(adminId).callTool('hadron_find_nodes', { query: PATTERN, mode: 'regex', memoryUrn: memUrn })) as any;
+      const out = (await mcpServer(adminId).callTool('amalit_find_nodes', { query: PATTERN, mode: 'regex', memoryUrn: memUrn })) as any;
       expect(out.isError).toBe(true);
       expect(out.structuredContent?.error).toMatchObject({ code: 'RATE_LIMITED', retryAfterSeconds: 10 });
       expect(JSON.stringify(out)).not.toContain('zq7');

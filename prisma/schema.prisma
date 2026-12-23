@@ -971,7 +971,7 @@ model Memory {
   /// Free-form structured metadata for this memory — a client-defined
   /// JSON bag with no server-side semantics. Written via the GraphQL
   /// createMemory / updateMemory mutations; surfaced read-only over MCP
-  /// (hadron_list_memories renders it as a `data:` line). The MCP surface has
+  /// (amalit_list_memories renders it as a `data:` line). The MCP surface has
   /// no memory-mutation tool, so writes stay GraphQL-only. NULL when unset.
   data                 Json?
   /// #725 — opt-in per-memory PROPERTY SCHEMA (structured storage): the
@@ -1440,7 +1440,7 @@ model Node {
   /// enforced at the API boundary (not as a DB CHECK — caps are
   /// validation, not invariants). Surfacing rules across MCP tools
   /// (find/read/list/validate), the `Source: abstract-fallback` marker
-  /// on `hadron_get_node` content-scope fallback, and the RAG-substrate
+  /// on `amalit_get_node` content-scope fallback, and the RAG-substrate
   /// motivation are documented in spec 031 (FR-005 + edge cases). That
   /// is the load-bearing reference; this comment is the cold-read
   /// pointer for someone scanning the schema.
@@ -1464,8 +1464,8 @@ model Node {
   /// checked against it; that reads as unverified, not as verified).
   /// NULL is a clean state only when the node has no abstract, or no
   /// content for the abstract to describe. Surfaced by
-  /// `hadron_get_node`'s `Source: abstract-stale` marker and
-  /// `hadron_validate`'s `[stale-abstract]` warning. System-managed:
+  /// `amalit_get_node`'s `Source: abstract-stale` marker and
+  /// `amalit_validate`'s `[stale-abstract]` warning. System-managed:
   /// never settable via GraphQL `NodeInput`.
   ///
   /// Until #1232 this said staleness required the value to be
@@ -1489,7 +1489,7 @@ model Node {
   embeddingAttempts   Int                 @default(0) @map("embedding_attempts")
   /// Passage chunks omitted by the per-node cap (#887); NULL when not truncated.
   embeddingTruncatedChunks Int? @map("embedding_truncated_chunks")
-  /// Last embed error (diagnosability; surfaced by hadron_validate).
+  /// Last embed error (diagnosability; surfaced by amalit_validate).
   embeddingError      String?             @map("embedding_error")
   /// Number of input tokens.
   tokens              Int?
@@ -1499,11 +1499,11 @@ model Node {
   properties          Json?
   /// Structured JSON on the node; used for template-variable
   /// resolution, user profiles, extracted facts, reference metadata.
-  /// Returned by `hadron_get_node`; written by `hadron_update_node`
-  /// (replaces the bag) or `hadron_update_node_data` (shallow merge).
+  /// Returned by `amalit_get_node`; written by `amalit_update_node`
+  /// (replaces the bag) or `amalit_update_node_data` (shallow merge).
   data                Json?
   /// Sort order among sibling nodes (lower values come first); used
-  /// by `hadron_get_next_node` and portal drag-and-drop reordering.
+  /// by `amalit_get_next_node` and portal drag-and-drop reordering.
   seq                 Int?
   /// #1430 paged attention: the owning Channel for chat-message transcript
   /// rows — stamped in the append transaction, providing a Channel-local
@@ -2155,7 +2155,7 @@ model Session {
   /// never a credential and a pure App key (no user) cannot name a session by it. Null for a session with no user and
   /// for every row from before this column.
   handle            String?
-  /// #5857: the organization / scope this session selected through `hadron_set_active_org` / `_scope` on the sessionless
+  /// #5857: the organization / scope this session selected through `amalit_set_active_org` / `_scope` on the sessionless
   /// path (the session's App and memory are `appId` / `memoryId`). Plain pointers, re-authorized on every load like
   /// a stored client selection: a storage row is never a grant. Null when none was selected.
   selectedOrganizationId String?      @map("selected_organization_id")
@@ -2210,7 +2210,7 @@ model Session {
   /// #451: agent and memory deletes null these FKs (SET NULL); each needs its own leading index.
   @@index([agentId])
   @@index([memoryId])
-  /// #1016 — the "what am I driving?" read (`hadron_whoami`), which filters
+  /// #1016 — the "what am I driving?" read (`amalit_whoami`), which filters
   /// `userId` alone and orders by `startedAt`. `[appId, userId]` cannot serve
   /// it: Postgres will not seek on a composite index's SECOND column, so the
   /// planner fell back to the `[startedAt]` index and scanned the global
@@ -4482,7 +4482,7 @@ model App {
 ///   resolves the caller to the App. What the App may then read and write is decided by the access rules
 ///   (src/mcp/access-control.ts).
 /// - A key with `revokedAt` set no longer authenticates. `lastUsedAt` records the last use.
-/// - The CLI keeps the key in the `appKey` field of `.hadron/config.json`.
+/// - The CLI keeps the key in the `appKey` field of `.amalit/config.json` (or `.hadron/config.json`, which is still read).
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:05.
 model AppKey {
@@ -7089,14 +7089,14 @@ model McpSessionState {
   /// rename cannot strand it. The URN is resolved on read.
   memoryId       String? @map("memory_id")
   /// Spec 049 Phase 1 (D-2026-09-13-003) — the EXPLICITLY selected active
-  /// organization (`hadron_set_active_org`), or NULL if none. Distinct from
+  /// organization (`amalit_set_active_org`), or NULL if none. Distinct from
   /// the App's organization, which is derived from `appId` at read time and
   /// outranks this in the resolution ladder (`src/lib/auth/activeOrg.ts`).
   /// Re-authorized against current org membership on every read — a stored
   /// selection is a cache of a choice, never a grant.
   organizationId String? @map("organization_id")
   /// Spec 049 Phase 3 (D-2026-09-13-002) — the session's ACTIVE SCOPE
-  /// (`hadron_set_active_scope`): rung 2 of the search ladder, outranked only
+  /// (`amalit_set_active_scope`): rung 2 of the search ladder, outranked only
   /// by a scope named in the call. Re-authorized (readable) on every read.
   scopeId        String? @map("scope_id")
 

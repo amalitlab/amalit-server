@@ -50,23 +50,23 @@ describe('#3998 MCP metadata and manager request arm', () => {
     const inject = await secretMutations.createSecret({}, { ownerType: 'app', ownerRef: appId, name: 'inject-only', kind: 'webfetch-auth', metadata: { urlPrefix: 'https://example.test/api' }, value: { type: 'bearer', token: CANARY } }, context());
     const s = server();
     const names = s.toolNames().filter(n => /secret/i.test(n));
-    expect(names.sort()).toEqual(['hadron_get_secret', 'hadron_list_secrets']);
+    expect(names.sort()).toEqual(['amalit_get_secret', 'amalit_list_secrets']);
     for (const name of names) {
-      const result = await s.callTool(name, name === 'hadron_get_secret' ? { ref: secretId } : { app: appId });
+      const result = await s.callTool(name, name === 'amalit_get_secret' ? { ref: secretId } : { app: appId });
       noValue(result);
       expect(JSON.stringify(result)).toContain('token');
     }
-    noValue(await s.callTool('hadron_get_secret', { ref: inject.id }));
+    noValue(await s.callTool('amalit_get_secret', { ref: inject.id }));
     expect(await db.secretEvent.count({ where: { secretId, kind: 'REVEAL' } })).toBe(0);
   });
 
   it('returns paged App metadata and conceals org/user scopes and unknown refs', async () => {
     const s = server();
-    const page = JSON.parse(await s.callToolText('hadron_list_secrets', { app: appId, limit: 0 }));
+    const page = JSON.parse(await s.callToolText('amalit_list_secrets', { app: appId, limit: 0 }));
     expect(page).toMatchObject({ items: [], total: 1, hasMore: true });
     const own = await secretMutations.createSecret({}, { ownerType: 'user', name: 'personal', kind: 'generic', value: CANARY }, context());
-    expect(JSON.parse(await s.callToolText('hadron_get_secret', { ref: own.id }))).toBeNull();
-    expect(await s.callToolText('hadron_get_secret', { ref: generateId() })).toBe('null');
+    expect(JSON.parse(await s.callToolText('amalit_get_secret', { ref: own.id }))).toBeNull();
+    expect(await s.callToolText('amalit_get_secret', { ref: generateId() })).toBe('null');
   });
 
   it('App keys (even carrying a user), runs, impersonation and strangers discover nothing', async () => {
@@ -76,8 +76,8 @@ describe('#3998 MCP metadata and manager request arm', () => {
       { clientId: 'run:synthetic' }, { impersonation: { by: 'operator' } }, { userId: stranger },
     ]) {
       const s = server(extra as Partial<AuthContext>);
-      expect(JSON.parse(await s.callToolText('hadron_list_secrets', { app: appId }))).toMatchObject({ items: [], total: 0 });
-      expect(await s.callToolText('hadron_get_secret', { ref: secretId })).toBe('null');
+      expect(JSON.parse(await s.callToolText('amalit_list_secrets', { app: appId }))).toMatchObject({ items: [], total: 0 });
+      expect(await s.callToolText('amalit_get_secret', { ref: secretId })).toBe('null');
     }
   });
 
@@ -88,13 +88,13 @@ describe('#3998 MCP metadata and manager request arm', () => {
     const list = vi.spyOn(secretQueries, 'secrets').mockResolvedValue({ items: [poison], total: 1 });
     try {
       const s = server();
-      noValue(await s.callTool('hadron_get_secret', { ref: secretId }));
-      noValue(await s.callTool('hadron_list_secrets', { app: appId }));
+      noValue(await s.callTool('amalit_get_secret', { ref: secretId }));
+      noValue(await s.callTool('amalit_list_secrets', { app: appId }));
     } finally { get.mockRestore(); list.mockRestore(); }
   });
 
-  it('manager hadron_create_grant requests a pending reveal grant, never a value or active client, even with a published worker actor', async () => {
-    const result = await runAsActor({ workerId, agentId: null }, () => server().callTool('hadron_create_grant', {
+  it('manager amalit_create_grant requests a pending reveal grant, never a value or active client, even with a published worker actor', async () => {
+    const result = await runAsActor({ workerId, agentId: null }, () => server().callTool('amalit_create_grant', {
       app: appId, action: 'secret.reveal', values: { secret: secretId, 'auto-delete': 'keep' },
       holderKind: 'WORKER', holderRef: workerId, maxUses: 1, reason: 'manager asks',
     }));
@@ -109,10 +109,10 @@ describe('#3998 MCP metadata and manager request arm', () => {
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
     try {
       const s = server();
-      expect(s.toolNames()).not.toContain('hadron_create_grant');
-      noValue(await s.callTool('hadron_get_secret', { ref: secretId }));
+      expect(s.toolNames()).not.toContain('amalit_create_grant');
+      noValue(await s.callTool('amalit_get_secret', { ref: secretId }));
     } finally { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); }
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
-    expect(await server().callToolText('hadron_get_secret', { ref: secretId })).toBe('null');
+    expect(await server().callToolText('amalit_get_secret', { ref: secretId })).toBe('null');
   });
 });

@@ -153,26 +153,26 @@ describe('#5077 acceptance 2: nobody else launches on a person\'s App (FORBIDDEN
     });
   }
 
-  it('MCP hadron_run_task: a user who only selected the App gets no run', async () => {
+  it('MCP amalit_run_task: a user who only selected the App gets no run', async () => {
     const a = await person('pd5077');
     const u = await userWith('sel5077');
     const text = await createTestableMcpServer({ userId: u.id, appId: a.app.id, roles: ['READER'], clientId: `user:${u.id}` } as AuthContext)
-      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id });
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id });
     expect(text).not.toMatch(/^Run started/);
     expect(await db.appRun.count()).toBe(0);
   });
 });
 
 describe('#5077 MCP passes the impersonation through to the run gates', () => {
-  it('the impersonated owner: hadron_run_task starts no run and hadron_get_run answers not found', async () => {
+  it('the impersonated owner: amalit_run_task starts no run and amalit_get_run answers not found', async () => {
     const a = await person('pd5077');
     const run = await mint(a, { userId: a.user.id, createdBy: a.user.id });
     const mcp = createTestableMcpServer({
       userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}`, impersonation: { actorUserId: generateId() },
     } as unknown as AuthContext);
-    expect(await mcp.callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe('Could not start run: Forbidden');
+    expect(await mcp.callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe('Could not start run: Forbidden');
     expect(await db.appRun.count()).toBe(1);
-    expect(await mcp.callToolText('hadron_get_run', { ref: run.id })).toBe('Run not found.');
+    expect(await mcp.callToolText('amalit_get_run', { ref: run.id })).toBe('Run not found.');
   });
 });
 
@@ -185,12 +185,12 @@ describe('#5077 MCP passes a refused session binding through to the run gates (R
     const mcp = createTestableMcpServer({
       userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}`, sessionBindingRefused: true,
     } as unknown as AuthContext);
-    expect(await mcp.callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe('Could not start run: Forbidden');
+    expect(await mcp.callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe('Could not start run: Forbidden');
     expect(await db.appRun.count()).toBe(1);
-    expect(await mcp.callToolText('hadron_get_run', { ref: run.id })).toBe('Run not found.');
+    expect(await mcp.callToolText('amalit_get_run', { ref: run.id })).toBe('Run not found.');
     // Control: the same owner with the binding intact reads the run on MCP.
     const ok = createTestableMcpServer({ userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}` } as unknown as AuthContext);
-    expect(await ok.callToolText('hadron_get_run', { ref: run.id })).toContain(`Run ${run.id}`);
+    expect(await ok.callToolText('amalit_get_run', { ref: run.id })).toContain(`Run ${run.id}`);
   });
 });
 
@@ -233,7 +233,7 @@ describe('#5077 acceptance 11: with the switch off the door is main\'s, byte for
 });
 
 describe('#5077 acceptance 5: reading a person\'s run', () => {
-  it('the owner and an owner-role member read it through appRun, latestAppRun, resolveUrn and MCP hadron_get_run', async () => {
+  it('the owner and an owner-role member read it through appRun, latestAppRun, resolveUrn and MCP amalit_get_run', async () => {
     const a = await person('pd5077');
     const co = await member(a, 'co5077', 'owner');
     const run = await mint(a); // App-only: not on anyone's behalf, started by nobody
@@ -242,7 +242,7 @@ describe('#5077 acceptance 5: reading a person\'s run', () => {
       expect(await Q.latestAppRun({}, { appRef: a.app.id }, as(u))).toMatchObject({ id: run.id });
       expect(await Q.resolveUrn({}, { urn: composeAppRunUrn(`${a.handle}:app`, run.id) }, as(u))).toMatchObject({ kind: 'apprun', id: run.id });
       const text = await createTestableMcpServer({ userId: u, roles: ['READER'], clientId: `user:${u}` } as AuthContext)
-        .callToolText('hadron_get_run', { ref: run.id });
+        .callToolText('amalit_get_run', { ref: run.id });
       expect(text).toContain(run.id);
     }
   });
@@ -297,7 +297,7 @@ describe('#5077 acceptance 5: reading a person\'s run', () => {
       await expect(Q.latestAppRun({}, { appRef: a.app.id }, ctx)).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
     }
     const text = await createTestableMcpServer({ userId: b.user.id, roles: ['READER'], clientId: `user:${b.user.id}` } as AuthContext)
-      .callToolText('hadron_get_run', { ref: run.id });
+      .callToolText('amalit_get_run', { ref: run.id });
     expect(text).toBe('Run not found.');
   });
 

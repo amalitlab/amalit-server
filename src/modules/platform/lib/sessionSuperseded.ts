@@ -1,9 +1,9 @@
 import { GraphQLError } from 'graphql';
 import { noteSessionRefused, setWorkOutcome } from '../../../shared/lib/telemetry/workScope.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** #3818 V24/V25: use the session read predicate, never possession of an old session id, for successor disclosure. */
-async function readableSession(ctx: Context, id: string) {
+async function readableSession(ctx: ContextBase, id: string) {
   // Lazy import keeps auth's shared binding gate independent of resolver-module initialization.
   const { sessionScopeFilter } = await import('../api/graphql/schema/resolvers.helpers.session.js');
   return ctx.db.session.findFirst({
@@ -27,7 +27,7 @@ export async function readableSupersedingSessionId(
  * Current-open details have their own read gate.
  */
 export async function supersededRefusalOf(
-  ctx: Context, sessionId: string,
+  ctx: ContextBase, sessionId: string,
   owns?: (row: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
 ): Promise<GraphQLError | null> {
   // #3818 review P2: classify an execution binding only for its accepted principal shapes, never a credential failure.
@@ -54,7 +54,7 @@ export async function supersededRefusalOf(
 
 /** #3818 V24: refuse an eligible execution principal whose session was superseded (see {@link supersededRefusalOf}). */
 export async function refuseSupersededSession(
-  ctx: Context, sessionId: string, owns?: Parameters<typeof supersededRefusalOf>[2],
+  ctx: ContextBase, sessionId: string, owns?: Parameters<typeof supersededRefusalOf>[2],
 ): Promise<void> {
   const refusal = await supersededRefusalOf(ctx, sessionId, owns);
   if (refusal) throw refusal;

@@ -6,7 +6,7 @@
  * two global-search surfaces compute an **identical** org scope and cannot
  * re-diverge:
  *   - the GraphQL `globalSearch` resolver (`src/composition/api/graphql/schema/resolvers.ts`), and
- *   - the MCP `hadron_search` tool (`src/composition/mcp/server.ts`).
+ *   - the MCP `amalit_search` tool (`src/composition/mcp/server.ts`).
  *
  * Org membership is the scope for the org-rooted entity slices of global search
  * (Organization / Agent / App / AiServiceConfig). Memory + Node scoping uses the
@@ -18,11 +18,11 @@
  * rather than calling this helper.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function getMemberOrgIds(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   // Admin impersonation: the impersonated session may only see into its ONE
   // shared org, so callers with a request Context pass

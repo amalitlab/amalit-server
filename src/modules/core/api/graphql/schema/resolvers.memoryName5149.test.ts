@@ -167,8 +167,8 @@ describe('#5149 a name admitted now still collides on its slug', () => {
 
 describe('#5149 MCP delegates', () => {
   const tools: [string, () => Record<string, unknown>][] = [
-    ['hadron_create_memory', () => ({ org: org.id })],
-    ['hadron_create_app_memory', () => ({ app: app.id })],
+    ['amalit_create_memory', () => ({ org: org.id })],
+    ['amalit_create_app_memory', () => ({ app: app.id })],
   ];
   const mcp = () => createTestableMcpServer({ userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
   for (const [tool, args] of tools) {
