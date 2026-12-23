@@ -24,7 +24,7 @@ import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { declareAllStopLanes } from '../../test/stopLanes.js';
-import { computeDueWakes } from './dueWakes.js';
+import { computeDueWakes, readsMessages, workerStanding, type WorkerStanding } from './dueWakes.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -128,7 +128,11 @@ const dormantOf = (page: { dormant: Array<{ workerId: string; mentions: number }
 const sorted = (ids: string[]) => [...ids].sort();
 
 describe('#8152: the wake scan searches only for the workers whose result the loop uses', () => {
-  /** 3 live (on a due ALL ticker), 3 dormant, 3 paused, 3 stopped short-lived, 1 dormant-and-paused (on a ticker not due). */
+  /**
+   * 3 live (on a due ALL ticker), 3 dormant, 3 paused, 3 stopped short-lived, 1 dormant-and-paused, 1 stopped-and-dormant (the
+   * others on a ticker not due). The stopped check comes before the dormant one: a stopped-and-dormant worker is neither searched
+   * for nor counted (#8159 LOCAL F1).
+   */
   async function mix(n: number, after: number) {
     const a = await newApp(`m${generateId().slice(-6)}`);
     const ch = await newChannel(`m${generateId().slice(-6)}`);
@@ -137,19 +141,23 @@ describe('#8152: the wake scan searches only for the workers whose result the lo
     const paused = await newWorkers(a.id, 3, 'paus');
     const stopped = await newWorkers(a.id, 3, 'stop', { lifecycleOverride: 'SHORT_LIVED' });
     const [dormantPaused] = await newWorkers(a.id, 1, 'dpau');
-    const everyone = [...live, ...dormant, ...paused, ...stopped, dormantPaused!];
+    const [stoppedDormant] = await newWorkers(a.id, 1, 'sdor', { lifecycleOverride: 'SHORT_LIVED' });
+    const everyone = [...live, ...dormant, ...paused, ...stopped, dormantPaused!, stoppedDormant!];
     await watch(a.id, ch.id, everyone);
     await makeDormant(a.id, [...dormant, dormantPaused!]);
     await pause([...paused, dormantPaused!]);
+    // Its one session ended long ago: no open session (stopped) and past the dormancy (dormant).
+    const longAgo = new Date(now.getTime() - 120 * 86_400_000);
+    await db.session.create({ data: { id: generateId(), appId: a.id, userId: managerId, workerId: stoppedDormant!, agentId, type: 'DEVELOPER', startedAt: longAgo, updatedAt: longAgo, endedAt: longAgo } });
     await subscribe((await ticker(a.id)).id, live);
     // A ticker anchored in the future is never due: its subscribers are still watchers (a mention can wake them).
     const notDue = await ticker(a.id, { slug: `later-${generateId().slice(-6)}`, anchorAt: new Date(now.getTime() + 30 * 86_400_000), cadenceSeconds: 86_400 });
-    await subscribe(notDue.id, [...dormant, ...paused, ...stopped, dormantPaused!]);
+    await subscribe(notDue.id, [...dormant, ...paused, ...stopped, dormantPaused!, stoppedDormant!]);
     await seed(ch, n, 10, ['team'], after);
-    return { a, ch, live, dormant, paused, stopped, dormantPaused: dormantPaused!, everyone };
+    return { a, ch, live, dormant, paused, stopped, dormantPaused: dormantPaused!, stoppedDormant: stoppedDormant!, everyone };
   }
 
-  it('stopped short-lived and paused (not dormant) workers are not searched for; live, dormant and dormant-and-paused ones are', async () => {
+  it('stopped short-lived (dormant or not) and paused (not dormant) workers are not searched for; live, dormant and dormant-and-paused ones are', async () => {
     const m = await mix(200, 10);
     const { page, searched, searches } = await read(m.a, m.everyone, { pageRows: 10, maxRows: 1_000 });
     expect(searches).toBeGreaterThan(0);
@@ -224,12 +232,22 @@ describe('#8152: the wake scan searches only for the workers whose result the lo
     return { nodes: Number(heap.n), keys: Number(keys.n) };
   });
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** The counters once they stop moving: three equal readings 500 ms apart (a backend flushes its statistics late on a loaded host), at most 20 s. */
+  async function settled() {
+    let last = await counters();
+    let same = 0;
+    for (let i = 0; i < 40 && same < 2; i++) {
+      await sleep(500);
+      const next = await counters();
+      same = next.nodes === last.nodes && next.keys === last.keys ? same + 1 : 0;
+      last = next;
+    }
+    return last;
+  }
   async function rowsOf(a: App, ids: string[]) {
-    await sleep(1_500);
-    const before = await counters();
+    const before = await settled();
     const { page } = await read(a, ids, { pageRows: 5_000, maxRows: 50_000 }, { preview: true });
-    await sleep(1_500);
-    const after = await counters();
+    const after = await settled();
     const row = { workers: ids.length, nodes: after.nodes - before.nodes, keys: after.keys - before.keys, wakes: page.wakes.length };
     console.log(`[wake-scan 8152] ${JSON.stringify(row)}`);
     return row;
@@ -241,11 +259,28 @@ describe('#8152: the wake scan searches only for the workers whose result the lo
     const six = await rowsOf(m.a, [...m.live, ...m.dormant]);
     const all = await rowsOf(m.a, twelve);
     // 4,500 key entries per three workers searched (1,500 @team past the first page, three keys a probe); today twelve read 18,000.
-    expect(six.keys).toBe(9_000);
-    expect(all.keys).toBe(six.keys);
+    // The counters are database-wide, so a few entries more can be read by something else (9,038 was seen, #8159 LOCAL F2, QA F1).
+    expect(six.keys).toBeGreaterThanOrEqual(9_000);
+    expect(six.keys).toBeLessThan(9_200);
+    expect(Math.abs(all.keys - six.keys)).toBeLessThan(200);
     // The heap rows of the six, give or take what the statistics catalogue itself reads (today twelve read about 23,000).
     expect(Math.abs(all.nodes - six.nodes)).toBeLessThan(200);
     expect(all.wakes).toBe(3);
     expect(six.wakes).toBe(3);
   }, 300_000);
+});
+
+describe('#8152: a worker\'s standing, in the order the loop applies its checks (#8159 BLIND F2)', () => {
+  const flags = [false, true];
+  const cases = flags.flatMap((stopped) => flags.flatMap((dormant) => flags.flatMap((ownPaused) => flags.map((teamPaused) => ({ stopped, dormant, ownPaused, teamPaused })))));
+  const expected = (s: (typeof cases)[number]): WorkerStanding =>
+    s.stopped ? 'stopped' : s.dormant ? 'dormant' : s.ownPaused ? 'paused' : s.teamPaused ? 'team-paused' : 'due';
+
+  it.each(cases)('stopped=$stopped dormant=$dormant ownPaused=$ownPaused teamPaused=$teamPaused', (s) => {
+    expect(workerStanding(s)).toBe(expected(s));
+  });
+
+  it('only a dormant and a due worker read the scanned messages', () => {
+    expect((['stopped', 'dormant', 'paused', 'team-paused', 'due'] as const).filter(readsMessages)).toEqual(['dormant', 'due']);
+  });
 });
