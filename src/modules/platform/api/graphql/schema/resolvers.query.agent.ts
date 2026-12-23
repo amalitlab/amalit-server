@@ -17,6 +17,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
@@ -223,6 +224,10 @@ export const agentQueries = {
         // shared read gate answers a denied Agent exactly like an absent one,
         // so both come back null here, never FORBIDDEN.
         await requireReadableAgent(ctx, agent, ref);
+        // hadron-internal#202 (cor:dmo:050:12): a worker session's credential reads an Agent of its own App's owner, or a
+        // PUBLIC one (which every caller reads); another is answered as an absent one.
+        if (ctx.workerCredential && agent!.visibility !== 'PUBLIC'
+          && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, agent!))) throw new AgentNotFoundError(ref);
         return agent;
       } catch (e) {
         // Genuine miss (AgentNotFoundError) → null. A malformed /

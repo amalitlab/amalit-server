@@ -7,6 +7,7 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
+import { sessionCredentialAppWhere } from '../../../lib/auth/sessionCredentialReach.js';
 import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -258,6 +259,13 @@ export const appQueries = {
           }
           where = { deletedAt: null, OR: ownerClauses, ...agentClause };
         }
+      }
+      // hadron-internal#202 (cor:dmo:050:12): a worker session's credential lists only the Apps of its own App's owner, in
+      // the `where` so the count and the paging see the bound.
+      if (ctx.workerCredential) {
+        const reached = await sessionCredentialAppWhere(ctx.db, ctx.workerCredential.id);
+        if (!reached) return { items: [], total: 0 };
+        where = { AND: [where, reached] };
       }
       const [total, items] = await Promise.all([
         ctx.db.app.count({ where }),

@@ -199,6 +199,7 @@ import { readStateMutations } from '../../modules/team/api/graphql/schema/resolv
 // reconnect recovery admits exactly whom startSession admitted, rather than a
 // narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
+import { sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
 import {
   composeWorkerPrompt,
   describeServedWorker,
@@ -1943,7 +1944,9 @@ export function createMcpServerInstance(
       // production today; guard defensively so a future auth path that
       // populates clientId without userId can't crash here.
       if (!auth.userId) return textResult('No accessible apps.');
-      const apps = await resolveUserAppsWithMeta(auth.userId, db);
+      const held = await resolveUserAppsWithMeta(auth.userId, db);
+      // hadron-internal#202 (cor:dmo:050:12): a worker session's credential lists only the Apps of its own App's owner.
+      const apps = auth.workerCredential ? await sessionCredentialAppsReached(db, auth.workerCredential.id, held) : held;
       if (apps.length === 0) {
         return textResult(
           'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',

@@ -99,6 +99,20 @@ export async function sessionCredentialReachesApp(
   return (await sessionCredentialAppsReached(db, credentialId, [app])).length === 1;
 }
 
+/**
+ * hadron-internal#202: {@link sessionCredentialAppsReached} as a `where` on `app`, for a list that counts and pages in the
+ * database: the Apps of the owner of the credential's own App. `null` when the credential reaches no App.
+ */
+export async function sessionCredentialAppWhere(
+  db: OwnerDb,
+  credentialId: string,
+): Promise<{ organizationId: string } | { organizationId: null; ownerUserId: string } | null> {
+  const owner = await credentialOwner(db, credentialId);
+  if (!owner) return null;
+  if (owner.app.organizationId) return { organizationId: owner.app.organizationId };
+  return owner.app.ownerUserId ? { organizationId: null, ownerUserId: owner.app.ownerUserId } : null;
+}
+
 /** #7970: {@link sessionCredentialReachesApp} for many Apps, the credential's row read once: the Apps of `apps` it reaches. */
 export async function sessionCredentialAppsReached<A extends { organizationId: string | null; ownerUserId: string | null }>(
   db: OwnerDb,
