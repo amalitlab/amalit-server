@@ -1,5 +1,6 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
+import { authNeeds } from '../../../needs.js';
 import { carriesNoPlatformRole } from '../../../lib/auth/platformRole.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../lib/auth/authorityAnchors.js';
 import { type AuthRequest, type WithoutRequestCaches, withoutRequestCaches } from '../../../lib/auth/authRequest.js';
@@ -252,6 +253,15 @@ async function readLiveContext<C extends AuthRequest>(ctx: C, tx: Prisma.Transac
       SELECT id FROM sign_ins
       WHERE id = ${ctx.signInId} AND user_id = ${ctx.userId} AND ended_at IS NULL ${lockCredentials ? Prisma.sql`FOR SHARE` : Prisma.empty}`;
     if (roots.length !== 1) throw authorizationDenied();
+  }
+  // #7701 item 2 (#1880): a worker session's credential is judged again here, as the presented key and sign-in above are.
+  // One that ended while this request waited on the anchors (its session ended, its worker changed hands, its holder lost
+  // the App, what it was issued from was withdrawn) commits nothing; with `lockCredentials` the rows those ends write are
+  // locked (its sign-in, key, worker, session, and the credential itself), so the end is ordered against this decision (the
+  // slot's filler says in which order and how). A lost App is the exception: it writes no row locked here and is ordered by
+  // its stamp on the credential.
+  if (ctx.workerCredential) {
+    if (!(await authNeeds.use('workerSessionCredentialLiveInTx')(tx, ctx.workerCredential.id, lockCredentials))) throw authorizationDenied();
   }
 
   return {

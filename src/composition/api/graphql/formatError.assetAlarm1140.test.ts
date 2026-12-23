@@ -18,7 +18,7 @@ import { ASSET_BYTES_MISSING_TAG, resetAssetBytesMissingDedupe } from '../../../
 import { AssetUploadError } from '../../../modules/core/controller/operations/beginAssetUpload.js';
 import { restoreAsset } from '../../../modules/core/controller/operations/restoreAsset.js';
 import { sweepAssetBytes } from '../../../modules/core/jobs/sweepAssetBytes.js';
-import { isOrgAdminFor } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { formatGraphQLError, isExpectedClientError } from '../../../modules/core/api/graphql/formatError.js';
 
 const headObjectMock = vi.hoisted(() => vi.fn());
@@ -87,7 +87,7 @@ describe('#1140: both discovery points alarm instead', () => {
   it('restore refuses ASSET_BYTES_GONE and raises asset.bytes_missing when a row inside its window has no object', async () => {
     const gone = await asset({ deletedAt: new Date(), uploadedBy: userId });
     headObjectMock.mockResolvedValue({ exists: false });
-    await expect(restoreAsset(db, { userId }, { assetId: gone.id }, isOrgAdminFor)).rejects.toMatchObject({ code: 'ASSET_BYTES_GONE' });
+    await expect(restoreAsset(db, { userId }, { assetId: gone.id }, isOrgAdminForCaller({}))).rejects.toMatchObject({ code: 'ASSET_BYTES_GONE' });
     expectOneAlarm(gone.id, 'restore');
   });
 });

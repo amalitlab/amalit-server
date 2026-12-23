@@ -32,8 +32,11 @@ export interface SpanSink {
   readonly dbSpans: DbSpanLimits;
   /** A closed request and the lines it wrote: one root span per line. */
   requestLines(records: readonly RequestLineRecord[]): void;
-  /** A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. */
-  jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void;
+  /**
+   * A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. `quiet`
+   * (#7100): a pass without work, counted in the metrics and given no span.
+   */
+  jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number, quiet?: boolean): void;
   /** Flush what is buffered and stop; called once on shutdown. */
   shutdown(): Promise<void>;
 }
@@ -73,29 +76,50 @@ function shortestHeld(scope: WorkScope, best: { owner: DbSpanRecord[]; index: nu
 export function noteDbOperation(model: string | undefined, operation: string, startedAt: number, ms: number, failed: boolean): void {
   if (sink === null) return;
   try {
-    const { minMs, max } = sink.dbSpans;
-    if (ms < minMs || max === 0) return;
-    const scope = currentWorkScope();
-    if (!scope) return;
-    let root = scope;
-    while (root.parent) root = root.parent;
-    const record: DbSpanRecord = { model: model ?? null, operation, startedAt, ms, failed };
-    if (root.dbSpansHeld < max) {
-      (scope.dbSpans ??= []).push(record);
-      root.dbSpansHeld++;
-      return;
-    }
-    const shortest = shortestHeld(root);
-    if (shortest === null || ms <= shortest.ms) return;
-    if (shortest.owner === scope.dbSpans) {
-      shortest.owner[shortest.index] = record;
-      return;
-    }
-    shortest.owner.splice(shortest.index, 1);
-    (scope.dbSpans ??= []).push(record);
+    keepDbSpan({ model: model ?? null, operation, startedAt, ms, failed });
   } catch {
     // The operation has run; a failing sink loses its span only.
   }
+}
+
+/**
+ * #7100: keep one span the database engine reported (prismaEngine.ts) under the same rules as an operation: the minimum
+ * duration and the per-trace cap. `label` is a fixed label (`engine.db_query`), never the engine's own attributes.
+ * Never throws.
+ */
+export function noteEngineSpan(label: string, startedAt: number, ms: number): void {
+  if (sink === null) return;
+  try {
+    keepDbSpan({ model: null, operation: label, startedAt, ms, failed: false, engine: true });
+  } catch {
+    // A failing sink loses the span only.
+  }
+}
+
+/**
+ * Keep `record` in the current scope if it is long enough, under the cap per root scope (#7490): a full root keeps its
+ * longest, a longer record taking the place of the shortest held anywhere in the request; an equal one does not.
+ */
+function keepDbSpan(record: DbSpanRecord): void {
+  const { minMs, max } = sink!.dbSpans;
+  if (record.ms < minMs || max === 0) return;
+  const scope = currentWorkScope();
+  if (!scope) return;
+  let root = scope;
+  while (root.parent) root = root.parent;
+  if (root.dbSpansHeld < max) {
+    (scope.dbSpans ??= []).push(record);
+    root.dbSpansHeld++;
+    return;
+  }
+  const shortest = shortestHeld(root);
+  if (shortest === null || record.ms <= shortest.ms) return;
+  if (shortest.owner === scope.dbSpans) {
+    shortest.owner[shortest.index] = record;
+    return;
+  }
+  shortest.owner.splice(shortest.index, 1);
+  (scope.dbSpans ??= []).push(record);
 }
 
 /** Hand a closed request's lines to the sink. Never throws. */
@@ -108,11 +132,11 @@ export function emitRequestSpans(records: readonly RequestLineRecord[]): void {
   }
 }
 
-/** Hand a finished job pass to the sink. Never throws. */
-export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void {
+/** Hand a finished job pass to the sink; a quiet one (#7100) to its metrics only. Never throws. */
+export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, endedAt: number, quiet = false): void {
   if (sink === null) return;
   try {
-    sink.jobPass(scope, fields, endedAt);
+    sink.jobPass(scope, fields, endedAt, quiet);
   } catch {
     // A failing sink loses the pass's spans only; the pass has run and its result stands.
   }

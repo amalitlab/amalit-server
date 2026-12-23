@@ -8,10 +8,14 @@
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { sweepAccountLogins } from '../lib/accountLogin/accountLogin.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export function accountLoginSweepTick(db: PrismaClient, now = new Date()) {
   return sweepAccountLogins(db, now);
 }
+
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const ACCOUNT_LOGIN_EXPIRY_JOB = 'account-login-expiry';
 
 /** Start the periodic loop (default 5 minutes). Returns the interval handle. */
 export function startAccountLoginExpirySweepLoop(db: PrismaClient, opts: { intervalMs?: number } = {}): NodeJS.Timeout {
@@ -21,7 +25,7 @@ export function startAccountLoginExpirySweepLoop(db: PrismaClient, opts: { inter
     // A pass slower than the interval is skipped rather than stacked.
     if (running) return;
     running = true;
-    accountLoginSweepTick(db)
+    runJobPass(ACCOUNT_LOGIN_EXPIRY_JOB, () => accountLoginSweepTick(db))
       .catch((err) => console.error('[account-login-expiry] tick error:', err))
       .finally(() => { running = false; });
   }, intervalMs);

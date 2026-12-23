@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 import { importsOf, reaches, REPO } from './moduleImports.js';
 
 const COMPOSITION = join(REPO, 'src/composition');
@@ -67,12 +68,41 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     expect(toolFiles.length).toBeGreaterThanOrEqual(10);
     expect(all.flatMap(({ file: from, imports: list }) => list.filter((i) => toolFiles.includes(i.target)).map((i) => `${from}: ${i.target}`))).toEqual([]);
 
-    const server = readFileSync(join(COMPOSITION, 'mcp/server.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    expect(server).toContain('const coreTools = moduleManifests.core.mcpTools;');
-    const called = [...server.matchAll(/\bcoreTools\.(\w+)\(coreMcpHost\);/g)].map((m) => m[1]);
+    // Read as syntax, not as text: a call in a comment or a string is not a call, and a regular expression over the source cannot tell.
+    const source = ts.createSourceFile('server.ts', readFileSync(join(COMPOSITION, 'mcp/server.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
+    const dotted = (node: ts.Node): string => (ts.isPropertyAccessExpression(node) ? `${dotted(node.expression)}.${node.name.text}` : ts.isIdentifier(node) ? node.text : '?');
+    const aliases: string[] = [];
+    const called: string[] = [];
+    let specsCalls = 0;
+    const walk = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'coreTools' && node.initializer) aliases.push(dotted(node.initializer));
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && dotted(node.expression.expression) === 'coreTools' && node.arguments.length === 1 && dotted(node.arguments[0]!) === 'coreMcpHost') {
+        called.push(node.expression.name.text);
+      }
+      if (ts.isCallExpression(node) && dotted(node.expression) === 'moduleManifests.specs.mcpTools') specsCalls++;
+      ts.forEachChild(node, walk);
+    };
+    walk(source);
+    expect(aliases).toEqual(['moduleManifests.core.mcpTools']);
     expect([...called].sort()).toEqual(Object.keys(moduleManifests.core.mcpTools).sort());
     // Every module that states MCP tools is called: a third one needs its own line in server.ts.
     expect(Object.values(moduleManifests).filter((m) => 'mcpTools' in m).map((m) => m.name)).toEqual(['core', 'specs']);
-    expect(server).toContain('moduleManifests.specs.mcpTools(');
+    expect(specsCalls).toBe(1);
+  });
+  // #7755: the surface golden is exported with signing off, so it never saw this group. A call that is deleted from server.ts,
+  // or a manifest that stops carrying `signing`, would drop three tools only where the switch is on.
+  it('registers core\'s signing group through the manifest when signing is on, and nothing when it is off', async () => {
+    const { createTestableMcpServer } = await import('../mcp/server.js');
+    const TOOLS = ['hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request'];
+    try {
+      process.env.PASSKEY_SIGNING_ENABLED = 'true';
+      const on = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
+      for (const name of TOOLS) expect(on, name).toContain(name);
+      process.env.PASSKEY_SIGNING_ENABLED = 'false';
+      const off = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
+      for (const name of TOOLS) expect(off, name).not.toContain(name);
+    } finally {
+      delete process.env.PASSKEY_SIGNING_ENABLED;
+    }
   });
 });
