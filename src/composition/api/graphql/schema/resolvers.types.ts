@@ -551,6 +551,9 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
  * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
+ * So this filter alone passes an App key (no user) for an organization's App. `App.agentInstallation` still answers an App key
+ * null, and the gate that does it is the App read gate in {@link loadReadableNestedApp} (`requireAppRead`, which a caller with
+ * no user does not pass), asked before this filter in {@link agentInstallationOf} (#8239 F1; the pin is the App-key case of #7728 F9).
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
