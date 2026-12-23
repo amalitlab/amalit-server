@@ -80,10 +80,20 @@ async function use(o: { sessionId?: string | null; appId?: string | null; min: n
   });
 }
 
-async function task(o: { workerId: string; startedMin: number; finishedMin?: number; cancelledMin?: number; appId?: string; title?: string }) {
-  return db.agentTask.create({
+/** A history event of a task, at minute `min` (the read replays these: draft "the task that worker held when"). */
+async function ev(taskId: string, type: string, min: number, payload: Record<string, unknown> = {}, appId = app.id) {
+  await db.agentTeamEvent.create({ data: { appId, taskId, type, payload: payload as any, createdAt: at(min) } });
+}
+
+/**
+ * A task with the history its row implies: assigned to the worker and started at startedMin, then finished or cancelled.
+ * `history: false` writes the row alone (a task whose history cannot prove it).
+ */
+async function task(o: { workerId: string; startedMin: number; finishedMin?: number; cancelledMin?: number; appId?: string; title?: string; history?: false }) {
+  const appId = o.appId ?? app.id;
+  const row = await db.agentTask.create({
     data: {
-      id: generateId(), appId: o.appId ?? app.id, title: o.title ?? 'T', ownerUserId: member, assigneeWorkerId: o.workerId,
+      id: generateId(), appId, title: o.title ?? 'T', ownerUserId: member, assigneeWorkerId: o.workerId,
       status: o.finishedMin != null ? 'finished' : o.cancelledMin != null ? 'cancelled' : 'started',
       assignedAt: at(o.startedMin), startedAt: at(o.startedMin),
       resultOutcome: o.finishedMin != null ? 'succeeded' : null,
@@ -92,6 +102,18 @@ async function task(o: { workerId: string; startedMin: number; finishedMin?: num
     },
     select: { id: true, handle: true },
   });
+  if (o.history !== false) {
+    await ev(row.id, 'task.assigned', o.startedMin, { assignee: { workerId: o.workerId } }, appId);
+    await ev(row.id, 'task.started', o.startedMin, {}, appId);
+    if (o.finishedMin != null) await ev(row.id, 'task.finished', o.finishedMin, { outcome: 'succeeded' }, appId);
+    if (o.cancelledMin != null) await ev(row.id, 'task.cancelled', o.cancelledMin, { fromStatus: 'started', openChildCount: 0 }, appId);
+  }
+  return row;
+}
+
+/** A task row in any state, with exactly the history given (the caller writes it with ev). */
+async function bareTask(data: Record<string, unknown>) {
+  return db.agentTask.create({ data: { id: generateId(), appId: app.id, title: 'T', ownerUserId: member, ...data } as any, select: { id: true } });
 }
 
 const QUERY = `query Q($appRef: ID!, $from: DateTime!, $to: DateTime!, $account: String, $workerRef: ID, $first: Int, $after: String) {
@@ -231,6 +253,98 @@ describe('the task part of the rule', () => {
       { account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 },
       { account: 'team-a', worker: 'Ada', task: t.id, events: 1, ambiguous: 0 },
     ]);
+  });
+
+  it('S9: a reassigned started task is the new holder\'s only from its reassignment; the earlier holder\'s use reads with no task', async () => {
+    // A reassignment keeps the task started and its startedAt (Ada started it at 0) and stamps assignedAt (Bea at 20).
+    const a = await session({ workerId: ada, label: 'team-a' });
+    const b = await session({ workerId: bea, label: 'team-a' });
+    const t = await bareTask({ assigneeWorkerId: bea, status: 'started', assignedAt: at(20), startedAt: at(0) });
+    await ev(t.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(t.id, 'task.started', 0);
+    await ev(t.id, 'task.reassigned', 20, { from: { workerId: ada }, to: { workerId: bea } });
+    await use({ sessionId: a, min: 10 }); // Ada held it; the row no longer says so: no task (the draft's limit), never Bea's
+    await use({ sessionId: b, min: 15 }); // Bea did not hold it yet
+    await use({ sessionId: b, min: 25 }); // Bea holds it
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 },
+      { account: 'team-a', worker: 'Bea', task: null, events: 1, ambiguous: 0 },
+      { account: 'team-a', worker: 'Bea', task: t.id, events: 1, ambiguous: 0 },
+    ]);
+  });
+
+  it('the guard: a task the worker held then and handed back since keeps the use from the task it still holds', async () => {
+    // Bridget's case (#201437): the rows show only `other` at 15, but Ada also held `back` then: several, so no task.
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const back = await bareTask({ status: 'pending' });
+    await ev(back.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(back.id, 'task.started', 0);
+    await ev(back.id, 'task.handed-back', 20, { code: 'WRONG_ROLE' });
+    const other = await task({ workerId: ada, startedMin: 10 });
+    await use({ sessionId: s, min: 5 }); // only `back` held, which the rows no longer show: no task
+    await use({ sessionId: s, min: 15 }); // both held: several
+    await use({ sessionId: s, min: 25 }); // only `other` held
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: 'Ada', task: null, events: 2, ambiguous: 1 },
+      { account: 'team-a', worker: 'Ada', task: other.id, events: 1, ambiguous: 0 },
+    ]);
+  });
+
+  it('the guard: a task moved to another worker since keeps the use from the task its earlier holder still holds', async () => {
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const moved = await bareTask({ assigneeWorkerId: bea, status: 'started', assignedAt: at(20), startedAt: at(0) });
+    await ev(moved.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(moved.id, 'task.started', 0);
+    await ev(moved.id, 'task.reassigned', 20, { from: { workerId: ada }, to: { workerId: bea } });
+    const kept = await task({ workerId: ada, startedMin: 10 });
+    await use({ sessionId: s, min: 15 });
+    await use({ sessionId: s, min: 25 });
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 1 },
+      { account: 'team-a', worker: 'Ada', task: kept.id, events: 1, ambiguous: 0 },
+    ]);
+  });
+
+  it('a task handed back and started again counts from its new start only', async () => {
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const t = await bareTask({ assigneeWorkerId: ada, status: 'started', assignedAt: at(20), startedAt: at(30) });
+    await ev(t.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(t.id, 'task.started', 0);
+    await ev(t.id, 'task.handed-back', 10, { code: 'WRONG_ROLE' });
+    await ev(t.id, 'task.assigned', 20, { assignee: { workerId: ada } });
+    await ev(t.id, 'task.started', 30);
+    await use({ sessionId: s, min: 5 });
+    await use({ sessionId: s, min: 15 });
+    await use({ sessionId: s, min: 35 });
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: 'Ada', task: null, events: 2, ambiguous: 0 },
+      { account: 'team-a', worker: 'Ada', task: t.id, events: 1, ambiguous: 0 },
+    ]);
+  });
+
+  it('the guard: a task whose history cannot prove who held it when still keeps the use from another task', async () => {
+    // The history says Ada started `unproven`, the row says it is back in the queue: they disagree, so the history proves
+    // nothing, and Ada may have held it at any time since its start.
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const unproven = await bareTask({ status: 'pending' });
+    await ev(unproven.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(unproven.id, 'task.started', 0);
+    await task({ workerId: ada, startedMin: 10 });
+    await use({ sessionId: s, min: 15 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
+  });
+
+  it('the guard: a history that contradicts itself (moved away from someone who did not hold it) proves nothing', async () => {
+    // Read at face value Ada's hold on `odd` ended at 20; but the move names Cid as its holder, so the history proves no
+    // interval, and Ada may still have held `odd` when she used `kept`.
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const odd = await bareTask({ assigneeWorkerId: bea, status: 'started', assignedAt: at(20), startedAt: at(0) });
+    await ev(odd.id, 'task.assigned', 0, { assignee: { workerId: ada } });
+    await ev(odd.id, 'task.started', 0);
+    await ev(odd.id, 'task.reassigned', 20, { from: { workerId: cid }, to: { workerId: bea } });
+    await task({ workerId: ada, startedMin: 25 });
+    await use({ sessionId: s, min: 30 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
   });
 
   it('a cancelled task ends at its cancellation', async () => {

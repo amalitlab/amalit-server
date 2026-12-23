@@ -17,17 +17,20 @@
  * casting). Their events lose the session (SET NULL); one that carries no App (a worker's own request) then belongs to no
  * App and is reported for none, as the rule says. One that carries an App stays in arm 2, unattributed.
  *
- * THE TASK. A use belongs to the task the worker held when it held exactly one started task of the App: assigned to the
- * worker, started at or before the use, and not finished or cancelled at it (start up to, not including, the end). With
- * none it is the worker's with no task; with several it is the worker's with no task and counted in
- * `taskAmbiguousEvents`, never given to one of them (draft S6). A hand-back or a reassignment clears `startedAt`, so a
- * task's current start is its current assignee's; an earlier holder's use of it reads as no task.
+ * THE TASK. A use belongs to the task the worker held when it held exactly one started task of the App. The task rows
+ * name it: a row's current holder holds the task from the later of its start and its assignment (draft; a reassignment
+ * keeps a started task started, so the new holder never receives its earlier use, and an earlier holder's use of a task
+ * that moved on reads as no task, the draft's limit S9). The rows cannot show a task the worker held then and has since
+ * handed back or been moved off, so each task's event history (`heldTasks.ts`) guards the answer: if it shows the worker
+ * holding any other task at the use, proven or possibly, the use has no task. With several tasks held the use is the
+ * worker's with no task and counted in `taskAmbiguousEvents`, never given to one of them (draft S6).
  *
- * COST. Each worker's tasks cut time into segments at their starts and ends; `width_bucket` places an event in its segment
+ * COST. Each worker's holds cut time into segments at their starts and ends; `width_bucket` places an event in its segment
  * by binary search over that worker's sorted boundaries, so the statement groups by (account, worker, segment) without a
  * per-event join to tasks. The rows read are the App's events in the window (at most {@link MAX_WINDOW_MS}).
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { heldIntervals, type HeldInterval } from './heldTasks.js';
 
 export const MAX_WINDOW_MS = 31 * 24 * 3_600_000;
 
@@ -53,36 +56,42 @@ export interface AttributedUse {
   tokensOut: bigint;
 }
 
-interface HeldTask { id: string; workerId: string; start: number; end: number | null }
-
 /** A timestamp column holds UTC without a zone (Prisma's DateTime): the boundary is written the same way. */
 const naive = (ms: number): string => new Date(ms).toISOString().replace('Z', '');
 
-async function heldTasks(db: Pick<PrismaClient, 'agentTask'>, q: AttributionQuery): Promise<HeldTask[]> {
+/**
+ * The holds the task rows give (draft: "from the later of its start and its assignment to that worker"): a row names only
+ * its current holder, so a task counts for that holder from the later of `startedAt` and `assignedAt`. A reassignment keeps
+ * a started task started and stamps `assignedAt`, so the new holder never receives its earlier use; an earlier holder's use
+ * of a task that moved on reads as no task (the draft's limit, S9).
+ */
+async function rowHolds(db: Pick<PrismaClient, 'agentTask'>, q: AttributionQuery): Promise<HeldInterval[]> {
   const rows = await db.agentTask.findMany({
     where: {
       appId: q.appId,
-      assigneeWorkerId: q.workerId ?? { not: null },
+      assigneeWorkerId: { not: null },
       startedAt: { not: null, lt: q.to },
       OR: [{ finishedAt: null, cancelledAt: null }, { finishedAt: { gt: q.from } }, { cancelledAt: { gt: q.from } }],
     },
-    select: { id: true, assigneeWorkerId: true, startedAt: true, finishedAt: true, cancelledAt: true },
+    select: { id: true, assigneeWorkerId: true, startedAt: true, assignedAt: true, finishedAt: true, cancelledAt: true },
   });
-  const out: HeldTask[] = [];
+  const out: HeldInterval[] = [];
   for (const r of rows) {
     const ends = [r.finishedAt, r.cancelledAt].filter((d): d is Date => d !== null).map((d) => d.getTime());
     const end = ends.length ? Math.min(...ends) : null;
-    const start = r.startedAt!.getTime();
+    // A started task always has an assignee, so assignedAt is set (chk_agent_tasks_shape).
+    const start = Math.max(r.startedAt!.getTime(), (r.assignedAt ?? r.startedAt!).getTime());
+    if (start >= q.to.getTime()) continue;
     if (end !== null && (end <= q.from.getTime() || end <= start)) continue;
-    out.push({ id: r.id, workerId: r.assigneeWorkerId!, start, end });
+    out.push({ taskId: r.id, workerId: r.assigneeWorkerId!, start, end, uncertain: false });
   }
   return out;
 }
 
-/** Each worker's sorted, distinct segment boundaries: every start and end of its tasks. */
-function boundariesOf(tasks: readonly HeldTask[]): Map<string, number[]> {
+/** Each worker's sorted, distinct segment boundaries: every start and end of its hold intervals. */
+function boundariesOf(intervals: readonly HeldInterval[]): Map<string, number[]> {
   const sets = new Map<string, Set<number>>();
-  for (const t of tasks) {
+  for (const t of intervals) {
     const s = sets.get(t.workerId) ?? new Set<number>();
     s.add(t.start);
     if (t.end !== null) s.add(t.end);
@@ -91,18 +100,19 @@ function boundariesOf(tasks: readonly HeldTask[]): Map<string, number[]> {
   return new Map([...sets].map(([w, s]) => [w, [...s].sort((a, b) => a - b)]));
 }
 
-/** The tasks a worker held through segment `seg` (1-based: [bounds[seg-1], bounds[seg])); segment 0 precedes every task. */
-function heldIn(tasks: readonly HeldTask[], bounds: readonly number[], seg: number): HeldTask[] {
+/** The holds of a worker through segment `seg` (1-based: [bounds[seg-1], bounds[seg])); segment 0 precedes every hold. */
+function heldIn(intervals: readonly HeldInterval[], bounds: readonly number[], seg: number): HeldInterval[] {
   if (seg === 0) return [];
   const at = bounds[seg - 1];
-  return tasks.filter((t) => t.start <= at && (t.end === null || at < t.end));
+  return intervals.filter((t) => t.start <= at && (t.end === null || at < t.end));
 }
 
 type Bucket = { account: string | null; workerId: string | null; seg: number; events: number; tokensIn: bigint; tokensOut: bigint };
 
 export async function attributeAccountUse(db: Pick<PrismaClient, 'agentTask' | '$queryRaw'>, q: AttributionQuery): Promise<AttributedUse[]> {
-  const tasks = await heldTasks(db, q);
-  const bounds = boundariesOf(tasks);
+  const rowHeld = await rowHolds(db, q);
+  const historyHeld = await heldIntervals(db, q.appId, q.from, q.to);
+  const bounds = boundariesOf([...rowHeld, ...historyHeld]);
   const values = [...bounds].map(([w, b]) => Prisma.sql`(${w}::text, ${b.map(naive)}::text[]::timestamp(3)[])`);
   const segments = values.length
     ? Prisma.sql`SELECT * FROM (VALUES ${Prisma.join(values)}) AS v(worker_id, bounds)`
@@ -146,16 +156,28 @@ export async function attributeAccountUse(db: Pick<PrismaClient, 'agentTask' | '
       ${where}
      GROUP BY 1, 2, 3`;
 
-  const byWorker = new Map<string, HeldTask[]>();
-  for (const t of tasks) byWorker.set(t.workerId, [...(byWorker.get(t.workerId) ?? []), t]);
+  const group = (list: readonly HeldInterval[]) => {
+    const m = new Map<string, HeldInterval[]>();
+    for (const t of list) m.set(t.workerId, [...(m.get(t.workerId) ?? []), t]);
+    return m;
+  };
+  const rowByWorker = group(rowHeld);
+  const historyByWorker = group(historyHeld);
   const groups = new Map<string, AttributedUse>();
   for (const k of buckets) {
     let taskId: string | null = null;
     let ambiguous = false;
     if (k.workerId !== null) {
-      const held = heldIn(byWorker.get(k.workerId) ?? [], bounds.get(k.workerId) ?? [], k.seg);
-      if (held.length === 1) taskId = held[0].id;
-      ambiguous = held.length > 1;
+      const b = bounds.get(k.workerId) ?? [];
+      const byRow = new Set(heldIn(rowByWorker.get(k.workerId) ?? [], b, k.seg).map((h) => h.taskId));
+      const byHistory = heldIn(historyByWorker.get(k.workerId) ?? [], b, k.seg);
+      // The guard (Peter's ruling #201437): the row's one task gets the use only if the history shows the worker holding
+      // no other task then (one it later handed back, was moved off or saw cancelled), proven or possibly. Otherwise the
+      // use reads under the worker with no task: under-attribution, never one of several tasks.
+      const others = byHistory.filter((h) => !byRow.has(h.taskId));
+      if (byRow.size === 1 && others.length === 0) taskId = [...byRow][0];
+      const several = new Set([...byRow, ...byHistory.filter((h) => !h.uncertain).map((h) => h.taskId)]);
+      ambiguous = several.size > 1;
     }
     const key = JSON.stringify([k.account, k.workerId, taskId]);
     const g = groups.get(key) ?? { account: k.account, workerId: k.workerId, taskId, events: 0, taskAmbiguousEvents: 0, tokensIn: 0n, tokensOut: 0n };
