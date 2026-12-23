@@ -1,0 +1,26 @@
+name: No Gitlinks
+
+# amalit-server#8136: fail the build on a tree with a gitlink (a mode-160000 entry). The repository uses no
+# submodules, and the merge train refuses such a tree, so a PR that adds one fails here first. The script reads git only.
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  no-gitlinks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No gitlink in the tree
+        run: bash scripts/check-no-gitlinks.sh
