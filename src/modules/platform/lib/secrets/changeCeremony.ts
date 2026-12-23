@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { createCeremony, verifyCeremonyAssertion, decideCeremonyAssertion, type CeremonyPurpose } from '../../../auth/lib/passkeys/ceremony.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
@@ -77,7 +77,7 @@ async function verify(db: PrismaClient, a: SecretAssertion, challenge: Buffer) {
  } catch { throw refuse(); }
 }
 /** Refresh authority under the shared App/user anchors, then lock the secret before the request. */
-async function authorized<T>(db: PrismaClient, r: ChangeRequest, userId: string, f: (tx: Prisma.TransactionClient, ctx: Context) => Promise<T>) {
+async function authorized<T>(db: PrismaClient, r: ChangeRequest, userId: string, f: (tx: Prisma.TransactionClient, ctx: ContextBase) => Promise<T>) {
  if (userId !== r.requester_id || !signingSurfacePolicy().signing) throw refuse();
  const user = await db.user.findUnique({ where: { id: userId }, select: { roles: true, deletedAt: true } });
  if (!user || user.deletedAt) throw refuse();

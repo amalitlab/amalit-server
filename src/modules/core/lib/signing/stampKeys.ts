@@ -26,7 +26,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { decryptBytesAad, encryptBytesAad, encryptionKeyFromHex } from '../../../../shared/lib/tokenCrypto.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * The registry cannot serve keys under the configured root — a wrong-root rotation

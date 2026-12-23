@@ -29,7 +29,7 @@ export async function runReadsNode(
   memoryId: string,
   loc: string,
 ): Promise<boolean> {
-  const client = db as PrismaClient;
+  const client = db;
   const memory = await client.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: { isEncrypted: true, organizationId: true, ownerUserId: true } });
   if (!memory || memory.isEncrypted) return false;
   const auth: AuthContext = {

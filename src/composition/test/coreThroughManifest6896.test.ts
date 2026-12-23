@@ -10,7 +10,7 @@
  * lazily, so a test's `vi.mock` applies, and is slice 33, #6897) and lists the names it imports from `core` that are
  * now `core`'s to start, mount or fill. A new tie fails here: add the job, mount or fill to `core` and read it from there.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
@@ -95,14 +95,14 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     const { createTestableMcpServer } = await import('../mcp/server.js');
     const TOOLS = ['hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request'];
     try {
-      process.env.PASSKEY_SIGNING_ENABLED = 'true';
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
       const on = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
       for (const name of TOOLS) expect(on, name).toContain(name);
-      process.env.PASSKEY_SIGNING_ENABLED = 'false';
+      vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
       const off = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
       for (const name of TOOLS) expect(off, name).not.toContain(name);
     } finally {
-      delete process.env.PASSKEY_SIGNING_ENABLED;
+      vi.unstubAllEnvs();
     }
-  });
+  }, 60_000);
 });

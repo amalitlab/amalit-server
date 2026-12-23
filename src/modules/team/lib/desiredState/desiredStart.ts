@@ -220,7 +220,7 @@ function noteOutcome(
   }
 }
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Is this row of a host's desired state one this loop starts? */
 const startable = (r: { desired: string | null; reason: string; openSessionId: string | null }) =>

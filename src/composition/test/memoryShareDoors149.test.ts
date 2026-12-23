@@ -22,6 +22,7 @@ import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import type { ContextBase } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, MEMORY_RECORD_GATE_SELECT, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const HOOK_TIMEOUT = 60_000;
@@ -148,7 +149,7 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
 // This block relies on the file-level beforeEach above, which seeds `orgId`, `owner`, `grantee`, `stranger`, the `shared`
 // memory with its share for the grantee, and `probeId`; it seeds nothing of its own.
 describe('hadron-internal#149 the shared-with-me list refuses the share arm where the accessible set does', { timeout: CASE_TIMEOUT }, () => {
-  const listed = async (ctx: Context): Promise<string[]> =>
+  const listed = async (ctx: ContextBase): Promise<string[]> =>
     ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctx)) as { items: Array<{ id: string }> }).items.map((m) => m.id);
   // Every shape refusedShareArm names: the four above, a run for the grantee and an App key carrying the grantee.
   const everyRefused: ReadonlyArray<readonly [string, (roles: NonNullable<AuthContext['roles']>) => AuthContext]> = [

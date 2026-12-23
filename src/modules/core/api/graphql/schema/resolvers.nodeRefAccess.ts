@@ -1,4 +1,4 @@
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 import { isMemoryReadableCached, nodeBranchScopes } from './resolvers.helpers.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type ContextMemoryFacts } from '../../../lib/entityRef/nodeRef.js';
@@ -14,7 +14,7 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
  * `branch` grant (#5412) that contains the node's loc. A branch elsewhere in the memory does not count.
  */
 export async function resolveNodeRefForCaller(
-  ctx: Context,
+  ctx: ContextBase,
   ref: string,
   contextMemoryId?: string,
   options?: { includeDeleted?: boolean; contextFacts?: ContextMemoryFacts },

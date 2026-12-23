@@ -6,8 +6,8 @@
  * announced is `core`'s effect slot `nodesUsed` (`../needs.ts`, where the filler's contract is); `analytics` fills it
  * with its usage record.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { coreNeeds, type NodeRef, type NodeUse, type NodeUser } from '../needs.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * Announce that `user` read or wrote `nodes`. Returns at once. One node or a list; `null` or `undefined` (a door whose
@@ -15,7 +15,7 @@ import { coreNeeds, type NodeRef, type NodeUse, type NodeUser } from '../needs.j
  * synchronously, and is not awaited; this function adds no error handling of its own (a filler never throws).
  */
 export function nodesUsed(
-  db: PrismaClient,
+  db: DbClient,
   use: NodeUse,
   nodes: NodeRef | readonly NodeRef[] | null | undefined,
   user: NodeUser,

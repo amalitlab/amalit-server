@@ -47,7 +47,7 @@ import { ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, ASSIGNMENT_PR
 export const LAUNCH_GRANT_TTL_MS = 10 * 60_000;
 export const LAUNCH_GRANT_PREFIX = 'hlg_';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export const hashLaunchGrant = (raw: string): string => createHash('sha256').update(raw).digest('hex');
 

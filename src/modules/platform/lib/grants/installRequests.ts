@@ -29,11 +29,11 @@
  * licensed holder) is the one every other grant gets; a refusal there skips only that request. The caller holds the install's anchors
  * and calls this after its own install write, inside its transaction.
  */
-import { Prisma } from '../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
 import { DESCRIBED_ACT_ACTION } from './actText.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 export const GRANT_REQUEST_OBJECT_TYPE = 'grant-request';
 
@@ -54,15 +54,19 @@ export interface InstallGrantRequestsReport {
 }
 
 /** The request context with the install grant report collector (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
-export interface InstallGrantReportContext extends Context {
+export interface InstallGrantReportBase extends ContextBase {
   /** #5525: private per-mutation collection; never supplied by a client. */
   installGrantReportCollector?: InstallGrantRequestsReport;
+}
+/** #7659: the request form, with a full client. A transaction's form is `TxContext<InstallGrantReportContext>`, an {@link InstallGrantReportBase}. */
+export interface InstallGrantReportContext extends InstallGrantReportBase {
+  db: PrismaClient;
 }
 export const emptyInstallGrantReport = (): InstallGrantRequestsReport => ({ written: [], alreadyPending: [], skipped: [] });
 
 /** #5525: collect only Apps whose grants this principal may list, on the transaction's fresh context. */
 export async function collectInstallGrantReport(
-  ctx: InstallGrantReportContext,
+  ctx: InstallGrantReportBase,
   report: InstallGrantRequestsReport,
 ): Promise<void> {
   const out = ctx.installGrantReportCollector;

@@ -3,7 +3,7 @@
  * forgets `RATE_WINDOW_TEST_TIMEOUT_MS` fails by name at the call and not as an intermittent timeout one run in twelve (#7979).
  * The check runs before any database read or sleep, so no case here waits for a window.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { RATE_WINDOW_MARGIN_MS, RATE_WINDOW_TEST_TIMEOUT_MS, assertRateWindowBudget, withinOneRateWindow } from './rateWindow.js';
 
@@ -32,15 +32,30 @@ describe('#8006 the budget guard of withinOneRateWindow', () => {
   // A hook's budget is the hook timeout, not the test's, and Vitest reports the current test while a beforeEach or afterEach runs:
   // the guard must not hold a hook to the 5000 ms of the test it belongs to (authRateHardening4677 calls the helper from a beforeEach).
   describe('3b. a beforeEach or afterEach hook is not held to the test budget', () => {
-    let fromBeforeEach: unknown = 'not run', fromAfterEach: unknown = 'not run';
-    beforeEach(async () => { fromBeforeEach = await withinOneRateWindow(untouchedDb, 'FAN_OUT_READS').then(() => 'resolved', (e: Error) => e.message); });
-    afterEach(async () => { fromAfterEach = await withinOneRateWindow(untouchedDb, 'FAN_OUT_READS').then(() => 'resolved', (e: Error) => e.message); });
+    // Each hook outcome is recorded under its test's name and judged in afterAll, so no test depends on the one before it: any case
+    // runs alone (`-t`) or shuffled (#8050; a case that read the previous test's afterEach failed alone).
+    const REFUSED_NOTHING = /did not refuse before reading the database/;
+    let beforeEachOutcome: unknown = 'not run';
+    const afterEachOutcomes: Array<{ test: string; outcome: unknown }> = [];
+    let testsRun = 0;
+    beforeEach(async () => { testsRun += 1; beforeEachOutcome = await withinOneRateWindow(untouchedDb, 'FAN_OUT_READS').then(() => 'resolved', (e: Error) => e.message); });
+    afterEach(async (ctx) => {
+      const outcome = await withinOneRateWindow(untouchedDb, 'FAN_OUT_READS').then(() => 'resolved', (e: Error) => e.message);
+      afterEachOutcomes.push({ test: ctx.task.name, outcome });
+    });
+    afterAll(() => {
+      expect(afterEachOutcomes, 'one afterEach outcome for every test that ran').toHaveLength(testsRun);
+      for (const { test, outcome } of afterEachOutcomes) expect(outcome, `the afterEach after "${test}"`).toMatch(REFUSED_NOTHING);
+    });
     it('reaches the database read from a beforeEach (the test body keeps the default budget)', () => {
-      expect(fromBeforeEach).toMatch(/did not refuse before reading the database/);
+      expect(beforeEachOutcome).toMatch(REFUSED_NOTHING);
     });
-    it('reaches the database read from an afterEach of the previous test', () => {
-      expect(fromAfterEach).toMatch(/did not refuse before reading the database/);
-    });
+    // A body under a beforeEach is held to the test budget (Vitest's default, 5000 ms, given here explicitly): a guard that skips the
+    // check whenever `hooks.beforeEach` is set (truthy, not just 'run') would let this body through to the database read. Its own
+    // afterEach is judged in afterAll above.
+    it('a body at the default budget under a beforeEach still fails by name before any read', async () => {
+      await expect(withinOneRateWindow(untouchedDb, 'FAN_OUT_READS')).rejects.toThrow(new RegExp(`withinOneRateWindow.*5000 ms.*${RATE_WINDOW_TEST_TIMEOUT_MS} ms`));
+    }, 5_000);
   });
 
   describe('4. through the helper, at the budget the test really has', () => {

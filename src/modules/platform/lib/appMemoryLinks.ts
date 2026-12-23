@@ -13,12 +13,13 @@
  * (`isPureAppKeyShape`, which it shared too, is `auth`'s since #6153: `auth/lib/auth/pureAppKeyShape.ts`).
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * "Reads it in their own right" is `holdsContentReadIndependently` (#1349), which lives with the GraphQL read gate. This module
  * sits under the MCP gate, so it must not import that one (the leaf import-graph guard); the helpers register it at load.
  */
-type OwnRightReader = (ctx: { db: PrismaClient; userId: string; roles: never }, memoryId: string) => Promise<boolean>;
+type OwnRightReader = (ctx: { db: DbClient; userId: string; roles: never }, memoryId: string) => Promise<boolean>;
 let ownRightReader: OwnRightReader | null = null;
 let warnedNoReader = false;
 export function registerOwnRightReader(reader: OwnRightReader | null): void {
@@ -31,7 +32,7 @@ export function registerOwnRightReader(reader: OwnRightReader | null): void {
  * (src/lib/grants/readGrant.ts) asks it of a grant's giver at every read. False while the GraphQL helpers have not
  * registered the reader, and false when the judgement throws (fail closed).
  */
-export async function readsInOwnRight(db: PrismaClient, userId: string, roles: unknown, memoryId: string): Promise<boolean> {
+export async function readsInOwnRight(db: DbClient, userId: string, roles: unknown, memoryId: string): Promise<boolean> {
   const holds = ownRightReader;
   if (holds === null) return false;
   return holds({ db, userId, roles: roles as never }, memoryId).catch(() => false);

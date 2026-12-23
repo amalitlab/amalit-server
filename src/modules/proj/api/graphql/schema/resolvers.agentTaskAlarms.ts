@@ -51,7 +51,7 @@ import {
   TEAM_DARK_EVENT_TYPE,
 } from '../../../lib/agentTasks/alarmWords.js';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { emitTaskWarnings, type TaskWarningCode } from './resolvers.taskWarnings.js';
@@ -94,6 +94,7 @@ import { projNeeds } from '../../../needs.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 import { hasCurrentScheme } from '../../../../../shared/lib/urnScheme.js';
 
 /**
@@ -658,7 +659,7 @@ export const agentTaskAlarmMutations = {
   },
 };
 
-async function appRoleListsView(db: Context['db'], appId: string): Promise<AppRoleListsView> {
+async function appRoleListsView(db: DbClient, appId: string): Promise<AppRoleListsView> {
   const row = await db.agentTaskStallSchedule.findUnique({
     where: { appId },
     select: { defectLinkRoles: true, registerPickRoles: true, reviewWithdrawRoles: true },
@@ -671,12 +672,12 @@ async function appRoleListsView(db: Context['db'], appId: string): Promise<AppRo
   };
 }
 
-async function externalTasksReportView(db: Context['db'], appId: string) {
+async function externalTasksReportView(db: DbClient, appId: string) {
   const row = await db.app.findUnique({ where: { id: appId }, select: { externalTasksExist: true, externalTasksReportedAt: true } });
   return { appId, exist: row?.externalTasksExist ?? null, reportedAt: row?.externalTasksReportedAt ?? null };
 }
 
-async function saturationWakeRolesView(db: Context['db'], appId: string) {
+async function saturationWakeRolesView(db: DbClient, appId: string) {
   const row = await db.agentTaskStallSchedule.findUnique({ where: { appId }, select: { saturationWakeRoles: true } });
   return { appId, roles: row?.saturationWakeRoles ?? [] };
 }
@@ -708,7 +709,7 @@ async function stallWindowsView(ctx: Context, appId: string) {
  * wrapper inside `withReadableApp`'s key arm is nested in this one and records nothing, so the call is still one row.
  */
 async function readTeamHealthAsOwnKey(ctx: Context, appRef: string, key: { appKeyId: string; appId: string }) {
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall(ctx.db, key, 'read', async () => {
     try {
       return await withReadableApp(ctx, appRef, async (readCtx, app) => (await alarmDoors()).teamHealthView(readCtx.db as never, app), false, undefined, {
         coherent: true,

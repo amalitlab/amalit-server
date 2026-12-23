@@ -40,7 +40,7 @@ import { assertAppRunRefShape } from '../../../lib/entityRef/appRunRefShape.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitWorkerTrigger, workerBoundActor, workerTriggerGrantEnforced, workerTriggerWouldBeAdmitted } from '../../../lib/grants/triggerGrant.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -252,7 +252,7 @@ async function resolveQuotaScopes(
 }
 
 /** Resolve the App ref (PK or URN), require it live, and require org-ADMIN on its org. */
-export async function requireScheduleAdmin(ctx: Context, appRef: string) {
+export async function requireScheduleAdmin(ctx: ContextBase, appRef: string) {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({
     where: { id, deletedAt: null },
@@ -321,7 +321,7 @@ function validatedRunAt(runAt: string): Date {
 }
 
 /** runAsSelf REQUIRES an authenticated user — never silently degrade to a no-user run (PR-493). */
-function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): string | null {
+function resolveRunAsSelf(ctx: ContextBase, runAsSelf: boolean | null | undefined): string | null {
   if (!runAsSelf) return null;
   if (!ctx.userId) {
     throw new GraphQLError('runAsSelf requires an authenticated user.', {
@@ -342,7 +342,7 @@ function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): 
  * administrators (cor:agt:010:01; #1643). Run this on the locked current row;
  * neither clearing nor replacing its identity permits another actor to edit it.
  */
-function requireStoredRunOwner(ctx: Context, userId: string | null): void {
+function requireStoredRunOwner(ctx: ContextBase, userId: string | null): void {
   if (ctx.impersonation || (userId !== null && !isStrictOwner(ctx, userId))) {
     throw new GraphQLError('Only the stored run-as user may change this trigger.', {
       extensions: { code: 'FORBIDDEN' },
@@ -351,7 +351,7 @@ function requireStoredRunOwner(ctx: Context, userId: string | null): void {
 }
 
 /** Require a current App relationship for an identity retained or newly selected by an edit. */
-async function requireRunIdentityRelationship(ctx: Context, appId: string, userId: string | null): Promise<void> {
+async function requireRunIdentityRelationship(ctx: ContextBase, appId: string, userId: string | null): Promise<void> {
   if (userId && !(await hasAppRelationship(ctx.db, appId, userId))) {
     throw new GraphQLError('The on-behalf-of user has no live relationship with this App.', {
       extensions: { code: 'RELATIONSHIP_MISSING' },
@@ -607,7 +607,7 @@ export async function assertManualRunAllowed(
  * App with no installed Agent yields null and keeps today's refusal at mint.
  */
 async function resolveManualRunAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {
@@ -628,7 +628,7 @@ async function resolveManualRunAgent(
  * run of it gets at mint) instead of storing a trigger that names none. Every refusal lands before any write.
  */
 async function resolveTriggerAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string> {
@@ -651,7 +651,7 @@ async function resolveTriggerAgent(
  * (Copilot #566).
  */
 export async function mintManualRun(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; owner: OwnerRef; agentId?: string | null },
   input: {
     entryNodeUrn: string;
@@ -719,7 +719,7 @@ export async function triggerManualRun(
  * Returns the resolved agent id (null when no ref given).
  */
 async function resolveInstalledAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {

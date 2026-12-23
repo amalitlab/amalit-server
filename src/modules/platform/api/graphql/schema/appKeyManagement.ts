@@ -6,7 +6,7 @@ import { managesApp, lockAppManagerMemberships, type AppManagerAct } from '../..
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { callerIsWorkerSession, isLegacyRunPrincipal } from './resolvers.instruction.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 
@@ -20,7 +20,7 @@ type KeyApp = { id: string; organizationId: string | null; ownerUserId: string |
  * go through {@link requireAppKeyIssuer} instead.
  * Use the authenticated actor, not App participation: org admins need no AppMember row.
  */
-export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<void> {
+export async function requireAppKeyManager(ctx: ContextBase, app: KeyApp, act: AppManagerAct): Promise<void> {
   if (!(await isAppKeyManager(ctx, app, act))) throw authorizationDenied();
 }
 
@@ -29,7 +29,7 @@ export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppMa
  * a refusal as something else: #2944's usage key filter answers a key the caller may not filter by exactly as an
  * unknown key (hrn:node:hadronmemory.com:specs:cor:acl:090:01). One predicate, so the two doors cannot drift.
  */
-export async function isAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<boolean> {
+export async function isAppKeyManager(ctx: ContextBase, app: KeyApp, act: AppManagerAct): Promise<boolean> {
   if (currentActor().workerId) return false;
   return managesApp(ctx, app, act);
 }
@@ -64,7 +64,7 @@ export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promis
  * App key are refused, with the same `Forbidden` as before; then the manager check.
  */
 export async function requireAppKeyIssuer(
-  ctx: Context, app: KeyApp,
+  ctx: ContextBase, app: KeyApp,
   /** #5259: removing a host of a team App revokes its keys under this same gate (hrn:node:hadronmemory.com:specs:cor:agt:070:07). */
   act: 'app-key.mint' | 'app-key.rotate' | 'agent-team-host.remove',
 ): Promise<void> {
@@ -78,7 +78,7 @@ export async function requireAppKeyIssuer(
  * anchors and owner/App rows, before re-reading managesApp on the transaction client.
  * A demotion or removal that committed first is seen; one arriving later waits for commit.
  */
-export async function lockAppKeyManagerMemberships(tx: Prisma.TransactionClient, ctx: Context, app: KeyApp): Promise<void> {
+export async function lockAppKeyManagerMemberships(tx: Prisma.TransactionClient, ctx: ContextBase, app: KeyApp): Promise<void> {
   await lockAppManagerMemberships(tx, ctx.userId, app);
 }
 
