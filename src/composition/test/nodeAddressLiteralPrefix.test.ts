@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { assertMoveWithinSizeLimit } from '../../modules/core/lib/moveSizeLimit.js';
-import { discoverArchivePlan } from '../../modules/core/lib/tombstoneArchive.js';
+import { archiveTombstone, discoverArchivePlan } from '../../modules/core/lib/tombstoneArchive.js';
 import { nextSiblingSeq } from '../../modules/core/lib/nodeSeq.js';
 import { questionFamilyUnder } from '../../modules/platform/lib/questions/index.js';
 import { findHeldEdgeLocs } from '../../modules/core/lib/nodeSubtreeMove.js';
@@ -95,5 +96,30 @@ describe('node address prefix selection', () => {
     const parent = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'a_b' } });
     await M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: 'hrn:mem:lit-own:extracted2', move: true }, ctx);
     expect(await locs()).toEqual(['aXb:two']);
+  });
+
+  it('archiving a tombstone re-stamps only its own deleted descendants', async () => {
+    for (const loc of ['a_b', 'a_b:one', 'aXb', 'aXb:two']) await createDbNode(db, { memoryId, loc });
+    await db.node.updateMany({ where: { memoryId }, data: { deletedAt: new Date() } });
+    const root = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'a_b' } });
+    const plan = await discoverArchivePlan(db, memoryId, 'a_b');
+    const archived = await db.$transaction((tx) => archiveTombstone(tx, { id: root.id, loc: 'a_b', memoryId }, plan));
+    const all = (await db.node.findMany({ where: { memoryId }, select: { loc: true } })).map((n) => n.loc).sort();
+    expect(all).toEqual(['aXb', 'aXb:two', `${archived}:one`, archived].sort());
+  });
+
+  it('the transfer preview counts only active runs under the memory\'s own address', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { githubId: 7158 } });
+    const mem = await db.memory.create({ data: { ownerUserId: user.id, userId: user.id, urn: 'lit-owner:a_b', name: 'Own', class: 'private' } });
+    const org = await db.organization.findFirstOrThrow({ where: { urn: 'lit-own' } });
+    const agent = await db.agent.create({ data: { organizationId: org.id, urn: 'lit-own:agent', name: 'agent' } });
+    const app = await db.app.create({ data: { organizationId: org.id, urn: 'lit-own:app', name: 'app' } });
+    await db.appRun.create({ data: {
+      id: generateId(),
+      ownerUserId: user.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING',
+      entryNodeUrn: 'lit-owner:aXb:flow',
+    } });
+    const preview = await M.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org.id, targetClass: 'knowledge', dryRun: true }, ctx);
+    expect(preview.dependents.find((d: { kind: string }) => d.kind === 'Active runs')).toMatchObject({ count: 0 });
   });
 });
