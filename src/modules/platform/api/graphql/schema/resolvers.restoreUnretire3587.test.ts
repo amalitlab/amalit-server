@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
@@ -142,8 +143,7 @@ describe('#3587 concurrency (two real connections)', () => {
     }, { timeout: 20_000 });
     await waitFor(async () => aPid > 0, 'holder');
     const a = restore(rev).then(() => null, (e: any) => e);
-    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND ${aPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the restore to queue on the ancestor key');
+    await waitFor(async () => [...(await lockWaitersBehind(db, aPid)).values()].some((w) => w.waitEvent === 'advisory'), 'the restore to queue on the ancestor key');
     release();
     await holder;
     expect(await a).toBeNull();
@@ -168,8 +168,7 @@ describe('#3587 concurrency (two real connections)', () => {
     await waitFor(async () => hPid > 0, 'holder');
     const startedAt = Date.now();
     const waiting = M.createRevision({}, { agentRef: agentId }, ctx).then((r: unknown) => r, (e: unknown) => e);
-    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND ${hPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the save to wait on the revisions key');
+    await waitFor(async () => [...(await lockWaitersBehind(db, hPid)).values()].some((w) => w.waitEvent === 'advisory'), 'the save to wait on the revisions key');
     await new Promise((r) => setTimeout(r, Math.max(0, 5_800 - (Date.now() - startedAt))));
     release();
     await holder;

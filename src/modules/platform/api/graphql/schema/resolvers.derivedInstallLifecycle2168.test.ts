@@ -6,6 +6,7 @@ import { parse, Kind } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { isWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { listAppInstallations, loadAppInstallationPage, loadUnfilteredAppInstallationPage } from '../../../lib/appInstallations.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -222,8 +223,7 @@ it('uninstall holds the surviving import witness until its register decision com
   try {
     await vi.waitFor(async()=>{
       expect(removerPid).toBeGreaterThan(0);
-      const rows=await db.$queryRaw<Array<{blocked:boolean}>>`SELECT ${writerPid}=ANY(pg_blocking_pids(${removerPid}::int)) AS blocked`;
-      expect(rows[0].blocked).toBe(true);
+      expect(await isWaitingBehind(db,writerPid,removerPid)).toBe(true); // #8117: closure, not one hop
     },{timeout:5000,interval:10});
   } finally {release();await Promise.all([uninstall,removing]);}
   expect((await db.registerEntry.findUniqueOrThrow({where:{id:reg.id}})).deletedAt).toBeNull();

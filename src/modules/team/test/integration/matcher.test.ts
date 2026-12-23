@@ -21,6 +21,7 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskMatcherTick } from '../../../proj/jobs/taskMatcher.js';
@@ -818,14 +819,11 @@ describe('#1961 the roster SDL states the shipped matching rule', () => {
 });
 
 // Private per-worker DB only. A blocker-specific barrier proves the intended
-// transaction is waiting; unrelated waiters cannot satisfy this schedule.
+// transaction is waiting (directly or queued behind another waiter, #8117); unrelated waiters cannot satisfy this schedule.
 async function blockedBy(pid: number) {
   const deadline = Date.now() + 3000;
   for (;;) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`;
-    if (n > 0) return;
+    if ((await lockWaitersBehind(db, pid)).size > 0) return;
     if (Date.now() > deadline) throw new Error('intended blocker has no waiter');
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

@@ -22,7 +22,7 @@ import { lockMemoryStructure } from '../../../core/lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../core/lib/nodeSubtreeLock.js';
 import { runPendingEdgePromotionSweep } from '../../../core/jobs/promotePendingEdges.js';
 import { pendingEdgeStableTargetKey } from '../../../core/lib/pendingEdgePromotion.js';
-import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { isWaitingBehind, waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 
 let adminId: string;
 let memId: string;
@@ -423,9 +423,7 @@ describe('the hazard #835 exists to remove', () => {
       let movingPid = -1;
       await vi.waitFor(async () => {
         const waits = await memoryWaiters(); expect(waits).toHaveLength(1); movingPid = waits[0].pid;
-        const [{ blocked }] = await db.$queryRaw<Array<{ blocked: boolean }>>`
-          SELECT ${memoryHolderPid}=ANY(pg_blocking_pids(${movingPid}::int)) AS blocked`;
-        expect(blocked).toBe(true);
+        expect(await isWaitingBehind(db, memoryHolderPid, movingPid)).toBe(true); // #8117: the waits-for closure
       }, { timeout: 8000, interval: 10 });
       creating = call('amalit_create_node', {
         urn: `${memUrn.replace(':', '::')}::future-moved-target`, name: 'future moved target',
@@ -438,10 +436,8 @@ describe('the hazard #835 exists to remove', () => {
       }, { timeout: 8000, interval: 10 });
       signalMemoryRelease(); await memoryHolder;
       await vi.waitFor(async () => {
-        const [{ edgeWait, promotionWait }] = await db.$queryRaw<Array<{ edgeWait: boolean; promotionWait: boolean }>>`
-          SELECT ${edgeHolderPid}=ANY(pg_blocking_pids(${movingPid}::int)) AS "edgeWait",
-            ${movingPid}=ANY(pg_blocking_pids(${promotionPid}::int)) AS "promotionWait"`;
-        expect(edgeWait).toBe(true); expect(promotionWait).toBe(true);
+        expect(await isWaitingBehind(db, edgeHolderPid, movingPid)).toBe(true);
+        expect(await isWaitingBehind(db, movingPid, promotionPid)).toBe(true);
         expect((await memoryWaiters()).map(row => row.pid)).toEqual([promotionPid]);
       }, { timeout: 8000, interval: 10 });
 

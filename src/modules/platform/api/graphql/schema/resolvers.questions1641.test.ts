@@ -10,6 +10,7 @@ import { GraphQLError } from 'graphql';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind, waitUntilWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
@@ -247,8 +248,8 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
   const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
-      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT l.pid FROM pg_locks l WHERE l.pid = ${pid}::int AND l.locktype = 'advisory' AND NOT l.granted AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
-      if (rows.length) return;
+      // #8117: an advisory wait behind the holder, directly or queued behind another waiter.
+      if ((await lockWaitersBehind(db, holderPid)).get(pid)?.waitEvent === 'advisory') return;
       await new Promise((r) => setTimeout(r, 20));
     }
     throw new Error('the create never waited for the root-sequence key');
@@ -277,17 +278,8 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     void create.catch(() => {});
     // The demotion runs in its own observed transaction so its backend is known: the barrier is "THAT backend is blocked by the create's backend".
     let demotionPid = 0;
-    const blockedBehind = async (createPid: number): Promise<boolean> => {
-      const deadline = Date.now() + 8000;
-      while (Date.now() < deadline) {
-        if (demotionPid) {
-          const [{ blocked }] = await db.$queryRaw<Array<{ blocked: boolean }>>`SELECT ${createPid}::int = ANY(pg_blocking_pids(${demotionPid}::int)) AS blocked`;
-          if (blocked) return true;
-        }
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      return false;
-    };
+    // #8117: the demotion waits behind the create's backend, directly or queued behind another waiter.
+    const blockedBehind = (createPid: number): Promise<boolean> => waitUntilWaitingBehind(db, createPid, () => demotionPid, 8000, 20);
     let demoted = false;
     let demotion: Promise<void> = Promise.resolve();
     let demotionWaited = false;

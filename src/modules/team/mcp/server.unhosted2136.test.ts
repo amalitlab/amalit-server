@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey, hashUserApiKey } from '../../auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
@@ -203,8 +204,7 @@ describe('R64 legacy wake scope', () => {
     try {
       let blocked = false;
       for (let n = 0; n < 100; n++) {
-        const rows = await db.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS(SELECT 1 FROM pg_stat_activity a WHERE ${readerPid} = ANY(pg_blocking_pids(a.pid))) AS blocked`;
-        if (rows[0].blocked) { blocked = true; break; }
+        if ((await lockWaitersBehind(db, readerPid)).size > 0) { blocked = true; break; } // #8117: directly or queued
         await new Promise(r => setTimeout(r, 10));
       }
       expect(blocked).toBe(true);

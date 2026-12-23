@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
@@ -64,10 +65,7 @@ async function holdMemoryForShare(): Promise<{ client: Client; pid: number }> {
 /** Wait until some backend is blocked by `holderPid` (the door reaching the capture's UPDATE), never a sleep. */
 async function waitUntilBlockedBy(holderPid: number): Promise<void> {
   for (let i = 0; i < 400; i++) {
-    const [row] = await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_stat_activity a
-      WHERE a.datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(a.pid))`;
-    if (Number(row!.n) > 0) return;
+    if ((await lockWaitersBehind(db, holderPid)).size > 0) return; // #8117: the waits-for closure, not one hop
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`no backend was ever blocked by holder pid ${holderPid}`);

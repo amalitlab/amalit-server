@@ -20,6 +20,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import * as authorityAnchors from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -60,13 +61,8 @@ async function fenceOutcome(
     if (isSettled()) return 'settled';
     const pid = creatorPid();
     if (pid !== undefined && pid !== writerPid) {
-      const [{ blocked }] = await db.$queryRaw<Array<{ blocked: boolean }>>`
-        SELECT EXISTS (
-          SELECT 1 FROM pg_locks l
-          WHERE l.pid = ${pid}::int AND l.locktype = 'advisory' AND NOT l.granted
-            AND ${writerPid}::int = ANY(pg_blocking_pids(l.pid))
-        ) AS blocked`;
-      if (blocked) return 'blocked';
+      // #8117: the creator waits on an advisory lock behind the writer, directly or queued behind another waiter.
+      if ((await lockWaitersBehind(db, writerPid)).get(pid)?.waitEvent === 'advisory') return 'blocked';
     }
     if (Date.now() > deadline) return 'timeout';
     await new Promise((r) => setTimeout(r, 10));

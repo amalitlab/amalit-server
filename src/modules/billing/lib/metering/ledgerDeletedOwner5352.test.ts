@@ -21,7 +21,7 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createPriceRowForTest } from '../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -175,8 +175,8 @@ describe('B: an append that waits for an open deletion sees it and is refused', 
     await pg.query('SELECT id FROM org_members WHERE user_id = $1 FOR UPDATE', [p]);
     const del = settled(deleteUserAccount(db, { targetUserId: p, actorUserId: p }));
     await waitForLockWaitersBlockedBy(db, holder, 1, 5_000);
-    const [{ pid: deleter }] = await db.$queryRaw<{ pid: number }[]>`
-      SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND ${holder}::int = ANY (pg_blocking_pids(pid))`;
+    const [deleter] = (await lockWaitersBehind(db, holder)).keys(); // #8117: the waits-for closure (only the delete waits here)
+    if (deleter === undefined) throw new Error('the delete no longer waits behind the holder');
     const append = settled(debitCredits(db, { owner: { userId: p }, amountMicroCents: 7n, sourceType: 'usage-event', sourceId: generateId() }));
     // The debit waits for the DELETE (the person row), not for this connection: the real deleter takes the lock.
     await waitForLockWaitersBlockedBy(db, deleter, 1, 5_000);

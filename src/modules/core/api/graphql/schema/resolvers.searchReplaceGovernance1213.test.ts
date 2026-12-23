@@ -7,6 +7,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { isWaitingBehind } from '../../../../../shared/test/lockWait.js';
 import { writeNodeCore } from './resolvers.mutation.node.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -53,9 +54,9 @@ async function waitForMemoryKey(waiter: number, holder: number, key: number) {
     const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
       SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
         AND pid = ${waiter} AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        AND classid = ${key < 0 ? 4294967295 : 0}::bigint::oid AND objid = ${key >>> 0}::bigint::oid AND objsubid = 1
-        AND ${holder} = ANY(pg_blocking_pids(${waiter}::int))) AS waiting`;
-    if (waiting) { await expectHoldsMemoryKey(db, holder, key, `holder ${holder}`); return; }
+        AND classid = ${key < 0 ? 4294967295 : 0}::bigint::oid AND objid = ${key >>> 0}::bigint::oid AND objsubid = 1) AS waiting`;
+    // #8117: and the writer waits behind the holder, directly or queued behind another waiter.
+    if (waiting && await isWaitingBehind(db, holder, waiter)) { await expectHoldsMemoryKey(db, holder, key, `holder ${holder}`); return; }
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error(`writer ${waiter} never waited for holder ${holder} on memory key ${key}`);

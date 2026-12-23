@@ -107,7 +107,7 @@ const MOCK_ARGUMENT_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*$/;
 const TRAILING_TRIVIA_RE = new RegExp(String.raw`(?:\s|${C})+$`);
 // How far back a mock's opening is looked for (#7547): enough for a long comment between the paren and the import. A comment longer than this
 // makes the scanner count the mock as an import, where the parser sees a mock; the README names the limit (#7849).
-const MOCK_LOOKBACK = 2000;
+export const MOCK_LOOKBACK = 2000;
 const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\/|\/\*(?:(?!\*\/).)*$/;
 
 /** The relative specifiers a source text imports: `[{ spec, typeOnly }]`, one entry per statement, in source order. */

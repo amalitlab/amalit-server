@@ -21,6 +21,7 @@ import { createServer } from '../../../../composition/server.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { createDbAppWithKey } from '../appWithKey.js';
 import { getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -1982,7 +1983,7 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
 
   /**
    * Runs `run` while `hold` has written or locked but not committed; commits `hold` only once a backend is blocked by
-   * the holder's own transaction (`pg_blocking_pids`), and answers what `run` answered and whether it was blocked.
+   * the holder's own transaction (directly or queued behind another waiter: `lockWaitersBehind`), and answers what `run` answered and whether it was blocked.
    * `waited` is false when nothing blocked within five seconds, so a call that never touched the held row cannot pass
    * as having waited for it. A gate that locks the held row waits for the commit and then sees the new state; a gate
    * that only reads sees the old one, and so does a gate that locks only later, after it has decided.
@@ -2007,9 +2008,7 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
       pending = run();
       pending.catch(() => undefined);
       for (let i = 0; i < 50 && !waited; i++) {
-        const [{ blocked }] = await db.$queryRaw<{ blocked: number }[]>`
-          SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
-        waited = blocked > 0;
+        waited = (await lockWaitersBehind(db, pid)).size > 0; // #8117: the waits-for closure, not one hop
         if (!waited) await new Promise((resolve) => setTimeout(resolve, 100));
       }
       release();

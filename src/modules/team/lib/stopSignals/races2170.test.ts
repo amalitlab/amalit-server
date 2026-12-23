@@ -7,8 +7,9 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  * 1. the FIRST side is held at a barrier right after it takes the fence (`heldAtFence` intercepts that lock call on
  *    its own transaction and waits there, so it still holds the fence);
  * 2. the SECOND side is started, and the test proves it is BLOCKED BEHIND THE FIRST ON THIS APP'S STOP FENCE before
- *    releasing it: some backend waits (`pg_locks`, `granted = false`) on exactly the fence's key, and the first side's
- *    backend (its pid captured at the barrier) is among `pg_blocking_pids` of that waiter (Xan #2172 LOCAL P2). An
+ *    releasing it: some backend waits (`pg_locks`, `granted = false`) on exactly the fence's key, and that waiter waits
+ *    behind the first side's backend (its pid captured at the barrier), directly or queued behind another waiter
+ *    (`lockWaitersBehind`, #8117; Xan #2172 LOCAL P2). An
  *    unrelated advisory waiter never satisfies it (the decoy pin); a sleep is never the evidence;
  * 3. both commit, and the committed task / coverage / end / notice state is asserted.
  *
@@ -25,6 +26,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { registerHost } from '../agentTasks/hosts.js';
@@ -127,19 +129,22 @@ function heldAtFence(mode: 'exclusive' | 'shared') {
 
 /**
  * Resolves once some backend of THIS database waits on THIS App's stop fence (the single-bigint advisory key
- * `hashtext('stop-signals:<appId>')`, as `lockStopFence` takes it) and `holderPid` is among the backends blocking it.
+ * `hashtext('stop-signals:<appId>')`, as `lockStopFence` takes it) and waits behind `holderPid` (#8117: the waits-for
+ * closure, so a waiter queued behind another waiter counts).
  * Rejects after `ms`. An advisory waiter on any other key, or one not blocked by `holderPid`, never satisfies it.
  */
 async function blockedBehind(holderPid: number, appId: string, ms = 5000): Promise<void> {
   for (let t = 0; t < ms; t += 50) {
-    const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+    const onFence = await db.$queryRaw<{ pid: number }[]>`
       WITH k AS (SELECT hashtext(${'stop-signals:' + appId})::bigint AS key)
-      SELECT count(*)::int AS n FROM pg_locks l, k
+      SELECT l.pid FROM pg_locks l, k
       WHERE l.locktype = 'advisory' AND NOT l.granted AND l.objsubid = 1
         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        AND l.classid::bigint = ((k.key >> 32) & 4294967295) AND l.objid::bigint = (k.key & 4294967295)
-        AND ${holderPid}::int = ANY (pg_blocking_pids(l.pid))`;
-    if (n > 0) return;
+        AND l.classid::bigint = ((k.key >> 32) & 4294967295) AND l.objid::bigint = (k.key & 4294967295)`;
+    if (onFence.length > 0) {
+      const behind = await lockWaitersBehind(db, holderPid);
+      if (onFence.some((r) => behind.has(r.pid))) return;
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`no backend was seen waiting behind pid ${holderPid} on the stop fence of App ${appId}`);

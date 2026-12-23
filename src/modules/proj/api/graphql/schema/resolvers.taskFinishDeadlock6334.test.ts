@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { finishableParents, finishField } from '../../../../../shared/test/finishWarningCarrier.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
@@ -95,9 +96,7 @@ async function finishAgainstCreate(taskId: string, create: string) {
     const creating = asWorker(() => run(create));
     let createWaited = false;
     for (let i = 0; !createWaited && i < 250; i++) {
-      const [blocked] = await db.$queryRaw<{ n: bigint }[]>`
-        SELECT count(*) AS n FROM pg_stat_activity WHERE ${finishPid}::int = ANY(pg_blocking_pids(pid))`;
-      createWaited = blocked!.n > 0n;
+      createWaited = finishPid !== null && (await lockWaitersBehind(db, finishPid)).size > 0; // #8117: directly or queued behind another waiter
       if (!createWaited) await new Promise((r) => setTimeout(r, 20));
     }
     release();

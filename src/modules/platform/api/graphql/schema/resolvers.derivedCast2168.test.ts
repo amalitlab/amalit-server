@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { isWaitingBehind, lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { compileBootPrompt } from './compileBootPrompt.js';
@@ -428,10 +429,8 @@ for (const removal of ['import', 'importer-install'] as const) {
     try {
       await vi.waitFor(
         async () => {
-          const rows = await db.$queryRaw<
-            Array<{ pid: number }>
-          >`SELECT pid FROM pg_stat_activity WHERE ${blocker} = ANY(pg_blocking_pids(pid))`;
-          expect(rows.length).toBeGreaterThan(0);
+          // #8117: behind the blocker directly or queued behind another waiter.
+          expect((await lockWaitersBehind(db, blocker)).size).toBeGreaterThan(0);
         },
         { timeout: 5000, interval: 10 },
       );
@@ -766,10 +765,9 @@ it('serialises an explicit install with a concurrent clear of the derived App pr
   try {
     await vi.waitFor(
       async () => {
-        const waiting = await db.$queryRaw<
-          Array<{ pid: number }>
-        >`SELECT pid FROM pg_stat_activity WHERE ${installerPid} = ANY(pg_blocking_pids(pid))`;
-        expect(settled || waiting.length > 0).toBe(true);
+        // #8117: behind the installer directly or queued behind another waiter.
+        const waiting = await lockWaitersBehind(db, installerPid);
+        expect(settled || waiting.size > 0).toBe(true);
       },
       { timeout: 5000, interval: 10 },
     );
@@ -862,9 +860,7 @@ for (const operation of ['cast','change'] as const) {
                 },{timeout:15000});
                 await started;
                 await vi.waitFor(async()=>{
-                  const rows=await db.$queryRaw<Array<{blocked:boolean}>>`
-                    SELECT ${writerPid}=ANY(pg_blocking_pids(${removerPid}::int)) AS blocked`;
-                  expect(rows[0].blocked).toBe(true);
+                  expect(await isWaitingBehind(db,writerPid,removerPid)).toBe(true); // #8117: closure, not one hop
                 },{timeout:2000,interval:10});
                 checked=true;
               }
@@ -916,9 +912,7 @@ it('held installation witnesses fence App lifecycle writes until the deciding tr
   await updating;
   try{
     await vi.waitFor(async()=>{
-      const rows=await db.$queryRaw<Array<{blocked:boolean}>>`
-        SELECT ${holderPid}=ANY(pg_blocking_pids(${updaterPid}::int)) AS blocked`;
-      expect(rows[0].blocked).toBe(true);
+      expect(await isWaitingBehind(db,holderPid,updaterPid)).toBe(true); // #8117: closure, not one hop
     },{timeout:2000,interval:10});
   }finally{
     release();

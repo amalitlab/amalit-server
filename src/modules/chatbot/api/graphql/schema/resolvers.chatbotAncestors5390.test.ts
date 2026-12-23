@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
@@ -29,14 +30,13 @@ const liveLocs = async (memoryId: string) =>
 const nodeAt = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc } });
 
 /**
- * #5435 item 1: resolve once some backend is blocked by `pid` (pg_blocking_pids, a lock wait on the held transaction);
+ * #5435 item 1: resolve once some backend is blocked by `pid` (directly or queued behind another waiter, #8117);
  * throw after `timeoutMs`, so a write that never reaches the conflict fails the pin instead of passing vacuously.
  */
 async function waitUntilBlockedBy(pid: number, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const [row] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-    if (row!.n > 0) return;
+    if ((await lockWaitersBehind(db, pid)).size > 0) return; // #8117: the waits-for closure, not one hop
     if (Date.now() > deadline) throw new Error(`#5435: no backend waited on the held insert (pid ${pid}) within ${timeoutMs} ms`);
     await new Promise((r) => setTimeout(r, 25));
   }

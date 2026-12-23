@@ -339,6 +339,15 @@ describe('#7430 criterion 6: who may bind', () => {
   });
 });
 
+/**
+ * #7796: how long the waiting-bind test below polls for the database to show the bind blocked, and how long the test may run.
+ * Three 5 s defaults cut a larger poll budget unless each is raised with it: vitest's per-test timeout, and Prisma's timeout on the
+ * interactive transaction that holds the lock while the poll runs. So: poll < holding transaction < test, with room to spare.
+ */
+const BIND_BLOCKED_POLL_MS = 15_000;
+const HOLDING_TX_MS = 25_000; // the transaction that holds the lock while the bind is awaited: Prisma closes an interactive one after 5 s by default
+const WAITING_BIND_TEST_MS = 30_000;
+
 describe('#7430: judged again inside the bind\'s own transaction', () => {
   /** A db whose first transaction starts after `change` has committed: what a bind that waited would find. */
   const dbAfter = (change: () => Promise<unknown>) => new Proxy(db, {
@@ -367,15 +376,16 @@ describe('#7430: judged again inside the bind\'s own transaction', () => {
       await tx.orgMember.deleteMany({ where: { userId: member } });
       outcome = resolvers.Mutation.startSession({}, { input: { id: generateId(), appRef: team.id, agentRef: guide.id }, agentBindGate: true } as never,
         { ...authOf(member), db } as unknown as Context).then(() => 'bound', (e: Error) => e.message).finally(() => { settled = true; });
-      // Until the database shows the bind blocked on this transaction, or the bind is over: never a fixed time.
+      // Until the database shows the bind blocked on this transaction, or the bind is over: never a fixed time. The poll costs
+      // nothing when the bind blocks at once; the budget is for a host under heavy load (#7796).
       await expect.poll(async () => settled || (await db.$queryRaw<Array<{ n: bigint }>>`
         SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-        WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`)[0].n > 0n, { timeout: 4000 }).toBe(true);
+        WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`)[0].n > 0n, { timeout: BIND_BLOCKED_POLL_MS }).toBe(true);
       expect(settled).toBe(false);
-    });
+    }, { timeout: HOLDING_TX_MS });
     expect(await outcome).toContain('AGENT_NOT_FOUND');
     expect(await db.session.count()).toBe(0);
-  });
+  }, WAITING_BIND_TEST_MS);
 });
 
 describe('#7430: what the bind gate leaves alone', () => {

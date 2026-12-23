@@ -12,6 +12,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
@@ -290,8 +291,7 @@ describe('the demotion fence: the manager is judged under the membership lock, o
       let waited = false;
       for (let i = 0; i < 200 && !waited; i++) {
         await new Promise((res) => setTimeout(res, 25));
-        const { rows: [{ n }] } = await blocker.query(`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, [pid]);
-        waited = Number(n) > 0;
+        waited = (await lockWaitersBehind(blocker, pid)).size > 0; // #8117: closure, not one hop
       }
       expect(waited, 'the request waited on the manager\'s membership row, after its anchors').toBe(true);
       await blocker.query('COMMIT');
@@ -338,8 +338,7 @@ describe('the demotion fence covers the app-owner arm too (app_members), not onl
       let waited = false;
       for (let i = 0; i < 200 && !waited; i++) {
         await new Promise((res) => setTimeout(res, 25));
-        const { rows: [{ n }] } = await blocker.query(`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, [pid]);
-        waited = Number(n) > 0;
+        waited = (await lockWaitersBehind(blocker, pid)).size > 0; // #8117: closure, not one hop
       }
       expect(waited, 'the request waited on the owner membership row').toBe(true);
       await blocker.query('COMMIT');
