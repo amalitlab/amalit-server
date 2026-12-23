@@ -74,6 +74,10 @@ beforeEach(async () => {
   await approve(ids.approved);
   await approve(ids.untouched);
   await sign(ids.signed);
+  // Gate (2), the open-request half (Joost LOCAL F1 on #8274): a second request on the signed node, still open.
+  ids.openRequest = (await db.$transaction((tx) => createSigningRequestInTransaction(tx, ids.signed!, {
+    memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: writer,
+  }))).id;
   const agent = await db.agent.create({ data: { name: 'Coder', urn: `${OLD}:coder`, organizationId: orgId, bootPromptUrn: `hrn:node:${OLD}:${slug}:boot:prompt`, bootPromptNodeId: ids.boot } });
   ids.agent = agent.id;
   await db.urnAlias.create({ data: { urn: `${OLD}:old-dev`, entityType: 'MEMORY', entityId: memoryId, reason: 'RENAME', replacedByUrn: mem.urn } });
@@ -102,7 +106,7 @@ describe('#8229 move-org-root', () => {
     expect(plan.moves).toEqual([{ from: OLD, to: NEW, organizationId: orgId, principalTaken: false }]);
     expect(plan.nodes.map((n) => n.id).sort()).toEqual([ids.plain, ids.approved, ids.signed, ids.boot].sort());
     expect(plan.nodes[0]!.id).toBe(ids.boot); // (3) boot prompts first
-    expect(plan.signed).toEqual([{ nodeId: ids.signed, loc: 'notes:signed', signers: [signerId], openRequests: [] }]); // (2)
+    expect(plan.signed).toEqual([{ nodeId: ids.signed, loc: 'notes:signed', signers: [signerId], openRequests: [ids.openRequest] }]); // (2)
     const col = (t: string, c: string) => plan.columns.find((x) => x.table === t && x.column === c)!.changes;
     expect(col('memories', 'urn')).toEqual([{ from: `${OLD}:${ids.slug}`, to: `${NEW}:${ids.slug}`, rows: 1 }]);
     expect(col('memories', 'legacy_urn')).toEqual([{ from: `urn:memory:${OLD}:dev-v1`, to: `urn:memory:${NEW}:dev-v1`, rows: 1 }]);
@@ -152,6 +156,8 @@ describe('#8229 move-org-root', () => {
     const before = await db.node.findUniqueOrThrow({ where: { id: ids.signed }, select: { contentRevSeq: true } });
     await applyMove(db, countsOf(await planMove(db)));
     expect(await signatureState(ids.signed)).toEqual(['EARLIER']);
+    // (2) its open request ends stale: only the signer, signing anew, makes the node current again.
+    expect(await db.signingRequest.findUniqueOrThrow({ where: { id: ids.openRequest }, select: { state: true } })).toEqual({ state: 'stale' });
     const after = await db.node.findUniqueOrThrow({ where: { id: ids.signed }, select: { contentRevSeq: true } });
     expect(after.contentRevSeq).toBeGreaterThan(before.contentRevSeq);
   });
