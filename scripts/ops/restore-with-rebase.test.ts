@@ -537,7 +537,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
         resolve({ code: null, listening: false });
       });
       child.stdout.on('data', () => {
-        if (out.includes('hadron-server listening')) {
+        if (out.includes('amalit-server listening')) {
           clearTimeout(timer);
           resolve({ code: null, listening: true });
         }
@@ -566,7 +566,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
     expect(run.listening, run.out()).toBe(false);
     expect(run.code, run.out()).not.toBe(0);
     expect(run.out()).toMatch(/FOREIGN_EVENT_KEYS|logically restored without the key rebase/);
-    expect(run.out()).not.toMatch(/hadron-server listening/);
+    expect(run.out()).not.toMatch(/amalit-server listening/);
     const { connect: tcp } = await import('node:net');
     const open = await new Promise<boolean>((resolve) => {
       const sock = tcp(port, '127.0.0.1');

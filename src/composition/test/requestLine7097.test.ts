@@ -140,7 +140,7 @@ describe('#7097 GraphQL: one line per request', () => {
     const [line] = await linesOf(r.requestId, 1);
     expect(Object.keys(line).sort()).toEqual([...FIELDS].sort());
     expect(line).toMatchObject({
-      level: 'info', service: 'hadron-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
+      level: 'info', service: 'amalit-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
       op_type: 'query', caller: 'user_key', session: 'none', outcome: 'ok', status: 200, requestId: r.requestId,
     });
     // The context builder's own credential reads count.

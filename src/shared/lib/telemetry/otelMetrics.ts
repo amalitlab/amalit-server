@@ -35,9 +35,10 @@ import {
 import type { Resource } from '@opentelemetry/resources';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-proto';
 import { ExportFailureWarning } from './otelExportFailure.js';
+import { SERVICE_NAME } from '../serviceName.js';
 
 /** The instrumentation scope of every metric made here (the tracer's name too). */
-export const METER_NAME = 'hadron-server';
+export const METER_NAME = SERVICE_NAME;
 
 /** How often the metrics are collected and exported (the issue's "every 60 s"). */
 export const METRIC_EXPORT_INTERVAL_MS = 60_000;

@@ -97,7 +97,7 @@ describe('#421: production JWT_SECRET boot guard', () => {
       expect(result.stderr).toMatch(REFUSAL);
       // The guard ran first: the Cloudflare init never started.
       expect(result.stderr).not.toMatch(/Cloudflare/);
-      expect(result.stdout).not.toMatch(/hadron-server listening/);
+      expect(result.stdout).not.toMatch(/amalit-server listening/);
       expect(result.stdout + result.stderr).not.toContain(secret);
       expect(result.stdout + result.stderr).not.toContain('qqqq');
     },
