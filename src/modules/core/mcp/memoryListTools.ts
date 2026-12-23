@@ -1,5 +1,5 @@
 /**
- * `hadron_list_memories` (#7499, PR 2 of 4: moved from the composition's MCP server). A personal App key's reach comes
+ * `amalit_list_memories` (#7499, PR 2 of 4: moved from the composition's MCP server). A personal App key's reach comes
  * from the access rules' `personalKeyReach`, as it does in `access-control.ts`, and the active App's URN from its owner
  * kind (`urnOf`, a removed App's included); each filler runs the very read the tool ran before.
  */
@@ -19,14 +19,14 @@ import { safeEmitEntityUrnV2 } from './urnResolution.js';
 export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { auth: AuthContext }): void {
   const scopeCtx = (): Context => mcpScopeCtx(auth);
 
-  // ── hadron_list_memories ──────────────────────────────────────────────────────
+  // ── amalit_list_memories ──────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_list_memories',
+    'amalit_list_memories',
     'List all memories this caller has access to, with URN and access level (read-only or read-write).',
     {},
     async () => {
-      // Spec 026 / D-2026-05-21-003: hadron_list_memories is advisory — it
+      // Spec 026 / D-2026-05-21-003: amalit_list_memories is advisory — it
       // works without an active App. When auth.appId is unset but
       // auth.userId is set (multi-App OAuth caller without selection),
       // getMemoryAccess unions memory access across the user's
@@ -46,7 +46,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // Fold them in here for a user. The personal-key read-only fold above is separate.
       // canReadMemory / canWriteToMemory
       // are the canonical gates, so the listing can never disagree with what
-      // hadron_get_node allows — including per-App isolation for app-scoped personal
+      // amalit_get_node allows — including per-App isolation for app-scoped personal
       // rows and the spec-034 free-standing owner-only case.
       if (auth.userId) {
         const owned = await db.memory.findMany({
@@ -89,7 +89,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with amalit_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -134,7 +134,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       try {
         vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
       } catch (err) {
-        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+        console.warn('[amalit_list_memories] vector index lines skipped:', err);
       }
 
       const lines = memories.map((m) => {
@@ -148,7 +148,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
-        // listing stays scannable — mirrors hadron_get_node's `Data: <json>`
+        // listing stays scannable — mirrors amalit_get_node's `Data: <json>`
         // idiom. Writing `data` is a GraphQL-only path: the MCP surface has
         // no memory-mutation tool (memories are created/edited via
         // createMemory / updateMemory). MCP also bypasses encryption (#206),

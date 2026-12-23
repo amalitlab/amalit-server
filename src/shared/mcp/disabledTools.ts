@@ -10,7 +10,7 @@
  * the next line, but now explicitly subtracts names registered through this helper (CLI#1618). The merged portal
  * change https://github.com/amalitlab/hadron-portal/pull/1662 (531adffc) makes `scripts/refresh-hosted-mcp-tools.mjs`
  * recognize the helper and its module-local aliases, then subtract switched-off names from the registered set.
- * Never write `server.tool(` or `.tool('hadron_…` for a disabled tool. Keep its quoted name on the line AFTER `off(`
+ * Never write `server.tool(` or `.tool('amalit_…` for a disabled tool. Keep its quoted name on the line AFTER `off(`
  * for the CLI's opener/next-line source layout; neither regex scraper promises to understand arbitrary syntax.
  *
  * Code, not configuration (D2): there is no environment variable, no option on `createMcpServerInstance` and no test-only
@@ -22,7 +22,7 @@
  * a worker session the CLI created may still ATTRIBUTE core MCP calls, through the `X-Amalit-Session` header and the
  * `session` argument (#1081).
  *
- * #7430 (cor:agt:020:03; Holger's QSE and QTK) reversed one part of the cut: `hadron_start_session` binds a chat to an
+ * #7430 (cor:agt:020:03; Holger's QSE and QTK) reversed one part of the cut: `amalit_start_session` binds a chat to an
  * Agent, or to a named worker. The 71 tools stay disabled; only a host's launch grant is still refused there.
  */
 import type { AmalitMcpServer as McpServer } from './amalitMcpServer.js';
@@ -36,5 +36,5 @@ export const offTeamTool = (_server: McpServer): McpServer['tool'] =>
     if (!DISABLED_TEAM_TOOLS.includes(name)) DISABLED_TEAM_TOOLS.push(name);
   }) as never;
 
-/** The typed refusal code of `hadron_start_session` for a host's launch grant (V7 R2, narrowed by #7430). A cross-repo contract: CLI and docs name it. */
+/** The typed refusal code of `amalit_start_session` for a host's launch grant (V7 R2, narrowed by #7430). A cross-repo contract: CLI and docs name it. */
 export const MCP_WORKER_BINDING_UNSUPPORTED = 'MCP_WORKER_BINDING_UNSUPPORTED';

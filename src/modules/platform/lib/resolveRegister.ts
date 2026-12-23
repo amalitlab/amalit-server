@@ -5,8 +5,8 @@ import { resolveAppInstallation, listAppInstallations } from './appInstallations
  * register block, ahead of the shared-prompt-blocks D11 composer).
  *
  * One resolver, every consumer: the boot briefing (`Worker.prompt`, which
- * `hadron_start_session` and `hadron_get_worker` both render through),
- * `hadron_whoami`, the headless-run snapshot at mint (`AppRun.registerSnapshot`)
+ * `amalit_start_session` and `amalit_get_worker` both render through),
+ * `amalit_whoami`, the headless-run snapshot at mint (`AppRun.registerSnapshot`)
  * and the GraphQL `attendeeRegister` query the relay reads instead of its
  * configured `appRef`.
  *
@@ -599,7 +599,7 @@ export function describeDisclosure(d: RegisterDisclosure): string {
 
 /**
  * The register as a briefing block — DERIVED data, never an authored prompt
- * part. The Worker resolver (`Worker.prompt`) and `hadron_whoami` call this
+ * part. The Worker resolver (`Worker.prompt`) and `amalit_whoami` call this
  * one function; the run kernel's attention section is rendered by `renderAttentionSection`
  * (`channelReadState.ts`), which collapses the channel name the same way (#5236). So when the D11
  * composer lands it absorbs one function rather than a fourth string-concatenation
@@ -613,7 +613,7 @@ export function describeDisclosure(d: RegisterDisclosure): string {
  * exclude a line break, so this changes nothing for a legal value.
  */
 export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingMemory?: string | null }): string {
-  // #1620 (QHT A): the worker's own working memory, from this one composer so the start, the recovery reads and `hadron_whoami`
+  // #1620 (QHT A): the worker's own working memory, from this one composer so the start, the recovery reads and `amalit_whoami`
   // cannot differ. `undefined` omits the line (a caller with no worker); null is a worker whose memory a session start will create.
   const memoryBlock = opts === undefined || opts.workingMemory === undefined ? ''
     : `## Working memory\n${opts.workingMemory ?? 'none yet: it is created when your session starts'}`;

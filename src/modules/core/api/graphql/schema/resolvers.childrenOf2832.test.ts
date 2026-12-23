@@ -2,7 +2,7 @@
  * #2832 — NodeFilter.childrenOf (cor:api:090:02): the direct children of a loc, read by loc string alone.
  *
  * A child is exactly `<P>:<one segment>`; "" is the top level; a loc whose parent has no node still counts.
- * The filter must give the SAME set in every findNodes mode and through hadron_find_nodes, narrow only (the
+ * The filter must give the SAME set in every findNodes mode and through amalit_find_nodes, narrow only (the
  * access gate and default exclusions are the existing ones), and page and count like any findNodes read.
  */
 import { randomUUID } from 'node:crypto';
@@ -236,17 +236,17 @@ describe('#2832 App list forms reject the filter instead of ignoring it', () => 
   });
 });
 
-describe('#2832 hadron_find_nodes takes childrenOf', () => {
+describe('#2832 amalit_find_nodes takes childrenOf', () => {
   it('lists the direct children, the top level for "", and nothing outside', async () => {
     const user = await db.user.create({ data: { githubId: 283202, githubUsername: 'mcp-2832', roles: ['OWNER'] } });
     const mcp = createTestableMcpServer({ userId: user.id, roles: ['OWNER'], clientId: `user:${user.id}` } as never);
     const memoryUrn = `hrn:mem:${graph.urn}`;
-    const t1 = await mcp.callToolText('hadron_find_nodes', { query: '*', memoryUrn, childrenOf: 'top1', limit: 50 } as never);
+    const t1 = await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn, childrenOf: 'top1', limit: 50 } as never);
     expect(t1).toContain(':top1:a');
     expect(t1).toContain(':top1:b');
     expect(t1).not.toContain(':top1:a:x');
     expect(t1).not.toContain(':top2');
-    const root = await mcp.callToolText('hadron_find_nodes', { query: '*', memoryUrn, childrenOf: '', limit: 50 } as never);
+    const root = await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn, childrenOf: '', limit: 50 } as never);
     expect(root).toContain(':top1');
     expect(root).toContain(':top2');
     expect(root).not.toContain(':top1:a');

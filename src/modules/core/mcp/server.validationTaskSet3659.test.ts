@@ -1,5 +1,5 @@
 /**
- * #3659 (cor:dmo:160:01, ruling 0199): hadron_get_node and hadron_get_nodes print
+ * #3659 (cor:dmo:160:01, ruling 0199): amalit_get_node and amalit_get_nodes print
  * Node.validationTasks as one line, from the same computation as the GraphQL field and with the
  * recorder's context. The rules themselves are pinned in resolvers.validationTaskSet3659.test.ts.
  */
@@ -26,8 +26,8 @@ const as = (userId: string, extra: Partial<AuthContext> = {}) => createTestableM
 );
 const lineOf = (text: string) => text.split('\n').find((l) => l.startsWith('Validation tasks:')) ?? null;
 const both = async (server: ReturnType<typeof as>, ref = NODE) => ({
-  single: lineOf(await server.callToolText('hadron_get_node', { urn: ref })),
-  batch: lineOf(await server.callToolText('hadron_get_nodes', { refs: [ref] })),
+  single: lineOf(await server.callToolText('amalit_get_node', { urn: ref })),
+  batch: lineOf(await server.callToolText('amalit_get_nodes', { refs: [ref] })),
 });
 const onBoth = (line: string | null) => ({ single: line, batch: line });
 
@@ -66,7 +66,7 @@ describe('#3659 k. the read line, the same on both tools', () => {
     const hidden = (await db.memory.create({ data: { id: generateId(), organizationId: hiddenOrg, urn: 'vtm-hidden:tasks', name: 't', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
     const task = (await db.node.create({ data: { id: generateId(), memoryId: hidden, loc: 'hidden-validate', name: 'H', isRunnable: true, content: 'x' } })).id;
     await db.nodeRoleRule.updateMany({ where: { configId }, data: { validationTaskId: task } });
-    const text = await as(leo).callToolText('hadron_get_node', { urn: NODE });
+    const text = await as(leo).callToolText('amalit_get_node', { urn: NODE });
     expect(lineOf(text)).toBe('Validation tasks: unavailable');
     expect(text).not.toContain('hidden-validate');
     expect(text).not.toContain(task);
@@ -95,7 +95,7 @@ describe('#3659 k. the read line, the same on both tools', () => {
       { roles: [], appId: app.id, appKeyId: appKey.id, sessionId: session.id, clientId: `app:${app.id}` } as unknown as AuthContext,
       { sessionId: `vt-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
     );
-    expect(lineOf(await server.callToolText('hadron_get_node', { urn: 'hrn:node:vtm-org:scratch:doc' })))
+    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'hrn:node:vtm-org:scratch:doc' })))
       .toBe('Validation tasks: hrn:node:vtm-org:pub:pub-validate @ revision 1');
   });
 
@@ -111,19 +111,19 @@ describe('#3659 k. the read line, the same on both tools', () => {
     await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
     const server = createTestableMcpServer({ userId: admin, roles: ['READER'], clientId: `user:${admin}` } as AuthContext);
     const ref = 'hrn:node:vtm-org:child-system:guide-node';
-    const text = await server.callToolText('hadron_get_node', { urn: ref });
+    const text = await server.callToolText('amalit_get_node', { urn: ref });
     expect(text).toContain('Inherited from:');
     expect(lineOf(text)).toBeNull();
-    expect(lineOf(await server.callToolText('hadron_get_nodes', { refs: [ref] }))).toBeNull();
+    expect(lineOf(await server.callToolText('amalit_get_nodes', { refs: [ref] }))).toBeNull();
     // Control: the same node read directly does get a line.
-    expect(lineOf(await server.callToolText('hadron_get_node', { urn: 'hrn:node:vtm-org:base-system:guide-node' }))).not.toBeNull();
+    expect(lineOf(await server.callToolText('amalit_get_node', { urn: 'hrn:node:vtm-org:base-system:guide-node' }))).not.toBeNull();
     // BLIND 6704825426: one batch naming the node directly AND inherited returns one copy (the first);
     // the line follows that copy, never the other one's.
     const direct = 'hrn:node:vtm-org:base-system:guide-node';
-    const inheritedFirst = await server.callToolText('hadron_get_nodes', { refs: [ref, direct] });
+    const inheritedFirst = await server.callToolText('amalit_get_nodes', { refs: [ref, direct] });
     expect(inheritedFirst.match(/^Inherited from:/gm)?.length).toBe(1);
     expect(lineOf(inheritedFirst)).toBeNull();
-    const directFirst = await server.callToolText('hadron_get_nodes', { refs: [direct, ref] });
+    const directFirst = await server.callToolText('amalit_get_nodes', { refs: [direct, ref] });
     expect(directFirst.match(/^Inherited from:/gm)).toBeNull();
     expect(directFirst.match(/^Validation tasks:/gm)?.length).toBe(1);
   });

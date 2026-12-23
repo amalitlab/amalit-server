@@ -77,14 +77,14 @@ export function registerChatRegisterTools(
   };
 
   off(
-    'hadron_register_list',
+    'amalit_register_list',
     'List the chat REGISTER (spec 049): which attendee (a Worker, or an Agent in an App — or everyone in the owner\'s context) takes part in which Channel, as declared by the App or its organization. Intent, never permission: what an attendee may actually read or post is the Channel\'s host memory\'s decision. Default: the active App\'s rows. Every install carries a materialised default row for the App\'s `team` Channel.',
     SHAPE_HADRON_REGISTER_LIST,
     async ({ owner, channel, attendee, limit, offset }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       const ownerRef = owner ?? (channel || attendee ? undefined : (auth.appId ?? undefined));
-      if (!ownerRef && !channel && !attendee) return refusalResult('[bad_user_input] Pass owner, channel or attendee, or select an App with hadron_set_active_app first.');
+      if (!ownerRef && !channel && !attendee) return refusalResult('[bad_user_input] Pass owner, channel or attendee, or select an App with amalit_set_active_app first.');
       try {
         const page = await resolvers.Query.registerEntries({}, { filter: { ownerRef, channelRef: channel, attendeeRef: attendee }, limit, offset }, ctx);
         if (page.total === 0) return textResult('No register entries you may read there.');
@@ -97,14 +97,14 @@ export function registerChatRegisterTools(
   );
 
   off(
-    'hadron_register_add',
+    'amalit_register_add',
     'Declare that an attendee takes part in a Channel (spec 049 register). Owner: an App (org ADMIN, or the owner of a user-owned App) or an organization (CONTRIBUTOR+); defaults to the active App. attendee: a Worker or an Agent in the owner\'s context; omit it for every attendee there. Intent, never permission — the row grants nothing.',
     SHAPE_HADRON_REGISTER_ADD,
     async ({ channel, attendee, owner, role, mentionOnly, description }) => {
       if (!auth.userId) return refusalResult('Not authenticated — register rows are written by a user, not an App key.');
       const ctx = scopeCtx();
       const ownerRef = owner ?? auth.appId;
-      if (!ownerRef) return refusalResult('[bad_user_input] No owner: pass owner, or select an App with hadron_set_active_app first.');
+      if (!ownerRef) return refusalResult('[bad_user_input] No owner: pass owner, or select an App with amalit_set_active_app first.');
       try {
         const row = await resolvers.Mutation.createRegisterEntry(
           {},
@@ -120,7 +120,7 @@ export function registerChatRegisterTools(
   );
 
   off(
-    'hadron_register_remove',
+    'amalit_register_remove',
     'Remove a register entry you own (spec 049): each owner removes its own rows — an App may remove its install-created default, never an organization\'s row.',
     SHAPE_HADRON_REGISTER_REMOVE,
     async ({ entry }) => {

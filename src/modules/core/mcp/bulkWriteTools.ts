@@ -1,5 +1,5 @@
 /**
- * `core`'s many-node writes over MCP: `hadron_replace_text` and `hadron_update_nodes` (#7499, PR 3 of 4: moved from the
+ * `core`'s many-node writes over MCP: `amalit_replace_text` and `amalit_update_nodes` (#7499, PR 3 of 4: moved from the
  * composition's MCP server).
  *
  * Both call `core`'s own `nodeMutations`; the lint text a boot-prompt source adds to the answer comes from the host.
@@ -27,11 +27,11 @@ export function registerBulkWriteTools(
   },
 ): void {
 
-  /** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
+  /** Most changed nodes whose lint one amalit_replace_text result checks; the rest are disclosed, never silently dropped. */
   const REPLACE_LINT_MAX_NODES = 100;
 
 
-  // ── hadron_replace_text ──────────────────────────────────────────────
+  // ── amalit_replace_text ──────────────────────────────────────────────
   //
   // Bulk literal/regex search-and-replace across many nodes at once. Delegates
   // to the GraphQL searchReplaceInNodes resolver so there is ONE implementation
@@ -41,13 +41,13 @@ export function registerBulkWriteTools(
   // resolver owns that logic.
 
   server.tool(
-    'hadron_replace_text',
+    'amalit_replace_text',
     "Search-and-replace a piece of text across MANY nodes in one call. Selection is the union of explicit node URNs and whole memories (memoryUrns), optionally narrowed to a subtree by 'prefix' (a parent loc — matches that node plus its descendants on ':' path boundaries, so 'auth' matches 'auth' and 'auth:tokens' but not 'authoring'; requires memoryUrns). Searches the chosen text fields (content, name, alias, description, abstract, tags); JSON fields are not touched. Literal substring match by default; set regex:true to treat oldText as a regular expression and newText as a replacement pattern (supports $1/$& backrefs). ALWAYS run with dryRun:true first to preview match counts before writing — this tool can rewrite a lot of nodes at once. Governed nodes and Channel addresses are protected and reported as skipped rather than searched. Multi-node runs are all-or-nothing: a node whose edited field would violate a field cap (e.g. the 2000-character abstract cap, whose refusal reports the edit's delta and remaining headroom) refuses the WHOLE batch before any write — nothing is partially applied; fix the edit and re-run. Honors write permissions, revision history (each change is undoable), and re-embeds changed nodes.",
     SHAPE_HADRON_REPLACE_TEXT,
     async ({ oldText, newText, nodeUrns, memoryUrns, prefix, fields, caseInsensitive, regex, dryRun, authoredWith }) => {
       // Build a GraphQL Context from the MCP auth. Include appId + sessionId so
       // app-keyed write authorization (requireMemoryWriteAccess) resolves the
-      // same way it does for hadron_create_node / hadron_update_node.
+      // same way it does for amalit_create_node / amalit_update_node.
       const ctx: Context = {
         db,
         readsAuthorTask: mcpReadsTask(auth), // #1329
@@ -113,7 +113,7 @@ export function registerBulkWriteTools(
           guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
         }
         if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
+          guidance.push('Governed nodes require their own update door: tasks use amalit_update_task; reviews use amalit_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
         }
         // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
         const lintLines: string[] = [];
@@ -128,25 +128,25 @@ export function registerBulkWriteTools(
             if (text) lintLines.push(`${await nodeUrn(r.loc, r.memoryId, memoryUrnOf)}:${text}`);
           }
           if (changed.length > REPLACE_LINT_MAX_NODES) {
-            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with hadron_get_node to see its lint warnings.`);
+            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with amalit_get_node to see its lint warnings.`);
           }
         }
         return textResult([header, coverage, ...guidance, ...lines, ...lintLines].join('\n'));
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'hadron_replace_text:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'amalit_replace_text:resolver');
       }
     },
   );
 
-  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  // ── amalit_update_nodes (#332) ───────────────────────────────────────
   //
   // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
   // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
-  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+  // path, so there is one implementation of the write invariants and the gates of amalit_update_node apply per node.
 
   server.tool(
-    'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
+    'amalit_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use amalit_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of amalit_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
     SHAPE_HADRON_UPDATE_NODES,
     async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {
@@ -176,7 +176,7 @@ export function registerBulkWriteTools(
           `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
         return textResult([header, ...lines].join('\n'));
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'amalit_update_nodes:resolver');
       }
     },
   );

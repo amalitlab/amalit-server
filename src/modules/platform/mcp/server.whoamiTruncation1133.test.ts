@@ -1,5 +1,5 @@
 /**
- * #1133 — hadron_whoami must SAY when it truncated, and its total must be
+ * #1133 — amalit_whoami must SAY when it truncated, and its total must be
  * scoped exactly like its rows. Absence from the default list was readable as
  * "the session is gone" — and tasks:end-worker-session reads exactly that as
  * "reaped", which skips the handoff (#1029). These tests pin the disclosure,
@@ -52,7 +52,7 @@ beforeEach(async () => {
   });
 });
 
-describe('#1133 — hadron_whoami truncation disclosure', () => {
+describe('#1133 — amalit_whoami truncation disclosure', () => {
   it('#1645 filters strict-bound App sessions before paging and counting, with only its own binding exempt', async () => {
     const org = await db.organization.create({ data: { id: generateId(), urn: 'whoami-privacy', name: 'Privacy' } });
     const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, urn: 'whoami-privacy:app', name: 'App' } });
@@ -63,39 +63,39 @@ describe('#1133 — hadron_whoami truncation disclosure', () => {
     const sibling = await db.session.create({ data: { id: generateId(), appId: app.id, memoryId: memory.id } });
     const foreign = await db.session.create({ data: { id: generateId(), appId: foreignApp.id } });
     const appAuth: AuthContext = { appId: app.id, roles: [], clientId: 'app:privacy' };
-    const out = await createTestableMcpServer(appAuth).callToolText('hadron_whoami', { limit: 1 });
+    const out = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { limit: 1 });
     expect(out).toContain('1 session(s):');
     expect(out).toContain(unbound.id);
     for (const id of [strict.id, sibling.id, foreign.id]) expect(out).not.toContain(id);
-    const bound = await createTestableMcpServer({ ...appAuth, sessionId: strict.id }).callToolText('hadron_whoami', { limit: 1 });
+    const bound = await createTestableMcpServer({ ...appAuth, sessionId: strict.id }).callToolText('amalit_whoami', { limit: 1 });
     expect(bound).toContain('newest 1 of 2');
     expect(bound).toContain(strict.id);
     expect(bound).not.toContain(sibling.id);
     expect(bound).not.toContain(foreign.id);
   });
   it('no sessions keeps the existing empty answers', async () => {
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('You have no open sessions');
     expect(out).not.toContain('TRUNCATED');
   });
 
   it('under the limit: exact count, no truncation marker', async () => {
     await makeSessions(user.id, 3);
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('3 session(s):');
     expect(out).not.toContain('TRUNCATED');
   });
 
   it('exactly at the default limit is NOT truncation (count === take boundary)', async () => {
     await makeSessions(user.id, 10);
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('10 session(s):');
     expect(out).not.toContain('TRUNCATED');
   });
 
   it('over the limit within the cap: discloses the total and true recovery guidance', async () => {
     const rows = await makeSessions(user.id, 12); // rows[0] is the OLDEST
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('10 session(s) — TRUNCATED');
     expect(out).toContain('newest 10 of 12');
     expect(out).toContain('pass limit: 12 to see them all');
@@ -106,26 +106,26 @@ describe('#1133 — hadron_whoami truncation disclosure', () => {
     expect(out).not.toContain(rows[1].id);
     expect(out.split('\n')[0]).not.toMatch(/reap/i);
     // …and following the guidance actually retrieves them.
-    const full = await createTestableMcpServer(auth()).callToolText('hadron_whoami', { limit: 12 });
+    const full = await createTestableMcpServer(auth()).callToolText('amalit_whoami', { limit: 12 });
     expect(full).toContain(rows[0].id);
     expect(full).toContain('12 session(s):');
   });
 
   it('beyond the cap: guidance never promises a call that cannot return the rows', async () => {
     const rows = await makeSessions(user.id, 60);
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('newest 10 of 60');
     expect(out).toContain('limit caps at 50');
     expect(out).toContain('10 older session(s) lie beyond any single call');
     expect(out).not.toContain('pass limit: 60');
     // The cap itself stays honest: limit 50 still discloses the beyond-cap rows.
-    const capped = await createTestableMcpServer(auth()).callToolText('hadron_whoami', { limit: 50 });
+    const capped = await createTestableMcpServer(auth()).callToolText('amalit_whoami', { limit: 50 });
     expect(capped).toContain('newest 50 of 60');
   });
 
   it('an explicit small limit truncates with the same disclosure', async () => {
     await makeSessions(user.id, 5);
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', { limit: 3 });
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', { limit: 3 });
     expect(out).toContain('newest 3 of 5');
     expect(out).toContain('pass limit: 5 to see them all');
   });
@@ -133,11 +133,11 @@ describe('#1133 — hadron_whoami truncation disclosure', () => {
   it('foreign sessions are excluded from BOTH the rows and the reported total', async () => {
     const mine = await makeSessions(user.id, 12);
     const foreign = await makeSessions(outsider.id, 40);
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain('newest 10 of 12');
     for (const f of foreign) expect(out).not.toContain(f.id);
     // The other user's own view is scoped to theirs.
-    const theirs = await createTestableMcpServer(auth(outsider.id)).callToolText('hadron_whoami', {});
+    const theirs = await createTestableMcpServer(auth(outsider.id)).callToolText('amalit_whoami', {});
     expect(theirs).toContain('newest 10 of 40');
     for (const m of mine) expect(theirs).not.toContain(m.id);
   });
@@ -145,10 +145,10 @@ describe('#1133 — hadron_whoami truncation disclosure', () => {
   it('includeEnded counts under its own scope: ended rows inflate neither the default count nor its disclosure', async () => {
     // 8 open + 5 most-recent ended.
     await makeSessions(user.id, 13, { ended: 5 });
-    const open = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const open = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(open).toContain('8 session(s):');
     expect(open).not.toContain('TRUNCATED');
-    const withEnded = await createTestableMcpServer(auth()).callToolText('hadron_whoami', { includeEnded: true });
+    const withEnded = await createTestableMcpServer(auth()).callToolText('amalit_whoami', { includeEnded: true });
     expect(withEnded).toContain('newest 10 of 13');
     expect(withEnded).toContain('[ENDED]');
   });
@@ -175,13 +175,13 @@ describe('#1598 — caller-scoped whoami filters', () => {
     const { a, b, old, many } = await fixture();
     const server = createTestableMcpServer(auth());
     for (const app of [b.id, `hrn:app:${b.urn}`]) {
-      const out = await server.callToolText('hadron_whoami', { app });
+      const out = await server.callToolText('amalit_whoami', { app });
       expect(out).toContain('1 session(s):');
       expect(out).toContain(old.id);
       expect(out).not.toContain('TRUNCATED');
       for (const row of many) expect(out).not.toContain(row.id);
     }
-    const aOnly = await server.callToolText('hadron_whoami', { app: a.id });
+    const aOnly = await server.callToolText('amalit_whoami', { app: a.id });
     expect(aOnly).toContain('newest 10 of 12');
     expect(aOnly).not.toContain(old.id);
   });
@@ -190,17 +190,17 @@ describe('#1598 — caller-scoped whoami filters', () => {
     const { a, b, wb, old } = await fixture();
     const server = createTestableMcpServer(auth());
     for (const workerRef of [wb.id, `hrn:worker:whoami-filters.example:b:anne`]) {
-      const out = await server.callToolText('hadron_whoami', { workerRef });
+      const out = await server.callToolText('amalit_whoami', { workerRef });
       expect(out).toContain('1 session(s):');
       expect(out).toContain(old.id);
     }
-    const ambiguous = await server.callTool('hadron_whoami', { workerRef: 'anne' });
+    const ambiguous = await server.callTool('amalit_whoami', { workerRef: 'anne' });
     expect(ambiguous).toMatchObject({ isError: true });
     expect(JSON.stringify(ambiguous)).toContain('ambiguous_ref');
-    const selected = await server.callToolText('hadron_whoami', { app: b.id, workerRef: 'Anne' });
+    const selected = await server.callToolText('amalit_whoami', { app: b.id, workerRef: 'Anne' });
     expect(selected).toContain(old.id);
     expect(selected).toContain('1 session(s):');
-    const disjoint = await server.callToolText('hadron_whoami', { app: a.id, workerRef: wb.id });
+    const disjoint = await server.callToolText('amalit_whoami', { app: a.id, workerRef: wb.id });
     expect(disjoint).toContain('No matching session');
     expect(disjoint).not.toContain(old.id);
   });
@@ -208,14 +208,14 @@ describe('#1598 — caller-scoped whoami filters', () => {
   it('conceals foreign refs exactly as absent refs and preserves hybrid user scope and impersonation refusal', async () => {
     const { b, foreign, old } = await fixture();
     const server = createTestableMcpServer(auth());
-    const hidden = await server.callToolText('hadron_whoami', { app: foreign.id });
-    const absent = await server.callToolText('hadron_whoami', { app: generateId() });
+    const hidden = await server.callToolText('amalit_whoami', { app: foreign.id });
+    const absent = await server.callToolText('amalit_whoami', { app: generateId() });
     expect(hidden).toBe(absent);
     expect(hidden).toContain('No matching session');
-    const hybrid = await createTestableMcpServer({ ...auth(), appId: foreign.id }).callToolText('hadron_whoami', { app: b.id });
+    const hybrid = await createTestableMcpServer({ ...auth(), appId: foreign.id }).callToolText('amalit_whoami', { app: b.id });
     expect(hybrid).toContain(old.id);
     const impersonated = await createTestableMcpServer({ ...auth(), impersonation: { sessionId: 'support', actorUserId: outsider.id, orgId: 'support', expiresAt: new Date(Date.now() + 60_000) } })
-      .callToolText('hadron_whoami', { app: b.id });
+      .callToolText('amalit_whoami', { app: b.id });
     expect(impersonated).toContain('Not available in an impersonation');
     expect(impersonated).not.toContain(old.id);
   });
@@ -224,13 +224,13 @@ describe('#1598 — caller-scoped whoami filters', () => {
     const { b, old } = await fixture();
     await db.session.update({ where: { id: old.id }, data: { endedAt: new Date() } });
     const server = createTestableMcpServer(auth());
-    expect(await server.callToolText('hadron_whoami', { app: b.id })).toContain('No matching session');
-    expect(await server.callToolText('hadron_whoami', { app: b.id, includeEnded: true })).toContain(old.id);
+    expect(await server.callToolText('amalit_whoami', { app: b.id })).toContain('No matching session');
+    expect(await server.callToolText('amalit_whoami', { app: b.id, includeEnded: true })).toContain(old.id);
     const own = await db.session.create({ data: { id: generateId(), appId: b.id } });
     const privateMemory = await db.memory.create({ data: { organizationId: b.organizationId, userId: user.id, class: 'private', name: 'Private', urn: 'whoami-filters.example:private' } });
     const hidden = await db.session.create({ data: { id: generateId(), appId: b.id, memoryId: privateMemory.id } });
     const appAuth: AuthContext = { appId: b.id, roles: [], clientId: 'app:whoami-filter' };
-    const appOnly = await createTestableMcpServer(appAuth).callToolText('hadron_whoami', { app: b.id, limit: 1 });
+    const appOnly = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { app: b.id, limit: 1 });
     expect(appOnly).toContain('1 session(s):');
     expect(appOnly).toContain(own.id);
     expect(appOnly).not.toContain(hidden.id);
@@ -242,12 +242,12 @@ describe('#1598 — caller-scoped whoami filters', () => {
     await db.session.update({ where: { id: own.id }, data: { workerId: visibleWorker.id } });
     await db.session.update({ where: { id: hidden.id }, data: { workerId: hiddenWorker.id } });
     // An inaccessible name claimant must not turn the visible slug into ambiguity.
-    const resolved = await createTestableMcpServer(appAuth).callToolText('hadron_whoami', { workerRef: 'needle' });
+    const resolved = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { workerRef: 'needle' });
     expect(resolved).toContain(own.id);
     expect(resolved).not.toContain('ambiguous_ref');
-    const hiddenResult = await createTestableMcpServer(appAuth).callToolText('hadron_whoami', { workerRef: hiddenWorker.id });
-    expect(hiddenResult).toBe(await createTestableMcpServer(appAuth).callToolText('hadron_whoami', { workerRef: generateId() }));
-    const bound = await createTestableMcpServer({ ...appAuth, sessionId: hidden.id }).callToolText('hadron_whoami', { workerRef: hiddenWorker.id });
+    const hiddenResult = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { workerRef: hiddenWorker.id });
+    expect(hiddenResult).toBe(await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { workerRef: generateId() }));
+    const bound = await createTestableMcpServer({ ...appAuth, sessionId: hidden.id }).callToolText('amalit_whoami', { workerRef: hiddenWorker.id });
     expect(bound).toContain(hidden.id);
     expect(bound).not.toContain(own.id);
   });
@@ -267,7 +267,7 @@ describe('#1598 — filters do not resolve from a capped page', () => {
     const old = await db.session.create({ data: { id: generateId(), userId: user.id, appId: b.id, workerId: worker.id, startedAt: new Date(Date.now() - 120 * 60_000) } });
     const server = createTestableMcpServer(auth());
     for (const filter of [{ app: b.id }, { workerRef: worker.id }, { workerRef: 'older-worker' }]) {
-      const out = await server.callToolText('hadron_whoami', { ...filter, limit: 50 });
+      const out = await server.callToolText('amalit_whoami', { ...filter, limit: 50 });
       expect(out).toContain(old.id);
       expect(out).toContain('1 session(s):');
       expect(out).not.toContain('TRUNCATED');
@@ -276,9 +276,9 @@ describe('#1598 — filters do not resolve from a capped page', () => {
     await db.urnAlias.create({ data: { reason: 'RENAME', entityType: 'APP', entityId: foreign.id, urn: 'whoami-complete.example:old' } });
     await db.urnAlias.create({ data: { reason: 'RENAME', entityType: 'APP', entityId: b.id, urn: 'whoami-complete.example:old' } });
     for (const filter of [{ app: 'hrn:app:whoami-complete.example:old' }, { workerRef: 'hrn:worker:whoami-complete.example:old:older-worker' }]) {
-      expect(await server.callToolText('hadron_whoami', filter)).toContain(old.id);
+      expect(await server.callToolText('amalit_whoami', filter)).toContain(old.id);
     }
     await db.urnAlias.create({ data: { reason: 'RENAME', entityType: 'APP', entityId: a.id, urn: 'whoami-complete.example:old' } });
-    expect(await server.callTool('hadron_whoami', { app: 'hrn:app:whoami-complete.example:old' })).toMatchObject({ isError: true });
+    expect(await server.callTool('amalit_whoami', { app: 'hrn:app:whoami-complete.example:old' })).toMatchObject({ isError: true });
   });
 });

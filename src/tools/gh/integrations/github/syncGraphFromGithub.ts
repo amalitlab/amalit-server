@@ -356,7 +356,7 @@ const syncGraphFromGithubAsSystem = async (
   graph: MemoryWithOrg,
   /**
    * #5015 (cor:acl:150:04) — `ownerLimitCaller`: the person whose act this sync is, for the form of the owner-limit
-   * refusal it RETURNS (`ownerLimitError`). The user from `syncMemory` and `hadron_sync_graph`; null (the default) from
+   * refusal it RETURNS (`ownerLimitError`). The user from `syncMemory` and `amalit_sync_graph`; null (the default) from
    * the push webhook and the boot sync, which have nobody to tell. What the memory stores is the no-number form either way.
    */
   opts: { ownerLimitCaller?: { userId: string } | null } = {},
@@ -366,14 +366,14 @@ const syncGraphFromGithubAsSystem = async (
   notAttemptedReason?: SyncNotAttemptedReason;
   error?: string;
   errorCode?: 'BAD_USER_INPUT' | 'OWNER_LIMIT_REACHED' | typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
-  /** #5015 — the owner-limit refusal in the caller's own form (its extensions), for `syncMemory` and `hadron_sync_graph` to throw. */
+  /** #5015 — the owner-limit refusal in the caller's own form (its extensions), for `syncMemory` and `amalit_sync_graph` to throw. */
   ownerLimitError?: OwnerLimitReachedError;
   /** #1789: `error` is an unexpected exception's text (driver, filesystem, git), not a typed refusal; callers must not echo it. */
   fault?: true;
   nodeCount?: number;
   /**
    * #1061 — the nodes this run actually wrote, for a caller that HAS a
-   * principal to attribute them to (the `hadron_sync_graph` tool). Deliberately
+   * principal to attribute them to (the `amalit_sync_graph` tool). Deliberately
    * returned rather than recorded here: this function is also driven by the
    * webhook and the startup batch loop, where there is no caller at all, and
    * usage attributed to nobody is worse than usage not recorded. An unattended

@@ -1,5 +1,5 @@
 /**
- * #6936 (spec FIT deltas 1-2; cor:dmo:050:13): hadron_list_memories labels every non-personal row with what a write
+ * #6936 (spec FIT deltas 1-2; cor:dmo:050:13): amalit_list_memories labels every non-personal row with what a write
  * would do, for every caller, not only a platform ADMIN/OWNER: each listed label equals canWriteToMemory.
  *   Acme owns Agent R and a knowledge memory; Ana owns Agent N (no organization); the callers are Acme's ADMIN and OWNER,
  *   Acme's CONTRIBUTOR and READER, Ana, an App's ordinary member, and a platform ADMIN who manages nothing.
@@ -64,7 +64,7 @@ type Label = 'read-write' | 'read-only' | 'absent';
 
 /** The label a caller is shown for a memory: the trimmed line's trailing level, or absent when it is not listed. */
 async function labelOf(caller: User, memoryId: string): Promise<Label> {
-  const listed = text(await mcp(authOf(caller)).callTool('hadron_list_memories', {}));
+  const listed = text(await mcp(authOf(caller)).callTool('amalit_list_memories', {}));
   const urn = await urnOf(memoryId);
   const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
   if (!line) return 'absent';
@@ -73,7 +73,7 @@ async function labelOf(caller: User, memoryId: string): Promise<Label> {
   throw new Error(`a listed line with no access label: ${line}`);
 }
 
-describe('#6936 hadron_list_memories: every label says what a write would do, for every caller', () => {
+describe('#6936 amalit_list_memories: every label says what a write would do, for every caller', () => {
   // Hard-coded expectations, so a wiring that degenerates (always ask the gate, never ask it) cannot pass by
   // agreeing with itself. R = Acme's Agent, N = Ana's person-owned Agent, K = Acme's knowledge memory.
   type Row = [who: string, pick: () => User, r: Label, n: Label, k: Label];
@@ -107,7 +107,7 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
 
   it('an App key is judged on its own credential, never as a person: no read-write on the Agent system memory it does not manage', async () => {
     const key = { appId: teamAppId, roles: [] as string[], clientId: `app:${teamAppId}` } as unknown as AuthContext;
-    const listed = text(await mcp(key).callTool('hadron_list_memories', {}));
+    const listed = text(await mcp(key).callTool('amalit_list_memories', {}));
     const urn = await urnOf(agentR.systemMemoryId);
     const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
     expect(await canWriteToMemory(db, key, agentR.systemMemoryId)).toBe(false);

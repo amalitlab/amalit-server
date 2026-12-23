@@ -1,7 +1,7 @@
 import { computeContentHash } from './contentHash.js';
 
 /**
- * Spec 032 — the abstractOriginHash partial-update matrix of hadron_update_node, as one rule (#340 runs it twice: on the
+ * Spec 032 — the abstractOriginHash partial-update matrix of amalit_update_node, as one rule (#340 runs it twice: on the
  * pre-lock probe for a replace, and again under the row lock on the joined body for an append or prepend, so the two
  * paths cannot drift). `undefined` keeps the stored hash, `null` clears it, a string sets it. `storedAbstract` and
  * `nextContent` are PLAINTEXT (FR-009).

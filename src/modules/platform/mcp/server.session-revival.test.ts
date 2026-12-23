@@ -52,7 +52,7 @@ const toolCallBody = {
   jsonrpc: '2.0',
   id: 7,
   method: 'tools/call',
-  params: { name: 'hadron_server_info', arguments: {} },
+  params: { name: 'amalit_server_info', arguments: {} },
 };
 
 const initializeBody = {
@@ -208,7 +208,7 @@ describe('stale Mcp-Session-Id → 404 Session not found (MCP revival contract)'
     const newSessionId = init.headers.get('mcp-session-id');
     expect(newSessionId).toBeTruthy();
 
-    // 3. hadron_server_info on the revived session reports the reconnect.
+    // 3. amalit_server_info on the revived session reports the reconnect.
     const info = await mcpFetch({
       sessionId: newSessionId!,
       body: toolCallBody,

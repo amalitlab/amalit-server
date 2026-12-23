@@ -30,7 +30,7 @@ const graphQLAs = async (contextValue: Context) => {
 };
 const graphQL = (userId: string) => graphQLAs({ db, userId, roles: ['READER'] });
 const mcpAs = (auth: AuthContext) => createTestableMcpServer(auth)
-  .callToolText('hadron_sync_graph', { memoryUrn: `hrn:mem:${groupMemory.urn}` });
+  .callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${groupMemory.urn}` });
 const mcp = (userId: string) => mcpAs({ userId, roles: ['READER'], clientId: `user:${userId}` });
 
 beforeEach(async () => {

@@ -63,15 +63,15 @@ function assertSanitized(result: unknown) {
 
 describe('#1695 MCP raw-fallback sites', () => {
   it.each([
-    ['hadron_create_task', mutations, 'createTaskNode', { urn, name: 'Test' }],
-    ['hadron_update_task', mutations, 'updateTaskNode', { urn, content: 'Test' }],
-    ['hadron_create_review', mutations, 'createReviewNode', { urn, name: 'Test' }],
-    ['hadron_update_review', mutations, 'updateReviewNode', { urn, content: 'Test' }],
-    ['hadron_update_node_data', mutations, 'updateNodeData', { nodeUrn: urn, data: {} }],
-    ['hadron_create_object', ownMutations, 'createObject', { memoryUrn, type: 'item', fields: {} }],
-    ['hadron_update_object', ownMutations, 'updateObject', { ref: urn, fields: {} }],
-    ['hadron_delete_object', ownMutations, 'deleteObject', { ref: urn }],
-    ['hadron_replace_text', mutations, 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
+    ['amalit_create_task', mutations, 'createTaskNode', { urn, name: 'Test' }],
+    ['amalit_update_task', mutations, 'updateTaskNode', { urn, content: 'Test' }],
+    ['amalit_create_review', mutations, 'createReviewNode', { urn, name: 'Test' }],
+    ['amalit_update_review', mutations, 'updateReviewNode', { urn, content: 'Test' }],
+    ['amalit_update_node_data', mutations, 'updateNodeData', { nodeUrn: urn, data: {} }],
+    ['amalit_create_object', ownMutations, 'createObject', { memoryUrn, type: 'item', fields: {} }],
+    ['amalit_update_object', ownMutations, 'updateObject', { ref: urn, fields: {} }],
+    ['amalit_delete_object', ownMutations, 'deleteObject', { ref: urn }],
+    ['amalit_replace_text', mutations, 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
   ])('%s redacts a deep Prisma failure and reports failure', async (tool, map, resolver, args) => {
     const error = failure();
     vi.spyOn(map, resolver).mockRejectedValueOnce(error);
@@ -81,15 +81,15 @@ describe('#1695 MCP raw-fallback sites', () => {
   });
 
   it.each([
-    ['hadron_get_object', 'object', { ref: urn }],
-    ['hadron_find_objects', 'findObjects', { memoryUrn, type: 'item' }],
+    ['amalit_get_object', 'object', { ref: urn }],
+    ['amalit_find_objects', 'findObjects', { memoryUrn, type: 'item' }],
   ])('%s redacts read/query Prisma failures', async (tool, resolver, args) => {
     vi.spyOn(ownQueries, resolver).mockRejectedValueOnce(failure());
     vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, args));
   });
 
-  it.each(['hadron_create_parent_node', 'hadron_create_node'])('%s guards the validateLoc catch', async (tool) => {
+  it.each(['amalit_create_parent_node', 'amalit_create_node'])('%s guards the validateLoc catch', async (tool) => {
     vi.spyOn(locValidation, 'validateLoc').mockImplementationOnce(() => { throw failure(); });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, { urn, name: 'Test' }));
@@ -98,28 +98,28 @@ describe('#1695 MCP raw-fallback sites', () => {
   it('the governed door guards its URN-parse catch', async () => {
     vi.spyOn(urnValidation, 'assertFullyQualifiedUrn').mockImplementationOnce(() => { throw failure(); });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    assertSanitized(await mcp.callTool('hadron_create_task', { urn, name: 'Test' }));
-    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'hadron_create_task:parseUrn' }));
+    assertSanitized(await mcp.callTool('amalit_create_task', { urn, name: 'Test' }));
+    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'amalit_create_task:parseUrn' }));
   });
 
   it('the governed door guards its validateLoc catch', async () => {
     vi.spyOn(locValidation, 'validateLoc').mockImplementationOnce(() => { throw failure(); });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    assertSanitized(await mcp.callTool('hadron_create_task', { urn, name: 'Test' }));
-    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'hadron_create_task:validateLoc' }));
+    assertSanitized(await mcp.callTool('amalit_create_task', { urn, name: 'Test' }));
+    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'amalit_create_task:validateLoc' }));
   });
 
   it('redacts a wrapper that retained only the Prisma message', async () => {
     vi.spyOn(mutations, 'createTaskNode').mockRejectedValueOnce(new GraphQLError(privateDetail));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    assertSanitized(await mcp.callTool('hadron_create_task', { urn, name: 'Test' }));
+    assertSanitized(await mcp.callTool('amalit_create_task', { urn, name: 'Test' }));
   });
 
   it('actor-neutral reads also get the registration boundary', async () => {
     vi.spyOn(db.memory, 'findMany').mockRejectedValueOnce(failure());
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    assertSanitized(await mcp.callTool('hadron_list_memories', {}));
-    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'hadron_list_memories:handler' }));
+    assertSanitized(await mcp.callTool('amalit_list_memories', {}));
+    expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ site: 'amalit_list_memories:handler' }));
   });
 
   it('a GraphQL wrapper and its code cannot launder Prisma details', async () => {
@@ -127,12 +127,12 @@ describe('#1695 MCP raw-fallback sites', () => {
       originalError: failure(), extensions: { code: 'BAD_USER_INPUT', debug: privateDetail },
     }));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    assertSanitized(await mcp.callTool('hadron_create_task', { urn, name: 'Test' }));
+    assertSanitized(await mcp.callTool('amalit_create_task', { urn, name: 'Test' }));
   });
 
   it('preserves a typed domain refusal', async () => {
     vi.spyOn(mutations, 'createTaskNode').mockRejectedValueOnce(new GraphQLError('Authoring needs the required task.', { extensions: { code: 'AUTHOR_TASK_REQUIRED' } }));
-    expect(await mcp.callToolText('hadron_create_task', { urn, name: 'Test' })).toBe('[author_task_required] Authoring needs the required task.');
+    expect(await mcp.callToolText('amalit_create_task', { urn, name: 'Test' })).toBe('[author_task_required] Authoring needs the required task.');
   });
 
   it('real HTTP governed door redacts an actual Prisma unknown-argument failure', async () => {
@@ -154,7 +154,7 @@ describe('#1695 MCP raw-fallback sites', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'POST', headers: { ...headers, 'mcp-session-id': sid },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'hadron_create_task', arguments: { urn, name: 'Test' } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'amalit_create_task', arguments: { urn, name: 'Test' } } }),
     });
     expect(response.status).toBe(200);
     const wire = await response.text();
@@ -168,11 +168,11 @@ describe('#1695 MCP raw-fallback sites', () => {
 
 describe('#1788 five main write doors over real HTTP', () => {
   it.each([
-    ['hadron_create_node', { urn: `hrn:node:${memoryUrn}:new`, name: 'New' }],
-    ['hadron_create_parent_node', { urn: `hrn:node:${memoryUrn}:new`, name: 'New' }],
-    ['hadron_update_node', { urn, name: 'Changed' }],
-    ['hadron_delete_node', { urn }],
-    ['hadron_move_node', { urn, targetUrn: `hrn:node:${memoryUrn}:moved` }],
+    ['amalit_create_node', { urn: `hrn:node:${memoryUrn}:new`, name: 'New' }],
+    ['amalit_create_parent_node', { urn: `hrn:node:${memoryUrn}:new`, name: 'New' }],
+    ['amalit_update_node', { urn, name: 'Changed' }],
+    ['amalit_delete_node', { urn }],
+    ['amalit_move_node', { urn, targetUrn: `hrn:node:${memoryUrn}:moved` }],
   ])('%s redacts a database-trigger failure at the actual write', async (tool, args) => {
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'test', name: 'Original' } });
     const { rawKey } = await mintUserApiKey(db, { userId, label: null, createdBy: userId, issuedVia: 'test' });

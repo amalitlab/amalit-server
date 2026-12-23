@@ -159,9 +159,9 @@ describe('#6213 site 6: the register owner (resolveRegisterOwnerForWrite)', () =
   it('an injected non-reference lookup failure propagates', () => expectFaultPropagates(call));
 });
 
-describe('#6213 site 7: MCP hadron_set_active_org', () => {
+describe('#6213 site 7: MCP amalit_set_active_org', () => {
   const auth = (): AuthContext => ({ userId: user.id, roles: [], clientId: `user:${user.id}` });
-  const call = (ref: string) => createTestableMcpServer(auth()).callToolText('hadron_set_active_org', { org: ref });
+  const call = (ref: string) => createTestableMcpServer(auth()).callToolText('amalit_set_active_org', { org: ref });
   it('the four reference failures and a foreign org answer the one org_not_found text', async () => {
     const answers: Array<[string, string]> = [];
     for (const [name, ref] of cases()) {

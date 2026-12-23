@@ -8,7 +8,7 @@
  * a `group` one (cor:acl:010:01). The MCP gate folded org-readable rows to
  * READ_ONLY, so the same caller, token and memory were refused over MCP and
  * labelled `(read-only)`. The MCP access map now promotes exactly this set, so
- * `canWriteToMemory` and `hadron_list_memories` follow from one answer.
+ * `canWriteToMemory` and `amalit_list_memories` follow from one answer.
  *
  * Same shape as the GraphQL arm, no wider: free-standing only (`appId` null —
  * an app-scoped row is App-internal, #653), org-owned, not user-owned, not a

@@ -248,7 +248,7 @@ describe('MCP parity', () => {
       .toEqual({ name: 'T', eventReasons: ['task:finished'], eventTag: 'x', eventAssigneeRole: 'qa', channelRefs: ['c1'] });
   });
 
-  it('hadron_ticker_create and _update declare the fields', () => {
+  it('amalit_ticker_create and _update declare the fields', () => {
     const src = readFileSync(new URL('../../../mcp/tickerTools.ts', import.meta.url), 'utf8');
     for (const shape of ['SHAPE_HADRON_TICKER_CREATE', 'SHAPE_HADRON_TICKER_UPDATE']) {
       const body = src.slice(src.indexOf(`const ${shape} = {`));

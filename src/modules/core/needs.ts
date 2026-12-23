@@ -571,7 +571,7 @@
  *
  * ## What a task create adds for the Agent side (a record; optional)
  *
- * The task door's create (`createTaskNode`, and MCP `hadron_create_task`, which calls it) takes two extras in the same
+ * The task door's create (`createTaskNode`, and MCP `amalit_create_task`, which calls it) takes two extras in the same
  * call (#4864): `index`, which lists the new task in an Agent's task list (an edge to the node the Agent's
  * `tasksIndexRef` names, written with the node in the write's one transaction, cor:dmo:050:15), and `skill`, which
  * switches on the task's skill export (an enabled `exports.claudeSkill` block, judged by the skill lint). Both are the
@@ -649,7 +649,7 @@
  *
  * ## Where a write that names an App's install memory runs (a record; optional)
  *
- * `createNode` and `updateNode` (and MCP `hadron_create_node` / `hadron_update_node`, which call them) take
+ * `createNode` and `updateNode` (and MCP `amalit_create_node` / `amalit_update_node`, which call them) take
  * `install: { appRef, agentRef }` in place of `memoryRef`: the write goes into the App's install memory of that Agent,
  * the memory an App's manager customises the Agent in (#2044, cor:agt:040:06). Everything about that memory is the
  * App/Agent side's: who may write it (the App's participant and manager gates), the authority it is written under (the

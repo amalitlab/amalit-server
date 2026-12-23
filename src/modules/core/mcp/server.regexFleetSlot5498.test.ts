@@ -1,6 +1,6 @@
 /**
  * #5498 (cor:api:090:01): while another server instance holds a caller's regex slot, GraphQL `findNodes` and MCP
- * `hadron_find_nodes` both refuse the caller's regex search the same way: RATE_LIMITED, fieldClass REGEX_SEARCH,
+ * `amalit_find_nodes` both refuse the caller's regex search the same way: RATE_LIMITED, fieldClass REGEX_SEARCH,
  * retryAfterSeconds = the statement budget in whole seconds, and the pattern nowhere in the refusal.
  */
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -50,7 +50,7 @@ it('#5498 GraphQL and MCP refuse a regex search identically while another instan
   }, { timeout: 30_000 });
   await isHeld;
   try {
-    const mcp = await client.callTool({ name: 'hadron_find_nodes', arguments: { query: 'zqfoo', mode: 'regex', memoryUrns: [(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).urn], limit: 5 } });
+    const mcp = await client.callTool({ name: 'amalit_find_nodes', arguments: { query: 'zqfoo', mode: 'regex', memoryUrns: [(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).urn], limit: 5 } });
     expect(mcp).toMatchObject({ isError: true, structuredContent: { error: { code: 'RATE_LIMITED', fieldClass: 'REGEX_SEARCH', retryAfterSeconds: 5 } } });
     expect(JSON.stringify(mcp)).not.toContain('zqfoo');
     const r = await fetch(base + '/graphql', {

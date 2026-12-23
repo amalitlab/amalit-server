@@ -211,9 +211,9 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   };
 
   server.tool(
-    'hadron_list_question_logs',
+    'amalit_list_question_logs',
     'List the question logs of an App or a memory (cor:dmo:140:09): one line per log with its name, code prefix, URN and memory. '
-      + 'Use a log\'s URN as logRef in hadron_ask_question. Needs read access to the memory.',
+      + 'Use a log\'s URN as logRef in amalit_ask_question. Needs read access to the memory.',
     SHAPE_HADRON_LIST_QUESTION_LOGS,
     async ({ appRef, memoryRef }) => run(async (ctx) => {
       const logs = await Q.questionLogs({}, { appRef: appRef ?? null, memoryRef: memoryRef ?? null }, ctx);
@@ -225,10 +225,10 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_ask_question',
+    'amalit_ask_question',
     'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Asking notifies nobody: '
       + 'whoever asks delivers the link. Needs write access to the log\'s memory. If your session is bound to a worker, the question '
-      + 'is asked by that worker. Read the answer later with hadron_get_question, or pull with hadron_list_questions (askedByMe, answeredSince).',
+      + 'is asked by that worker. Read the answer later with amalit_get_question, or pull with amalit_list_questions (askedByMe, answeredSince).',
     SHAPE_HADRON_ASK_QUESTION,
     async ({ logRef, ...rest }) => run(async (ctx) => {
       const v = await M.askQuestion({}, { logRef, input: pick(rest, ASK_FIELDS) }, ctx);
@@ -237,7 +237,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_get_question',
+    'amalit_get_question',
     'Read one question (cor:dmo:140:09): its state, options, recommendation, standing answer and recent history, URN and link. '
       + 'Give ref, or code with logRef. A question you cannot read is not found, with no detail.',
     SHAPE_HADRON_GET_QUESTION,
@@ -249,7 +249,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_list_questions',
+    'amalit_list_questions',
     'List questions (cor:dmo:140:09): one line each with code, state, priority, answered time, title and URN; the first line is '
       + '"N of TOTAL". Scope by logRef or appRef, or use awaitingMe for the questions you decide. To pull answers to the questions '
       + 'you asked, pass askedByMe: true with answeredSince (the time of your last check).',
@@ -264,7 +264,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_amend_question',
+    'amalit_amend_question',
     'Change an unanswered question\'s wording or details (cor:dmo:140:05): the asker or a decider. Name the revision you read; '
       + 'a stale one is refused [node_write_conflict] with currentRevision.',
     SHAPE_HADRON_AMEND_QUESTION,
@@ -275,7 +275,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_withdraw_question',
+    'amalit_withdraw_question',
     'Withdraw a question (cor:dmo:140:05). The asker may withdraw it while no answer stands; after an answer only a decider may.',
     SHAPE_HADRON_WITHDRAW_QUESTION,
     async ({ ref, expectedRevision, reason }) => run(async (ctx) => {
@@ -285,7 +285,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_answer_question',
+    'amalit_answer_question',
     `Answer a question with one of its options, free text, or both (cor:dmo:140:05). ${NO_AGENT_ANSWERS} The answer is recorded as given on MCP.`,
     SHAPE_HADRON_ANSWER_QUESTION,
     async ({ ref, expectedRevision, optionKey, text, reason }) => run(async (ctx) => {
@@ -297,7 +297,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
   );
 
   server.tool(
-    'hadron_retract_question_answer',
+    'amalit_retract_question_answer',
     `Take the standing answer back (cor:dmo:140:05): the question is OPEN again and the answer stays in its history. ${NO_AGENT_ANSWERS}`,
     SHAPE_HADRON_RETRACT_QUESTION_ANSWER,
     async ({ ref, expectedRevision, reason }) => run(async (ctx) => {
@@ -357,7 +357,7 @@ const SHAPE_HADRON_LIST_QUESTION_LOGS = {
 };
 
 const SHAPE_HADRON_ASK_QUESTION = {
-  logRef: z.string().describe('The question log to ask in: its URN or id (hadron_list_question_logs finds it).'),
+  logRef: z.string().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it).'),
   ...QUESTION_FIELDS,
   authorizes: z.boolean().optional().describe('True when the answer authorizes an act; such a question must be at the SIGNED tier.'),
   deciders: z.array(z.string()).optional().describe('User ids who may answer, among the log\'s eligible deciders. Default: the log\'s default deciders.'),

@@ -6,7 +6,7 @@
  *
  * Spec 026-app-identification-regimes adds **directory-aware** (regime b,
  * via MCP `initialize` capability parameter) and **session-scoped**
- * (regime c, via `hadron_set_active_app` MCP tool). Both depend on a richer
+ * (regime c, via `amalit_set_active_app` MCP tool). Both depend on a richer
  * identifier resolver — `resolveAppIdentifier` below — that takes a
  * user-supplied string (URN or short form) and answers which App (if any)
  * the user means.
@@ -22,10 +22,10 @@
  *      spec-025 HTTP 409 at session-init is gone per spec 026 FR-010 +
  *      R-N reversal). Per-strict-tool dispatch then surfaces either a
  *      typed `[no_active_app]` envelope (engaged session — has used
- *      `hadron_list_apps` / `hadron_set_active_app` / regime-b initialize-param)
+ *      `amalit_list_apps` / `amalit_set_active_app` / regime-b initialize-param)
  *      or a `[multiple_apps_resolved]` envelope (un-engaged session,
  *      FR-016 fall-through with the literal token preserved for SC-003
- *      log-grep). Advisory tools (`hadron_list_memories`, `hadron_find_nodes`,
+ *      log-grep). Advisory tools (`amalit_list_memories`, `amalit_find_nodes`,
  *      URN-input reads/writes) ignore the multi-app state and proceed
  *      with the cross-App union access per D-2026-05-21-003.
  *   5. `resolveAppForRequest` returns `'no-app'` → existing zero-App
@@ -105,7 +105,7 @@ export async function resolveUserApps(
 
 /**
  * Could this user select this App? The same admission `resolveUserApps` and
- * `hadron_set_active_app` apply: a live AppMember row on an App that is
+ * `amalit_set_active_app` apply: a live AppMember row on an App that is
  * neither soft-deleted nor uninstalled.
  *
  * #1503 uses it to evaluate an explicit reference to the user's own
@@ -160,7 +160,7 @@ export interface ResolvedUserAppWithMeta {
 
 /**
  * Same active-Apps filter as `resolveUserApps`, but returns the richer
- * shape consumed by `hadron_list_apps`, `hadron_set_active_app`, and
+ * shape consumed by `amalit_list_apps`, `amalit_set_active_app`, and
  * `resolveAppIdentifier`. Kept as a sibling helper rather than extending
  * `resolveUserApps` so spec-025 callers (regime a dispatch) continue to
  * select only the minimal fields they need.

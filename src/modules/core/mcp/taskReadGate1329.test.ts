@@ -1,7 +1,7 @@
 /**
  * #1329 — Xan's ruling 6661007376: on MCP, READABLE only where MCP loads the task.
  * Every principal shape against every memory shape, after Rico's residual matrix
- * (17 of 126 cells told READABLE while `hadron_get_node` refused). GraphQL keeps
+ * (17 of 126 cells told READABLE while `amalit_get_node` refused). GraphQL keeps
  * its gate, so those cells are the declared surface difference (hadron-server#3519); #5669
  * aligned four direct-owner reads, leaving the 13 named in the last assertion.
  */
@@ -118,7 +118,7 @@ describe('#1329 the MCP refusal and the MCP read', () => {
     ]);
   }, 120_000);
 
-  it('asks as an explicit reference, as hadron_get_node does: an own memory in another App they belong to', async () => {
+  it('asks as an explicit reference, as amalit_get_node does: an own memory in another App they belong to', async () => {
     await subscribe();
     const auth = principals.hybridA!;
     expect(await canReadMemory(db, auth, memories.personalB!)).toBe(false);

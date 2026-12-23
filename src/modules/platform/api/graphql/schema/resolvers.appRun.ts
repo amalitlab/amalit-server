@@ -362,9 +362,9 @@ async function requireRunIdentityRelationship(ctx: ContextBase, appId: string, u
 
 /**
  * #1565 (Codex-worker P1, Jane): who may read a run WITHOUT an org READER row.
- * `hadron_run_task` lets an App's own key and a user with a live App
+ * `amalit_run_task` lets an App's own key and a user with a live App
  * relationship (AppMember or active subscriber) launch a run, and points them
- * at `hadron_get_run` to read it; the org-READER gate alone refused exactly
+ * at `amalit_get_run` to read it; the org-READER gate alone refused exactly
  * those starters. Shared by GraphQL `appRun` and the MCP tool, so the two
  * never drift. Admits:
  *   - a platform admin;
@@ -1556,7 +1556,7 @@ export const appRunQueries = {
     // #1577 — an unreadable run reads as MISSING, never Forbidden: the
     // difference was an existence oracle over run ids. The platform's
     // concealment posture (#1316, #1381; Ada #5919) and what MCP
-    // hadron_get_run already does. Only an authorization denial is concealed;
+    // amalit_get_run already does. Only an authorization denial is concealed;
     // any other error still surfaces.
     return (await canReadAppRun(ctx, run)) ? run : null;
   },

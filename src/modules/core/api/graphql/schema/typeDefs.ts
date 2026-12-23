@@ -836,7 +836,7 @@ export const coreTypeDefs = `#graphql
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node. Opt-in on hadron_get_node via the contentScope parameter. hadron_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in hadron_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
+    "Paragraph-length summary of this node. Opt-in on amalit_get_node via the contentScope parameter. amalit_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in amalit_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
     abstract: String
     "Spec 032 — fingerprint of the content value at the time abstract was authored. SHA-256 of plaintext content, truncated to 8 hex chars. Compared at read time against computeContentHash(node.content) to detect staleness: the abstract may not reflect current content when the two differ, OR when this is NULL on a node that has both an abstract and content (#1128 — an abstract written before the body existed was never fingerprinted, so it has never been checked against it; that reads as unverified, not as verified). NULL is only a clean state when the node has no abstract, or no content for the abstract to describe. Note restoreNodeRevision restores this field verbatim, so restoring a snapshot taken while it was NULL reinstates the unverified state — correctly, since that abstract has never been checked against the restored content. System-managed; never settable via NodeInput."
     abstractOriginHash: String
@@ -865,7 +865,7 @@ export const coreTypeDefs = `#graphql
     embeddingFailedAt: DateTime
     """
     Spec 033 — last embed error message (diagnosability; also surfaced
-    by hadron_validate). Common values: encrypted-no-plaintext (#206),
+    by amalit_validate). Common values: encrypted-no-plaintext (#206),
     embedding-endpoint-unreachable, dimension-mismatch. Null when no
     failure has been recorded since the most recent success or revoke.
     System-managed.
@@ -2555,13 +2555,13 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     loc: String!
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (hadron_get_node opt-in via contentScope; hadron_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
+    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (amalit_get_node opt-in via contentScope; amalit_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
     seq: Int
@@ -2578,7 +2578,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg so CLI and MCP edits leave
+    mirroring amalit_update_node's reason arg so CLI and MCP edits leave
     equally-traceable history. Only an update snapshots a prior revision, so
     reason has no effect on a pure create.
     """
@@ -2657,7 +2657,7 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' (the
@@ -2788,7 +2788,7 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\"). Omit to preserve; null to clear."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060). Omit to preserve."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060). Omit to preserve."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' and NOT
@@ -2819,7 +2819,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg. An inline-edge-only write
+    mirroring amalit_update_node's reason arg. An inline-edge-only write
     appends no revision, so it creates no history row on which to record this
     reason.
     """
@@ -2989,7 +2989,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on each changed node's revision-history
     snapshot (NodeRevision.revLabel, #620; historically it squatted in
-    editedBy), mirroring hadron_update_node's reason arg.
+    editedBy), mirroring amalit_update_node's reason arg.
     """
     reason: String
   }
@@ -3950,7 +3950,7 @@ export const coreTypeDefs = `#graphql
 
     """
     The next sibling node under a parent, ordered by seq (#817) — the GraphQL
-    twin of hadron_get_next_node, so guided reading order is no longer MCP-only.
+    twin of amalit_get_next_node, so guided reading order is no longer MCP-only.
 
     parentRef / currentRef take a node PK or a fully-qualified URN
     (cor:api:140). Omit currentRef to get the FIRST child.
@@ -3970,7 +3970,7 @@ export const coreTypeDefs = `#graphql
     nextNode(parentRef: ID!, currentRef: ID, raw: Boolean): Node
 
     """
-    Memory health audit (#819) — the GraphQL twin of hadron_validate, which was
+    Memory health audit (#819) — the GraphQL twin of amalit_validate, which was
     MCP-only, so the CLI, the portal and CI had no way to answer "is this
     memory healthy?".
 
@@ -4045,7 +4045,7 @@ export const coreTypeDefs = `#graphql
 
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
-    Deliberately NOT an MCP tool: an agent's node surface is hadron_create_node,
+    Deliberately NOT an MCP tool: an agent's node surface is amalit_create_node,
     which refuses, and that absence is the mechanism rather than an oversight.
     """
     createSpecNode(input: CreateNodeInput!): Node!
@@ -4081,7 +4081,7 @@ export const coreTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_review tool, separate from hadron_create_node,
+    deliberate amalit_create_review tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
     """
     createReviewNode(input: CreateNodeInput!): Node!
@@ -4089,7 +4089,7 @@ export const coreTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the review kind, and the counterpart of
     createReviewNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_review.
+    its MCP counterpart is amalit_update_review.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -4116,7 +4116,7 @@ export const coreTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_task tool, separate from hadron_create_node,
+    deliberate amalit_create_task tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
 
     #4864 — with index, the SAME door also writes the task's tasks-index
@@ -4141,7 +4141,7 @@ export const coreTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the task kind, and the counterpart of
     createTaskNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_task.
+    its MCP counterpart is amalit_update_task.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -4291,14 +4291,14 @@ export const coreTypeDefs = `#graphql
     """
     Delete a node identified by 'nodeRef' (a node ID or fully-qualified URN;
     #542). Soft-delete by default (sets deletedAt; the node disappears from
-    reads, matching the hadron_delete_node MCP tool). Pass hard: true to
+    reads, matching the amalit_delete_node MCP tool). Pass hard: true to
     remove the row entirely (cascades edges + NodeRevision via FK) —
     irreversible. #391. A re-delete of an already soft-deleted node is
     idempotent (the ref resolves through the tombstone).
 
     If the node has descendants (nodes under its loc prefix), a plain delete
     REFUSES with NODE_HAS_DESCENDANTS (carrying the count) rather than silently
-    orphaning the subtree — parity with the hadron_delete_node MCP tool. Pass
+    orphaning the subtree — parity with the amalit_delete_node MCP tool. Pass
     recursive: true to delete the node's whole loc-subtree — the node at its loc
     PLUS every descendant, matched on ':' path boundaries (so deleting 'auth'
     does not touch 'authoring'). The subtree lives in one memory, so the single

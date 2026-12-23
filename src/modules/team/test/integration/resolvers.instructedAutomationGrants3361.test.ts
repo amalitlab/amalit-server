@@ -160,8 +160,8 @@ describe('#3361 instructed automation grants', () => {
   });
 
   const surfaces = [
-    ['team', 'revokeAutomationTeamSnapshotGrant', 'hadron_revoke_automation_team_snapshot_grant', true],
-    ['teamList', 'automationTeamSnapshotGrants', 'hadron_list_automation_team_snapshot_grants', false],
+    ['team', 'revokeAutomationTeamSnapshotGrant', 'amalit_revoke_automation_team_snapshot_grant', true],
+    ['teamList', 'automationTeamSnapshotGrants', 'amalit_list_automation_team_snapshot_grants', false],
   ] as const;
   for (const [name, field, tool, revoke] of surfaces) for (const surface of ['graphql', 'mcp']) it(`${surface} ${name} shares instruction admission and zero-effects refusal`, async () => {
     const id = f.teamGrant.id;

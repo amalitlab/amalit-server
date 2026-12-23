@@ -56,7 +56,7 @@ const viaRunTaskExecute: Door = (loc, args, userId = ownerId) =>
   gql('mutation($n: String!, $a: JSON, $app: ID) { runTask(nodeRef: $n, args: $a, appRef: $app) }', { n: nodeUrn(loc), a: args, app: appId }, userId);
 const viaPreview: Door = (loc, args, userId = ownerId) =>
   gql('query($n: String!, $a: JSON) { renderRunNode(nodeRef: $n, args: $a) }', { n: nodeUrn(loc), a: args }, userId);
-const viaMcp = (tool: 'hadron_run_action' | 'hadron_run_task', extra: Args = {}): Door => async (loc, args, userId = ownerId) => {
+const viaMcp = (tool: 'amalit_run_action' | 'amalit_run_task', extra: Args = {}): Door => async (loc, args, userId = ownerId) => {
   const result = await createTestableMcpServer(authOf(userId)).callTool(tool, { urn: nodeUrn(loc), ...(args ? { args } : {}), ...extra });
   const text = result.content.filter((c: { type: string }) => c.type === 'text').map((c: { text: string }) => c.text).join('\n');
   return (result as { isError?: boolean }).isError ? { code: 'MCP_REFUSAL', message: text } : { text };
@@ -65,16 +65,16 @@ const viaMcp = (tool: 'hadron_run_action' | 'hadron_run_task', extra: Args = {})
 const renderDoors: Array<[string, Door]> = [
   ['runTask (render)', viaRunTask],
   ['renderRunNode', viaPreview],
-  ['hadron_run_action', viaMcp('hadron_run_action')],
-  ['hadron_run_task (render)', viaMcp('hadron_run_task')],
+  ['amalit_run_action', viaMcp('amalit_run_action')],
+  ['amalit_run_task (render)', viaMcp('amalit_run_task')],
 ];
 const depthDoors: Array<[string, Door, 'graphql' | 'mcp']> = [
   ['runTask (render)', viaRunTask, 'graphql'],
   ['runTask (appRef)', viaRunTaskExecute, 'graphql'],
   ['renderRunNode', viaPreview, 'graphql'],
-  ['hadron_run_action', viaMcp('hadron_run_action'), 'mcp'],
-  ['hadron_run_task (render)', viaMcp('hadron_run_task'), 'mcp'],
-  ['hadron_run_task (appRef)', (loc, args, userId) => viaMcp('hadron_run_task', { appRef: appId })(loc, args, userId), 'mcp'],
+  ['amalit_run_action', viaMcp('amalit_run_action'), 'mcp'],
+  ['amalit_run_task (render)', viaMcp('amalit_run_task'), 'mcp'],
+  ['amalit_run_task (appRef)', (loc, args, userId) => viaMcp('amalit_run_task', { appRef: appId })(loc, args, userId), 'mcp'],
 ];
 
 async function task(loc: string, content: string, memoryId = memId): Promise<void> {
@@ -157,7 +157,7 @@ describe.each(renderDoors)('#5750 F2 %s: a top-level name never resolves an inhe
 
 describe('#5750 F2 (b): an ordinary node read renders the same view', () => {
   const read = async (loc: string): Promise<string> =>
-    createTestableMcpServer(authOf(ownerId)).callToolText('hadron_get_node', { urn: nodeUrn(loc) });
+    createTestableMcpServer(authOf(ownerId)).callToolText('amalit_get_node', { urn: nodeUrn(loc) });
 
   it('a node whose content is {{toString}}, with no such data key, renders empty', async () => {
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'notes:proto', name: 'P', nodeType: 'info', content: 'X=[{{toString}}][{{constructor}}]', data: { other: 1 }, tags: [] } });

@@ -1,5 +1,5 @@
 /**
- * #430 (first slice) — `validateMemory` / `hadron_validate` surface the Git-mirror obligations a failed attempt left.
+ * #430 (first slice) — `validateMemory` / `amalit_validate` surface the Git-mirror obligations a failed attempt left.
  *
  * The finding carries counts, the FIXED error class and a node loc only (never exception text), and it sits behind the
  * existing node-content gate: a reader of one memory sees that memory's rows, a caller who cannot read it gets the

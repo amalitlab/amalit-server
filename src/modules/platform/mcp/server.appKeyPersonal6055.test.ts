@@ -56,26 +56,26 @@ describe('#6055 personal App key reads', () => {
     expect(await Q.memory(null, { ref: own.id }, keyCtx(otherApp.id))).toBeNull();
   });
   it.each(['own', 'shared'] as const)('MCP lists %s personal memory', async (which) => {
-    expect(await client(app.id).callToolText('hadron_list_memories', {})).toContain((which === 'own' ? own : shared).urn);
+    expect(await client(app.id).callToolText('amalit_list_memories', {})).toContain((which === 'own' ? own : shared).urn);
   });
   it.each(['own', 'shared'] as const)('MCP reads node in %s personal memory', async (which) => {
     const mem = which === 'own' ? own : shared;
-    expect(await client(app.id).callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:probe` })).toContain('sentinel6055');
+    expect(await client(app.id).callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:probe` })).toContain('sentinel6055');
   });
   it('MCP lists neither private nor member memory', async () => {
-    const listed = await client(app.id).callToolText('hadron_list_memories', {});
+    const listed = await client(app.id).callToolText('amalit_list_memories', {});
     expect(listed).not.toContain(privateMem.urn);
     expect(listed).not.toContain(memberMem.urn);
     expect(listed).not.toContain(memberPrivate.urn);
     expect(listed).not.toContain(unshared.urn);
-    expect(await client(orgApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
-    expect(await client(otherApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
+    expect(await client(orgApp.id).callToolText('amalit_list_memories', {})).not.toContain(own.urn);
+    expect(await client(otherApp.id).callToolText('amalit_list_memories', {})).not.toContain(own.urn);
   });
   it('the read-only reach never permits writing', async () => {
     const mcp = client(app.id);
     const args = { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' };
-    for (const [key, value] of Object.entries(args)) mcp.toolParamSchema('hadron_create_node', key).parse(value);
-    const result = await mcp.callTool('hadron_create_node', args);
+    for (const [key, value] of Object.entries(args)) mcp.toolParamSchema('amalit_create_node', key).parse(value);
+    const result = await mcp.callTool('amalit_create_node', args);
     expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Write access denied for this memory.' }] });
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'intrusion' } })).toBe(0);
   });
@@ -93,9 +93,9 @@ describe('#6055 personal App key reads', () => {
     for (const { code, run } of actions) await expect(run()).rejects.toMatchObject({ extensions: { code } });
     const mcp = client(app.id);
     for (const [tool, args, refusal] of [
-      ['hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
-      ['hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` }, 'Node not found.'],
-      ['hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` }, 'Write access denied for source memory.'],
+      ['amalit_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+      ['amalit_delete_node', { urn: `hrn:node:${own.urn}:probe` }, 'Node not found.'],
+      ['amalit_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` }, 'Write access denied for source memory.'],
     ] as const) {
       for (const [key, value] of Object.entries(args)) mcp.toolParamSchema(tool, key).parse(value);
       const result = await mcp.callTool(tool, args);
@@ -197,11 +197,11 @@ describe('#6055 personal App key reads', () => {
     expect(await canReadMemory(db, key, writerShared.id)).toBe(true);
     expect(await canWriteToMemory(db, key, writerShared.id)).toBe(false);
     const mcp = client(app.id);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${writerShared.urn}:probe` })).toContain('sentinel6958');
-    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(writerShared.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${writerShared.urn}:probe` })).toContain('sentinel6958');
+    expect(await mcp.callToolText('amalit_list_memories', {})).toContain(writerShared.urn);
     for (const [tool, args, refusal] of [
-      ['hadron_create_node', { urn: `hrn:node:${writerShared.urn}:intrusion`, name: 'intrusion' }, 'Write access denied for this memory.'],
-      ['hadron_update_node', { urn: `hrn:node:${writerShared.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+      ['amalit_create_node', { urn: `hrn:node:${writerShared.urn}:intrusion`, name: 'intrusion' }, 'Write access denied for this memory.'],
+      ['amalit_update_node', { urn: `hrn:node:${writerShared.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
     ] as const) {
       const result = await mcp.callTool(tool, args);
       expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: refusal }] });
@@ -234,8 +234,8 @@ describe('#6055 personal App key reads', () => {
     expect(await personalAppKeyReadIds(db, keyCtx(app.id), own.id)).toEqual([]);
     expect(await Q.memory(null, { ref: own.id }, keyCtx(app.id))).toBeNull();
     const mcp = client(app.id);
-    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(own.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
+    expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(own.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });
 
   it('the share arm never adds a non-personal memory to the accessible ids', async () => {
@@ -254,22 +254,22 @@ describe('#6055 personal App key reads', () => {
   it('revoking the share removes its read reach', async () => {
     await db.memoryShare.delete({ where: { memoryId_granteeId: { memoryId: shared.id, granteeId: owner.id } } });
     expect(await Q.memory(null, { ref: shared.id }, keyCtx(app.id))).toBeNull();
-    expect(await client(app.id).callToolText('hadron_list_memories', {})).not.toContain(shared.urn);
+    expect(await client(app.id).callToolText('amalit_list_memories', {})).not.toContain(shared.urn);
   });
 
   it('MCP can list and find nodes in both readable personal memories', async () => {
     const mcp = client(app.id);
     for (const mem of [own, shared]) {
-      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).toContain('probe');
-      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).toContain('probe');
+      expect(await mcp.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).toContain('probe');
+      expect(await mcp.callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).toContain('probe');
     }
   });
 
   it('other keys and member/private nodes remain hidden through MCP', async () => {
     for (const [appId, mem] of [[app.id, privateMem], [app.id, memberMem], [app.id, memberPrivate], [otherApp.id, own], [orgApp.id, own]] as const) {
       const mcp = client(appId);
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
-      expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(mem.urn);
+      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
+      expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(mem.urn);
     }
   });
 
@@ -277,7 +277,7 @@ describe('#6055 personal App key reads', () => {
     const mem = await db.memory.create({ data: { id: generateId(), urn: 'org6055.example:owner-personal', name: 'owner personal', class: 'personal', userId: owner.id, organizationId: orgId } });
     expect((await Q.memory(null, { ref: mem.id }, userCtx(owner.id)))?.id).toBe(mem.id);
     expect((await Q.memory(null, { ref: mem.id }, keyCtx(app.id)))?.id).toBe(mem.id);
-    expect(await client(app.id).callToolText('hadron_list_memories', {})).toContain(mem.urn);
+    expect(await client(app.id).callToolText('amalit_list_memories', {})).toContain(mem.urn);
   });
 
   it('an org-set share requires the App owner to remain an active org member', async () => {
@@ -294,8 +294,8 @@ describe('#6055 personal App key reads', () => {
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, userId: member.id, memoryId: memberMem.id } });
     const requestSession = kind === 'refused' ? { refused: true } : { refused: false, sessionId: session.id };
     const mcp = createTestableMcpServer({ appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}`, requestSession });
-    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(own.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
+    expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(own.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${own.urn}:probe` })).not.toContain('sentinel6055');
   });
 
   it('a personal App key is scoped to its App plus free-standing owner and shared memories', async () => {
@@ -316,28 +316,28 @@ describe('#6055 personal App key reads', () => {
     const ctx = keyCtx(app.id);
     const mcp = client(app.id);
     const gqlIds = (await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id);
-    const listed = await mcp.callToolText('hadron_list_memories', {});
+    const listed = await mcp.callToolText('amalit_list_memories', {});
     for (const mem of [ownerInSecond, sharedInSecond, legacyOther]) {
       expect(await Q.memory(null, { ref: mem.id }, ctx)).toBeNull();
       expect(await Q.memory(null, { ref: `hrn:mem:${mem.urn}` }, ctx)).toBeNull();
       expect(gqlIds).not.toContain(mem.id);
       await expect(Q.node(null, { ref: 'scope-probe', memoryRef: mem.id }, ctx)).rejects.toThrow('MEMORY_NOT_FOUND');
       expect(listed).not.toContain(mem.urn);
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:scope-probe` })).not.toContain('scope-sentinel');
-      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('scope-probe');
-      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'scope-probe' })).not.toContain('scope-sentinel');
+      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:scope-probe` })).not.toContain('scope-sentinel');
+      expect(await mcp.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('scope-probe');
+      expect(await mcp.callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'scope-probe' })).not.toContain('scope-sentinel');
     }
     for (const mem of [own, memberMem, shared, freeOwned, legacyInstalled]) {
       expect((await Q.memory(null, { ref: mem.id }, ctx))?.id).toBe(mem.id);
       expect(gqlIds).toContain(mem.id);
       expect(listed).toContain(mem.urn);
     }
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${freeOwned.urn}:scope-probe` })).toContain('scope-sentinel');
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${freeOwned.urn}:scope-probe` })).toContain('scope-sentinel');
   });
 
   it('a third person’s unshared personal memory stays hidden on both surfaces', async () => {
     expect(await Q.memory(null, { ref: unshared.id }, keyCtx(app.id))).toBeNull();
-    expect(await client(app.id).callToolText('hadron_list_memories', {})).not.toContain(unshared.urn);
+    expect(await client(app.id).callToolText('amalit_list_memories', {})).not.toContain(unshared.urn);
   });
 
   it('a key bound to a member session cannot inherit the owner personal reach', async () => {
@@ -365,10 +365,10 @@ describe('#6055 personal App key reads', () => {
       const node = await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'probe' }, select: { id: true } });
       expect(await Q.node(null, { ref: node.id }, ctx)).toBeNull();
       const mcp = client(appId);
-      expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(mem.urn);
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
-      expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('probe');
-      expect(await mcp.callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).not.toContain('sentinel6055');
+      expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(mem.urn);
+      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:probe` })).not.toContain('sentinel6055');
+      expect(await mcp.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${mem.urn}` })).not.toContain('probe');
+      expect(await mcp.callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${mem.urn}`, query: 'probe' })).not.toContain('sentinel6055');
     },
   );
 

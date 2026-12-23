@@ -95,56 +95,56 @@ describe('#5857 H1: a named session resolves the call from its record (M1)', () 
     const s1 = await mkSession({ appId: appA.id, handle: 'amber-heron-11' });
     const s2 = await mkSession({ appId: appB.id, handle: 'brisk-otter-22' });
     // The client's ONE stored selection is App B (what the other chat last picked).
-    await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: client });
+    await post(call('amalit_set_active_app', { app: appB.urn }), { key, headers: client });
 
-    const one = toolText(await post(call('hadron_list_memories', { session: s1.id }), { key, headers: client }));
+    const one = toolText(await post(call('amalit_list_memories', { session: s1.id }), { key, headers: client }));
     expect(one).toContain(appA.urn);
     expect(one).not.toContain(appB.urn);
-    const two = toolText(await post(call('hadron_list_memories', { session: s2.id }), { key, headers: client }));
+    const two = toolText(await post(call('amalit_list_memories', { session: s2.id }), { key, headers: client }));
     expect(two).toContain(appB.urn);
     expect(two).not.toContain(appA.urn);
     // By handle, and by header: the same session, the same App.
-    expect(toolText(await post(call('hadron_list_memories', { session: 'amber-heron-11' }), { key, headers: client }))).toContain(appA.urn);
-    expect(toolText(await post(call('hadron_list_memories'), { key, headers: { ...client, 'x-hadron-session': s1.id } }))).toContain(appA.urn);
-    expect(toolText(await post(call('hadron_list_memories'), { key, headers: { ...client, 'x-hadron-session': 'brisk-otter-22' } }))).toContain(appB.urn);
+    expect(toolText(await post(call('amalit_list_memories', { session: 'amber-heron-11' }), { key, headers: client }))).toContain(appA.urn);
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-hadron-session': s1.id } }))).toContain(appA.urn);
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-hadron-session': 'brisk-otter-22' } }))).toContain(appB.urn);
     // #4534: the header's current name alone binds the session over sessionless HTTP, and decides when both names are sent.
-    expect(toolText(await post(call('hadron_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id } }))).toContain(appA.urn);
-    const both = toolText(await post(call('hadron_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id, 'x-hadron-session': s2.id } }));
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id } }))).toContain(appA.urn);
+    const both = toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id, 'x-hadron-session': s2.id } }));
     expect(both).toContain(appA.urn);
     expect(both).not.toContain(appB.urn);
     // A call that names no session still reads the client's stored selection (H3's stored defaults are not touched).
-    expect(toolText(await post(call('hadron_list_memories'), { key, headers: client }))).toContain(appB.urn);
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: client }))).toContain(appB.urn);
   });
 
-  it('hadron_set_active_* on a named session writes THAT session and leaves the client\'s stored selection alone', async () => {
+  it('amalit_set_active_* on a named session writes THAT session and leaves the client\'s stored selection alone', async () => {
     sessionless();
     const key = await mintKey();
     const client = { 'x-hadron-client-id': 'chat-host-2' };
     const s1 = await mkSession({ appId: appA.id });
     const memory = await mkMemory('docs');
-    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: s1.id }), { key, headers: client });
+    const r = await post(call('amalit_set_active_app', { app: appB.urn, session: s1.id }), { key, headers: client });
     expect(isToolError(r)).toBe(false);
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(appB.id);
-    await post(call('hadron_set_active_memory', { memoryUrn: memory.urn, session: s1.id }), { key, headers: client });
+    await post(call('amalit_set_active_memory', { memoryUrn: memory.urn, session: s1.id }), { key, headers: client });
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).memoryId).toBe(memory.id);
-    await post(call('hadron_set_active_org', { org: org.urn, session: s1.id }), { key, headers: client });
+    await post(call('amalit_set_active_org', { org: org.urn, session: s1.id }), { key, headers: client });
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).selectedOrganizationId).toBe(org.id);
     // The client's own record was never written, so an unnamed call still sees no App.
     expect(await db.mcpSessionState.count()).toBe(0);
-    expect(toolText(await post(call('hadron_list_memories'), { key, headers: client }))).toContain('no active App');
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: client }))).toContain('no active App');
     // The next call naming the session starts from what was written.
-    expect(toolText(await post(call('hadron_list_memories', { session: s1.id }), { key, headers: client }))).toContain(appB.urn);
-    expect(toolText(await post(call('hadron_whoami', { session: s1.id }), { key, headers: client }))).toContain(memory.urn);
+    expect(toolText(await post(call('amalit_list_memories', { session: s1.id }), { key, headers: client }))).toContain(appB.urn);
+    expect(toolText(await post(call('amalit_whoami', { session: s1.id }), { key, headers: client }))).toContain(memory.urn);
   });
 
-  it('a worker-bound session\'s App is fixed: hadron_set_active_app refuses and changes nothing', async () => {
+  it('a worker-bound session\'s App is fixed: amalit_set_active_app refuses and changes nothing', async () => {
     sessionless();
     const key = await mintKey();
     const sessionId = generateId();
     await createDbWorkerAttribution(db, user.id, generateId(), sessionId);
     const s1 = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
     await db.appMember.create({ data: { appId: s1.appId!, userId: user.id, role: 'owner' } });
-    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: s1.id }), { key });
+    const r = await post(call('amalit_set_active_app', { app: appB.urn, session: s1.id }), { key });
     expect(isToolError(r)).toBe(true);
     expect(toolText(r)).toContain('fixed by the worker');
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(s1.appId);
@@ -157,8 +157,8 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     const key = await mintKey();
     const foreign = await mkSession({ userId: other.id, appId: appA.id, handle: 'calm-otter-33' });
     const before = await db.session.count();
-    for (const tool of ['hadron_list_memories', 'hadron_set_active_app', 'hadron_create_memory']) {
-      const args = tool === 'hadron_set_active_app' ? { app: appB.urn } : tool === 'hadron_create_memory' ? { name: 'nope', class: 'knowledge' } : {};
+    for (const tool of ['amalit_list_memories', 'amalit_set_active_app', 'amalit_create_memory']) {
+      const args = tool === 'amalit_set_active_app' ? { app: appB.urn } : tool === 'amalit_create_memory' ? { name: 'nope', class: 'knowledge' } : {};
       const unknown = await post(call(tool, { ...args, session: 'never-minted-id' }), { key });
       const foreignById = await post(call(tool, { ...args, session: foreign.id }), { key });
       const foreignByHandle = await post(call(tool, { ...args, session: 'calm-otter-33' }), { key });
@@ -179,7 +179,7 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     const expired = await mkSession({ expiresAt: new Date(Date.now() - 60_000), handle: 'eager-fjord-55' });
     const deleted = await mkSession({ deletedAt: new Date(), handle: 'faint-quartz-66' });
     for (const name of [ended.id, 'dusty-ember-44', expired.id, 'eager-fjord-55', deleted.id, 'faint-quartz-66']) {
-      const r = await post(call('hadron_list_memories', { session: name }), { key });
+      const r = await post(call('amalit_list_memories', { session: name }), { key });
       expect(toolText(r), name).toMatch(/^\[session_not_bound\]/);
     }
   });
@@ -187,14 +187,14 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
   it('a foreign superseded session answers like an unknown name (no 409); the caller\'s own keeps its typed refusal (Jane F1)', async () => {
     sessionless();
     const key = await mintKey();
-    const unknown = await post(call('hadron_list_memories', { session: 'never-minted-id' }), { key });
+    const unknown = await post(call('amalit_list_memories', { session: 'never-minted-id' }), { key });
     const foreignSuperseded = await mkSession({ userId: other.id, endedAt: new Date(), endReason: 'superseded' });
-    const foreign = await post(call('hadron_list_memories', { session: foreignSuperseded.id }), { key });
+    const foreign = await post(call('amalit_list_memories', { session: foreignSuperseded.id }), { key });
     expect(foreign.status).toBe(unknown.status);
     expect(foreign.status).toBe(200);
     expect(toolText(foreign)).toBe(toolText(unknown));
     const own = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
-    const ownRes = await post(call('hadron_list_memories', { session: own.id }), { key });
+    const ownRes = await post(call('amalit_list_memories', { session: own.id }), { key });
     expect(ownRes.status).toBe(409);
   });
 
@@ -203,7 +203,7 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     const key = await mintKey();
     const mine = await mkSession({ handle: 'brisk-linden-12' });
     await mkSession({ id: 'brisk-linden-12', userId: other.id, endedAt: new Date(), endReason: 'superseded' });
-    const r = await post(call('hadron_list_memories', { session: 'brisk-linden-12' }), { key });
+    const r = await post(call('amalit_list_memories', { session: 'brisk-linden-12' }), { key });
     expect(r.status).toBe(200);
     expect(toolText(r)).not.toMatch(/^\[session_not_bound\]/);
     expect(mine.id).toBeTruthy();
@@ -213,7 +213,7 @@ describe('#5857 H1: a name that is not one of the caller\'s open sessions is ref
     sessionless();
     const key = await mintKey();
     await mkSession({ userId: other.id, handle: 'gentle-maple-77' });
-    expect(toolText(await post(call('hadron_list_memories', { session: 'gentle-maple-77' }), { key }))).toMatch(/^\[session_not_bound\]/);
+    expect(toolText(await post(call('amalit_list_memories', { session: 'gentle-maple-77' }), { key }))).toMatch(/^\[session_not_bound\]/);
     // Unique per user among OPEN sessions: a second open one with the same handle is refused by the index; an ended one is not.
     await mkSession({ handle: 'hazel-pebble-88', endedAt: new Date() });
     await mkSession({ handle: 'hazel-pebble-88' });
@@ -226,27 +226,27 @@ describe('#5857 one request, one resolved selection (blind F1, F2, F4)', () => {
     sessionless();
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id });
-    const batch = await post([call('hadron_set_active_app', { app: appB.urn, session: s1.id }), call('hadron_set_active_app', { app: appB.urn })], { key });
+    const batch = await post([call('amalit_set_active_app', { app: appB.urn, session: s1.id }), call('amalit_set_active_app', { app: appB.urn })], { key });
     expect(batch.status).toBe(400);
     expect(batch.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(appA.id);
     // With a header over the whole batch every call is in that session: fine.
-    const ok = await post([call('hadron_list_memories'), call('hadron_list_memories')], { key, headers: { 'x-hadron-session': s1.id } });
+    const ok = await post([call('amalit_list_memories'), call('amalit_list_memories')], { key, headers: { 'x-hadron-session': s1.id } });
     expect(ok.status).toBe(200);
   });
 
-  it('a hadron_end_session whose id is not the session the request names conflicts, and both sessions stay open', async () => {
+  it('an amalit_end_session whose id is not the session the request names conflicts, and both sessions stay open', async () => {
     sessionless();
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id });
     const s2 = await mkSession({ appId: appB.id });
-    const refused = await post(call('hadron_end_session', { id: s2.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    const refused = await post(call('amalit_end_session', { id: s2.id }), { key, headers: { 'x-hadron-session': s1.id } });
     expect(refused.status).toBe(400);
     expect(refused.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).endedAt).toBeNull();
     expect((await db.session.findUniqueOrThrow({ where: { id: s2.id } })).endedAt).toBeNull();
     // Ending the very session it names is not a conflict.
-    const same = await post(call('hadron_end_session', { id: s1.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    const same = await post(call('amalit_end_session', { id: s1.id }), { key, headers: { 'x-hadron-session': s1.id } });
     expect(same.status).toBe(200);
   });
 
@@ -254,14 +254,14 @@ describe('#5857 one request, one resolved selection (blind F1, F2, F4)', () => {
     sessionless();
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id, handle: 'keen-lantern-31' });
-    const idAndHandle = await post(call('hadron_list_memories', { session: 'keen-lantern-31' }), { key, headers: { 'x-hadron-session': s1.id } });
+    const idAndHandle = await post(call('amalit_list_memories', { session: 'keen-lantern-31' }), { key, headers: { 'x-hadron-session': s1.id } });
     expect(idAndHandle.status).toBe(200);
     expect(toolText(idAndHandle)).toContain(appA.urn);
-    const spellings = await post([call('hadron_list_memories', { session: 'keen-lantern-31' }), call('hadron_list_memories', { session: 'KEEN-Lantern-31' })], { key });
+    const spellings = await post([call('amalit_list_memories', { session: 'keen-lantern-31' }), call('amalit_list_memories', { session: 'KEEN-Lantern-31' })], { key });
     expect(spellings.status).toBe(200);
     // Still refused when they really differ.
     const s2 = await mkSession({ appId: appB.id, handle: 'lucid-orchard-42' });
-    expect((await post(call('hadron_list_memories', { session: 'lucid-orchard-42' }), { key, headers: { 'x-hadron-session': s1.id } })).status).toBe(400);
+    expect((await post(call('amalit_list_memories', { session: 'lucid-orchard-42' }), { key, headers: { 'x-hadron-session': s1.id } })).status).toBe(400);
     expect(s2.id).toBeTruthy();
   });
 });
@@ -274,7 +274,7 @@ describe('#5857 a selection that was not stored is never reported as stored (bli
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id });
     vi.spyOn(db.session, 'updateMany').mockRejectedValueOnce(new Error('connection reset'));
-    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: s1.id }), { key });
+    const r = await post(call('amalit_set_active_app', { app: appB.urn, session: s1.id }), { key });
     expect(isToolError(r)).toBe(true);
     expect(toolText(r)).toMatch(/^\[selection_not_stored\]/);
     expect(toolText(r)).toContain('database refused');
@@ -298,9 +298,9 @@ describe('#5857 a selection that was not stored is never reported as stored (bli
     const memory = await mkMemory('unstored');
     const scope = await db.scope.create({ data: { id: generateId(), name: 'sc', organizationId: org.id } as never });
     for (const [tool, args] of [
-      ['hadron_set_active_memory', { memoryUrn: memory.urn }],
-      ['hadron_set_active_org', { org: org.urn }],
-      ['hadron_set_active_scope', { scope: scope.id }],
+      ['amalit_set_active_memory', { memoryUrn: memory.urn }],
+      ['amalit_set_active_org', { org: org.urn }],
+      ['amalit_set_active_scope', { scope: scope.id }],
     ] as const) {
       vi.spyOn(db.session, 'updateMany').mockRejectedValueOnce(new Error('x'));
       const r = await post(call(tool, { ...args, session: s1.id }), { key });
@@ -318,7 +318,7 @@ describe('#5857 the handle is per user (M2)', () => {
     const first = await db.user.create({ data: { id: '00000000000000000000000000000001', githubId: 58579, githubUsername: `ns0-${generateId().slice(-6)}`, roles: ['READER'] } });
     await mkSession({ userId: first.id, appId: appA.id, handle: 'twin-heron-10' });
     await mkSession({ userId: user.id, appId: appB.id, handle: 'twin-heron-10' });
-    const text = toolText(await post(call('hadron_list_memories', { session: 'twin-heron-10' }), { key: await mintKey() }));
+    const text = toolText(await post(call('amalit_list_memories', { session: 'twin-heron-10' }), { key: await mintKey() }));
     expect(text).toContain(appB.urn);
     expect(text).not.toContain(appA.urn);
   });
@@ -356,13 +356,13 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id });
     const s2 = await mkSession({ appId: appB.id });
-    const refused = await post(call('hadron_set_active_app', { app: appB.urn, session: s2.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    const refused = await post(call('amalit_set_active_app', { app: appB.urn, session: s2.id }), { key, headers: { 'x-hadron-session': s1.id } });
     expect(refused.status).toBe(400);
     expect(refused.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
     expect(refused.json.id).toBe(7);
     expect((await db.session.findUniqueOrThrow({ where: { id: s1.id } })).appId).toBe(appA.id);
     expect((await db.session.findUniqueOrThrow({ where: { id: s2.id } })).appId).toBe(appB.id);
-    const same = await post(call('hadron_list_memories', { session: s1.id }), { key, headers: { 'x-hadron-session': s1.id } });
+    const same = await post(call('amalit_list_memories', { session: s1.id }), { key, headers: { 'x-hadron-session': s1.id } });
     expect(same.status).toBe(200);
     expect(toolText(same)).toContain(appA.urn);
   });
@@ -372,7 +372,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const key = await mintKey();
     const s1 = await mkSession({ appId: appA.id });
     const s2 = await mkSession({ appId: appB.id });
-    const batch = await post([call('hadron_list_memories', { session: s1.id }), call('hadron_list_memories', { session: s2.id })], { key });
+    const batch = await post([call('amalit_list_memories', { session: s1.id }), call('amalit_list_memories', { session: s2.id })], { key });
     expect(batch.status).toBe(400);
     expect(batch.json.error.data.code).toBe('SESSION_NAME_CONFLICT');
     expect(batch.json.id).toBeNull();
@@ -384,13 +384,13 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const a = await mkSession({ id: 'amber-lynx-31' });
     const b = await mkSession({ handle: 'amber-lynx-31' });
     // header names A by id, the argument names B by id: two sessions, so a conflict, and the write lands on neither
-    const r = await post(call('hadron_set_active_app', { app: appB.urn, session: b.id }), { key, headers: { 'x-hadron-session': a.id } });
+    const r = await post(call('amalit_set_active_app', { app: appB.urn, session: b.id }), { key, headers: { 'x-hadron-session': a.id } });
     expect(r.status).toBe(400);
     expect(r.text).toMatch(/SESSION_NAME_CONFLICT/);
     expect((await db.session.findUniqueOrThrow({ where: { id: a.id } })).appId).toBe(appA.id);
     expect((await db.session.findUniqueOrThrow({ where: { id: b.id } })).appId).toBe(appA.id);
     // the same string everywhere names one session: the write lands on A alone
-    const same = await post(call('hadron_set_active_app', { app: appB.urn, session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
+    const same = await post(call('amalit_set_active_app', { app: appB.urn, session: a.id }), { key, headers: { 'x-hadron-session': a.id } });
     expect(same.status).toBe(200);
     expect(isToolError(same)).toBe(false);
     expect((await db.session.findUniqueOrThrow({ where: { id: a.id } })).appId).toBe(appB.id);
@@ -401,8 +401,8 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     sessionless();
     const key = await mintKey();
     const foreign = await mkSession({ userId: other.id, handle: 'quiet-osprey-52' });
-    const asForeign = await post(call('hadron_list_memories', { session: foreign.id }), { key, headers: { 'x-hadron-session': 'quiet-osprey-52' } });
-    const asUnknown = await post(call('hadron_list_memories', { session: 'unknown-b-id' }), { key, headers: { 'x-hadron-session': 'unknown-a-id' } });
+    const asForeign = await post(call('amalit_list_memories', { session: foreign.id }), { key, headers: { 'x-hadron-session': 'quiet-osprey-52' } });
+    const asUnknown = await post(call('amalit_list_memories', { session: 'unknown-b-id' }), { key, headers: { 'x-hadron-session': 'unknown-a-id' } });
     expect(asForeign.status).toBe(400);
     expect(asUnknown.status).toBe(400);
     expect(asForeign.text).toMatch(/SESSION_NAME_CONFLICT/);
@@ -412,10 +412,10 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
   it('the conflict check hands the dispatcher the session id it resolved, so a name is resolved once (Joost D1)', async () => {
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const s1 = await mkSession({ handle: 'solid-marmot-61' });
-    const body = call('hadron_list_memories', { session: 'solid-marmot-61' });
+    const body = call('amalit_list_memories', { session: 'solid-marmot-61' });
     expect(await namedSessionOfRequest(db, auth, undefined, body)).toEqual({ name: s1.id, resolvedId: true, conflict: false });
     // a name that resolves to none stands for itself
-    expect(await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name' })))
+    expect(await namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: 'no-such-name' })))
       .toEqual({ name: 'no-such-name', resolvedId: false, conflict: false });
   });
 
@@ -423,7 +423,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
     const a = await mkSession({ id: 'ember-wolf-77' });
     const b = await mkSession({ handle: 'ember-wolf-77' });
-    const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: a.id }));
+    const checked = await namedSessionOfRequest(db, auth(), undefined, call('amalit_list_memories', { session: a.id }));
     expect(checked).toEqual({ name: a.id, resolvedId: true, conflict: false });
     await db.session.update({ where: { id: a.id }, data: { endedAt: new Date() } }); // A ends between the check and the bind
     expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'id' })).toBeNull();
@@ -438,15 +438,15 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const key = await mintKey();
     const ended = await mkSession({ id: 'gilded-newt-81', endedAt: new Date() });
     const target = await mkSession({ handle: 'gilded-newt-81' });
-    expect(await namedSessionOfRequest(db, { userId: user.id, roles: ['READER'] } as never, undefined, call('hadron_list_memories', { session: ended.id })))
+    expect(await namedSessionOfRequest(db, { userId: user.id, roles: ['READER'] } as never, undefined, call('amalit_list_memories', { session: ended.id })))
       .toEqual({ name: ended.id, resolvedId: false, conflict: false });
-    const r = await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': ended.id } });
+    const r = await post(call('amalit_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': ended.id } });
     expect(toolText(r)).toMatch(/^\[session_not_bound\]/);
     expect((await db.session.findUniqueOrThrow({ where: { id: target.id } })).appId).toBe(appA.id);
     // superseded: the caller's own session keeps its typed refusal, and the shadowed session is untouched
     const sup = await mkSession({ id: 'jade-finch-82', endedAt: new Date(), endReason: 'superseded' });
     const target2 = await mkSession({ handle: 'jade-finch-82' });
-    const r2 = await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': sup.id } });
+    const r2 = await post(call('amalit_set_active_app', { app: appB.urn }), { key, headers: { 'x-hadron-session': sup.id } });
     expect(r2.status).toBe(409);
     expect((await db.session.findUniqueOrThrow({ where: { id: target2.id } })).appId).toBe(appA.id);
   });
@@ -457,25 +457,25 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const sup = await mkSession({ id: 'opal-crane-93', endedAt: new Date(), endReason: 'superseded' });
     const live = await mkSession();
     // header = own superseded id, argument = another session: a CONFLICT (400), not the superseded refusal (409)
-    const conflict = await post(call('hadron_list_memories', { session: live.id }), { key, headers: { 'x-hadron-session': sup.id } });
+    const conflict = await post(call('amalit_list_memories', { session: live.id }), { key, headers: { 'x-hadron-session': sup.id } });
     expect(conflict.status).toBe(400);
     expect(conflict.text).toMatch(/SESSION_NAME_CONFLICT/);
     // the reverse order is the same conflict
-    const reverse = await post(call('hadron_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': live.id } });
+    const reverse = await post(call('amalit_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': live.id } });
     expect(reverse.status).toBe(400);
     expect(reverse.text).toMatch(/SESSION_NAME_CONFLICT/);
     // named alone, the same superseded id still answers its typed refusal; agreeing selectors are not a conflict
-    const alone = await post(call('hadron_list_memories', {}), { key, headers: { 'x-hadron-session': sup.id } });
+    const alone = await post(call('amalit_list_memories', {}), { key, headers: { 'x-hadron-session': sup.id } });
     expect(alone.status).toBe(409);
     expect(alone.json?.code).toBe('SESSION_SUPERSEDED');
-    const agree = await post(call('hadron_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': sup.id } });
+    const agree = await post(call('amalit_list_memories', { session: sup.id }), { key, headers: { 'x-hadron-session': sup.id } });
     expect(agree.status).toBe(409);
     expect(agree.json?.code).toBe('SESSION_SUPERSEDED');
   });
 
   it('a name that resolved to no session at the check is not looked up again at the bind (Joost F2)', async () => {
     const auth = (): never => ({ userId: user.id, roles: ['READER'] } as never);
-    const checked = await namedSessionOfRequest(db, auth(), undefined, call('hadron_list_memories', { session: 'late-bloom-90' }));
+    const checked = await namedSessionOfRequest(db, auth(), undefined, call('amalit_list_memories', { session: 'late-bloom-90' }));
     expect(checked).toEqual({ name: 'late-bloom-90', resolvedId: false, conflict: false });
     const late = await mkSession({ handle: 'late-bloom-90' }); // created after the check
     expect(await bindNamedSession(db, auth(), checked.name!, { resolution: 'none' })).toBeNull();
@@ -510,9 +510,9 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     // and the check's own outcome feeds it: a handle resolves to its id, an unknown name resolves to nothing
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const s1 = await mkSession({ handle: 'mellow-ibis-44' });
-    const known = await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'mellow-ibis-44' }));
+    const known = await namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: 'mellow-ibis-44' }));
     expect([known.name, bindResolutionOf(known)]).toEqual([s1.id, 'id']);
-    const unknown = await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'nobody-home-00' }));
+    const unknown = await namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: 'nobody-home-00' }));
     expect(bindResolutionOf(unknown)).toBe('none');
   });
 
@@ -521,7 +521,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const findUnique = vi.spyOn(db.session, 'findUnique');
     const findFirst = vi.spyOn(db.session, 'findFirst');
     try {
-      await namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'no-such-name-1' }));
+      await namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: 'no-such-name-1' }));
       // one resolution = the binding read, the ownership read and the handle read; a second pass would double them
       expect(findUnique.mock.calls.length).toBe(2);
       expect(findFirst.mock.calls.length).toBe(1);
@@ -534,7 +534,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
   it('the refusal is decided by the first resolution: no read after it can change the answer, for a single selector (Beckett F1, F3)', async () => {
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
-    const body = call('hadron_list_memories', { session: sup.id });
+    const body = call('amalit_list_memories', { session: sup.id });
     let count = 0;
     let limit = Number.POSITIVE_INFINITY;
     const wrap = (name: 'findUnique' | 'findFirst') => {
@@ -574,7 +574,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
       return out;
     }) as never);
     try {
-      await expect(namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: 'tawny-heron-55' })))
+      await expect(namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: 'tawny-heron-55' })))
         .rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
     } finally {
       spy.mockRestore();
@@ -618,7 +618,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     }) as never);
     try {
       // header = own superseded id (its refusal cannot be built), argument = another session: the conflict wins
-      const checked = await namedSessionOfRequest(db, auth, sup.id, call('hadron_list_memories', { session: live.id }));
+      const checked = await namedSessionOfRequest(db, auth, sup.id, call('amalit_list_memories', { session: live.id }));
       expect(checked.conflict).toBe(true);
     } finally {
       spy.mockRestore();
@@ -630,7 +630,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
     const findUnique = vi.spyOn(db.session as any, 'findUnique');
     const findFirst = vi.spyOn(db.session as any, 'findFirst');
     try {
-      const body = call('hadron_end_session', { session: 'repeat-name-1', id: 'repeat-name-1' });
+      const body = call('amalit_end_session', { session: 'repeat-name-1', id: 'repeat-name-1' });
       const result = await namedSessionOfRequest(db, auth, undefined, body);
       expect(result).toEqual({ name: 'repeat-name-1', resolvedId: false, conflict: false });
       expect(findUnique.mock.calls.length).toBe(2);
@@ -644,7 +644,7 @@ describe('#5857 H1: the header and the argument (cor:aut:020:02, cor:acl:020:01)
   it('a superseded refusal comes from the one resolution: a conflict-free own superseded id raises it from the check', async () => {
     const auth = { userId: user.id, roles: ['READER'] } as never;
     const sup = await mkSession({ endedAt: new Date(), endReason: 'superseded' });
-    await expect(namedSessionOfRequest(db, auth, undefined, call('hadron_list_memories', { session: sup.id })))
+    await expect(namedSessionOfRequest(db, auth, undefined, call('amalit_list_memories', { session: sup.id })))
       .rejects.toMatchObject({ extensions: { code: 'SESSION_SUPERSEDED' } });
   });
 
@@ -662,7 +662,7 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
     const s1 = await mkSession({ appId: appA.id });
     await db.appMember.deleteMany({ where: { appId: appA.id, userId: user.id } });
     await db.orgMember.deleteMany({ where: { userId: user.id } });
-    expect(toolText(await post(call('hadron_list_memories', { session: s1.id }), { key }))).toMatch(/^\[session_not_bound\]/);
+    expect(toolText(await post(call('amalit_list_memories', { session: s1.id }), { key }))).toMatch(/^\[session_not_bound\]/);
   });
 
   it('a session whose organization the caller does not belong to is refused', async () => {
@@ -670,7 +670,7 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
     const key = await mintKey();
     const foreignOrg = await db.organization.create({ data: { id: generateId(), name: 'foreign', urn: `foreign-${generateId().slice(-6)}.com` } });
     const s1 = await mkSession({ appId: appA.id, selectedOrganizationId: foreignOrg.id });
-    expect(toolText(await post(call('hadron_list_memories', { session: s1.id }), { key }))).toMatch(/^\[session_not_bound\]/);
+    expect(toolText(await post(call('amalit_list_memories', { session: s1.id }), { key }))).toMatch(/^\[session_not_bound\]/);
   });
 
   it('a stored memory the caller can no longer read answers through the ordinary read gate: it is not adopted', async () => {
@@ -680,8 +680,8 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
     const privateMemory = await db.memory.create({ data: { id: generateId(), name: 'theirs', urn: `${org.urn}:theirs`, class: 'personal', userId: other.id, organizationId: org.id } as never });
     const withReadable = await mkSession({ memoryId: mine.id });
     const withUnreadable = await mkSession({ memoryId: privateMemory.id });
-    expect(toolText(await post(call('hadron_whoami', { session: withReadable.id }), { key }))).toContain(mine.urn);
-    const unreadable = toolText(await post(call('hadron_whoami', { session: withUnreadable.id }), { key }));
+    expect(toolText(await post(call('amalit_whoami', { session: withReadable.id }), { key }))).toContain(mine.urn);
+    const unreadable = toolText(await post(call('amalit_whoami', { session: withUnreadable.id }), { key }));
     expect(unreadable).toContain('active memory: none');
     expect(unreadable).not.toContain(privateMemory.urn);
   });
@@ -699,12 +699,12 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
     it('naming a session gets no more reach than that session allows: its memory is visible, a sibling App memory is not', async () => {
       sessionless();
       const { rawKey, sessionMemory, siblingMemory, sess } = await setup();
-      expect(toolText(await post(call('hadron_list_memories'), { key: rawKey }))).not.toContain(sessionMemory.urn);
-      const named = toolText(await post(call('hadron_list_memories', { session: sess.id }), { key: rawKey }));
+      expect(toolText(await post(call('amalit_list_memories'), { key: rawKey }))).not.toContain(sessionMemory.urn);
+      const named = toolText(await post(call('amalit_list_memories', { session: sess.id }), { key: rawKey }));
       expect(named).toContain(sessionMemory.urn);
       expect(named).not.toContain(siblingMemory.urn);
       // Header spelling narrows the same way.
-      const viaHeader = toolText(await post(call('hadron_list_memories'), { key: rawKey, headers: { 'x-hadron-session': sess.id } }));
+      const viaHeader = toolText(await post(call('amalit_list_memories'), { key: rawKey, headers: { 'x-hadron-session': sess.id } }));
       expect(viaHeader).toContain(sessionMemory.urn);
       expect(viaHeader).not.toContain(siblingMemory.urn);
     });
@@ -712,20 +712,20 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
     it('names a session by id only: a handle gets the answer an unknown name gets; another App\'s session likewise', async () => {
       sessionless();
       const { rawKey, sess } = await setup();
-      const unknown = toolText(await post(call('hadron_list_memories', { session: 'no-such-session' }), { key: rawKey }));
+      const unknown = toolText(await post(call('amalit_list_memories', { session: 'no-such-session' }), { key: rawKey }));
       expect(unknown).toMatch(/^\[session_not_bound\]/);
-      expect(toolText(await post(call('hadron_list_memories', { session: 'ivory-comet-12' }), { key: rawKey }))).toBe(unknown);
+      expect(toolText(await post(call('amalit_list_memories', { session: 'ivory-comet-12' }), { key: rawKey }))).toBe(unknown);
       const otherApp = await mkSession({ userId: null, appId: appB.id });
-      expect(toolText(await post(call('hadron_list_memories', { session: otherApp.id }), { key: rawKey }))).toBe(unknown);
+      expect(toolText(await post(call('amalit_list_memories', { session: otherApp.id }), { key: rawKey }))).toBe(unknown);
       // Another end user's session of ITS OWN App is allowed (what cor:acl:010:04 gives it, no more).
-      expect(toolText(await post(call('hadron_list_memories', { session: sess.id }), { key: rawKey }))).not.toMatch(/^\[session_not_bound\]/);
+      expect(toolText(await post(call('amalit_list_memories', { session: sess.id }), { key: rawKey }))).not.toMatch(/^\[session_not_bound\]/);
     });
 
-    it('hadron_set_active_*: the key\'s App is fixed, and a memory outside the session\'s reach is refused', async () => {
+    it('amalit_set_active_*: the key\'s App is fixed, and a memory outside the session\'s reach is refused', async () => {
       sessionless();
       const { rawKey, sessionMemory, siblingMemory, sess } = await setup();
-      expect(isToolError(await post(call('hadron_set_active_app', { app: appB.urn, session: sess.id }), { key: rawKey }))).toBe(true);
-      const outside = await post(call('hadron_set_active_memory', { memoryUrn: siblingMemory.urn, session: sess.id }), { key: rawKey });
+      expect(isToolError(await post(call('amalit_set_active_app', { app: appB.urn, session: sess.id }), { key: rawKey }))).toBe(true);
+      const outside = await post(call('amalit_set_active_memory', { memoryUrn: siblingMemory.urn, session: sess.id }), { key: rawKey });
       expect(toolText(outside)).toMatch(/Memory not found/);
       expect((await db.session.findUniqueOrThrow({ where: { id: sess.id } })).memoryId).toBe(sessionMemory.id);
     });
@@ -735,7 +735,7 @@ describe('#5857 narrowing, both directions (cor:acl:010:04, cor:aut:020:02)', ()
       const { rawKey, sess } = await setup();
       const foreignOrg = await db.organization.create({ data: { id: generateId(), name: 'foreign', urn: `foreign-${generateId().slice(-6)}.com` } });
       await db.session.update({ where: { id: sess.id }, data: { selectedOrganizationId: foreignOrg.id } });
-      expect(toolText(await post(call('hadron_list_memories', { session: sess.id }), { key: rawKey }))).toMatch(/^\[session_not_bound\]/);
+      expect(toolText(await post(call('amalit_list_memories', { session: sess.id }), { key: rawKey }))).toMatch(/^\[session_not_bound\]/);
     });
   });
 });
@@ -745,18 +745,18 @@ describe('#5857 H2: read tools take the session argument, and it is judged befor
     sessionless();
     const key = await mintKey();
     const memory = await mkMemory('secret-docs');
-    const r = await post(call('hadron_list_memories', { session: 'not-mine' }), { key });
+    const r = await post(call('amalit_list_memories', { session: 'not-mine' }), { key });
     expect(toolText(r)).toMatch(/^\[session_not_bound\]/);
     expect(toolText(r)).not.toContain(memory.urn);
   });
 
-  it('every tool the sessionless server lists takes the session argument (hadron_end_session: id), unless it is named as exempt', async () => {
+  it('every tool the sessionless server lists takes the session argument (amalit_end_session: id), unless it is named as exempt', async () => {
     sessionless();
     const key = await mintKey();
     const list = await post(rpc('tools/list'), { key });
     const tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> = list.json.result.tools;
     expect(tools.length).toBeGreaterThan(50);
-    const argumentOf = (name: string) => (name === 'hadron_end_session' ? 'id' : 'session');
+    const argumentOf = (name: string) => (name === 'amalit_end_session' ? 'id' : 'session');
     const missing = tools
       .filter((t) => !(argumentOf(t.name) in (t.inputSchema.properties ?? {})) && !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(t.name))
       .map((t) => t.name);
@@ -768,12 +768,12 @@ describe('#5857 H2: read tools take the session argument, and it is judged befor
       const own = argumentOf(t.name);
       const other = own === 'id' ? 'session' : 'id';
       expect((props[own] as { type?: string } | undefined)?.type, `${t.name}.${own}`).toBe('string');
-      if (t.name === 'hadron_end_session') expect(other in props, `${t.name} must not take ${other}`).toBe(false);
+      if (t.name === 'amalit_end_session') expect(other in props, `${t.name} must not take ${other}`).toBe(false);
     }
     expect(tools.filter((x) => 'session' in (x.inputSchema.properties ?? {})).map((x) => x.name).sort())
-      .toEqual(tools.filter((x) => !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'hadron_end_session').map((x) => x.name).sort());
+      .toEqual(tools.filter((x) => !SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'amalit_end_session').map((x) => x.name).sort());
     // The exempt ones really do not take it (the set names what is exempt, nothing more).
-    for (const t of tools.filter((x) => SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'hadron_start_session')) {
+    for (const t of tools.filter((x) => SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS.has(x.name) && x.name !== 'amalit_start_session')) {
       expect('session' in (t.inputSchema.properties ?? {}), t.name).toBe(false);
     }
   });
@@ -797,12 +797,12 @@ describe('#5857 H2: read tools take the session argument, and it is judged befor
     const text = await list.text();
     const data = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).pop() ?? text;
     const tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> = JSON.parse(data).result.tools;
-    expect('session' in (tools.find((t) => t.name === 'hadron_list_memories')!.inputSchema.properties ?? {})).toBe(false);
+    expect('session' in (tools.find((t) => t.name === 'amalit_list_memories')!.inputSchema.properties ?? {})).toBe(false);
   });
 });
 
 describe('#5857: the server mints the handle when the session opens, and a client cannot choose it', () => {
-  it('hadron_start_session returns a handle, stored on the row, unique among the user\'s open sessions', async () => {
+  it('amalit_start_session returns a handle, stored on the row, unique among the user\'s open sessions', async () => {
     sessionless();
     // A person with ONE App, so no App selection is needed to open a session.
     await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: other.id, role: 'CONTRIBUTOR' } });
@@ -810,7 +810,7 @@ describe('#5857: the server mints the handle when the session opens, and a clien
     const key = await mintKey(other.id);
     const seen = new Set<string>();
     for (let i = 0; i < 3; i += 1) {
-      const r = await post(call('hadron_start_session', { description: `chat ${i}`, handle: 'chosen-by-client-99' }), { key });
+      const r = await post(call('amalit_start_session', { description: `chat ${i}`, handle: 'chosen-by-client-99' }), { key });
       const m = toolText(r).match(/Session started: (\S+)\nHandle: (\S+) /);
       expect(m, toolText(r)).toBeTruthy();
       const row = await db.session.findUniqueOrThrow({ where: { id: m![1] } });
@@ -821,6 +821,6 @@ describe('#5857: the server mints the handle when the session opens, and a clien
     expect(seen.size).toBe(3);
     // And what it returned names the session on the next request.
     const [first] = await db.session.findMany({ where: { userId: other.id }, orderBy: { startedAt: 'asc' } });
-    expect(toolText(await post(call('hadron_whoami', { session: first.handle! }), { key }))).not.toMatch(/^\[session_not_bound\]/);
+    expect(toolText(await post(call('amalit_whoami', { session: first.handle! }), { key }))).not.toMatch(/^\[session_not_bound\]/);
   });
 });

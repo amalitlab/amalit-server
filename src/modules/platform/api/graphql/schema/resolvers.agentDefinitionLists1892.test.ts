@@ -1,7 +1,7 @@
 /**
  * #1892 — an Agent's task list and process list (cor:dmo:050:15, :16), on
  * GraphQL (agentTaskList / agentProcessList / setAgentIndexRefs) and MCP
- * (hadron_agent_tasks / hadron_agent_processes).
+ * (amalit_agent_tasks / amalit_agent_processes).
  *
  * Fixture: `backend-engineer` extends `engineer`. The reader is a participant
  * of an App that installs only `backend-engineer`, so they read its system
@@ -200,7 +200,7 @@ describe('050:15 — an Agent\'s tasks', () => {
     expect(listed.find((t) => t.node.id === ids.teamTask)?.trigger).toBe('when the team asks');
     expect(listed.map((t) => t.node.id)).not.toContain(ids.privTask);
     // MCP serves the core's list with no second read: the core's own gate is what keeps it out.
-    const text = await mcp(reader, 'hadron_agent_tasks', { agentRef: backend.id });
+    const text = await mcp(reader, 'amalit_agent_tasks', { agentRef: backend.id });
     expect(text).toContain('tasks:team-task');
     expect(text).not.toContain('tasks:private-task');
     // The manager, who owns the private memory, does see it.
@@ -273,7 +273,7 @@ describe('050:16 — an Agent\'s processes', () => {
     const row = (await processes()).find((p) => p.node.id === ids.engBaseRelease);
     expect([row?.kind, row?.trigger, N.inheritedFrom(row!.node)?.agentUrn]).toEqual(['INVOLVED', null, agentUrn(engineer)]);
     expect(await N.urn(row!.node, {}, ctx(reader))).toBe(nodeUrn(engineer.memUrn, 'processes:base-release'));
-    const text = await mcp(reader, 'hadron_agent_processes', { agentRef: backend.id });
+    const text = await mcp(reader, 'amalit_agent_processes', { agentRef: backend.id });
     expect(text).toContain('processes:base-release');
   });
 
@@ -311,8 +311,8 @@ describe('050:16 — an Agent\'s processes', () => {
     await node('privProc', privateMem.id, 'processes:private', { role: 'process' });
     await edge('privProc', 'backDeploy', 'stage 1: private');
     expect((await processes()).map((p) => p.node.id)).not.toContain(ids.privProc);
-    expect(await mcp(reader, 'hadron_agent_processes', { agentRef: backend.id })).not.toContain('processes:private');
-    expect(await mcp(manager, 'hadron_agent_processes', { agentRef: backend.id })).toContain('processes:private');
+    expect(await mcp(reader, 'amalit_agent_processes', { agentRef: backend.id })).not.toContain('processes:private');
+    expect(await mcp(manager, 'amalit_agent_processes', { agentRef: backend.id })).toContain('processes:private');
     expect((await processes(manager)).map((p) => p.node.id)).toContain(ids.privProc);
   });
 
@@ -337,8 +337,8 @@ describe('who may list', () => {
   it('someone who can\'t read the Agent\'s system memory is refused as not found, on both lists and both surfaces', async () => {
     await expect(Q.agentTaskList({}, { ref: backend.id }, ctx(stranger))).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
     await expect(Q.agentProcessList({}, { ref: backend.id }, ctx(stranger))).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
-    expect(await mcp(stranger, 'hadron_agent_tasks', { agentRef: backend.id })).toContain('AGENT_NOT_FOUND');
-    expect(await mcp(stranger, 'hadron_agent_processes', { agentRef: backend.id })).toContain('AGENT_NOT_FOUND');
+    expect(await mcp(stranger, 'amalit_agent_tasks', { agentRef: backend.id })).toContain('AGENT_NOT_FOUND');
+    expect(await mcp(stranger, 'amalit_agent_processes', { agentRef: backend.id })).toContain('AGENT_NOT_FOUND');
   });
 
   it('the reader may list backend-engineer but not engineer, whose system memory they can\'t read', async () => {
@@ -373,18 +373,18 @@ describe('050:15 S3 / 050:16 S4 — MCP returns the same lists', () => {
   it('tasks: the same entries, in the same order, with the same triggers and bases', async () => {
     const gql = await Promise.all((await tasks()).map(async (t) =>
       [await N.urn(t.node, {}, ctx(reader)), t.trigger, N.inheritedFrom(t.node)?.agentUrn ?? null, null]));
-    const text = await mcp(reader, 'hadron_agent_tasks', { agentRef: `hrn:agent:${backend.urn}` });
+    const text = await mcp(reader, 'amalit_agent_tasks', { agentRef: `hrn:agent:${backend.urn}` });
     expect(parse(text)).toEqual(gql);
     expect(text).toContain(`Inherited from: ${agentUrn(engineer)}`);
   });
 
   it('an inherited entry\'s Read through address works for a reader of the child only (Anne P3, ruling (B))', async () => {
-    const text = await mcp(reader, 'hadron_agent_tasks', { agentRef: backend.id });
+    const text = await mcp(reader, 'amalit_agent_tasks', { agentRef: backend.id });
     const through = nodeUrn(backend.memUrn, 'tasks:open-pr');
     expect(text).toContain(`Read through: ${through}`);
-    expect(await mcp(reader, 'hadron_get_node', { urn: through })).toContain('engOpenPr');
+    expect(await mcp(reader, 'amalit_get_node', { urn: through })).toContain('engOpenPr');
     // The base URN itself is closed to this reader, which is why the line exists.
-    expect(await mcp(reader, 'hadron_get_node', { urn: nodeUrn(engineer.memUrn, 'tasks:open-pr') })).toContain('not found');
+    expect(await mcp(reader, 'amalit_get_node', { urn: nodeUrn(engineer.memUrn, 'tasks:open-pr') })).toContain('not found');
     // Own entries carry no such line.
     expect(text).not.toContain(`Read through: ${nodeUrn(backend.memUrn, 'tasks:deploy')}`);
   });
@@ -392,7 +392,7 @@ describe('050:15 S3 / 050:16 S4 — MCP returns the same lists', () => {
   it('processes: the same entries, kinds and triggers', async () => {
     const gql = await Promise.all((await processes()).map(async (p) =>
       [await N.urn(p.node, {}, ctx(reader)), p.trigger, N.inheritedFrom(p.node)?.agentUrn ?? null, p.kind]));
-    expect(parse(await mcp(reader, 'hadron_agent_processes', { agentRef: backend.id }))).toEqual(gql);
+    expect(parse(await mcp(reader, 'amalit_agent_processes', { agentRef: backend.id }))).toEqual(gql);
   });
 });
 

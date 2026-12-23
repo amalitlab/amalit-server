@@ -17,7 +17,7 @@ const adminAuth = (): AuthContext => ({
   clientId: `user:${adminId}`,
 });
 const call = (args: Record<string, unknown>) =>
-  createTestableMcpServer(adminAuth()).callToolText('hadron_find_nodes', args);
+  createTestableMcpServer(adminAuth()).callToolText('amalit_find_nodes', args);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -49,7 +49,7 @@ beforeEach(async () => {
   });
 });
 
-describe('hadron_find_nodes — dotted role family (#1322)', () => {
+describe('amalit_find_nodes — dotted role family (#1322)', () => {
   it('matches the exact role and descendants, never textual-prefix near misses', async () => {
     const text = await call({ query: '*', memoryUrn: memUrn, role: 'spec.rule' });
     expect(text).toContain('r:rule');

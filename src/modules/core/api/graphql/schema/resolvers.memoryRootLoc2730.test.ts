@@ -107,14 +107,14 @@ for (const door of ['createMemory', 'createAppMemory', 'createMemoryInApp']) {
 describe('#2730 MCP delegates', () => {
   const auth = () => ({ userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` });
   // #5203 S3: a name with no slug now creates (fallback base); a blank name is the input refusal, typed (#5197 F5).
-  it('hadron_create_memory refuses a blank name with the input message', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_create_memory', { name: '   ', org: org.id });
+  it('amalit_create_memory refuses a blank name with the input message', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_create_memory', { name: '   ', org: org.id });
     expect(text).toMatch(/^\[bad_user_input\] Memory name must not be empty/);
     expect(text).not.toMatch(/internal/i);
     expect(await db.memory.count()).toBe(0);
   });
-  it('hadron_create_app_memory refuses a blank name with the input message', async () => {
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_create_app_memory', { app: app.id, name: '   ' });
+  it('amalit_create_app_memory refuses a blank name with the input message', async () => {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_create_app_memory', { app: app.id, name: '   ' });
     expect(text).not.toMatch(/internal/i);
     expect(text).toMatch(/^\[bad_user_input\] /);
     expect(await db.memory.count()).toBe(0);

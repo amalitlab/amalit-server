@@ -9,7 +9,7 @@
  * rows predate the loc charset validation, and reads are how anyone discovers
  * them.
  *
- * Straight through the library, `hadron_get_node("org::mem::evil#@example.com")`
+ * Straight through the library, `amalit_get_node("org::mem::evil#@example.com")`
  * stopped decomposing and threw out of the tool — so the one row you most need
  * to look at became the one row you cannot read, and therefore cannot fix. That
  * is a read surface losing a capability to a dependency bump
@@ -79,7 +79,7 @@ export function splitNodeUrnTolerant(
  *
  * urn-lib-js 0.0.15 made `splitNodeUrn` strip `#data` and report it separately.
  * Every caller that destructures only `{ memoryUrn, loc }` therefore stopped
- * missing and started resolving THE PARENT — and on `hadron_delete_node` that
+ * missing and started resolving THE PARENT — and on `amalit_delete_node` that
  * turns a safe not-found into deleting the whole node, when the caller asked to
  * address only its data (PR #1088 review, Codex P1). Before the bump the same
  * input looked up a literal `…#data` loc and found nothing.

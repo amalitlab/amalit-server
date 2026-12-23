@@ -1,6 +1,6 @@
 /**
  * #7742 item 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:02, QUU `refuse`, #7736): the two texts that tell a caller which words an
- * `act.described` grant may carry (the GraphQL `CreateGrantInput.values` and the MCP `hadron_create_grant` `values`) name exactly what
+ * `act.described` grant may carry (the GraphQL `CreateGrantInput.values` and the MCP `amalit_create_grant` `values`) name exactly what
  * `isActText` refuses, and never the bare "no invisible character": some characters that can show nothing are admitted and shown to
  * the signer as escapes. Both texts are built from the one sentence `ACT_TEXT_REFUSED_WORDS`, so they cannot drift apart.
  */
@@ -24,7 +24,7 @@ const mcpValues = (): string => SHAPE_CREATE_GRANT.values.description ?? '';
 const NAMED = ['control character but a line feed', 'lone surrogate', 'U+2028', 'U+2029', 'U+FFF9', 'U+FFFB', 'default-ignorable', 'private-use', 'unassigned'];
 
 describe('#7742 item 3: the act.described words text names exactly what isActText refuses', () => {
-  it.each([['GraphQL CreateGrantInput.values', sdlValues], ['MCP hadron_create_grant values', mcpValues]] as const)('%s', (_name, read) => {
+  it.each([['GraphQL CreateGrantInput.values', sdlValues], ['MCP amalit_create_grant values', mcpValues]] as const)('%s', (_name, read) => {
     const text = read();
     for (const named of NAMED) expect(text, named).toContain(named);
     expect(text).not.toContain('no invisible or direction-changing character');

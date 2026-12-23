@@ -106,7 +106,7 @@ describe('createApp accepts absorbed Station fields', () => {
         name: 'My Workstation',
         appType: 'CHATBOT',
         description: 'a chatbot',
-        agentTools: ['hadron_find_nodes', 'hadron_get_node'],
+        agentTools: ['amalit_find_nodes', 'amalit_get_node'],
         aiProvider: 'anthropic',
         aiModel: 'claude-sonnet-4-20250514',
         aiApiKey: 'sk-fake-key',
@@ -116,7 +116,7 @@ describe('createApp accepts absorbed Station fields', () => {
     );
     expect(created.appType).toBe('CHATBOT');
     expect(created.description).toBe('a chatbot');
-    expect(created.agentTools).toEqual(['hadron_find_nodes', 'hadron_get_node']);
+    expect(created.agentTools).toEqual(['amalit_find_nodes', 'amalit_get_node']);
     // 036-ai-service-config: the legacy args land in the App's 'default'
     // registry config (columns dropped).
     const config = await db.aiServiceConfig.findFirstOrThrow({
@@ -156,7 +156,7 @@ describe('updateApp updates absorbed Station fields', () => {
         ref: created.id,
         appType: 'AGENT',
         description: 'updated',
-        agentTools: ['hadron_create_node'],
+        agentTools: ['amalit_create_node'],
         aiProvider: 'openai',
         aiModel: 'gpt-4',
         aiApiKey: 'sk-new-key',
@@ -165,7 +165,7 @@ describe('updateApp updates absorbed Station fields', () => {
     );
     expect(updated.appType).toBe('AGENT');
     expect(updated.description).toBe('updated');
-    expect(updated.agentTools).toEqual(['hadron_create_node']);
+    expect(updated.agentTools).toEqual(['amalit_create_node']);
     const config = await db.aiServiceConfig.findFirstOrThrow({
       where: { appId: created.id, name: 'default' },
     });

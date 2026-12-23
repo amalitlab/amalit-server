@@ -1,5 +1,5 @@
 /**
- * #4864 — what the task door (`createTaskNode` / `hadron_create_task`) adds to a create when asked for a tasks-index edge
+ * #4864 — what the task door (`createTaskNode` / `amalit_create_task`) adds to a create when asked for a tasks-index edge
  * and a skill export. The door stays ONE door (cor:acl:130:03): these are inputs it resolves, never a second operation.
  *
  * {@link resolveTaskIndexEdge} runs inside the node writer AFTER the memory's read and write checks and the task writer

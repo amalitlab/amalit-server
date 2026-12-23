@@ -1,7 +1,7 @@
 /**
  * The RENDER half of the run pipeline (spec cor:api:060): ONE assembler, `assembleRunNodePrompt`, for every surface
  * that shows or executes a run node's prompt: `runTask`, the GraphQL `renderRunNode` preview, and the MCP tools
- * `hadron_run_action` and `hadron_run_task` (#818, #858, #863). Render is the kernel's input (cor:api:060:05): a
+ * `amalit_run_action` and `amalit_run_task` (#818, #858, #863). Render is the kernel's input (cor:api:060:05): a
  * second implementation drifts from what actually executes, and a preview that disagrees with the run is worse than
  * no preview at all.
  *
@@ -55,7 +55,7 @@ export type MemoryUrnLookup = (memoryId: string) => Promise<string>;
  *
  * `args` is the caller's value as received. It is prepared for the template here (`assembleRunNodePrompt`), and only here, so no surface can
  * render the same arguments differently (#5700, `templateArgs.ts`). `args` nested past 32 levels is refused here first,
- * whatever the content holds, so every door (`runTask`, `renderRunNode`, `hadron_run_action`, `hadron_run_task`) refuses it identically (#5750,
+ * whatever the content holds, so every door (`runTask`, `renderRunNode`, `amalit_run_action`, `amalit_run_task`) refuses it identically (#5750,
  * `TemplateArgsTooDeepError`). Each caller
  * gates the node before it calls this, so the refusal comes after the access check and before any render or record.
  *

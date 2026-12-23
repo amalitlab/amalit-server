@@ -8,7 +8,7 @@ import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
  * the named node stranded every descendant at its original loc, leaving their
  * computed URNs pointing under a parent path that no longer exists (#768). This
  * helper is the ONE shared implementation both the GraphQL `moveNode` resolver
- * and the MCP `hadron_move_node` tool call, so the two surfaces can't drift.
+ * and the MCP `amalit_move_node` tool call, so the two surfaces can't drift.
  *
  * It gathers the subtree (`<source.loc>` and each `<source.loc>:…` descendant,
  * on `:` path boundaries), rebases every loc onto `destLoc`, writes a pre-move
@@ -326,7 +326,7 @@ export async function moveNodeSubtree(
      * Descendants' names are never rewritten — only their loc prefix changes.
      *
      * OFF by default, and both surfaces now leave it off unless the caller asks
-     * (#1017): a move changes an address, not a display title. `hadron_move_node`
+     * (#1017): a move changes an address, not a display title. `amalit_move_node`
      * used to pass `true` unconditionally, so the MCP and GraphQL surfaces of one
      * operation disagreed about whether `name` survives — it is now that tool's
      * opt-in `renameToLeaf` argument, and GraphQL `moveNode` still never sets it.

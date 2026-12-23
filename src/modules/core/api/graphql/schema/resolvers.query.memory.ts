@@ -44,7 +44,7 @@ function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
 }
 
 /**
- * #5736: one node against its memory's schema, for GraphQL `checkNodeSchema` and MCP `hadron_check_node_schema` (one
+ * #5736: one node against its memory's schema, for GraphQL `checkNodeSchema` and MCP `amalit_check_node_schema` (one
  * function, so the surfaces cannot drift). The gate is `validateMemory`'s node-content gate on the node's memory,
  * reached through `resolveNodeRefForCaller`; a missing, deleted and unreadable node are the one `NODE_NOT_FOUND`, judged
  * before any schema work. A branch-only grantee is refused: the branch route is not in the per-memory reach set.
@@ -87,7 +87,7 @@ export const memoryQueries = {
 
     /**
      * #819 — the memory health audit, previously MCP-only. Runs the SAME
-     * checks as `hadron_validate` via the shared `validateMemoryNodes`, so the
+     * checks as `amalit_validate` via the shared `validateMemoryNodes`, so the
      * two surfaces cannot drift on what "healthy" means.
      *
      * Typed findings rather than the tool's prose: a caller has to be able to
@@ -478,7 +478,7 @@ export const memoryQueries = {
         }
         // #5272 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line), #5321: plus every memory the App's read grants let
         // this key read, judged at this call by the reads' own judge (`readGrantReach.reach`), so a revoked or lapsed grant leaves the
-        // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `hadron_list_memories` does).
+        // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `amalit_list_memories` does).
         // An attachment adds nothing (cor:dmo:060:22). The judge decides the reach, so the Agent-item exclusions above are not
         // re-applied; the filters the caller chose and the record gate are, as for an Agent item. Empty for any caller but a pure key.
         const linkedIds = [...(await (recordBatch.grantReach ??= memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx })))]
@@ -626,7 +626,7 @@ export const memoryQueries = {
                   // the whole of the reported bug: `hrn:mem:holger:holgers-gear`
                   // is `knowledge`-class with `organization_id` NULL and
                   // `owner_user_id` set, so it was readable by URN, returned by
-                  // `hadron_list_memories`, and missing from the portal's list —
+                  // `amalit_list_memories`, and missing from the portal's list —
                   // reachable only by direct link. cor:api:120:03 makes
                   // "default = accessible set" durable, so the omission was a
                   // spec violation, not a missing capability; nothing about the

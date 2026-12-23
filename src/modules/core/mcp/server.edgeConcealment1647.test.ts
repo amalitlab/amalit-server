@@ -1,5 +1,5 @@
 /**
- * #1647 (cor:api:140:03): hadron_get_node and hadron_get_next_node conceal an edge whose far endpoint lives in a
+ * #1647 (cor:api:140:03): amalit_get_node and amalit_get_next_node conceal an edge whose far endpoint lives in a
  * memory the caller cannot read, as if it were absent; endpoints the caller can read keep their projection.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -37,16 +37,16 @@ beforeEach(async () => {
 const srv = () => createTestableMcpServer({ userId: bob.id, roles: ['READER'], clientId: `user:${bob.id}` });
 
 describe('far-endpoint concealment (#1647)', () => {
-  it('hadron_get_node hides the unreadable far endpoint (both directions) and keeps the readable one', async () => {
-    const out = await srv().callToolText('hadron_get_node', { urn: 'hrn:node:c1647.test:near:p:c1' });
+  it('amalit_get_node hides the unreadable far endpoint (both directions) and keeps the readable one', async () => {
+    const out = await srv().callToolText('amalit_get_node', { urn: 'hrn:node:c1647.test:near:p:c1' });
     expect(out).toContain('Child');
     expect(out).toContain('Visible Bob Node');
     expect(out).not.toContain('Hidden Alice Node');
     expect(out).not.toContain(secretNode.id);
   });
 
-  it('hadron_get_next_node hides it too', async () => {
-    const out = await srv().callToolText('hadron_get_next_node', { parent: 'hrn:node:c1647.test:near:p' });
+  it('amalit_get_next_node hides it too', async () => {
+    const out = await srv().callToolText('amalit_get_next_node', { parent: 'hrn:node:c1647.test:near:p' });
     expect(out).toContain('Child');
     expect(out).toContain('Visible Bob Node');
     expect(out).not.toContain('Hidden Alice Node');
@@ -64,9 +64,9 @@ describe('cross-memory cascade needs write authority over the other holding (#16
     return { edge, bobNode };
   }
 
-  it('MCP hadron_delete_node refuses a hard delete + cascade that would remove an edge held by another user, atomically', async () => {
+  it('MCP amalit_delete_node refuses a hard delete + cascade that would remove an edge held by another user, atomically', async () => {
     const { edge, bobNode } = await carolEdgeIntoBob();
-    const out = await srv().callToolText('hadron_delete_node', {
+    const out = await srv().callToolText('amalit_delete_node', {
       urn: 'hrn:node:c1647.test:near:p:c1', hard: true, cascadeCrossMemoryEdges: true,
     });
     expect(out).toContain('Nothing was deleted');

@@ -2,7 +2,7 @@ import { projectAuthContext } from '../../../auth/lib/auth/principalProjection.j
 /**
  * The per-asset public-link switch (#1667, cor:dmo:060:15).
  *
- * One core serves GraphQL `setAssetPublicLink` and MCP `hadron_set_asset_public_link`,
+ * One core serves GraphQL `setAssetPublicLink` and MCP `amalit_set_asset_public_link`,
  * so the manager gate, the authority recheck and the audit row are decided once.
  *
  * Three different questions, kept apart on purpose:
