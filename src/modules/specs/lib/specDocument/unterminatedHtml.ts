@@ -2121,7 +2121,10 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     const blank = /^[ \t]*\r?$/.test(line);
     // #6600: measured as marked measures it, every tab four spaces (`indent` counts spaces only, so a tab-led line read as column 0 ended
     // items it stays in).
-    if (noLazy && !blank && item === null && ends === null) {
+    // A marker with neither a blank nor the line's end after it (`->`, `1.*`, `*q`) starts no item: it is a line like any other here (E001's
+    // LOCAL at 4e1078ff).
+    const textMarker = item !== null && !/^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length));
+    if (noLazy && !blank && (item === null || textMarker) && ends === null) {
       const column = /^ */.exec(line.replace(/\t/g, '    '))![0].length;
       while (listed.length > 0 && listed.at(-1)! > column) listed.pop();
     }
@@ -2592,16 +2595,23 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
   // legacy pass, which stays main's.
   const blankEndsRun: boolean[] = new Array<boolean>(lines.length).fill(false);
   if (!legacy) for (let j = i - 2; j >= 0; j -= 1) blankEndsRun[j] = lines[j + 1]!.trim() === '' || (LIST_MARKER_LINE.test(lines[j + 1]!) && blankEndsRun[j + 1]!);
-  const setextUnderlineAt = (j: number): boolean => {
+  // `true` where every reader takes it; 'marked-item' where CommonMark and markdown-it do but marked reads an item there: its `lheading` takes
+  // trailing spaces only after the dashes and refuses a run with a line it cannot hold (a pipe row: E001's LOCAL F4 at 4e1078ff).
+  const setextUnderlineAt = (j: number): boolean | 'marked-item' => {
     if (!/^-[ \t]*\r?$/.test(lines[j]!) || j === 0) return false;
     // Nothing but blank lines between it and the fence: a block there (an HTML block, code) may hold the fence.
     for (let k = j + 1; k < i; k += 1) if (lines[k]!.trim() !== '') return false;
+    let markedRefuses = !/^- *\r?$/.test(lines[j]!);
     let top = j - 1;
     for (; top >= 0 && lines[top]!.trim() !== ''; top -= 1) {
       const l = lines[top]!;
-      if (/^[ \t]/.test(l) || /^(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(l) || /^(?:>|#|\[|`{3}|~{3}|=+[ \t]*\r?$|-[ \t]*\r?$)/.test(l) ||
+      if (/^[ \t]/.test(l) || /^(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(l) || /^(?:>|#|\[|`{3}|~{3}|=+[ \t]*\r?$|-+[ \t]*\r?$)/.test(l) ||
         /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(l)) return false;
       if (l.startsWith('<') && (type7Above()[top] ?? true)) return false;
+      // A line that starts an HTML block, of any type, is no paragraph text, though the block ends on that line (`<!-- c -->`, `<?x ?>`,
+      // `<pre></pre>`, a lone tag: E001's LOCAL F1 at 4e1078ff). Text after an end tag (`</textarea> x`) starts none.
+      if (l.startsWith('<') && (opensHtmlBlock(`${l} `) || isType7Line(l))) return false;
+      if (LHEADING_REFUSES.test(l.replace(/\r$/, ''))) markedRefuses = true;
     }
     top += 1;
     if (/^(?:[-*+]|\d{1,9}[.)])[ \t]*\r?$/.test(lines[top]!)) return false;
@@ -2609,7 +2619,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     if (state === undefined || state.fence !== null || state.opened) return false;
     // A `<` line that starts a block in the walk (types 1 to 6) is no paragraph text either.
     for (let k = top; k < j; k += 1) if (lines[k]!.startsWith('<') && (blockStates().get(lineStarts()[k + 1]!)?.opened ?? true)) return false;
-    return true;
+    return markedRefuses ? 'marked-item' : true;
   };
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
@@ -2640,11 +2650,12 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     // #6600 (comment 4): a bare `-` at column 0 right under paragraph text is a setext underline in every reader, not an empty item (an empty
     // item interrupts no paragraph): the heading leaves no container open, so the fence below it is at the top level. Taken only where the
     // paragraph is plainly one: every line of its run (back to a blank line or the start) at column 0, none a list marker with content, a
-    // quote, a heading, a fence, a thematic break, a setext underline, a `[` line (a link reference definition, which may span lines, is no
+    // quote, a heading, a fence, a thematic break, a setext underline (`=` or `-` runs; `--` too: Cedric's QA at 4e1078ff), a `[` line (a link reference definition, which may span lines, is no
     // paragraph: Jorge's BLIND F8 at 4e1078ff) or a `<` line an HTML block may start at, its first line no bare marker
     // (that would be an empty item), no fence or HTML block open at that first line, and only blank lines between the underline and the fence.
     // Not in the legacy pass, which stays main's.
-    if (item && !legacy && setextUnderlineAt(j)) return markedItem ? 'marked-item' : false;
+    const underline = item && !legacy ? setextUnderlineAt(j) : false;
+    if (underline !== false) return markedItem || underline === 'marked-item' ? 'marked-item' : false;
     if (item) {
       const blankItem = above.slice(item[0].length).trim() === '';
       // #6416: an item that starts with a blank line and has a blank line next is empty and ends there (CommonMark 5.2): it holds nothing below it.
@@ -2665,7 +2676,10 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
       continue;
     }
     // #6204: a heading at column 0 ends the list in every reader. A `#x` line is no heading: CommonMark keeps the item open there. The end-tag/list/heading shape belongs to #6024's earlier escape pass.
-    if (!earlierListFence && isAtxHeading(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) return false;
+    if (!earlierListFence && isAtxHeading(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) {
+      // A marker below it that CommonMark took into a type 7 block is marked's item (E001's LOCAL F4 at 4e1078ff). Not in the legacy pass.
+      return markedItem && !legacy ? 'marked-item' : false;
+    }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
