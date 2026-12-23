@@ -121,11 +121,20 @@ export function matcher(moved: Moved[]): { source: string; rewrite: (s: string) 
  * were, byte for byte, so no number passes through a JavaScript double.
  */
 export function rewriteJson(text: string, rewrite: (s: string) => string): string {
-  return text.replace(/"(?:[^"\\]|\\.)*"/g, (token) => {
+  // A loop, not a regular expression: one over a string of some megabytes overflows the stack (security delta F8).
+  const out: string[] = [];
+  let from = 0;
+  for (let i = text.indexOf('"'); i !== -1; i = text.indexOf('"', from)) {
+    let end = i + 1;
+    while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+    const token = text.slice(i, end + 1);
     const before = JSON.parse(token) as string;
     const after = rewrite(before);
-    return after === before ? token : JSON.stringify(after);
-  });
+    out.push(text.slice(from, i), after === before ? token : JSON.stringify(after));
+    from = end + 1;
+  }
+  out.push(text.slice(from));
+  return out.join('');
 }
 
 interface Column {

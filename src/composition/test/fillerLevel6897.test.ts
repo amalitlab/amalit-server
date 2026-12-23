@@ -31,6 +31,7 @@ const GAPS = [
   'auth.personAccessReduced',
   'auth.releasePersonHoldsAndSessions',
   'auth.removeOrganizationChatTools',
+  'auth.workerSessionCredentialLiveInTx',
   'core.agentListsTask',
   'core.beforeMemoryReconfigured',
   'core.beforeMemoryRemoved',

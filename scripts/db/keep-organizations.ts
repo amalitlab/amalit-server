@@ -11,7 +11,8 @@
  * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before
  * the wipe count as findings too,
  * and the scan of the kept rows for a removed organization's id and URN does not run (the plan file holds what they
- * were: keep it private).
+ * were: keep it private). `check` refuses a plan file whose `removed` no longer fits its `removedHash` (a guard against
+ * an accidental edit, not against someone who writes the hash too).
  * `allowReferences` in input.json lists `table.column:count` entries: that many hits of that scan, which you have read,
  * pass; one more fails.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
@@ -37,8 +38,17 @@
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { apply, check, type Identity, isFailure, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, KeepRefusal, type Removed } from './keep-organizations/engine.js';
+import {
+  apply,
+  check,
+  failures,
+  type Identity,
+  markCopy,
+  plan,
+  type Safety,
+  type ScanTiming,
+} from './keep-organizations/apply.js';
+import { inputDigest, type KeepInput, KeepRefusal, type Removed, removedDigest } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
   let text: string;
@@ -105,6 +115,7 @@ function readPlan(
     identity?: unknown;
     removed?: unknown;
     moved?: unknown;
+    removedHash?: unknown;
   } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
   const links = p.alreadyBroken;
@@ -129,6 +140,11 @@ function readPlan(
   const list = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === 'string' && t);
   if (!names || !list(names.ids) || !list(names.urns) || !list(names.handles))
     throw new KeepRefusal(`${path}: removed is not a list of ids, URNs and handles: make the plan again`);
+  // #8000 item 2: the plan says what its `removed` hashes to, so an accidental change that hides a term from the scan
+  // is refused, not run. This is a guard against mistakes, not against someone who edits the hash too.
+  if (p.removedHash === undefined) throw new KeepRefusal(`${path}: the plan has no removedHash: make the plan again`);
+  if (p.removedHash !== removedDigest(names as Removed))
+    throw new KeepRefusal(`${path}: removed was edited: make the plan again`);
   // The old URNs of the rename (#7862): the check looks for every one of them.
   const moved = p.moved === undefined && !input.keepAgents.length ? [] : p.moved;
   if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string'))
@@ -139,6 +155,22 @@ function readPlan(
     removed: names as Removed,
     renamed: moved.map((m) => m.old as string),
   };
+}
+/**
+ * What the scan for a removed organization's values did, and what it leaves out (#7929, #8000 items 3 and 6). `null` is
+ * "there is no plan": it did not run. The scan runs inside `apply`'s transaction, where a hit must roll the delete
+ * back, so its time is printed by `apply` and `check` alike.
+ */
+function scanNote(removed: Removed | null, scan: ScanTiming): string {
+  if (!removed) return "note: no plan file, so the scan for a removed organization's values did not run";
+  if (!removed.ids.length && !removed.urns.length && !removed.handles.length)
+    return 'note: the plan names no removed organization or person, so the scan had nothing to look for';
+  const took = scan.seconds === undefined ? '' : ` in ${scan.seconds.toFixed(1)} s`;
+  return (
+    `note: scanned the kept rows for ${removed.ids.length} removed id(s), ${removed.urns.length} removed URN(s) ` +
+    `and ${removed.handles.length} removed handle(s)${took}; tables emptied by their rule are not scanned; ` +
+    'a handle is matched only as the first part of a URN, not as a bare value'
+  );
 }
 /** What a pass of the check does not say (#7930). */
 const MENTIONS = 'a pass does not prove that no kept row mentions a removed organization; run the search for mentions';
@@ -172,27 +204,13 @@ async function main(argv: string[]): Promise<number> {
     if (input.keepAgents.length && !rest[2])
       throw new KeepRefusal('keepAgents is set: give check the plan file, which names every renamed URN');
     const planned = rest[2] ? readPlan(rest[2], input) : undefined;
-    const found = await check(
-      url,
-      input,
-      safety,
-      planned?.alreadyBroken,
-      planned?.identity,
-      planned?.removed,
-      planned?.renamed,
-    );
-    for (const f of found) console.log(f);
-    // Without the plan nothing says what the removed organizations were, so that scan did not run.
-    if (!planned) console.log("note: no plan file, so the scan for a removed organization's values did not run");
-    else if (!planned.removed.ids.length && !planned.removed.urns.length && !planned.removed.handles.length)
-      console.log('note: the plan names no removed organization or person, so the scan had nothing to look for');
-    else
-      console.log(
-        `note: scanned the kept rows for ${planned.removed.ids.length} removed id(s), ` +
-          `${planned.removed.urns.length} removed URN(s) and ${planned.removed.handles.length} removed handle(s); ` +
-          'a handle is matched only as the first part of a URN, not as a bare value',
-      );
-    const failed = found.filter(isFailure);
+    const scan: ScanTiming = {};
+    // Without the plan nothing says what the removed organizations were: `null`, the scan does not run.
+    const { alreadyBroken, identity, removed, renamed } = planned ?? {};
+    const found = await check(url, input, safety, alreadyBroken, identity, removed ?? null, renamed ?? [], scan);
+    for (const f of found) console.log(f.line);
+    console.log(scanNote(planned?.removed ?? null, scan));
+    const failed = failures(found);
     console.log(failed.length ? `check FAILED: ${failed.length} finding(s)` : `check passed\n${MENTIONS}`);
     return failed.length ? 1 : 0;
   }
@@ -207,7 +225,8 @@ async function main(argv: string[]): Promise<number> {
     if (old && [rest[0], rest[1]].some((path) => realpathSync(path) === old))
       throw new KeepRefusal(`${rest[2]}: is the input or the safety file, and the plan would replace it`);
   }
-  const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety);
+  const scan: ScanTiming = {};
+  const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety, scan);
   if (verb === 'plan' && rest[2]) {
     rmSync(rest[2], { force: true }); // `mode` counts only for a new file, and `wx` writes to no other
     writeFileSync(rest[2], JSON.stringify(p, null, 2), { mode: 0o600, flag: 'wx' });
@@ -233,6 +252,7 @@ async function main(argv: string[]): Promise<number> {
   for (const name of p.notScanned) console.log(`not scanned for renamed URNs, encrypted: memory ${name}`);
   if (p.embeddingsDropped)
     console.log(`vectors of rewritten nodes dropped, built again on the target: ${p.embeddingsDropped}`);
+  if (verb === 'apply') console.log(scanNote(p.removed, scan));
   console.log(verb === 'plan' ? `plan ${p.hash}` : `applied, check passed\n${MENTIONS}`);
   return 0;
 }

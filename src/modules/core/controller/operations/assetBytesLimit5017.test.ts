@@ -12,12 +12,13 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
-import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { beginAssetUploadV2 } from './beginAssetUpload.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
 import { restoreAsset } from './restoreAsset.js';
 import { assetLimitCaller } from '../../lib/asset/ownerBytes.js';
+const isAdminFor = isOrgAdminForCaller({});
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));

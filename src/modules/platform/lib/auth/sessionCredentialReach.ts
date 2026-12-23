@@ -94,9 +94,18 @@ export async function sessionCredentialReachesApp(
   credentialId: string,
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
+  return (await sessionCredentialAppsReached(db, credentialId, [app])).length === 1;
+}
+
+/** #7970: {@link sessionCredentialReachesApp} for many Apps, the credential's row read once: the Apps of `apps` it reaches. */
+export async function sessionCredentialAppsReached<A extends { organizationId: string | null; ownerUserId: string | null }>(
+  db: Db,
+  credentialId: string,
+  apps: readonly A[],
+): Promise<A[]> {
   const owner = await credentialOwner(db, credentialId);
-  if (!owner) return false;
-  return owner.app.organizationId
+  if (!owner) return [];
+  return apps.filter((app) => (owner.app.organizationId
     ? app.organizationId === owner.app.organizationId
-    : !!owner.app.ownerUserId && app.organizationId === null && app.ownerUserId === owner.app.ownerUserId;
+    : !!owner.app.ownerUserId && app.organizationId === null && app.ownerUserId === owner.app.ownerUserId));
 }

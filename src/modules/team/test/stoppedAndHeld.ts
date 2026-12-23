@@ -8,15 +8,15 @@
  *
  * `exemptPending` is a copy, as in the composition: `proj` is not handed `team`'s own set to change.
  */
-import type { StoppedAndHeld } from '../../modules/proj/needs.js';
+import type { StoppedAndHeld } from '../../proj/needs.js';
 
-export async function loadTeamStoppedAndHeld(): Promise<StoppedAndHeld> {
-  const state = await import('../../modules/team/lib/stopSignals/state.js');
-  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
-  const hostDelivery = await import('../../modules/team/lib/agentTasks/hostDelivery.js');
-  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
-  const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
-  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+export async function loadStoppedAndHeld(): Promise<StoppedAndHeld> {
+  const state = await import('../lib/stopSignals/state.js');
+  const hosts = await import('../lib/agentTasks/hosts.js');
+  const hostDelivery = await import('../lib/agentTasks/hostDelivery.js');
+  const sessionEnd = await import('../lib/hostOperations/sessionEnd.js');
+  const checkPending = await import('../lib/tickers/checkPending.js');
+  const darkWorker = await import('../lib/agentTasks/darkWorker.js');
   return Object.freeze<StoppedAndHeld>({
     lockStopFence: state.lockStopFence, coveringSignals: state.coveringSignals, timeStoppedWorkers: state.timeStoppedWorkers,
     liveSql: state.liveSql, pendingSessionEndSql: sessionEnd.PENDING_SESSION_END_SQL, heldWorkerSql: hostDelivery.heldWorkerSql,

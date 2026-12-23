@@ -1,12 +1,12 @@
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
-import { admitCredentialList } from './resolvers.instruction.js';
+import { admitCredentialList, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
-import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
+import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
 import { readableNestedAgent } from './resolvers.helpers.nestedAgent.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -80,6 +80,8 @@ export async function appKeyInventoryScope(ctx: Context, appRef: string, instruc
   // 007-entity-id-or-urn: appRef may be ID, bare URN, or prefixed URN.
   const { id: appId } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
+  // #7970: another owner's App answers a worker session's credential as an unknown App does (`resolveAppRef`).
+  if (!(await credentialReachesManagedApp(ctx, app))) throw new AppNotFoundError(appRef);
   // #3311: a person as themselves, or their held worker on a validated instruction (one record per admitted call).
   await admitCredentialList(ctx, app, authorizationDenied, instruction, 'app-key.list', true);
   return {

@@ -398,7 +398,11 @@ export function planTrain(rows, { cap = TRAIN_CAP } = {}) {
   return { prs: order.slice(0, cap).map((r) => r.number), rule: `by priority, then arrival, at most ${cap}`, cap };
 }
 
-/** Match the tested result against the push receipt before the recorder can do any writes. */
+/**
+ * Match the tested result against the push receipt before the recorder can do any writes. A push receipt that carries a
+ * `diagnostic` or `historical` key AT ALL is refused, whatever its value (`"true"`, `1`, `"yes"`, `false`, `null`): `pushTrain` never
+ * writes either, so one is not ours, and an odd flag is not proof (#8001).
+ */
 export function recordInputs(result, receipt, signature) {
   const validSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
   const validPr = (p) => p && Number.isSafeInteger(p.number) && p.number > 0 && validSha(p.head);
@@ -406,7 +410,7 @@ export function recordInputs(result, receipt, signature) {
       !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
       result.baseMain !== receipt.baseMain ||
       result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
-      receipt.diagnostic === true || receipt.historical === true || !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
+      receipt.diagnostic !== undefined || receipt.historical !== undefined || !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
       !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
     throw new DataError('invalid test result or push receipt');
   const key = (p) => `${p.number}:${p.head}`;
@@ -681,8 +685,21 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** The default runner: run a command without a shell. Returns `{ code, stdout, stderr }`. */
+/**
+ * #5976 item 4: settings every git of the train runs with, as command-line configuration (GIT_CONFIG_COUNT outranks every
+ * file): a git directory a batch reached could otherwise name a command for git to run as the operator.
+ */
+export const TRAIN_GIT_CONFIG = [['core.fsmonitor', 'false'], ['core.untrackedCache', 'false']];
+export function trainGitEnv(from = process.env) {
+  const n = Number.parseInt(from.GIT_CONFIG_COUNT ?? '0', 10);
+  const base = Number.isSafeInteger(n) && n > 0 ? n : 0;
+  const env = { ...from, GIT_CONFIG_COUNT: String(base + TRAIN_GIT_CONFIG.length) };
+  TRAIN_GIT_CONFIG.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${base + i}`] = k; env[`GIT_CONFIG_VALUE_${base + i}`] = v; });
+  return env;
+}
+
 export function spawnRunner(cmd, args) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(cmd === 'git' ? { env: trainGitEnv() } : {}) });
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ? String(r.error) : '') };
 }
 

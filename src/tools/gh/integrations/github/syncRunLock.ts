@@ -15,6 +15,7 @@
  * pooled client gives no guarantee that the release runs on the same one.
  */
 import { Client } from 'pg';
+import { countRawStatement } from '../../../../shared/lib/telemetry/rawStatement.js';
 
 export const SYNC_RUN_LOCK_PREFIX = 'hadron:git-sync:';
 
@@ -45,7 +46,8 @@ export async function acquireSyncRunLock(memoryId: string): Promise<() => Promis
   });
   try {
     await client.connect();
-    await client.query('SELECT pg_advisory_lock_shared(hashtext($1))', [syncRunLockKey(memoryId)]);
+    // #7100: both statements counted in the enclosing pass or request by a fixed label, never by their SQL or memory id.
+    await countRawStatement('syncRunLock', 'lock', () => client.query('SELECT pg_advisory_lock_shared(hashtext($1))', [syncRunLockKey(memoryId)]));
   } catch (error) {
     await client.end().catch(() => {});
     throw error;
@@ -55,7 +57,7 @@ export async function acquireSyncRunLock(memoryId: string): Promise<() => Promis
     if (released) return;
     released = true;
     try {
-      await client.query('SELECT pg_advisory_unlock_shared(hashtext($1))', [syncRunLockKey(memoryId)]);
+      await countRawStatement('syncRunLock', 'unlock', () => client.query('SELECT pg_advisory_unlock_shared(hashtext($1))', [syncRunLockKey(memoryId)]));
     } catch {
       // Ending the connection below releases the lock regardless.
     } finally {
