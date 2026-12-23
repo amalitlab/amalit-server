@@ -2,6 +2,7 @@
  * hadron-internal#153 — TEST SUPPORT ONLY: the body-end pass as it is on main at acc095395c, unchanged but for its one import, whose file is inlined. `bodyEndLookups153.test.ts`
  * compares the pass with it. Nothing in production imports it. A change that means to alter the pass's output drops this file and that comparison. #7593 alters it for one shape (a fence on an item's continuation line), and carries that change here, unchanged, so the comparison still holds for every other body.
  * #7716 (PR #7768: a spaced thematic break is no list item to `lastFenceInContainer`) is brought in the same way, as e88b32e9 brought #7583's.
+ * hadron-internal#159 (a bare CR after a fence run no longer throws) is brought in the same way, at the two places the pass reads a fence run.
  * #8029 (two variants of #7716: a settled item fence, and a `<` line no HTML block holds open) is brought in the same way: this file is a MIRROR of the pass's current output, not an
  * independent oracle for `lastFenceInContainer`; what pins that function's answers is `fenceAfterSpacedRule7716.test.ts` and `fenceAfterSpacedRule8029.test.ts`.
  */
@@ -2342,7 +2343,7 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number, anyFen
     }
     const marker = /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(l);
     if (!fenceLine.test(l)) { if (marker) seenItem = true; continue; }
-    const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
+    const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l.split('\r', 1)[0]!)!;
     if (marker) seenItem = true;
     if (run[2]![0] === '`' && run[3]!.includes('`')) continue;
     open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]), afterList: seenItem && (marker || run[1]!.includes('>') || columnAfter(/^[ \t]*/.exec(l)![0]) > 0) };
@@ -2438,7 +2439,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
         continue;
       }
       if (!fenceLine.test(l)) continue;
-      const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
+      const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l.split('\r', 1)[0]!)!;
       if (run[2]![0] === '`' && run[3]!.includes('`')) continue; // no fence: a backtick run with a backtick after it
       open = { ch: run[2]![0]!, len: run[2]!.length, col: indentOf(l) };
     }
