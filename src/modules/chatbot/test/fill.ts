@@ -6,8 +6,9 @@
  * **Order:** `fillAboveCore.ts` calls `fillChatbotForTests()` after billing's. The slot has no second provider, so the
  * order does not change a result.
  *
- * The rule of the setup holds: a filler loads its module when first called, never when this file is imported, because a
- * module a setup file imports is evaluated before a test's `vi.mock` calls take effect.
+ * The rule of the setup holds for what a test mocks: this file imports `chatbot/lib/containerParents.ts` statically, as
+ * the setup file did, because the slot is a record that is read at once. That file imports only types at load and loads
+ * its bodies when a member is asked, so no module a test mocks is evaluated early.
  */
 import { coreNeeds } from '../../core/needs.js';
 import { chatbotContainerParents } from '../lib/containerParents.js';

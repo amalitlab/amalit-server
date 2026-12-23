@@ -35,21 +35,24 @@ describe('chatbot registers its own test fillers (#6897)', () => {
     expect(filled()).toEqual([{ slot: 'containerParents', providers: ['chatbot'] }]);
   });
 
-  it("the slot answers chatbot's own record, and a second fill changes nothing", () => {
+  it("the slot answers chatbot's own record", () => {
+    restore = coreNeeds.clearForTests();
+    fillChatbotForTests();
+    expect(coreNeeds.use('containerParents')()).toBe(chatbotContainerParents);
+  });
+
+  it('a second fill changes nothing: `provide` by the same provider replaces its own function, never adds one', () => {
     restore = coreNeeds.clearForTests();
     fillChatbotForTests();
     fillChatbotForTests();
     expect(filled()).toEqual([{ slot: 'containerParents', providers: ['chatbot'] }]);
-    expect(coreNeeds.use('containerParents')).toBeDefined();
   });
 
-  it("fillAboveCore.ts fills none of chatbot's own slots, and calls chatbot's filler after billing's", () => {
+  it("fillAboveCore.ts fills none of chatbot's own slots, and calls chatbot's filler", () => {
     // Any `<name>.provide(<slot>, 'chatbot', ...)`, whatever the register is called.
     expect(above).not.toMatch(/\.provide\(\s*['"][A-Za-z]+['"]\s*,\s*['"]chatbot['"]/);
-    const b = above.indexOf('fillBillingForTests();');
-    const c = above.indexOf('fillChatbotForTests();');
-    expect(b).toBeGreaterThanOrEqual(0);
-    expect(c).toBeGreaterThan(b);
+    // No order is pinned: the slot has one provider, so where this call sits changes no result.
+    expect(above).toContain('fillChatbotForTests();');
   });
 
   it('chatbot/test/fill.ts imports no module above platform, on any line of any import form', () => {
