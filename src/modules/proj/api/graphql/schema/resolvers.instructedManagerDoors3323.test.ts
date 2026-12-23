@@ -22,7 +22,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3323' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 /** The call as the holder's worker, bound by the transport (the X-Hadron-Session shape) and on the session row. */
 const asWorker = <T>(fn: () => Promise<T>, worker = f.worker) => runAsActor({ workerId: worker.id, agentId: f.agent.id }, fn);

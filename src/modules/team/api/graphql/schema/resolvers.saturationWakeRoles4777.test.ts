@@ -32,7 +32,7 @@ const SERVER_MID: Requirements = { familyIn: ['claude'], minTier: 'mid', role: '
 let appId: string, otherAppId: string, agentId: string, orgId: string;
 let ownerId: string, orgAdminId: string, orgOwnerId: string, platformAdminId: string, memberId: string, outsiderId: string;
 let keyId: string;
-const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 const keyCtx = (): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, roles: [] });
 
 async function evaluate(now = new Date()): Promise<string[]> {

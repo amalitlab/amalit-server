@@ -126,7 +126,7 @@ describe('#2047 chat', () => {
     const recs = await db.servedPrompt.findMany({ where: { chatId: chatNode.id } });
     expect(recs).toHaveLength(1);
     expect(recs[0]!.appId).toBeNull();
-    const asAdmin = (roles: string[], extra: Partial<Context> = {}): Context => ({ db, roles: roles as never, userId: user.id, ...extra, workerCredential: null });
+    const asAdmin = (roles: string[], extra: Partial<Context> = {}): Context => ({ db, roles: roles as never, userId: user.id, workerCredential: null, ...extra });
     expect((await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['ADMIN']))).total).toBe(1);
     expect(await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['READER']))).toEqual({ items: [], total: 0 });
     expect(await (resolvers as any).Chat.servedPrompts({ id: chatNode.id }, {}, asAdmin(['ADMIN'], { impersonation: {} as never }))).toEqual({ items: [], total: 0 });

@@ -995,6 +995,8 @@ export interface InstalledRowCaller {
   clientId?: string | null;
   appId?: string | null;
   sessionId?: string | null;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140): the App manager predicate bounds it. */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 /**
@@ -1058,6 +1060,8 @@ export interface SystemRecordCaller {
   roles?: readonly string[];
   impersonation?: { orgId: string } | null;
   clientId?: string | null;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140). */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 declare const systemRecordMemoBrand: unique symbol;

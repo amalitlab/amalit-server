@@ -150,7 +150,7 @@ describe('#1807 mapped read gates', () => {
     expect(result.canRead).toBe(true);
     expect(result.canWrite).toBe(false);
     expect(result.grants.some(g => g.source === 'APP_MEMBER')).toBe(true);
-    expect(await systemMemoryReadGrants(db, { userId: participantId, impersonation: { orgId: foreignOrgId } }, memoryId)).toEqual([]);
+    expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: participantId, impersonation: { orgId: foreignOrgId } }, memoryId)).toEqual([]);
   });
 
   it('rejects a mismatched Agent tenant pointer', async () => {
@@ -161,7 +161,7 @@ describe('#1807 mapped read gates', () => {
 
   it('rejects a deleted owning org even for a platform manager', async () => {
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
-    expect(await systemMemoryReadGrants(db, { userId: foreignId, roles: ['ADMIN'] }, memoryId)).toEqual([]);
+    expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: foreignId, roles: ['ADMIN'] }, memoryId)).toEqual([]);
   });
 
 });

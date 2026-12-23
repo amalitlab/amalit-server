@@ -102,7 +102,7 @@ describe('appKeysPage', () => {
   let users: Record<string, string>;
   let appId: string;
   let otherAppId: string;
-  const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra, workerCredential: null });
+  const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], workerCredential: null, ...extra });
 
   async function seedKeys(target: string, n: number, over: Record<string, unknown> = {}) {
     await db.appKey.createMany({
@@ -221,7 +221,7 @@ describe('appKeysPage', () => {
 describe('myUserApiKeysPage', () => {
   let user: string;
   let other: string;
-  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
   async function seedUserKeys(userId: string, n: number, over: Record<string, unknown> = {}) {
     await db.userApiKey.createMany({
@@ -305,7 +305,7 @@ describe('agent subscription pages', () => {
   let subscriber: string;
   let agent: { id: string };
   let otherAgent: { id: string };
-  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
   async function newUser(prefix: string) {
     return (await db.user.create({ data: { id: generateId(), handle: `${prefix}-${generateId()}` } })).id;

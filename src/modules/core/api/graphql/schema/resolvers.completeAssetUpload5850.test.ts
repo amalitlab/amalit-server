@@ -55,7 +55,7 @@ function stage() {
   });
   return { uploadId, assetId };
 }
-const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), ...extra, workerCredential: null });
+const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), workerCredential: null, ...extra });
 const complete = (uploadId: string, ctx: Context) => resolvers.Mutation.completeAssetUpload({}, { input: { uploadId } }, ctx);
 
 describe('#5850 completeAssetUpload after the owner\'s Agent subscription is revoked', () => {

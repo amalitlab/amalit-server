@@ -69,7 +69,7 @@ let foreignApp: string;
 let secret: { id: string; urn: string };
 let pub: { id: string; urn: string };
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 const urnOf = (a: { urn: string }) => `hrn:agent:${a.urn}`;
 const nobody = () => `hrn:agent:${orgA.urn}:nobody`;
 

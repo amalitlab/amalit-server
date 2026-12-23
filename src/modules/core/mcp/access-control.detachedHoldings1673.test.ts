@@ -92,7 +92,7 @@ async function detached(path: Path) {
   return { owner, other, orgOwner, orgAdmin, platformAdmin, org, juno, holdings, second, unrelated, replacement, appsOfJuno, sessionOf };
 }
 
-const user = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: [], clientId: `user:${userId}`, ...extra, workerCredential: null });
+const user = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: [], clientId: `user:${userId}`, workerCredential: null, ...extra });
 
 async function reach(auth: AuthContext, memoryId: string, name: string) {
   const listing = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {}).catch((e: Error) => e.message);

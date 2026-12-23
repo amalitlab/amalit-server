@@ -190,7 +190,7 @@ describe('tickersPage', () => {
 describe('dashboardWidgetPresetsPage', () => {
   let user: { id: string };
   let other: { id: string };
-  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
   async function seedPresets(userId: string, n: number, type: string = 'USAGE_ACTIVITY', prefix = 'P') {
     await db.dashboardWidgetPreset.createMany({

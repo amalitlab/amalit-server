@@ -14,7 +14,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides, workerCredential: null };
+  return { db, workerCredential: null, ...overrides };
 }
 
 // findNodes replaced the deleted Query.nodes. Access-scoping is identical

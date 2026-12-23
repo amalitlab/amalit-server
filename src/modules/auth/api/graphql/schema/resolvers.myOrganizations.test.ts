@@ -32,7 +32,7 @@ let org: { id: string; urn: string };
 let user: { id: string };
 
 function ctx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['OWNER'], ...overrides, workerCredential: null };
+  return { db, userId, roles: ['OWNER'], workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

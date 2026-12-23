@@ -24,7 +24,7 @@ const Q = resolvers.Query as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3321' };
 const badClaim = { kind: 'TASK', ref: 'hrn:agenttask:nowhere:AT404' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const asBoss = () => ctx({ userId: f.boss.id });
 /** The call as the holder's worker, bound by the transport (the X-Hadron-Session shape) and on the session row. */

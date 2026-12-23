@@ -14,7 +14,7 @@ import { endSessionFirstWins } from './resolvers.mutation.session.js';
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-17' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const answer = async (p: Promise<unknown>) => { try { await p; return { code:'RESOLVED' }; } catch(e: any) { return {code:e.extensions?.code,message:e.message}; } };
 const instructionEvents = () => db.agentTeamEvent.findMany({where:{appId:f.app.id},orderBy:{id:'asc'}}).then(es=>es.filter(e=>(e.payload as any)?.instruction));

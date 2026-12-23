@@ -111,8 +111,8 @@ function ctx(over: Partial<Context> = {}): Context {
     // These tests target condition validation, so pre-seed the per-request
     // read cache the check consults rather than mock the whole read-set query.
     memoryReadCache: new Map([['mem-1', Promise.resolve(true)]]),
-    ...over,
     workerCredential: null,
+    ...over,
   };
 }
 

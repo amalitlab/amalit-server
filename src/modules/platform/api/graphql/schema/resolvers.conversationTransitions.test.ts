@@ -17,7 +17,7 @@ let systemMemory: { id: string };
 let appId: string;
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides, workerCredential: null };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, workerCredential: null, ...overrides };
 }
 function userCtx(userId: string): Context {
   return { workerCredential: null, db, roles: ['READER'], userId };

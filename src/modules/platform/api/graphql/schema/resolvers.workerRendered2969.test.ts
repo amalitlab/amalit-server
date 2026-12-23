@@ -12,7 +12,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const rendered = async (w: any, c: Context) => [await W.renderedSignature(w, {}, c), await W.renderedTrailer(w, {}, c)];
 const bind = (llmModel: string | undefined = 'm-1') =>
   M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true, llmModel } }, ctx());

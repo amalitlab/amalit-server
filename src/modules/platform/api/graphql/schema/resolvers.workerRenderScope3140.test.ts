@@ -11,7 +11,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, workerA: any, workerB: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], workerCredential: null, ...extra });
 const bind = async (worker: any, llmModel: string) => {
   const s = await M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true, llmModel } }, ctx());
   return (s.session?.id ?? s.id) as string;

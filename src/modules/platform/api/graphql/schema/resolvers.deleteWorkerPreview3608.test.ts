@@ -23,7 +23,7 @@ const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3608' };
 const passed = (id: string) => ({ workerId: id, attestationRequired: true });
 let f: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const preview = (c: Context = ctx(), workerRef: string = f.target.id, claim?: unknown) => Q.deleteWorkerPreview({}, { workerRef, instruction: claim }, c);
 const remove = (workerRef: string = f.target.id, c: Context = ctx(), claim?: unknown) =>

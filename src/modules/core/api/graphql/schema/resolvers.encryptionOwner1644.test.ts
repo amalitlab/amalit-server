@@ -58,7 +58,7 @@ async function snapshot() {
   };
 }
 
-const ownerCtx = (overrides: Partial<Context> = {}): Context => ({ db, userId: ownerId, roles: ['READER'], ...overrides, workerCredential: null });
+const ownerCtx = (overrides: Partial<Context> = {}): Context => ({ db, userId: ownerId, roles: ['READER'], workerCredential: null, ...overrides });
 
 describe('#1644 encryption authority', () => {
   it.each(['same-org App key', 'bound App key', 'sibling App key', 'org admin', 'platform admin', 'App member', 'impersonated owner'])('%s cannot convert a registered private memory', async kind => {

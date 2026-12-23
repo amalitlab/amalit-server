@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const Q = resolvers.Query as any, M = resolvers.Mutation as any;
 let orgId: string, appId: string, foreignAppId: string, agentId: string, workerId: string;
 let manager: { id: string }, owner: { id: string }, member: { id: string }, outsider: { id: string };
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 const get = (c = ctx(manager.id), appRef = appId) => Promise.resolve().then(() => Q.appDeliverySettings({}, { appRef }, c));
 const set = (input: Record<string, unknown>, c = ctx(manager.id), appRef = appId) =>
   Promise.resolve().then(() => M.setAppDeliverySettings({}, { appRef, input }, c));

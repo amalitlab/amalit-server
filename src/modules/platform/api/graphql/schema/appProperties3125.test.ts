@@ -24,7 +24,7 @@ let orgId: string, appId: string, appUrn: string, otherAppId: string, personalAp
 let manager: { id: string }, owner: { id: string }, member: { id: string }, outsider: { id: string }, personalOwner: { id: string };
 let ada: { id: string; slug: string };
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 const set = (properties: unknown, c = ctx(manager.id), appRef = appId, expectedRevision?: number) =>
   Promise.resolve().then(() => M.setAppProperties({}, { appRef, properties, expectedRevision }, c));
 const read = async (c = ctx(manager.id), id = appId) => {

@@ -40,7 +40,7 @@ let memoryId: string;
 let userId: string;
 
 function appCtx(overrides: Partial<Context> = {}): Context {
-  return { db, appId: app.id, roles: [], organizationId: org.id, ...overrides, workerCredential: null };
+  return { db, appId: app.id, roles: [], organizationId: org.id, workerCredential: null, ...overrides };
 }
 /** The session owner holding the cached key. */
 const keyed = (): Context => appCtx({ userId, sessionId });

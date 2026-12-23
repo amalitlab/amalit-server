@@ -27,7 +27,7 @@ describe('#2862 — Query.chatServedPrompts', () => {
 
   const user = async (tag: string, roles: string[] = ['READER']) =>
     (await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `c2862-${tag}-${generateId().slice(0, 6)}`, roles: roles as never } })).id;
-  const ctxFor = (who: string, extra: Partial<Context> = {}): Context => ({ db, userId: u[who], roles: ['READER'], ...extra, workerCredential: null });
+  const ctxFor = (who: string, extra: Partial<Context> = {}): Context => ({ db, userId: u[who], roles: ['READER'], workerCredential: null, ...extra });
   const query = (who: string, id = chatId, args: Record<string, unknown> = {}, extra: Partial<Context> = {}) =>
     R.Query.chatServedPrompts({}, { chatId: id, ...args }, ctxFor(who, extra));
   const field = (who: string, id = chatId, args: Record<string, unknown> = {}, extra: Partial<Context> = {}) =>

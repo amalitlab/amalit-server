@@ -193,8 +193,8 @@ describe('#2044 install memory — after the App is soft-deleted (ruling A, R45)
   it('the audience is computed once: a deleted App yields record+delete for managers only', async () => {
     const f = await deleted();
     const row = await db.memory.findUniqueOrThrow({ where: { id: f.install.id } });
-    expect(await installMemoryAudience(db, { userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
-    expect(await installMemoryAudience(db, { userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
   });
 });
 

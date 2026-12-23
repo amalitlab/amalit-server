@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3599' };
 let f: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const preview = (c = ctx(), workerRef = f.target.id, claim?: unknown) => Q.deleteWorkerPreview({}, { workerRef, instruction: claim }, c);
 const remove = (workerRef = f.target.id) => M.deleteWorker({}, { workerRef, confirmNoExternalAttribution: true }, ctx());

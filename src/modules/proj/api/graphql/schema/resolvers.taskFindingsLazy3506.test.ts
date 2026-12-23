@@ -32,8 +32,8 @@ const keyXCtx = (extra: Partial<Context> = {}): Context => ({
   appId: appX.id,
   appKeyId: keyX.id,
   roles: [],
-  ...extra,
   workerCredential: null,
+  ...extra,
 });
 const keyYCtx = (): Context => ({
   workerCredential: null,

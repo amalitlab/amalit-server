@@ -46,7 +46,7 @@ let app: { id: string };
 let server: { id: string };
 
 function ctxFor(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, roles: [], userId, ...overrides, workerCredential: null };
+  return { db, roles: [], userId, workerCredential: null, ...overrides };
 }
 
 function platformAdminCtx(): Context {

@@ -22,7 +22,7 @@ import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 const M = resolvers.Mutation as any;
 
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function expectCode(p: Promise<unknown>, code: string) {
   try {

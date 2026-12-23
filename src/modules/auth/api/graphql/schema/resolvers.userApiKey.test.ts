@@ -18,13 +18,13 @@ let user: { id: string };
 let otherUser: { id: string };
 
 function userCtx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...overrides, workerCredential: null };
+  return { db, userId, roles: ['READER'], workerCredential: null, ...overrides };
 }
 
 function appKeyCtx(appId: string, overrides: Partial<Context> = {}): Context {
   // AppKey-resolved caller: no userId set; matches what resolveAppKey
   // returns from src/middleware/auth.ts.
-  return { db, appId, roles: [], ...overrides, workerCredential: null };
+  return { db, appId, roles: [], workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

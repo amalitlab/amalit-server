@@ -5,7 +5,7 @@ import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o, workerCredential: null });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 // Admin context → getAccessibleMemoryIds returns null (all memories accessible).
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-fn' });
 

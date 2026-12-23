@@ -16,7 +16,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start()); afterAll(() => server.stop());
 let f: any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'synthetic3386:turn' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const list = (args: Record<string, unknown> = {}, c = ctx()) => Q.automationTeamSnapshotGrants({}, { appRef: f.app.id, ...args }, c);
 const refusal = async (p: Promise<unknown>) => { try { await p; return { code: 'RESOLVED', message: '' }; } catch (e: any) { return { code: e.extensions?.code, message: e.message }; } };
 const events = () => db.agentTeamEvent.findMany({ where: { appId: f.app.id } });

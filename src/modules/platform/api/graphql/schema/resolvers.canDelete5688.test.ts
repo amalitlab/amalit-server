@@ -13,7 +13,7 @@ import { previewAppDeleteAuthority } from './appDeleteAccess.js';
 
 const memoryField = (resolvers.Memory as any).canDelete;
 const appField = (resolvers.App as any).canDelete;
-const context = (userId?: string, extra: object = {}) => ({ db, userId, roles: [], ...extra, workerCredential: null }) as Context;
+const context = (userId?: string, extra: object = {}) => ({ db, userId, roles: [], workerCredential: null, ...extra }) as Context;
 let org: any, app: any, agent: any, shared: any, personal: any, privateMemory: any, owned: any, system: any, install: any, userApp: any;
 let users: Record<string, any>;
 beforeEach(async () => {

@@ -39,7 +39,7 @@ const authOf = (userId: string, extra: Partial<AuthContext> = {}) =>
   ({ userId, roles: ['READER'], clientId: `user:${userId}`, organizationId: org.id, ...extra }) as AuthContext;
 const mcp = (userId: string, extra: Partial<AuthContext> = {}) =>
   createTestableMcpServer(authOf(userId, extra), { sessionId: `cmt-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-const gqlCtx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
+const gqlCtx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 
 /** The refusal code a GraphQL call raises, or NO_ERROR. */
 const gqlCode = async (p: Promise<unknown>) => {

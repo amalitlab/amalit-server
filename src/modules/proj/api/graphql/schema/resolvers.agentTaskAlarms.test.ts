@@ -22,7 +22,7 @@ const Q = resolvers.Query as any;
 const F = resolvers as any;
 
 function ctx(userId?: string, extra: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...extra, workerCredential: null };
+  return { db, userId, roles: ['READER'], workerCredential: null, ...extra };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {

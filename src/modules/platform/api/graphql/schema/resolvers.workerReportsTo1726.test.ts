@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = resolvers as any;
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try { await p; return 'NO_ERROR'; } catch (e) {

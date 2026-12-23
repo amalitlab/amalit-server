@@ -15,7 +15,7 @@ import { composeWorkerPrompt, describeServedWorker } from './resolvers.worker.js
 
 const M = resolvers.Mutation as any;
 let org: any, app: any, agent: any, admin: any, worker: any, memoryId: string;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], workerCredential: null, ...extra });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 const bind = () => M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true, llmModel: 'm-1' } }, ctx());
 const records = () => db.servedPrompt.findMany({ orderBy: { servedAt: 'asc' } });

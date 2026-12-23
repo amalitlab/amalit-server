@@ -23,7 +23,7 @@ let secretApp: { id: string };
 let plaintextApp: { id: string };
 
 function appCtx(appId: string, overrides: Partial<Context> = {}): Context {
-  return { db, appId, roles: [], organizationId: orgA.id, ...overrides, workerCredential: null };
+  return { db, appId, roles: [], organizationId: orgA.id, workerCredential: null, ...overrides };
 }
 
 // Exercise encrypted writes as the real session owner with an App selection.

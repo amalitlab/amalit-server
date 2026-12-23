@@ -23,7 +23,7 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 let ownerId: string; let orgId: string; let appId: string; let secretId: string;
 let workerId: string; let otherWorkerId: string; let clientId: string; let grantId: string;
-const ctx = (userId = ownerId, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
+const ctx = (userId = ownerId, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const asWorker = <T>(id: string | null, fn: () => Promise<T>) => runAsActor({ workerId: id, agentId: null }, fn);
 
 async function issue(holderRef = workerId, issuer = ownerId) {

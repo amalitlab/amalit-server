@@ -44,7 +44,7 @@ let teamDan: { id: string };
 let teamPia: { id: string };
 let umaScout: { id: string };
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 
 async function user(n: number) {
   return db.user.create({

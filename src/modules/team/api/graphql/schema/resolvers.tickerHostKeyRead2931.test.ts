@@ -51,8 +51,8 @@ let adaDeleted: { id: string };
 let onY: { id: string };
 let setupUses: string[];
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
-const keyCtx = (k: { id: string }, extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: k.id, roles: [], ...extra, workerCredential: null });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
+const keyCtx = (k: { id: string }, extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: k.id, roles: [], workerCredential: null, ...extra });
 
 async function refusal(p: Promise<unknown>): Promise<{ message: string; extensions: unknown }> {
   try { await p; } catch (e) {

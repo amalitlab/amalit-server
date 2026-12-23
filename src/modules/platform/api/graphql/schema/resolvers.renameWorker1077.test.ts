@@ -14,7 +14,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, jonas: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const rename = (w: { id: string }, name: string, c = ctx()) => M.renameWorker({}, { workerRef: w.id, name }, c);
 const cast = (name: string, c = ctx()) => M.castWorker({}, { appRef: app.id, agentRef: agent.id, name }, c);
 const row = (w: { id: string } = jonas) => db.worker.findUniqueOrThrow({ where: { id: w.id } });

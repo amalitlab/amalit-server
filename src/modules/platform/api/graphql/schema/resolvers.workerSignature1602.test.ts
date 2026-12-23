@@ -15,7 +15,7 @@ const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.W
 const SIG = '— [{{worker.name}}, {{worker.role}}]({{worker.url}}) · {{session.llmModel}}';
 const TRL = 'Worker: {{worker.name}} ({{worker.role}}) <{{worker.url}}>';
 let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const update = (args: object, c = ctx()) => M.updateWorker({}, { workerRef: worker.id, ...args }, c);
 const row = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } }) as Promise<any>;
 beforeEach(async () => {

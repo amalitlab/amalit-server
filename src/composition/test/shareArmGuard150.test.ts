@@ -131,7 +131,7 @@ let orgId: string, grantee: string, owner: string;
 let shared: { id: string; organizationId: string | null; class: string; userMemoryOfAgentId: string | null };
 
 const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra, workerCredential: null });
+  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], workerCredential: null, ...extra });
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 
 /**

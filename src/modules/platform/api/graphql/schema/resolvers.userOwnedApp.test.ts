@@ -22,7 +22,7 @@ import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 
 function ctx(over: Partial<Context> = {}): Context {
-  return { db, ...over, workerCredential: null };
+  return { db, workerCredential: null, ...over };
 }
 
 let ownerId: string;

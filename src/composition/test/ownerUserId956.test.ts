@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
 
-const context = (userId?: string, extra: object = {}) => ({ db, userId, roles: [], ...extra, workerCredential: null }) as Context;
+const context = (userId?: string, extra: object = {}) => ({ db, userId, roles: [], workerCredential: null, ...extra }) as Context;
 const field = (type: 'Agent' | 'App' | 'Memory', row: { id: string }, ctx: Context) =>
   (resolvers[type] as any).ownerUserId(row, {}, ctx) as Promise<string | null> | string | null;
 

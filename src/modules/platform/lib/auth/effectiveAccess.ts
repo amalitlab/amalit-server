@@ -177,6 +177,7 @@ async function memoryGrants(
 ): Promise<ServerGrant[]> {
   if (memory.class === 'system') {
     return systemMemoryReadGrants(db, {
+      workerCredential: null, // the SUBJECT's access is judged here, another person than the caller (#8140)
       userId: subject.id, roles: subject.roles,
       impersonation: restrictOrgId ? { orgId: restrictOrgId } : null,
     }, memory.id);

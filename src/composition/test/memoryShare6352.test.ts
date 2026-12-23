@@ -35,9 +35,9 @@ let appA: string, appB: string;
 let freeW: Mem, freeR: Mem, inA: Mem, inB: Mem, privateShared: Mem, departedShare: Mem;
 
 const signIn = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [], ...extra, workerCredential: null });
+  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [], workerCredential: null, ...extra });
 const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra, workerCredential: null });
+  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], workerCredential: null, ...extra });
 
 async function personal(name: string, userId: string, extra: Record<string, unknown> = {}): Promise<Mem> {
   return db.memory.create({

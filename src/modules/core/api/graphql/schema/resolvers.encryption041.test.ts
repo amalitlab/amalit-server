@@ -31,7 +31,7 @@ let memoryId: string;
 let nodeId: string;
 
 function ownerCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['READER'], userId: owner.id, ...overrides, workerCredential: null };
+  return { db, roles: ['READER'], userId: owner.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

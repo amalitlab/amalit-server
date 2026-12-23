@@ -17,7 +17,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides, workerCredential: null };
+  return { db, workerCredential: null, ...overrides };
 }
 
 let handled: { id: string }; // user WITH a handle already set

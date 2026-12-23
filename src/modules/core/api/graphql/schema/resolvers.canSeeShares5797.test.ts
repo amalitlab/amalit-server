@@ -10,7 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Memory as any;
-const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], ...over, workerCredential: null });
+const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], workerCredential: null, ...over });
 
 let owner: { id: string };
 let grantee: { id: string };

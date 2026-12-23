@@ -30,7 +30,7 @@ beforeEach(async () => {
   ownerId = owner.id; appId = app.id; memoryId = memory.id; memoryUrn = memory.urn; assetId = asset.id;
 });
 
-const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), ...extra, workerCredential: null });
+const context = (extra: Partial<Context> = {}): Context => ({ db, userId: ownerId, appId, roles: ['READER'], apiKeyId: generateId(), workerCredential: null, ...extra });
 describe('#5669 asset gates preserve caller authority', () => {
   it('lets the direct owner list and download after subscription revocation', async () => {
     const ctx = context();

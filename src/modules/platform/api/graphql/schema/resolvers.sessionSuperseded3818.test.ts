@@ -348,7 +348,7 @@ it.each([{}, { clientId: 'machine' }, { userId: 'actor', impersonation: {} as an
 });
 it.each([{}, { clientId: 'machine' }, { userId: 'actor', impersonation: {} as any }])('does not classify supersession state for an ineligible acting principal (%j)', async principal => {
   const lookup = vi.spyOn(db.session, 'findUnique').mockRejectedValue(new Error('synthetic session-store fault'));
-  try { await expect(refuseSupersededSession({ db, ...principal, workerCredential: null }, generateId())).resolves.toBeUndefined(); }
+  try { await expect(refuseSupersededSession({ db, workerCredential: null, ...principal }, generateId())).resolves.toBeUndefined(); }
   finally { lookup.mockRestore(); }
 });
 

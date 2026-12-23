@@ -18,7 +18,7 @@ let orgId: string;
 let appId: string;
 let personalAppId: string;
 let users: Record<string, string>;
-const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], workerCredential: null, ...extra });
 const snapshot = () => db.appKey.findMany({ where: { appId: { in: [appId, personalAppId] } }, orderBy: { id: 'asc' } });
 async function seedKey(target = appId) {
   return db.appKey.create({ data: { appId: target, keyHash: generateId(), keyPreview: 'test' } });

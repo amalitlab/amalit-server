@@ -20,7 +20,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides, workerCredential: null };
+  return { db, workerCredential: null, ...overrides };
 }
 
 const call = (user: string, resource: string, caller: Context) =>

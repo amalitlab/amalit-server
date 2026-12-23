@@ -21,7 +21,7 @@ const M = resolvers.Mutation as any;
 const AppFields = resolvers.App as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-17' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const answer = async (p: Promise<unknown>) => { try { await p; return { code: 'RESOLVED' }; } catch (e: any) { return { code: e.code ?? e.extensions?.code, message: e.message }; } };
 const call = (instruction: unknown, c: Context, enabled: boolean) =>

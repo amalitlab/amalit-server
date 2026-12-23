@@ -40,11 +40,11 @@ let secondAgentId: string;
 let user: { id: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides, workerCredential: null };
+  return { db, workerCredential: null, ...overrides };
 }
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: user.id, ...overrides, workerCredential: null };
+  return { db, roles: ['ADMIN'], userId: user.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

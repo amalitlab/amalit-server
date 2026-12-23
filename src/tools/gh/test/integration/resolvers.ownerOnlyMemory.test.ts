@@ -21,7 +21,7 @@ vi.mock('../../integrations/github/syncGraphFromGithub.js', () => ({
 }));
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides, workerCredential: null };
+  return { db, workerCredential: null, ...overrides };
 }
 
 // PR3: Query.nodes was replaced by Query.findNodes. This helper preserves the

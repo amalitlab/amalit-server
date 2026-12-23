@@ -50,7 +50,7 @@ let otherApp: { id: string; urn: string };
 let key: { id: string };
 let otherKey: { id: string };
 
-const as = (name: keyof typeof users, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra, workerCredential: null });
+const as = (name: keyof typeof users, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], workerCredential: null, ...extra });
 const keyUrn = (appUrn: string, keyId: string) => `hrn:appkey:${appUrn}:${keyId}`;
 const resolve = (u: string, c: Context) => gql(RESOLVE, c, { u });
 

@@ -25,7 +25,7 @@ let org: any, other: any, admin: any, owner: any, contributor: any, revoked: any
 let app: any;
 let seq = 0;
 
-const ctxOf = (user: any, extra: Partial<Context> = {}): Context => ({ db, userId: user.id, roles: user.roles ?? [], ...extra, workerCredential: null });
+const ctxOf = (user: any, extra: Partial<Context> = {}): Context => ({ db, userId: user.id, roles: user.roles ?? [], workerCredential: null, ...extra });
 const caught = async (p: Promise<unknown>) => {
   try { await p; return { ok: true as const }; } catch (e: any) { return { ok: false as const, code: e?.extensions?.code as string, message: e?.message as string }; }
 };

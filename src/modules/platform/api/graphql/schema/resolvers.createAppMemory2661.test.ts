@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
 let org: any, foreign: any, app: any, agent: any;
 let admin: any, owner: any, member: any, revoked: any, outsider: any, participant: any;
-const ctx = (u?: string, extra: Partial<Context> = {}): Context => ({ db, userId: u, roles: [], ...extra, workerCredential: null });
+const ctx = (u?: string, extra: Partial<Context> = {}): Context => ({ db, userId: u, roles: [], workerCredential: null, ...extra });
 const create = (c = ctx(admin.id), args: any = {}) => {
   expect(M.createAppMemory, 'new creation operation must exist').toBeTypeOf('function');
   return M.createAppMemory({}, { appRef: app.id, name: 'App Notes', ...args }, c);

@@ -25,7 +25,7 @@ let reader: { id: string };
 let outsider: { id: string };
 let memory: { id: string };
 
-const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
+const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const N = (resolvers as unknown as { Node: Record<string, (n: any, a: unknown, c: Context) => Promise<any>> }).Node;

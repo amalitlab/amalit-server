@@ -68,7 +68,7 @@ async function build(records: number, appCount: number) {
 }
 
 const ctxOf = (who: string, extra: Partial<Context> = {}): Context =>
-  ({ db, userId: users[who], roles: who === 'platform' ? ['ADMIN'] : ['READER'], ...extra, workerCredential: null });
+  ({ db, userId: users[who], roles: who === 'platform' ? ['ADMIN'] : ['READER'], workerCredential: null, ...extra });
 
 /** The unbatched per-row answer: the gate the list must agree with. */
 const pointIds = async (ctx: Context, candidates: Row[]) => {
