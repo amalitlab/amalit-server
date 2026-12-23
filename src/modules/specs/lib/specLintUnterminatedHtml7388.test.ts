@@ -4,9 +4,18 @@
  * (`judgeBodyEnd`), so the two agree about what "unterminated" means.
  */
 import { describe, expect, it, vi } from 'vitest';
+import type { judgeBodyEnd as JudgeBodyEnd } from './specDocument/render.js';
 import { BODY_END_MAX_CHARS, BODY_END_REQUEST_BUDGET_MS, SPEC_LINT_MAX_FINDINGS, lintSpec, newBodyEndBudget, useBodyEndClock, type SpecLintFinding } from './specLint.js';
 import { retirementBanner } from './retireSpecText.js';
-import { anchorOf, renderSpecDocument, type DocPart, type LinkResolution } from './specDocument/render.js';
+import { anchorOf, renderSpecDocument, storedLineOf, type DocPart, type LinkResolution } from './specDocument/render.js';
+
+// #7780: the judgement the lint asks for is replaced for one test (a judgement that throws), by the real one everywhere else.
+const judging = vi.hoisted(() => ({ fail: null as Error | null }));
+vi.mock('./specDocument/render.js', async (importActual) => {
+  const actual = await importActual<typeof import('./specDocument/render.js')>();
+  const judgeBodyEnd: typeof JudgeBodyEnd = (stored) => { if (judging.fail) throw judging.fail; return actual.judgeBodyEnd(stored); };
+  return { ...actual, judgeBodyEnd };
+});
 
 const spec = (content: string, extra: Record<string, unknown> = {}) =>
   ({ loc: 'cor:api:120:03', name: 'Format: X [cor:api:120:03]', role: 'spec.format', content, ...extra });
@@ -62,6 +71,24 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
 
   it.each([...BODIES_7376, ...OPEN, ...CLOSED])('%s: the lint reports it exactly when the assembled document rewrites it', (_name, body) => {
     expect(open(body).length > 0).toBe(shown(body) !== body);
+  });
+
+  // #7780 item 2: the lint and the document share one text (`bodyBeforeEndPass`); a corpus of bodies built from pieces, none of which the document
+  // cleans, shows that whenever the document rewrites a body the lint has reported it.
+  it('a corpus of 600 bodies: whenever the document rewrites one, the lint reports it', () => {
+    const pieces = ['Text.', '<pre x=', '<!-- c', '-->', '```js', '```', '~~~', '<div title="a', '"', '</pre>', '<pre x="1">a</pre>', '- a', '  ```', '</x>', '<b>', '<![CDATA[', '`a <i x=`'];
+    let seed = 7780;
+    const next = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    let rewritten = 0;
+    for (let k = 0; k < 600; k += 1) {
+      const lines: string[] = [];
+      for (let n = 1 + next(6); n > 0; n -= 1) { if (lines.length > 0 && next(3) === 0) lines.push(''); lines.push(pieces[next(pieces.length)]!); }
+      const body = lines.join('\n');
+      if (shown(body) !== body) { rewritten += 1; expect(open(body).length > 0, JSON.stringify(body)).toBe(true); }
+    }
+    // the corpus is no vacuous one: it holds bodies the document rewrites, and bodies it does not
+    expect(rewritten).toBeGreaterThan(50);
+    expect(rewritten).toBeLessThan(550);
   });
 
   // The document changes these bodies anyway (heading level, link text, NUL), so the escape itself is what is compared.
@@ -157,6 +184,15 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
       const spent = { spentMs: BODY_END_REQUEST_BUDGET_MS, now: () => 0 };
       expect(lintSpec(spec('Text.\n\n<pre x=', { tags: ['superseded'] }), spent).map((f) => f.rule)).toEqual(['BODY_END_NOT_CHECKED']);
     });
+
+    // #7780 item 11: a retired spec spends request budget like any other, so many of them can push the live specs after them into the WARNING.
+    it('many retired specs can leave the live specs after them not checked', () => {
+      let t = 0;
+      const budget = { spentMs: 0, now: () => { t += BODY_END_REQUEST_BUDGET_MS / 2; return t; } };
+      const retired = (): string[] => lintSpec(spec('Text.\n\n<pre x="1">a</pre>', { tags: ['superseded'] }), budget).map((f) => f.rule);
+      expect([retired(), retired()]).toEqual([[], []]);
+      expect(lintSpec(spec('Text.\n\n<pre x='), budget).map((f) => f.rule)).toEqual(['BODY_END_NOT_CHECKED']);
+    });
   });
 
   // #7719 item 5: only the construct is quoted, never the text before it on its line.
@@ -176,17 +212,39 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     ['a NUL on the line', 'Text.\n\n<pre\u0000 x=', 3],
     ['the construct on the first line', '<pre x=', 1],
     ['text below the closing rule', 'Text.\n\n<pre x=\n\n---\n\n<pre x=', 3],
+    // #7780 item 4: a link on an earlier line is read as text and keeps the line count
+    ['a link on an earlier line', 'See [[cor:api:120:04|the rule]] and [[cor:api:120:05]].\n\n\n<pre x=', 4],
+    ['a link in the title line the document drops', '# See [[cor:api:120:04]]\n\n<pre x=', 3],
   ])('names the stored line: %s', (_name, body, line) => {
     expect(open(body)).toEqual([expect.objectContaining({ line })]);
   });
 
-  it('a body at the length limit, of each hard shape, is judged within a small part of the request budget', () => {
+  // #7780 item 5: the pass judges the stored text with each NUL as U+FFFD (as the document does), so a NUL inside a rule makes it no closing rule, and the
+  // text below it is judged and counted in the same body.
+  it('judges the stored text the pass judged: a NUL inside the closing rule leaves it no rule', () => {
+    expect(open('Text.\n\n---\u0000\n\n<pre x=\n')).toEqual([expect.objectContaining({ line: 5 })]);
+    expect(open('Text.\n\n---\n\n<pre x=\n')).toEqual([]);
+  });
+
+  // #7780 item 4: a line the origins cannot name is no line, never a silent line 1.
+  it.each([
+    ['an index past the last line', 'a\nb', 2, null],
+    ['an index below the first', 'a\nb', -1, null],
+    ['no index', 'a\nb', undefined, null],
+    ['not a whole number', 'a\nb', NaN, null],
+    ['the first line', 'a\nb', 0, 1],
+    ['a line below a CRLF and a bare CR', 'a\r\nb\rc\nd', 2, 4],
+  ])('a stored line from an origin: %s', (_name, text, index, line) => {
+    expect(storedLineOf(text, index)).toBe(line);
+  });
+
+  it('a body at the length limit, of each hard shape, is judged within the request budget', () => {
     for (const unit of ['<a ', '<pre x=', '<!-- ', '```\n<x', '<div title="', 'text [[a:b:1]] more\n', '- i\n  ```\ncode\n```\n</x>\n', '<p>x</p>\n<!--', '&#x2d;<a id=', '<']) {
       const body = `T.\n\n${unit.repeat(Math.ceil(BODY_END_MAX_CHARS / unit.length))}`.slice(0, BODY_END_MAX_CHARS - 7) + '<pre x=';
       expect(body.length, JSON.stringify(unit)).toBe(BODY_END_MAX_CHARS);
       const budget = newBodyEndBudget();
       expect(lintSpec(spec(body), budget).map((f) => f.rule), JSON.stringify(unit)).toContain('BODY_END_UNTERMINATED');
-      // measured at about 14 ms at most; the bound is a hundred times that, so only a change in kind breaks it
+      // measured at about 14 ms at most; the bound is the whole request budget, about a hundred times that, so only a change in kind breaks it
       expect(budget.spentMs, JSON.stringify(unit)).toBeLessThan(BODY_END_REQUEST_BUDGET_MS);
     }
   });
@@ -196,6 +254,22 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     const restore = useBodyEndClock(() => 5);
     try { expect(newBodyEndBudget().now()).toBe(5); expect(performance.now).toBe(real); } finally { restore(); }
     expect(newBodyEndBudget().now()).not.toBe(5);
+  });
+
+  // #7780 item 7: a budget keeps the clock it was made with, and replacements restore in any order.
+  it('a budget made before a clock replacement keeps its clock, and overlapping replacements restore in any order', () => {
+    const before = newBodyEndBudget();
+    const first = useBodyEndClock(() => 1);
+    const second = useBodyEndClock(() => 2);
+    try {
+      expect(before.now()).not.toBe(1);
+      expect(before.now()).not.toBe(2);
+      expect(newBodyEndBudget().now()).toBe(2);
+      first();
+      expect(newBodyEndBudget().now()).toBe(2);
+    } finally { first(); second(); }
+    expect(newBodyEndBudget().now()).not.toBe(2);
+    expect(newBodyEndBudget().now()).not.toBe(1);
   });
 
   it('a body too long to judge says so in a WARNING of its own; text below the closing rule does not count', () => {
@@ -218,8 +292,8 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     ]);
     // a judgement that throws is charged too
     const thrown = { spentMs: 0, now: budget.now };
-    const broken = vi.spyOn(String.prototype, 'lastIndexOf').mockImplementation(() => { throw new Error('judging failed'); });
-    try { expect(() => lintSpec(spec('Text.\n\n<pre x='), thrown)).toThrow('judging failed'); } finally { broken.mockRestore(); }
+    judging.fail = new Error('judging failed');
+    try { expect(() => lintSpec(spec('Text.\n\n<pre x='), thrown)).toThrow('judging failed'); } finally { judging.fail = null; }
     expect(thrown.spentMs).toBe(BODY_END_REQUEST_BUDGET_MS / 2);
     // a spec read without a shared budget has its own
     expect(open('Text.\n\n<pre x=')).toHaveLength(1);
