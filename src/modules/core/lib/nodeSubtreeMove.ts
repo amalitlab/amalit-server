@@ -381,13 +381,9 @@ export async function moveNodeSubtree(
   // the rows as they are under their locks, and a source that moved or a
   // descendant set that changed in the meantime refuses as a retryable move.
   const reconcileIds = [source.id, ...firstDescendants.map((d) => d.id)].sort();
-  // Take the complete Node set before the Memory fence. A merge fold holds
-  // Node locks before its Memory FOR SHARE fence; taking Memory first here
-  // deadlocks when each operation waits on the other's row.
-  for (const id of opts.planOnly ? [] : reconcileIds) {
-    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
-  }
-
+  // #1777 D1777-fence: the Memory rows come before the Node set (A -> C -> P -> M -> N), the order every writer
+  // now takes; the merge fold and relocate batches were flipped in the same change. The mode stays FOR NO KEY
+  // UPDATE (no upgrade later).
   // Reconciliation below can mint a NodeRevision. Fence the source flip before
   // that first history write, including same-memory moves; a cross-memory move
   // also holds the destination flag through the relocation. Take the lock mode
@@ -411,6 +407,16 @@ export async function moveNodeSubtree(
   // hadron-internal#157: a subtree that leaves its memory takes its content along. Asked here, once, for both move surfaces.
   if (crossMemory && opts.principal && !(await readsInOwnRight(tx, opts.principal as AuthContext, srcMemoryId))) {
     throw new MoveNeedsOwnReadError();
+  }
+
+  for (const id of opts.planOnly ? [] : reconcileIds) {
+    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
+  }
+  // #1777 D1777-fence (LOCAL F1): the node rows can be waited on; authority revoked during that wait still refuses.
+  if (!opts.planOnly) {
+    for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
+      await opts.authorizeLockedMemory?.(memoryId);
+    }
   }
 
   for (const id of opts.planOnly ? [] : reconcileIds) {

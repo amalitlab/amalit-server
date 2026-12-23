@@ -706,7 +706,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
 // before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
 // later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
-export const HADRON_SERVER_VERSION = '0.122.0';
+// 0.123.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
+// subtree move is gone. A deadlock victim answers the retryable `MEMORY_WRITE_CONFLICT` on `mergeMemories` (with `partialMerge` when batches
+// had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `amalit_create_parent_node`,
+// `amalit_create_node`, `amalit_update_node` and `amalit_move_node` (create and move still re-run a lost deadlock first). Tool and field
+// descriptions say so. No migration.
+export const HADRON_SERVER_VERSION = '0.123.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

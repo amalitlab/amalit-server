@@ -125,6 +125,7 @@ import {
 } from '../../../../../shared/lib/urn.js';
 import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
+import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
@@ -1805,7 +1806,7 @@ export const memoryMutations = {
       // The parent becomes the new memory's root — its rebased loc is the
       // slug (a valid loc), and the display name is the slug the caller chose.
       const vectorIndexEnabled = newClass === 'knowledge';
-      const { memoryId } = await extractParentNodeGraph(ctx.db, {
+      const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnRead(tx, ctx, source.id),
         sourceMemoryId: source.id,
@@ -1826,7 +1827,7 @@ export const memoryMutations = {
         principal: ctx,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      });
+      }));
 
       // The extract carries the subtree's content but no vectors; stamp every
       // node pending so the sweep embeds it (no-op when not indexed).
