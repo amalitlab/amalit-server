@@ -45,7 +45,8 @@ export function registerContentValidationTools(
       const argumentRefused = typeof session === 'string' && session.length > 0
         && !(await sessionBinding(session));
       const ctx: Context = {
-        db, userId: auth.userId, workerCredential: auth.workerCredential, clientId: auth.clientId,
+        db, userId: auth.userId,
+        workerCredential: auth.workerCredential, clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...requestSession,
         sessionBindingRefused: requestSession.sessionBindingRefused || argumentRefused,

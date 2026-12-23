@@ -3,9 +3,10 @@
  * from `createMcpServerInstance` with no change). Each reads `auth` when it is called, not when the tool is registered:
  * a connection's caller may select an App or bind a session between two calls.
  *
- * One base, {@link callerCtx}, holds what every one of them carries. The scope tools and the object and edge tools take it as it is
- * (their builders are separate names so that a change for one does not reach the other); the recovery, validation and door
- * contexts add what only they need. What a context leaves out decides what the resolver may do with it.
+ * One base, {@link callerCtx}, holds what the scope tools and the object and edge tools carry; each takes it as it is (their
+ * builders are separate names so that a change for one does not reach the other). The recovery and validation contexts add
+ * to the scope context what only they need; the door context is its own, with its transport and replay. What a context
+ * leaves out decides what the resolver may do with it.
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -18,7 +19,8 @@ const callerCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+  userId: auth.userId ?? undefined,
+  workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
   ...mcpContextSessionFields(auth),
@@ -50,7 +52,8 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   transport: 'mcp',
   ...(canReplay ? { governedCanReplay: canReplay } : {}),
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+  userId: auth.userId ?? undefined,
+  workerCredential: auth.workerCredential,
   // #1868: the presented hdr_user_ key, for any gate on the door's path that
   // re-checks it (consistency with the other delegating contexts).
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
