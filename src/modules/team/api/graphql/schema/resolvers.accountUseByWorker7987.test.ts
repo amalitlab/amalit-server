@@ -275,6 +275,12 @@ describe('the App fence', () => {
     expect(await rowsOf()).toEqual([{ account: null, worker: null, task: null, events: 1, ambiguous: 0 }]);
   });
 
+  it('an event both stamped with the App and made in its session counts once, under the session', async () => {
+    const s = await session({ workerId: ada, label: 'team-a' });
+    await use({ sessionId: s, appId: app.id, min: 20 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
+  });
+
   it('a worker ref of another App answers like a worker that does not exist', async () => {
     const s = await session({ workerId: ada, label: 'team-a' });
     await use({ sessionId: s, min: 20 });
