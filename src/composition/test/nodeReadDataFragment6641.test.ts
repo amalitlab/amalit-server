@@ -85,6 +85,22 @@ describe('#6641 GraphQL: a #data address reads the node (acceptance 1)', () => {
   });
 });
 
+describe('#6641 GraphQL: memoryRef does not change the #data reading (acceptance 1)', () => {
+  // PR #8209 LOCAL (Jerry) P3: a URN given with `memoryRef` is read as a URN, so its `#data` reads the node as without one;
+  // a bare loc under `memoryRef` names no URN fragment, so it is read literally and has no parent.
+  it('node(ref: <URN>#data, memoryRef:) returns the node', async () => {
+    const topic = await node('topic', 'TOPIC');
+    expect((await Q.node({}, { ref: `${urn('topic')}#data`, memoryRef: mem.id }, adminCtx()))?.id).toBe(topic.id);
+  });
+
+  it('node(ref: <loc>#data, memoryRef:) reads the loc literally and has no parent', async () => {
+    await node('topic', 'TOPIC');
+    const literal = await node('lit#data', 'LITERAL');
+    expect(await Q.node({}, { ref: 'topic#data', memoryRef: mem.id }, adminCtx())).toBeNull();
+    expect((await Q.node({}, { ref: 'lit#data', memoryRef: mem.id }, adminCtx()))?.id).toBe(literal.id);
+  });
+});
+
 describe('#6641 GraphQL: literal loc first, then the parent (acceptance 2)', () => {
   it('a stored loc that is literally <loc>#data wins over the parent, on both reads', async () => {
     await node('lit', 'PARENT');
@@ -249,6 +265,19 @@ describe('#6641 GraphQL batch: echo and once-only (acceptance 4)', () => {
     const got = await batch([`${urn('topic')}#data`, urn('other'), urn('topic'), topic.id]);
     expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([topic.id, other.id]);
     expect(got.unavailable).toEqual([]);
+  });
+});
+
+describe('#6641 GraphQL batch: the first ref naming a node is the one echoed (acceptance 4)', () => {
+  // PR #8209 LOCAL (Jerry) P3: a node named twice is echoed in `omitted` under the FIRST ref that named it. Two nodes of
+  // 600 kB each pass the 1 MB response cap, so the second is omitted.
+  it('omitted echoes the first of a node\'s refs', async () => {
+    const big = 'x'.repeat(600_000);
+    await node('first', big);
+    await node('second', big);
+    const got = await batch([urn('first'), `${urn('second')}#data`, urn('second')]);
+    expect(got.truncated).toBe(true);
+    expect(got.omitted).toEqual([`${urn('second')}#data`]);
   });
 });
 
