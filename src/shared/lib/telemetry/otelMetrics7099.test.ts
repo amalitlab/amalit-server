@@ -312,6 +312,23 @@ describe('#7099 3c export', () => {
     expect(lines.join('')).not.toContain('otlp.example');
   });
 
+  it('shutdown reaches the wrapped metric exporter even when reporting the held-back failures throws (#7939, Judy, BLIND F1 at f40f8ebc)', async () => {
+    undo.push(redirectLogOutput(() => undefined, 'info'));
+    let clockThrows = false;
+    const inner = {
+      export: (_m: unknown, cb: (r: { code: number; error?: unknown }) => void) => cb({ code: 1, error: new Error('x') }),
+      forceFlush: async () => undefined,
+      shutdown: vi.fn(async () => undefined),
+    } as unknown as PushMetricExporter;
+    const exporter = new FailureReportingMetricExporter(inner, () => { if (clockThrows) throw new Error('clock'); return 0; });
+    const empty = { resource: undefined, scopeMetrics: [] } as unknown as ResourceMetrics;
+    exporter.export(empty, () => undefined); // warned
+    exporter.export(empty, () => undefined); // held back: one failure pending
+    clockThrows = true;
+    await expect(exporter.shutdown()).resolves.toBeUndefined();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
   it('the failure wrapper forwards the inner exporter\'s aggregation choice only when it has one', () => {
     const base: PushMetricExporter = { export: (_m, cb) => cb({ code: 0 }), forceFlush: async () => undefined, shutdown: async () => undefined };
     expect(new FailureReportingMetricExporter(base).selectAggregation).toBeUndefined();
