@@ -119,6 +119,25 @@ describe('the import scan sees every quoting (#7500)', () => {
     ].join('\n');
     expect(importSpecifiers(text)).toEqual(['../x/a.js', '../team/b.js', '../team/c.js', '../team/d.js', '../team/e.js']);
   });
+
+  // #7714: a bare side-effect import is an import, and a comment or a string that merely shows the words is not.
+  it('a bare side-effect import counts, in either quote', () => {
+    expect(importSpecifiers(["import '../team/f.js';", 'import "../team/g.js";', "import type { T } from '../x/t.js';"].join('\n'))).toEqual(['../team/f.js', '../team/g.js', '../x/t.js']);
+  });
+
+  it('a comment that shows an import does not count, whether a line or a block comment', () => {
+    const text = ["// import { y } from '../team/h.js';", "/* import '../team/i.js';", " * await import('../team/j.js'); */", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a string that holds the words of an import does not count', () => {
+    const text = ["const note = \"see: from '../team/k.js'\";", "const call = `import('../team/l.js')`;", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a re-export and a multi-line import are read', () => {
+    expect(importSpecifiers(["export { z } from '../team/m.js';", 'import {', '  a,', "  b,", "} from '../team/n.js';"].join('\n'))).toEqual(['../team/m.js', '../team/n.js']);
+  });
 });
 
 describe("proj's task doors import no file of team (#6890)", () => {
