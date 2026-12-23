@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { orgMutations } from './resolvers.mutation.org.js';
+import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
+import {
+  approveUserMergeConsent, beginUserMergeConsent, MERGE_CONSENT_LIVE_CAP,
+} from '../../../lib/userMergeConsent.js';
+import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+
+// amalit-server#8145, the account-holder half (cor:api:010:02 'Who May Call It', Holger's ruling relayed at #8945,
+// option A): either account's holder starts an ordered-pair merge consent with no platform role. Every refusal stays:
+// an unrelated caller is concealed with the one FORBIDDEN; the forbidden credential classes still refuse; both accounts
+// approve with a fresh login; the 15-minute single-use proof stays bound to its requester. Org support (QYH) and who
+// executes after both approve (QYI) are NOT built here: initiation by an org admin and execution stay as on main.
+
+beforeEach(() => cleanDb(db));
+
+const hash = (proof: string) => createHash('sha256').update(proof).digest('hex');
+const forbidden = { extensions: { code: 'FORBIDDEN' } };
+const consentRequired = { extensions: { code: 'MERGE_CONSENT_REQUIRED' } };
+
+async function people() {
+  const source = await db.user.create({ data: { handle: 'm8145-source' } });
+  const target = await db.user.create({ data: { handle: 'm8145-target' } });
+  const outsider = await db.user.create({ data: { handle: 'm8145-outsider' } });
+  const admin = await db.user.create({ data: { handle: 'm8145-admin', roles: ['ADMIN'] } });
+  return { source, target, outsider, admin };
+}
+
+/** An ordinary person's unbound sign-in JWT context: no platform role. */
+const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
+  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+const begin = (ctx: AuthRequest, source: string, target: string) =>
+  orgMutations.beginMergeUsersConsent({}, { source, target }, ctx);
+const freshLogin = async (proof: string, userId: string, at?: number): Promise<AuthRequest> => {
+  const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
+  return person(userId, { login: { at: at ?? c.createdAt.getTime(), method: 'email' } });
+};
+
+describe('#8145 either account holder starts a merge without a platform role', () => {
+  it('the source account holder starts the ordered-pair consent, bound to them and approved by no one yet', async () => {
+    const p = await people();
+    const r = await begin(person(p.source.id), p.source.id, p.target.id);
+    expect(r).toMatchObject({ proof: expect.any(String), expiresAt: expect.any(Date) });
+    const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(r.proof) } });
+    expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.source.id,
+      scope: 'FULL_CONSOLIDATION', consumedAt: null, sourceLoginAt: null, targetLoginAt: null });
+    expect(c.expiresAt.getTime() - c.createdAt.getTime()).toBe(15 * 60 * 1000);
+  });
+
+  it('the target account holder starts it too, naming the accounts by hrn:user handle', async () => {
+    const p = await people();
+    const r = await begin(person(p.target.id), 'hrn:user:m8145-source', 'hrn:user:m8145-target');
+    const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(r.proof) } });
+    expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.target.id });
+  });
+
+  it('a holder-started proof is approved by both accounts with a fresh login, each in turn', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.source.id), proof, p.source.id, p.target.id)).resolves.toBe(true);
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.target.id), proof, p.source.id, p.target.id)).resolves.toBe(true);
+    const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
+    expect(c.sourceLoginAt).not.toBeNull();
+    expect(c.targetLoginAt).not.toBeNull();
+  });
+
+  it('the library admits a holder as requester under its locks', async () => {
+    const p = await people();
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.target.id, transportRateIdentity({ userId: p.target.id })))
+      .resolves.toMatchObject({ proof: expect.any(String) });
+  });
+});
+
+describe('#8145 every refusal stays', () => {
+  it('an unrelated caller is refused with the one FORBIDDEN, whether the accounts exist, are deleted or are not named at all', async () => {
+    const p = await people();
+    const gone = await db.user.create({ data: { handle: 'm8145-gone', deletedAt: new Date() } });
+    const ctx = person(p.outsider.id);
+    for (const [s, t] of [
+      [p.source.id, p.target.id],
+      [p.target.id, p.source.id],
+      ['hrn:user:m8145-source', 'hrn:user:m8145-target'],
+      [p.source.id, 'hrn:user:no-such-person'],
+      ['hrn:user:no-such-person', 'hrn:user:no-such-other'],
+      [gone.id, p.target.id],
+      ['not a ref', p.target.id],
+    ]) await expect(begin(ctx, s, t)).rejects.toMatchObject(forbidden);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it('a holder naming an account that does not exist or is deleted is refused with the same FORBIDDEN', async () => {
+    const p = await people();
+    const gone = await db.user.create({ data: { handle: 'm8145-gone', deletedAt: new Date() } });
+    for (const other of ['hrn:user:no-such-person', gone.id, 'not a ref'])
+      await expect(begin(person(p.source.id), p.source.id, other)).rejects.toMatchObject(forbidden);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it('a holder cannot merge an account into itself', async () => {
+    const p = await people();
+    await expect(begin(person(p.source.id), p.source.id, p.source.id)).rejects.toMatchObject(consentRequired);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it.each([
+    ['a user API key', { apiKeyId: 'holder-key' }],
+    ['an OAuth client key', { apiKeyId: 'holder-oauth-key', oauthClientId: 'client', oauthScopes: ['read'] }],
+    ['an App key', { appId: 'app', appKeyId: 'app-key' }],
+    ['a session-bound credential', { sessionId: 'worker-session' }],
+    ['an impersonation', { impersonation: { adminUserId: 'admin', sessionId: 'imp' } }],
+    ['no user', { userId: undefined }],
+  ] as const)('a holder through %s is refused FORBIDDEN and nothing is written', async (_label, extra) => {
+    const p = await people();
+    await expect(begin(person(p.source.id, extra as Partial<AuthRequest>), p.source.id, p.target.id)).rejects.toMatchObject(forbidden);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it('the library refuses a requester who is neither a party nor a platform admin, a deleted platform admin and a deleted holder, under its locks', async () => {
+    const p = await people();
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.outsider.id, transportRateIdentity({ userId: p.outsider.id })))
+      .rejects.toMatchObject(consentRequired);
+    await db.user.update({ where: { id: p.admin.id }, data: { deletedAt: new Date() } });
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.admin.id, transportRateIdentity({ userId: p.admin.id })))
+      .rejects.toMatchObject(consentRequired);
+    await db.user.update({ where: { id: p.source.id }, data: { deletedAt: new Date() } });
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.source.id, transportRateIdentity({ userId: p.source.id })))
+      .rejects.toMatchObject(consentRequired);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it('a holder is held to the live-proof cap like any requester', async () => {
+    const p = await people();
+    for (let i = 0; i < MERGE_CONSENT_LIVE_CAP; i++) await begin(person(p.source.id), p.source.id, p.target.id);
+    await expect(begin(person(p.source.id), p.source.id, p.target.id))
+      .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED' } });
+    expect(await db.userMergeConsent.count()).toBe(MERGE_CONSENT_LIVE_CAP);
+  });
+
+  it('a holder-started proof refuses a stale login, an outsider, a swapped pair and an expired proof as approvals', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.target.id, c.createdAt.getTime() - 1), proof, p.source.id, p.target.id))
+      .rejects.toMatchObject(consentRequired);
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.outsider.id), proof, p.source.id, p.target.id))
+      .rejects.toMatchObject(consentRequired);
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.target.id), proof, p.target.id, p.source.id))
+      .rejects.toMatchObject(consentRequired);
+    await db.userMergeConsent.update({ where: { id: c.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await expect(approveUserMergeConsent(await freshLogin(proof, p.target.id), proof, p.source.id, p.target.id))
+      .rejects.toMatchObject(consentRequired);
+    const after = await db.userMergeConsent.findUniqueOrThrow({ where: { id: c.id } });
+    expect([after.sourceLoginAt, after.targetLoginAt]).toEqual([null, null]);
+  });
+});
+
+describe('#8145 execution stays as on main (QYI open)', () => {
+  async function approvedByBoth() {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await approveUserMergeConsent(await freshLogin(proof, p.source.id), proof, p.source.id, p.target.id);
+    await approveUserMergeConsent(await freshLogin(proof, p.target.id), proof, p.source.id, p.target.id);
+    return { ...p, proof };
+  }
+
+  it('the holder who started it cannot execute without a platform role, and nothing moves', async () => {
+    const p = await approvedByBoth();
+    await expect(orgMutations.mergeUsers({}, { input: { source: p.source.id, target: p.target.id, consentProof: p.proof } }, person(p.source.id)))
+      .rejects.toMatchObject(forbidden);
+    expect((await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(p.proof) } })).consumedAt).toBeNull();
+    expect(await db.userMerge.count()).toBe(0);
+  });
+
+  it('a platform admin cannot spend a proof a holder started: the proof stays bound to its requester', async () => {
+    const p = await approvedByBoth();
+    await expect(mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, consentProof: p.proof }))
+      .rejects.toMatchObject(consentRequired);
+    expect((await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(p.proof) } })).consumedAt).toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: p.source.id } })).deletedAt).toBeNull();
+    expect(await db.userMerge.count()).toBe(0);
+  });
+});
