@@ -791,3 +791,24 @@ describe('#6600: E001\'s LOCAL and Cedric\'s QA deltas at fc3f77cd', () => {
     expect(losers(out).length).toBeLessThan(3);
   });
 });
+
+// E001's LOCAL delta at b7db1861: bodies main kept in marked and that head lost there. F1: a thematic break with a tab between its marks ends
+// no open item (marked's list loop takes spaces only), and `-\t--` / `- \t` is a break, then an empty item. F2: a closed fence at the top level
+// before an unclosed one, and a closer under a bare `[b]:`, which marked would take for the definition's destination. Each is kept by all
+// three readers after the pass (the last two are lost in CommonMark and markdown-it on main) and is stable.
+describe('#6600: E001\'s LOCAL delta at b7db1861', () => {
+  it.each([
+    ['F1: `_\\t__` under `* >`', '</textarea>\n* >\n_\t__\n  ```\n```'],
+    ['F1: `_\\t__` under `* |`', '</textarea>\n* |\n_\t__\n  ```\n```'],
+    ['F1: `_\\t__` under `* .`, a tilde fence', '</textarea>\n* .\n_\t__\n  ~~~\n~~~'],
+    ['F1: `_\\t__` under `* .`, a blank line before ` ~~~`', '</textarea>\n* .\n_\t__\n  ~~~\n\n ~~~'],
+    ['F1: `-\\t--` then `- \\t`, an empty item', '</textarea>\n-\t--\n- \t\n  ```\n```'],
+    ['F2: a closed top-level fence before an unclosed one', '</textarea>\n#\n*\n--\n  ~~~\n~~~\n ~~~'],
+    ['F2: a closer under `[b]:` (tilde)', 'x\n- \t\n  ~~~\n[b]:'],
+    ['F2: a closer under `[b]:` (backtick)', 'x\n- \t\n  ```\n[b]:'],
+  ])('kept: %s', (_name, body) => {
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
+  });
+});

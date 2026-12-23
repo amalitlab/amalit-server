@@ -1952,6 +1952,9 @@ export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}
  * first fence is looked for: once it closes, a later fence in the same item is not examined and the result is -1 (#6712 item 4: marked, CommonMark
  * and markdown-it all keep the anchor there, so escaping it would only over-escape; `unterminatedHtml6712.test.ts` pins it).
  */
+/** {@link markedFenceUnder}: a line that ends an open item (a `#` or `>` start, a thematic break with spaces only), and the same at the top level, where a break takes tabs too. */
+const ENDS_ITEM_SHAPE = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/;
+const ENDS_TOP_SHAPE = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/;
 function markedFenceUnder(text: string, from: number, to: number, look: Lookups): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
@@ -2096,6 +2099,25 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
         continue;
       }
       if (!closed) return f;
+      // A closed fence at the top level ends every open item and holds its lines as code to its closer: the walk goes on after that line, where
+      // a later fence may open that nothing closes (E001's LOCAL delta at b7db1861, F2: `*` / `--` / `  ~~~` / `~~~` / ` ~~~`). A closer past
+      // this range is not followed: nothing is escaped, as before.
+      const closer = new RegExp(`^ {0,3}${escapeRegExpSource(fence.run)}[~\`]* *$`);
+      let c = e;
+      while (c !== -1 && c + 1 < to) {
+        const ce = text.indexOf('\n', c + 1);
+        if (closer.test(text.slice(c + 1, ce === -1 ? text.length : ce).replace(/\r$/, ''))) break;
+        c = ce;
+      }
+      if (c === -1 || c + 1 >= to) return -1;
+      const ce = text.indexOf('\n', c + 1);
+      if (ce === -1) return -1;
+      listed.length = 0;
+      kinds.length = 0;
+      underParagraph = ownParagraph = noLazy = prevTag = prevCode = quotePara = prevRefused = paraNoSetext = prevMarkerText = false;
+      prevBareMarker = null;
+      s = ce + 1;
+      continue;
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     if (underParagraph && /^(?=[^|]*\|)[ \t|:-]+\r?$/.test(line)) tableDoubt = true;
@@ -2119,8 +2141,10 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // innermost open item at or before its indent, or 0 at the top level). Indented further, it starts nothing: under a paragraph (a quote's
     // included) marked takes it as one more paragraph line.
     // The line's shape is tested first and `base` found only for a line that has it, so a long run of plain lines costs nothing per open item.
-    // A thematic break takes tabs between its marks as well as spaces (marked's `hr`: ` *  \t**`, E001's LOCAL delta at fc3f77cd).
-    const endsShape = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/.exec(line.slice(indent));
+    // A thematic break takes tabs between its marks as well as spaces at the top level (marked's `hr`: ` *  \t**`, E001's LOCAL delta at
+    // fc3f77cd), but spaces only while an item is open (the `hrRegex` of marked's list loop: `_\t__` under `* >` ends no item, E001's LOCAL
+    // delta at b7db1861, F1).
+    const endsShape = (listed.length > 0 ? ENDS_ITEM_SHAPE : ENDS_TOP_SHAPE).exec(line.slice(indent));
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
@@ -2163,6 +2187,12 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     const interruptsNothing = (it: RegExpExecArray): boolean =>
       /^[ \t]*\r?$/.test(line.slice(it[1].length + it[2].length)) || (/^\d/.test(it[2]) && !/^1[.)]$/.test(it[2]));
     let opensNoItem: boolean = endsList || (atBlock && (blankAfter || (underParagraph && interruptsNothing(item!))));
+    // Two blanks or more after the marker are a character after the first for marked's `list` rule, so where no paragraph is open (after a
+    // thematic break or a heading) the line is an empty item (`-\t--` / `- \t`: E001's LOCAL delta at b7db1861, F1). Not for `-` and spaces
+    // alone: that is a setext underline to `lheading`, whose text may run back across a break (`--` / `***` / `-  `). Under a paragraph this
+    // is #6600 item 10, carried to #8211.
+    const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
+    if (opensNoItem && !endsList && !underParagraph && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest))) opensNoItem = false;
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
     // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph
@@ -2870,6 +2900,9 @@ function closeOnce(text: string): string | null {
   return main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
 }
 
+/** {@link tryCloseFenceAtEnd}: a line that is a link label and a colon with nothing after them (marked reads its destination on the next line). */
+const DANGLING_LINK_LABEL = /^ {0,3}\[(?!\s*\])(?:\\[^]|[^[\]\\])+\]:[ \t]*\r?$/;
+
 /** Fixed text: no body, no length. */
 function warnNoCloser(): void {
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
@@ -2889,7 +2922,10 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
   // #7241: 'cannot-tell' is handled as 'not-open' (the container walk judges it), as it was when the answer was a boolean.
   const container = outerFenceOpenAtEnd(text, legacy) === 'open' ? false : lastFenceInContainer(text, legacy);
-  const sep = text.endsWith('\n') ? '' : '\n';
+  // A last line that is a link label and a colon alone is a definition whose destination marked takes from the next line, so a closer right
+  // under it would be that destination, not a fence line: a blank line keeps them apart (E001's LOCAL delta at b7db1861, F2: `x` / `- \t` /
+  // `  ~~~` / `[b]:`). Not in the legacy pass.
+  const sep = (text.endsWith('\n') ? '' : '\n') + (!legacy && DANGLING_LINK_LABEL.test(text.replace(/\r?\n$/, '').slice(text.replace(/\r?\n$/, '').lastIndexOf('\n') + 1)) ? '\n' : '');
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);
