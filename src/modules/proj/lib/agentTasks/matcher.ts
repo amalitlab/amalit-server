@@ -1,7 +1,7 @@
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
 import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { lockTaskGraph } from './blockers.js';
-import { WEIGHT_SCALE, weighTask, weighingRuleOf, type TaskWeighing, type TaskWeightFacts, type WeighingRule } from '../../../platform/lib/agentTasks/taskWeight.js';
+import { WEIGHT_SCALE, weighTask, weighingRuleOf, ruleReadsOpenChildren, type TaskWeighing, type TaskWeightFacts, type WeighingRule } from '../../../platform/lib/agentTasks/taskWeight.js';
 /**
  * #1707 — the matcher (cor:agt:060:05, :06; plan design:agent-tasks §5).
  *
@@ -516,18 +516,19 @@ export const effectiveOpenTaskLimit = (agentLimit: number, workerLimit: number |
  * for all of them, never one per task. Any failed read answers "nobody waits", so every task weighs 1 (the safe side:
  * it can only make a worker look fuller).
  */
-export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[]): Promise<Map<string, number>> {
-  // #6114: every open task's count, a pending one's included, since a weight expression reads it (`task.openChildren`);
-  // slice 1's waiting rule still asks for a STARTED task ({@link weighOpenTasks}).
-  const started = tasks.filter((t) => OPEN_STATUSES.includes(t.status)).map((t) => t.id);
-  if (started.length === 0) return new Map();
+export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[], opts?: { allOpen?: boolean }): Promise<Map<string, number>> {
+  // Slice 1's waiting rule asks only for a STARTED task's count ({@link weighOpenTasks}). #6114: a weight expression that
+  // reads `task.openChildren` needs every open task's count, a pending one's included (`allOpen`); without one the read stays
+  // as narrow as slice 1's, so a roster of pending tasks makes no read here (#7101's budget).
+  const counted = tasks.filter((t) => (opts?.allOpen ? OPEN_STATUSES.includes(t.status) : t.status === 'started')).map((t) => t.id);
+  if (counted.length === 0) return new Map();
   // A statement the database refuses aborts a whole transaction, so inside one the read sits behind a savepoint: without it
   // the fallback would only move the failure to the next query. A transaction client has no `$transaction` of its own.
   const tx = typeof (db as { $transaction?: unknown }).$transaction === 'function' ? null : (db as Prisma.TransactionClient);
   if (tx) await tx.$executeRaw`SAVEPOINT waiting_weight`;
   try {
     const rows = await db.agentTask.groupBy({
-      by: ['parentTaskId'], where: { parentTaskId: { in: started }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
+      by: ['parentTaskId'], where: { parentTaskId: { in: counted }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
     });
     if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
     return new Map(rows.map((r) => [r.parentTaskId as string, r._count._all]));
@@ -676,7 +677,9 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     loadEndingSession(db, ids),
   ]);
   // #6113: one grouped read of the open children of every started open task; the weight is derived here, never stored.
-  const childCounts = await loadOpenChildCounts(db, open);
+  const childCounts = await loadOpenChildCounts(db, open, {
+    allOpen: workers.some((w) => ruleReadsOpenChildren(weighingRuleOf(sessionPlaced.get(w.id) ?? w.agent))),
+  });
   const openBy = new Map<string, typeof open>();
   for (const o of open) {
     const mine = openBy.get(o.assigneeWorkerId as string);
@@ -771,11 +774,15 @@ async function stillFreeAs(
   // waits); a child that finished makes the parent count fully again, which takes nothing away.
   // #6114: each task's own weight is read here too, on the task rows this transaction reads; a weight write takes the
   // assignee's worker lock (`setAgentTaskWeight`), so it is ordered with this decision. The expression is the Agent row's held above.
-  const openTaskLoadHundredths = loadHundredthsOf(weighOpenTasks(held, await loadOpenChildCounts(tx, held), weighingRuleOf(owner)));
+  const ownerRule = weighingRuleOf(owner);
+  const ownerChildCounts = await loadOpenChildCounts(tx, held, { allOpen: ruleReadsOpenChildren(ownerRule) });
+  const openTaskLoadHundredths = loadHundredthsOf(weighOpenTasks(held, ownerChildCounts, ownerRule));
   // #6114: the worker's own lower limit, read on the worker row held FOR SHARE above (its writer takes it FOR UPDATE).
   const openTaskLimit = effectiveOpenTaskLimit(owner.openTaskLimit, w.openTaskLimit);
   // The hard bound, on the tasks read under the worker lock and the limit read on the Agent row held above: a pass's
-  // stale snapshot never puts a worker past its Agent's limit (1 by default: any open task refuses). Review F2: a
+  // stale snapshot never gives work to a worker whose load has reached its limit (1 by default: any open task refuses). The
+  // room test is the load before the new task (#6113): a worker at 0.9 of 1 may still take a task that weighs 3, and so
+  // ends past its limit; the issue's rule, not a race (blind review P3 on #8214). Review F2: a
   // session-ending task never shares a worker, whichever of the two was assigned first.
   const room = soloIfSessionEnding(
     { openTaskCount, openTaskLoadHundredths, openTaskLimit, holdsSessionEndingTask: held.some((t) => t.closeSessionWhenDone), freeFamilies: [], free: false, freeApartFromFamily: false },

@@ -123,6 +123,20 @@ function walkAst(node: unknown, depth: number, rules: LogicExpressionRules): Val
   }
   // missing / missing_some: validate each field path.
   if (operator === 'missing' || operator === 'missing_some') {
+    // #6114: with literal paths only, `missing` may also name one field as a bare string (json-logic reads it), and that
+    // field is judged like any other; a field list that is not literal strings is refused, as a computed var path is.
+    // Edge conditions keep their slice-1 reading.
+    if (rules.literalVarPathsOnly) {
+      const fields = operator === 'missing' ? (typeof args === 'string' ? [args] : args) : Array.isArray(args) ? args[1] : undefined;
+      if (!Array.isArray(fields) || !fields.every((f) => typeof f === 'string')) {
+        return failure('INVALID_JSONLOGIC', `${operator} takes literal field names only`, {});
+      }
+      for (const p of fields as string[]) {
+        const r = rules.checkVarPath(p);
+        if (!r.ok) return r;
+      }
+      return walkAst(args, depth + 1, rules);
+    }
     const paths = extractFieldPaths(operator, args);
     for (const p of paths) {
       const r = rules.checkVarPath(p);

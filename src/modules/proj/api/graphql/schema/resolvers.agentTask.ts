@@ -2645,14 +2645,17 @@ export const agentTaskMutations = {
     };
     const key = appKeyCaller(ctx);
     const hundredths = key ? await recordedKeyCall(ctx.db, key, 'task_write', judge, null) : await judge();
+    let changed = false;
     const task = await mutateTask(ctx, taskRef, async (tx, task, actor) => {
       if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee sets its weight.", { taskId: task.id });
       refuseEnded(task);
       if (task.weightHundredths === hundredths) return;
       await tx.agentTask.update({ where: { id: task.id }, data: { weightHundredths: hundredths, ...updatedStamp(ctx) } });
+      changed = true;
     }, { assignee: true });
-    // A lighter task can make room for queued work, as a priority change can reorder it.
-    await matchAfterChange(ctx.db, task.appId);
+    // A lighter task can make room for queued work, as a priority change can reorder it; an unchanged weight makes none
+    // (blind review P3).
+    if (changed) await matchAfterChange(ctx.db, task.appId);
     return task;
   },
 

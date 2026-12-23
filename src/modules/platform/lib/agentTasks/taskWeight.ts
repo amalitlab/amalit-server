@@ -90,6 +90,7 @@ function readsOf(logic: unknown): TaskWeightInput[] {
         const path = Array.isArray(args) ? args[0] : args;
         if (typeof path === 'string') found.add(path);
       }
+      if (op === 'missing' && typeof args === 'string') found.add(args);
       if ((op === 'missing' || op === 'missing_some') && Array.isArray(args)) {
         const fields = op === 'missing' ? args : args[1];
         if (Array.isArray(fields)) for (const f of fields) if (typeof f === 'string') found.add(f);
@@ -189,6 +190,11 @@ export function weighingRuleOf(agent: { waitingTaskWeightHundredths: number; wei
   return parsed
     ? { waitingTaskWeightHundredths: agent.waitingTaskWeightHundredths, expression: parsed }
     : { waitingTaskWeightHundredths: agent.waitingTaskWeightHundredths, expression: null, expressionInvalid: true };
+}
+
+/** #6114: whether the rule's expression reads `task.openChildren`, so a pending task's open children must be counted too. */
+export function ruleReadsOpenChildren(rule: WeighingRule): boolean {
+  return rule.expression?.reads.includes('task.openChildren') ?? false;
 }
 
 /**

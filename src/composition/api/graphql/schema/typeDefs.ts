@@ -10046,7 +10046,8 @@ const restTypeDefs = `#graphql
     #6114 (slice 2 of #6106; draft rule, Proposed, unminted): set the task's own weight (AgentTask.weight), an input of its
     assignee's Agent's weightExpression. Only the task's CURRENT assignee, on its own task: never the sender, the owner,
     whoever may assign it or whoever manages the App. weight: 0.1 to 100 with at most two decimal places. A later change of
-    assignee returns it to 1 (the weight was the previous assignee's own statement). Writes no event.
+    assignee returns it to 1 (the weight was the previous assignee's own statement). Without an expression on the assignee's
+    Agent the weight is stored but not used. Writes no event.
     Refusals: BAD_USER_INPUT (judged first), TASK_NOT_FOUND, TASK_NOT_ASSIGNEE, TASK_ENDED (finished or cancelled), APP_UNINSTALLED.
     """
     setAgentTaskWeight(taskRef: ID!, weight: Float!): AgentTask!

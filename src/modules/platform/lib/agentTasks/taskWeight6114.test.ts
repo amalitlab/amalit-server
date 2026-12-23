@@ -35,6 +35,14 @@ describe('writing an expression: only the named task facts, never properties or 
     expect(refused({ var: 'properties.complexity' })).toContain('not an input');
     expect(refused({ missing: ['task.properties.size'] })).toContain('not an input');
     expect(refused({ missing_some: [1, ['task.properties.size']] })).toContain('not an input');
+    // Review P3 (Jack): json-logic also takes one field as a bare string; it is judged, and a computed field list refused.
+    expect(refused({ missing: 'task.properties.size' })).toContain('not an input');
+    expect(refused({ missing: [{ var: 'task.source' }] })).toContain('literal field names');
+    expect(refused({ missing_some: [1, { var: 'task.source' }] })).toContain('literal field names');
+  });
+  it('reads a field named by the string form of missing', () => {
+    const r = parseWeightExpression(JSON.stringify({ or: [{ and: [{ missing: 'task.source' }, 2] }, 1] }));
+    expect(r.ok && r.parsed.reads).toEqual(['task.source']);
   });
   it('refuses the clock builtins and every edge scope', () => {
     for (const path of ['now()', 'today()', 'memory.x', 'chat.x', 'agent.x', 'message.data.x', 'task.title', 'task.description', 'task']) {

@@ -16,6 +16,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
+import { Client } from 'pg';
 import { hashAppKey, resolveCredentialContextWithStatus } from '../../../auth/middleware/auth.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -108,11 +109,40 @@ describe('the expression in the matcher (S2): both sites sum its weights', () =>
     await db.agentTask.update({ where: { id: held.id }, data: { weightHundredths: 50 } });
     expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
   });
+  it("an expression reading task.openChildren counts a PENDING task's open children too (review P2: only then)", async () => {
+    // Without such an expression only a started task's children are read (slice 1's reading, #7101's op budget).
+    await setAgent({ openTaskLimit: 2, weightExpression: JSON.stringify({ or: [{ and: [{ '>': [{ var: 'task.openChildren' }, 0] }, 0.5] }, 1] }) });
+    await bind(baloo);
+    const parent = await holds(baloo);
+    await db.agentTask.create({ data: { appId: app.id, title: 'Child', ownerUserId: mia.id, parentTaskId: parent.id, createdAt: at('10:40') } });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 50 });
+    const task = await queued();
+    await setAgent({ openTaskLimit: 1 });
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
+  });
   it('a stored expression that no longer parses weighs every task 1 (fail closed)', async () => {
     await setAgent({ weightExpression: '{"var":"task.properties.weight"}', waitingTaskWeightHundredths: 10 });
     await bind(baloo);
     await holds(baloo, { properties: { weight: 0.1 } });
     expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 100, free: false });
+  });
+});
+
+describe('the match preview weighs a task it gives out as the real batch does (blind review P2)', () => {
+  // The preview weighs each new task from the create's own prepared source and references (matchPreview `holding`); the
+  // real batch weighs the stored rows. A reference must count the same on both sides, or the preview names a pick the
+  // batch never makes.
+  it('limit 4, a referenced tracker URL counts 3: a batch of three gives the worker two, and the preview says the same', async () => {
+    await setAgent({ openTaskLimit: 4, weightExpression: JSON.stringify({ or: [{ and: [{ in: [GITHUB, { var: 'task.referenceUrls' }] }, 3] }, 1] }) });
+    await bind(baloo);
+    const one = { references: [{ kind: 'URL', target: GITHUB }] };
+    const tasks = [one, one, one];
+    const preview = await Q.previewAgentTaskMatch({}, { appRef: app.id, tasks }, ctx(admin.id));
+    const previewed = preview.items.map((i: { pick: { workerId: string } | null }) => i.pick?.workerId ?? null);
+    const real = await M.createAgentTasks({}, { appRef: app.id, tasks: tasks.map((t) => ({ task: { title: 'Seat', match: true, ...t } })) }, ctx(admin.id));
+    expect(real.map((t: { assigneeWorkerId: string | null }) => t.assigneeWorkerId)).toEqual([baloo.id, baloo.id, null]);
+    expect(previewed).toEqual([baloo.id, baloo.id, null]);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 2, openTaskLoadHundredths: 600 });
   });
 });
 
@@ -150,6 +180,9 @@ describe("Agent.weightExpression: whoever manages the Agent writes it and reads 
     expect(await AgentType.weightExpression(row, {}, ctx(admin.id))).toBe(TRACKER_EXPR);
     expect(await AgentType.weightExpression(row, {}, ctx(mia.id))).toBeNull();
     expect(await AgentType.weightExpression(row, {}, ctx(undefined))).toBeNull();
+    // Security review P3: a worker session's credential cannot write it (updateAgent is not on its surface), nor read it.
+    const asWorkerCredential = { ...ctx(admin.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: baloo.id } };
+    expect(await AgentType.weightExpression(row, {}, asWorkerCredential)).toBeNull();
     // a parent read with a narrower select is re-read, never taken as readable
     expect(await AgentType.weightExpression({ id: agentId }, {}, ctx(mia.id))).toBeNull();
     expect(await AgentType.weightExpression({ id: agentId }, {}, ctx(admin.id))).toBe(TRACKER_EXPR);
@@ -241,6 +274,24 @@ describe('setWorkerOpenTaskLimit: the App manager lowers a worker limit (S4, S5)
     expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
     await matchQueuedTasks(db, at('11:01'), { appId: app.id });
     expect(await assigneeOf(task.id)).toBe(liam.id);
+  });
+  it('judges the committed row: a clear that waits on a concurrent set is applied, not dropped (security review P2)', async () => {
+    await setAgent({ openTaskLimit: 5 });
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('UPDATE workers SET open_task_limit = 2 WHERE id = $1', [baloo.id]);
+      let settled = false;
+      const clearing = set(ctx(admin.id), null).finally(() => { settled = true; });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(settled).toBe(false); // waits on the worker row
+      await other.query('COMMIT');
+      expect(await clearing).toMatchObject({ workerOpenTaskLimit: null, openTaskLimit: 5 });
+    } finally {
+      await other.end();
+    }
+    expect((await db.worker.findUniqueOrThrow({ where: { id: baloo.id }, select: { openTaskLimit: true } })).openTaskLimit).toBeNull();
   });
   it('a value above the Agent limit is BAD_USER_INPUT; equal is allowed; null clears', async () => {
     await setAgent({ openTaskLimit: 5 });

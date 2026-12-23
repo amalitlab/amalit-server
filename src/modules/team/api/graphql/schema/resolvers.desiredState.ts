@@ -236,14 +236,15 @@ export const desiredStateMutations = {
       if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
         throw taskError('WORKER_OPEN_TASK_LIMIT_NOT_PERMITTED', 'Only whoever manages this App sets a worker\'s own open-task limit or clears it.');
       }
-      // The Agent row first (FOR SHARE: an updateAgent of its limit is ordered with this judgement, and the matcher's own
-      // order is Agent then Worker), then the row this write changes (FOR UPDATE: two writers of one worker serialize).
+      // One statement reads and locks both rows, so every value judged below is the locked one (security review P2: a
+      // read taken before the lock let a concurrent writer's change go unseen, and a clear reported done was dropped).
+      // The worker row FOR UPDATE: two writers of one worker serialize, and a blocked read returns the committed row. The
+      // Agent row FOR SHARE: an updateAgent of its limit is ordered with this judgement. As setWorkerLifecycle reads.
       const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; own: number | null; agentLimit: number }[]>`
         SELECT w.app_id AS "appId", w.retired_at AS "retiredAt", w.open_task_limit AS own, a.open_task_limit AS "agentLimit"
         FROM workers w JOIN agents a ON a.id = w.agent_id
-        WHERE w.id = ${workerId} FOR SHARE OF a`;
+        WHERE w.id = ${workerId} FOR UPDATE OF w FOR SHARE OF a`;
       if (!w || w.appId !== fresh.id) throw workerNotFound(input.worker);
-      await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerId} FOR UPDATE`;
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       if (to !== null && to > w.agentLimit) {
         throw badInput(`input.openTaskLimit can only lower the limit of the worker's Agent, which is ${w.agentLimit}.`);
