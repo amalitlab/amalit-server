@@ -28,7 +28,7 @@ const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-report
  * Before any of it runs, `establishBoundary` refuses when the boundary cannot be shown to hold: no bwrap, a bound path
  * that would expose a whole directory of the operator's HOME, user namespaces refused, the probe can still see the
  * operator's HOME, environment or a git credential setting (or cannot read the git configuration), or the test database
- * URL carries a password or points off this host. What stays reachable is the residual access, stated in
+ * URL carries a password or points off this host, or its role reaches beyond the test databases (#8028). What stays reachable is the residual access, stated in
  * scripts/merge-train.md: the network namespace (the test Postgres as its local role, the package registry, every
  * loopback service and abstract unix socket of the host), and /etc and /usr read-only.
  */
@@ -85,8 +85,20 @@ export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), 
   return args;
 }
 
-const DEFAULT_TEST_DATABASE_URL = 'postgresql://holger@localhost:5432/hadron_test';
+/**
+ * The train's own test database role on orca1 (#8028): not a superuser, no CREATEROLE, a member of none of the roles that
+ * reach the server's files or programs, and let in by pg_hba only to `postgres` and its own `hadron_train_test*`
+ * databases. Its creation is a host step (the role, the base database, the empty template and the pg_hba lines are in
+ * scripts/merge-train.md, "The test database role").
+ */
+const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
+/**
+ * The query parameters a test database URL may carry (#8028). Any other one could change who the batch connects as, or
+ * where, in one client and not the other (`user`, `options` with a `role`, `dbname`, `host`, a service file), so the role
+ * check could judge a role the batch does not use. `connection_limit` is Prisma's; the rest change neither.
+ */
+const TEST_DATABASE_URL_PARAMS = new Set(['application_name', 'connect_timeout', 'connection_limit', 'sslmode']);
 /** The test database URL handed to the batch: passwordless and on this host, or a reason that names no part of it. */
 export function testDatabaseUrl(from = process.env) {
   const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
@@ -96,7 +108,68 @@ export function testDatabaseUrl(from = process.env) {
   // libpq also takes the host from hostaddr, or from a service entry (service, servicefile), which may carry a password too
   // (#8083 item 2). node-postgres ignores them today; the URL is refused before a client that reads them is ever used.
   if (!LOOPBACK.has(url.hostname) || ['host', 'hostaddr', 'service', 'servicefile'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one, or a parameter that can (host, hostaddr, service, servicefile)' };
+  const unknown = [...new Set(url.searchParams.keys())].filter((k) => !TEST_DATABASE_URL_PARAMS.has(k));
+  if (unknown.length) return { ok: false, reason: `TEST_DATABASE_URL carries ${unknown.length} query parameter${unknown.length === 1 ? '' : 's'} outside ${[...TEST_DATABASE_URL_PARAMS].join(', ')}` };
+  // The role is checked by name (testRoleReach): a URL without one would leave it to each client's default.
+  if (!url.username) return { ok: false, reason: 'TEST_DATABASE_URL names no role' };
   return { ok: true, url: raw };
+}
+
+/**
+ * The empty database the batch's schema templates are built from (#8028), handed to the suite as
+ * AMALIT_TEST_EMPTY_TEMPLATE (src/shared/test/schemaTemplate.ts). pgvector is not a trusted extension, so a role that is
+ * not a superuser cannot create it in a template0 copy; the host step creates this template with it already installed.
+ */
+export function testEmptyTemplate(from = process.env) {
+  const name = from.TEST_EMPTY_TEMPLATE ?? 'hadron_train_empty';
+  return /^[a-z_][a-z0-9_]{0,62}$/.test(name) ? { ok: true, name } : { ok: false, reason: 'TEST_EMPTY_TEMPLATE is not a plain database name (lower-case letters, digits, underscores)' };
+}
+
+/** Roles whose members reach the server's files or programs, or every table, beyond the test databases (#8028). */
+const REACHING_ROLES = ['pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files', 'pg_read_all_data', 'pg_write_all_data'];
+/**
+ * What the role can become: the attributes of every role it is a member of (itself included), since it can SET ROLE to
+ * any of them. A superuser is a member of every role, so its own row answers for it.
+ */
+const ROLE_REACH_SQL = `SELECT json_build_object(
+  'superuser', coalesce(bool_or(rolsuper), false),
+  'createrole', coalesce(bool_or(rolcreaterole), false),
+  'replication', coalesce(bool_or(rolreplication), false),
+  'reaching', coalesce(array_agg(rolname ORDER BY rolname) FILTER (WHERE rolname IN (${REACHING_ROLES.map((r) => `'${r}'`).join(', ')})), '{}'))
+FROM pg_roles WHERE pg_has_role(session_user, oid, 'MEMBER')`;
+
+/**
+ * #8028: the batch shares the host's network, so the test database role is the whole of its reach into the cluster. A
+ * superuser runs programs and reads or writes files as the cluster's OS user and reaches every database; CREATEROLE could
+ * grant itself more (before PostgreSQL 16, any role but a superuser); REPLICATION streams the whole cluster. The check
+ * connects as the URL's role, from outside the sandbox, with no PG* variable of the operator, and refuses unless it
+ * reads an answer that says none of them. Returns `{ ok: true }` or `{ ok: false, reason }`; the reason names attributes
+ * and roles of PostgreSQL, never a part of the URL.
+ */
+export function testRoleReach(databaseUrl, { run = spawnSync, from = process.env } = {}) {
+  const url = new URL(databaseUrl);
+  // Connection fields as separate arguments: libpq refuses Prisma's connection_limit in a URI, and nothing else of the
+  // URL (testDatabaseUrl allows only parameters that change neither the role nor the server) needs to reach psql.
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w',
+    ...(host ? ['-h', host] : []), ...(url.port ? ['-p', url.port] : []),
+    '-U', decodeURIComponent(url.username), '-d', decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres', '-c', ROLE_REACH_SQL];
+  const r = run('psql', args, { encoding: 'utf8', env: { PATH: from.PATH ?? '/usr/bin:/bin' }, timeout: 30_000 });
+  if (r.status !== 0) return { ok: false, reason: `cannot check the test database role (psql exit ${r.status ?? r.signal ?? 'unknown'})` };
+  let seen;
+  try { seen = JSON.parse(String(r.stdout).trim()); } catch { /* handled below */ }
+  if (seen === null || typeof seen !== 'object' || Array.isArray(seen) || !Array.isArray(seen.reaching) ||
+    !['superuser', 'createrole', 'replication'].every((k) => typeof seen[k] === 'boolean')) {
+    return { ok: false, reason: 'cannot check the test database role (no readable answer)' };
+  }
+  const reach = [
+    seen.superuser && 'SUPERUSER',
+    seen.createrole && 'CREATEROLE',
+    seen.replication && 'REPLICATION',
+    ...seen.reaching.filter((n) => REACHING_ROLES.includes(n)).map((n) => `membership of ${n}`),
+  ].filter(Boolean);
+  if (seen.reaching.some((n) => !REACHING_ROLES.includes(n))) return { ok: false, reason: 'cannot check the test database role (no readable answer)' };
+  return reach.length ? { ok: false, reason: `the test database role reaches beyond the test databases: ${reach.join(', ')}` } : { ok: true };
 }
 
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
@@ -123,7 +196,7 @@ process.stdout.write(JSON.stringify({
  * args, worktree)` gives the [command, args] that run `command` inside the sandbox for that worktree, or `{ ok: false,
  * reason }`. The reason names files and variables by count or name only, never a value.
  */
-export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
+export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync, roleReach = testRoleReach }) {
   if (!existsSync(bwrap)) return { ok: false, reason: `no execution boundary: bubblewrap is not installed at ${bwrap}` };
   // Like every git of the train: no fsmonitor and no untracked cache, as command-line configuration (#8107).
   const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', env: trainGitEnv(from) });
@@ -174,7 +247,12 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   // The batch shares the host's network, so the test database URL it is handed must hold no secret and name no other host.
   const db = testDatabaseUrl(from);
   if (!db.ok) return { ok: false, reason: `no execution boundary: ${db.reason}` };
-  return { ok: true, databaseUrl: db.url, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
+  // ...and its role must reach no further than the test databases (#8028).
+  const role = roleReach(db.url, { from });
+  if (!role?.ok) return { ok: false, reason: `no execution boundary: ${typeof role?.reason === 'string' ? role.reason : 'cannot check the test database role'}` };
+  const empty = testEmptyTemplate(from);
+  if (!empty.ok) return { ok: false, reason: `no execution boundary: ${empty.reason}` };
+  return { ok: true, databaseUrl: db.url, emptyTemplate: empty.name, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
 }
 
 /** The most of a batch-written file the operator reads: a whole-suite JSON report is tens of MB. */
@@ -372,7 +450,7 @@ function preparationDiagnostic(r) {
 }
 
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl, emptyTemplate }) {
   // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
   if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // The batch's DATABASE_URL is only ever the one the boundary checked (testDatabaseUrl), never read here from the
@@ -387,7 +465,9 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
   // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
+    // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
+    ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}) });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);
@@ -637,7 +717,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));
