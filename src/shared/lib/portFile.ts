@@ -8,14 +8,16 @@
  * (`PORT`, then 4000, only when the file is absent). Best effort: a write failure never stops the server, and the file is
  * removed at start so a stale value from a previous run of the same container is never read.
  *
- * `AMALIT_PORT_FILE` overrides the path (the probe reads the same variable); default `/tmp/hadron-server.port`. Set it only as
+ * `AMALIT_PORT_FILE` overrides the path (the probe reads the same variable); default `/tmp/amalit-server.port`
+ * (`/tmp/hadron-server.port` before #8230; the probe reads both for the window). Set it only as
  * a CONTAINER environment variable, never as a Doppler secret: the server reads Doppler's environment and the probe does not,
  * so a Doppler-only value would send the two to different files.
  */
 import { readRenamedEnv } from './renamedEnv.js';
 import { rmSync, writeFileSync } from 'node:fs';
+import { SERVICE_NAME } from './serviceName.js';
 
-export const DEFAULT_PORT_FILE = '/tmp/hadron-server.port';
+export const DEFAULT_PORT_FILE = `/tmp/${SERVICE_NAME}.port`;
 
 export function portFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return readRenamedEnv('PORT_FILE', env) || DEFAULT_PORT_FILE;

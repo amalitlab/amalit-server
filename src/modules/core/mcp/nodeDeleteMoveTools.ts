@@ -722,7 +722,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             const childCount = await tx.node.count({
               where: {
                 memoryId: toMemory.id,
-                loc: { startsWith: toLoc + ':' },
+                loc: { startsWith: escapePrismaLikePattern(toLoc + ':') },
                 deletedAt: null,
               },
             });

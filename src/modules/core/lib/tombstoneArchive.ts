@@ -5,6 +5,7 @@
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { rekeyDerivedEdgeLoc } from './edgeLoc.js';
 import { acquireLockSet } from './nodeSubtreeLock.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /** The loc a tombstone is archived at: id-unique, outside any real loc namespace. */
 export function archivedTombstoneLoc(loc: string, id: string): string {
@@ -27,7 +28,7 @@ export class ArchivePlanExhaustedError extends Error {
 /** Discover before the FIRST address acquisition, never extend a held set. */
 export async function discoverArchivePlan(tx: Prisma.TransactionClient, memoryId: string, loc: string): Promise<TombstoneArchivePlan> {
   const occupant = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId } }, select: { id: true, deletedAt: true } });
-  const descendants = await tx.node.findMany({ where: { memoryId, loc: { startsWith: `${loc}:` } }, select: { loc: true }, orderBy: { loc: 'asc' } });
+  const descendants = await tx.node.findMany({ where: { memoryId, loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }, select: { loc: true }, orderBy: { loc: 'asc' } });
   return { memoryId, loc, occupant, descendantLocs: descendants.map(n => n.loc) };
 }
 
@@ -92,7 +93,7 @@ export async function archiveTombstone(
   if (plan.memoryId !== memoryId || plan.loc !== loc || plan.occupant?.id !== id) throw new Error('Archive plan does not cover its target');
   const archived = archivedTombstoneLoc(loc, id);
   const addresses = await tx.node.findMany({
-    where: { memoryId, loc: { startsWith: `${loc}:` } },
+    where: { memoryId, loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } },
     select: { loc: true },
   });
   // The root now fences new descendants. Verify that no helper can expand the

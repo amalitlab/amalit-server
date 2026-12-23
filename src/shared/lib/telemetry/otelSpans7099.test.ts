@@ -152,7 +152,7 @@ describe('#7099 request spans', () => {
     expect(span.status).toEqual({ code: SpanStatusCode.OK });
     expect(span.events).toEqual([]);
     expect(span.links).toEqual([]);
-    expect(span.instrumentationScope.name).toBe('hadron-server');
+    expect(span.instrumentationScope.name).toBe('amalit-server');
     expect(Object.keys(attrs(span)).every((k) => ALLOWED_KEYS.includes(k))).toBe(true);
     const [line] = requestLineFields(scope, done, 'x');
     expect(attrs(span)).toEqual({

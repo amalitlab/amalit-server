@@ -15,6 +15,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { roleIsOrDescendsFrom } from '../../../core/lib/governedRole.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
 /** Role of a question node. */
 export const QUESTION_ROLE = 'question';
@@ -118,7 +119,7 @@ export async function questionFamilyUnder(
     where: {
       memoryId,
       ...QUESTION_FAMILY_WHERE,
-      AND: [{ OR: locs.flatMap((loc) => [{ loc }, { loc: { startsWith: `${loc}:` } }]) }],
+      AND: [{ OR: locs.flatMap((loc) => [{ loc }, { loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }]) }],
     },
     select: { id: true, loc: true },
     take: 50,
