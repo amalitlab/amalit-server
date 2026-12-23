@@ -562,7 +562,7 @@ describe('#6600: list shapes after an end tag, fixed', () => {
   });
 });
 
-describe('#6600: shapes later merges already keep (pinned as kept)', () => {
+describe('#6600: shapes that lose the anchor as written and that the pass already neutralised on main', () => {
   it.each([
     ['item 3', '-\n  - b\n\n  ~~~'],
     ['item 4 (D8): a tab-indented code line in an item', '- a\n\t\tcode\ntext\n  ~~~'],
@@ -625,6 +625,58 @@ describe('#6600 (comment 4): a fence under a setext heading', () => {
     '</textarea>\nx\n*\n-\n  ~~~',
   ])('leaves %j as it is', (body) => {
     expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
+  });
+});
+
+// Jorge's BLIND at 4e1078ff (F2): where marked takes no lazy line into an item's open fence, the item ends with the fence open, which is
+// escaped (the closing pass cannot end a fence with its item). Each body loses the anchor as written and is neutralised.
+describe('#6600: a less-indented line marked does not take into an item\'s open fence', () => {
+  it.each([
+    // A blank line ends the end tag's HTML block, so the walk's range ends there; the item's lines are read on past it, and `y` is none.
+    ['a blank line ends the range', '- a\n  ```\n  x\n\ny\n  ~~~'],
+    ['the line before is indented four or more past the item', '- a\n  ```\n      x\ny\n  ~~~'],
+    ['the line before is the fence', '- a\n  ```\ny\n  ~~~'],
+    ['the line before starts a heading', '- a\n  ```\n  # x\ny\n  ~~~'],
+    ['the line before is a thematic break', '- a\n  ```\n  ***\ny\n  ~~~'],
+    ['the line starts a quote', '- a\n  ```\n  x\n> y\n  ~~~'],
+    ['the line starts a heading', '- a\n  ```\n  x\n# y\n  ~~~'],
+  ])('%s', (_name, rest) => {
+    const body = `</textarea>\n${rest}`;
+    expect(losers(body).length).toBeGreaterThan(0);
+    const out = neutraliseBodyEnd(body);
+    expect(out).not.toBe(body);
+    expect(losers(out)).toEqual([]);
+  });
+});
+
+// Jorge's BLIND at 4e1078ff (F5, F6, F7, F8): neighbours of the new rules. Bodies that lose as written are neutralised; bodies no reader
+// loses stay byte for byte.
+describe('#6600: neighbours of the new rules', () => {
+  it.each([
+    ['F5: five blanks after a marker', '</textarea>\n-     a\ntext\n-\n  ~~~'],
+    ['F6: two tabs after a marker', '</textarea>\n-\t\ta\ntext\n-\n  ~~~'],
+    ['F6: a blank, a tab and a blank after a marker (lost in marked on main)', '</textarea>\n- \t a\ntext\n-\n  ~~~'],
+    ['F6: two tabs and nothing after a marker', '</textarea>\n-\t\t\ntext\n-\n  ~~~'],
+    ['F7: a heading after the blank line', '</textarea>\n- a\n\n# h\n  ~~~'],
+    ['F7: a quote after the blank line', '</textarea>\n- a\n\n> q\n  ~~~'],
+    ['F7: a closed fence after the blank line', '</textarea>\n- a\n\n```\nc\n```\n  ~~~'],
+  ])('neutralised: %s', (_name, body) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each([
+    ['F6: two blanks and a tab after a marker', '</textarea>\n-  \ta\ntext\n-\n  ~~~'],
+    ['F7: an item after the blank line', '</textarea>\n- a\n\n- b\n  ~~~'],
+    ['F8: a setext heading above the `-`', 'x\n===\n-\n  ~~~'],
+    ['F8: a type 6 block above the `-`', '<div>\nx\n-\n  ~~~'],
+    ['F8: an open fence above the `-`', '~~~\nx\n-\n  ~~~'],
+  ])('byte for byte: %s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
+  });
+  it('F8: a link reference definition above the `-` is no paragraph, so no setext closer is added (main\'s output)', () => {
+    const body = '[a]: /u\n-\n  ~~~';
     expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
   });
 });
