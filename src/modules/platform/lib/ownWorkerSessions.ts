@@ -505,6 +505,8 @@ export function describeReadMark(m: ReadMarkReport): string {
 export const READ_MARK_NOT_APPLICABLE: ReadMarkReport = { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null };
 /** The report for a read whose cursor write threw: the page stands, the mark is unknown. */
 export const READ_MARK_FAILED: ReadMarkReport = { moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null };
+/** The report for a read whose channel was recreated or removed while it ran: no position is reported. */
+export const READ_MARK_CHANNEL_CHANGED: ReadMarkReport = { moved: false, reason: 'CHANNEL_CHANGED', readPosition: null, deliveredThrough: null };
 
 /** Reasons after which no position of this worker in this channel is reported. */
 const READ_MARK_NO_STANDING: ReadonlySet<ReadMarkReason> = new Set(['NOT_APPLICABLE', 'NOT_ATTENDING', 'CHANNEL_CHANGED', 'FAILED']);
@@ -530,7 +532,7 @@ async function standingMarks(db: Context['db'], workerId: string, channelId: str
   // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
   const [row] = await db.$queryRaw<Array<{ read_position: number | null; delivered_through: number | null }>>`
     SELECT
-      (SELECT rs.last_seen_seq FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id LIMIT 1) AS read_position,
+      (SELECT rs.last_seen_seq FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.channel_incarnation = c.incarnation LIMIT 1) AS read_position,
       (SELECT d.delivered_through_seq FROM worker_delivery_channels d
          WHERE d.worker_id = ${workerId} AND d.channel_id = c.id AND d.channel_incarnation = c.incarnation) AS delivered_through
     FROM channels c WHERE c.id = ${channelId} AND c.deleted_at IS NULL`;

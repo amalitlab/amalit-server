@@ -17,6 +17,17 @@ import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
+const failNextReport = vi.hoisted(() => ({ on: false }));
+vi.mock('../../../lib/ownWorkerSessions.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/ownWorkerSessions.js')>();
+  return {
+    ...actual,
+    reportOwnChannelRead: (...a: Parameters<typeof actual.reportOwnChannelRead>) => {
+      if (failNextReport.on) throw new Error('boom');
+      return actual.reportOwnChannelRead(...a);
+    },
+  };
+});
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -67,6 +78,27 @@ async function seed(n: number) {
 }
 
 describe('#1616 a chat read reports its own read mark', () => {
+  it('channelMessages: a throwing mark write answers FAILED with no positions, and the page still stands', async () => {
+    const s = await ownSession();
+    await seed(2);
+    failNextReport.on = true;
+    try {
+      const page = await full(s, { sinceSeq: 0, limit: 20 });
+      expect(page.items).toHaveLength(2);
+      expect(mark(page)).toMatchObject({ moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null });
+    } finally {
+      failNextReport.on = false;
+    }
+  });
+
+  it('a cursor raised under an older channel incarnation is not shown as current', async () => {
+    const s = await ownSession();
+    await seed(3);
+    await full(s, { sinceSeq: 0, limit: 20 });
+    await db.channel.update({ where: { id: channel.id }, data: { incarnation: { increment: 1 } } });
+    expect(mark(await full(s, { sinceSeq: 3, limit: 20 }))).toMatchObject({ readPosition: 0 });
+  });
+
   it('a contiguous forward read says ADVANCED and where the mark now stands', async () => {
     const s = await ownSession();
     await seed(3);

@@ -234,6 +234,7 @@ import {
   markOwnTeamChatRead,
   reportOwnChannelRead,
   describeReadMark,
+  READ_MARK_CHANNEL_CHANGED,
   READ_MARK_FAILED,
   READ_MARK_NOT_APPLICABLE,
   type ReadMarkReport,
@@ -3960,6 +3961,8 @@ export function createMcpServerInstance(
           ? (await locateTeamChatChannel(resolverCtx, pilotAppId))?.rootId === captured.rootId
           : false;
         let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
+        // A root that changed mid-read is not "no own session": say the channel changed.
+        if (captured && session && !stillServed) readMark = READ_MARK_CHANNEL_CHANGED;
         if (captured && session && stillServed) {
           try {
             readMark = await reportOwnChannelRead(chatCtx(), {
