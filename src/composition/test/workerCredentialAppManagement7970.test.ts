@@ -697,12 +697,10 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
     expect(await graphql(cred, RUNS_OF_ORG, { o: await orgOf(team.appId) })).toContain(`run-of-${team.appId}`);
   }, 60_000);
 
-  it('App.properties of an organization\'s App: null for the credential, as for a caller who may not read them; Leo\'s key reads them', async () => {
+  it('App.properties of an organization\'s App: the credential is refused as an outsider is, never served them; Leo\'s key reads them', async () => {
     for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
-    // Null properties, or (once the App read itself is bounded for the credential, hadron-internal#202) the denial an
-    // outsider gets on that App: never the properties.
-    expect([`OK {"app":{"id":"${away.appId}","properties":null,"propertiesRevision":null}}`, 'FORBIDDEN: Forbidden'])
-      .toContain(await graphql(cred, PROPERTIES, { a: away.appId }));
+    // The App read itself is bounded for the credential (hadron-internal#202): the denial an outsider gets on that App.
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('FORBIDDEN: Forbidden');
     expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
     expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
   }, 60_000);

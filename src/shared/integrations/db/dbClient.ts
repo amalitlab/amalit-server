@@ -25,3 +25,13 @@ export function requireClient(db: DbClient): PrismaClient {
   if (!isClient(db)) throw new Error('A full database client is required here; a transaction client cannot open a transaction.');
   return db;
 }
+
+/**
+ * The transaction client, or a loud error: for a function that takes row locks (`FOR UPDATE` / `FOR SHARE`) and is only
+ * right when its caller holds a transaction, because on a full client each lock is released when its own statement ends
+ * (#7856 item 6). Where a cast to `Prisma.TransactionClient` used to assert it, this checks it.
+ */
+export function requireTransaction(db: DbClient): Prisma.TransactionClient {
+  if (isClient(db)) throw new Error('A transaction client is required here; row locks taken on a full client are released at once.');
+  return db;
+}

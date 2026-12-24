@@ -34,7 +34,7 @@ export const resolveRequiredAgentRef = (
 /** #1148: one widened personal-install predicate; read concealment still comes from the canonical Agent gate. */
 export async function requirePersonalAppAgentInstall(
   ctx: ContextBase,
-  agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
+  agent: Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
   ownerUserId: string | null,
 ): Promise<void> {

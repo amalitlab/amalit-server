@@ -26,7 +26,7 @@ import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
 import { WORKER_SESSION_CREDENTIAL_PREFIX } from '../../auth/middleware/auth.js';
 import type { WorkerSessionCredentialAnswer } from '../../auth/needs.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
 import { managesApp } from './auth/appManagement.js';
 import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
@@ -104,7 +104,7 @@ export async function issueWorkerSessionCredential(tx: Prisma.TransactionClient,
  * platform roles as the user row holds them now.
  */
 export async function mayHoldWorkerOfApp(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   if (!(await isAppParticipant(ctx, app))) return false;
