@@ -13,8 +13,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 // One run.sh run is capped at this many ms (boundedRun, whole process group); a test that makes N runs needs N times this, not vitest's 5 s default (set file-wide below).
 const RUN_CAP_MS = 20_000;
 // #8339: the default 5 s fails a test that makes two runs when each fork is slow (the pre-settle test on #8170). Every test
-// here may make up to two runs, so the file default is two caps; a test with more says so (the freshness test, five).
-vi.setConfig({ testTimeout: 2 * RUN_CAP_MS });
+// here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test, five).
+vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
 
 // #8339: one bounded run of a command. The command runs in its own process group, with its output in files rather
 // than pipes; at the cap the whole group gets SIGKILL (a child that ignores TERM, or a grandchild, cannot outlive it),
