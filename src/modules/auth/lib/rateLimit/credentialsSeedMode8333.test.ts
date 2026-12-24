@@ -1,8 +1,8 @@
 import { beforeEach, afterEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError } from './config.js';
-import { assertRateReadiness } from './index.js';
+import { DEFAULTS, RATE_CLASSES, RATE_CREDENTIALS_MODE_REFUSAL, RateConfigurationError } from './config.js';
+import { assertRateReadiness, seedRateConfig, type RateTx } from './index.js';
 
 /**
  * #8333 (gate: option 1, an env-selected seed mode and nothing wider): RATE_LIMIT_CREDENTIALS_MODE chooses the mode the
@@ -65,9 +65,18 @@ describe('#8333 CREDENTIALS seed mode', () => {
     vi.stubEnv('RATE_LIMIT_CREDENTIALS_MODE', bad);
     const refusal = assertRateReadiness(db);
     await expect(refusal).rejects.toBeInstanceOf(RateConfigurationError);
-    await expect(assertRateReadiness(db)).rejects.toThrow('RATE_LIMIT_CREDENTIALS_MODE must be LOG_ONLY or ENFORCING');
+    await expect(assertRateReadiness(db)).rejects.toThrow(RATE_CREDENTIALS_MODE_REFUSAL);
     expect(await db.rateLimitPolicy.count()).toBe(0);
     expect(await db.rateLimitManifest.count()).toBe(0);
+  });
+
+  it('the value is judged before the first write, so even outside a transaction nothing is seeded', async () => {
+    // assertRateReadiness runs seedRateConfig in one transaction, whose rollback would hide a late check; a direct call
+    // on the client (as resolvers.attachUserOwner5584.test.ts makes) shows where the check sits.
+    vi.stubEnv('RATE_LIMIT_CREDENTIALS_MODE', 'ENFORCE');
+    await expect(seedRateConfig(db as unknown as RateTx)).rejects.toThrow(RATE_CREDENTIALS_MODE_REFUSAL);
+    expect(await db.rateLimitManifest.count()).toBe(0);
+    expect(await db.rateLimitPolicy.count()).toBe(0);
   });
 
   it('an invalid value refuses readiness on a seeded database too, and the message never echoes it', async () => {
