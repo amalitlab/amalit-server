@@ -23,6 +23,10 @@ function fixture(mode) {
   const compose = '      GRAPHS_PATH: /private\n' + (mode === 'missing' ? '' : '      MCP_MAX_SESSIONS_PER_PRINCIPAL: ${DIAG_SESSION_CAP:-25}\n');
   writeFileSync(join(dir, 'compose.fixture'), compose);
   put('git', `if [ "\${1:-}" = -C ]; then shift 2; fi
+# #8339: a loaded host makes every fork slow; FIXTURE_SLOW_S is that condition, pinned (a real sleep, not the recording one).
+[ -z "\${FIXTURE_SLOW_S:-}" ] || /bin/sleep "$FIXTURE_SLOW_S"
+# #8339: a child that ignores TERM and holds the pipes, as a hung grandchild would.
+if [ "$MODE" = hang ]; then trap '' TERM HUP; echo $$ > "$FIXTURE/hang.pid"; /bin/sleep 60; fi
 case "$1" in
  rev-parse) echo "$FIXTURE";;
  worktree) if [ "$2" = add ]; then mkdir -p "$4/scripts/e2e"; cp "$FIXTURE/stack.sh" "$4/scripts/e2e/stack.sh"; cp "$FIXTURE/compose.fixture" "$4/scripts/e2e/compose.yaml"; fi;;
@@ -326,7 +330,7 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   const settles = (extra) => {
     const f = fixture('cap');
     try {
-      Object.assign(f.env, { DIAG_SETTLE_S: '7' }, extra);
+      Object.assign(f.env, { DIAG_SETTLE_S: '7', FIXTURE_SLOW_S: '0.4' }, extra);
       const r = f.run();
       expect(r.status, r.stderr).toBe(0);
       return readFileSync(join(f.dir, 'sleeps'), 'utf8').split('\n').filter((x) => x === '7').length;
@@ -335,3 +339,24 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   expect(settles({})).toBe(1);                         // the settle window before the load only
   expect(settles({ DIAG_SNAPSHOTS: '1' })).toBe(2);    // plus the idle past the snapshot
 });
+
+// #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
+// ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
+// pipes, would hold the shard until the CI watchdog's 40 minutes.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+test('a hung child that ignores TERM fails its run at the cap and leaves no process behind', () => {
+  const f = fixture('hang');
+  try {
+    const t0 = Date.now();
+    const r = f.run({ capMs: 1500 });
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(r.timedOut).toBe(true);
+    expect(r.status).not.toBe(0);
+    const pid = Number(readFileSync(join(f.dir, 'hang.pid'), 'utf8'));
+    for (let i = 0; i < 20 && alive(pid); i++) spawnSync('/bin/sleep', ['0.1']);
+    expect(alive(pid)).toBe(false);
+  } finally {
+    if (existsSync(join(f.dir, 'hang.pid'))) { try { process.kill(Number(readFileSync(join(f.dir, 'hang.pid'), 'utf8')), 'SIGKILL'); } catch {} }
+    f.clean();
+  }
+}, 15_000);
