@@ -2358,10 +2358,12 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
   // is the whole value. A bare root like `company` is too often an ordinary word to count anywhere else.
   describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
     const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
-      'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next'];
+      'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next',
+      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}'];
     const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
       'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem',
-      'the company.', 'x/company.example'];
+      'the company.', 'x/company.example',
+      '{"org":"company-x"}', 'said "the company"'];
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
     const q = (v: string) => v.replace(/'/g, "''");
     // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.

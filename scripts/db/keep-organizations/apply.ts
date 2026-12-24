@@ -564,12 +564,13 @@ const RIGHT = `($|${NOT_ATOM}|\\.+($|${NOT_ATOM}))`;
  * Regular expressions that match a removed organization's URN, current or former, as a URN or an address names it
  * (#8342), in chunks of 300 like {@link handlePatterns}. A bare root, with neither `.` nor `:` (`company`), counts only
  * as a segment in a root's place: followed by `:` (`company:mem`, `hrn:node:company:x`), after `:`, `/` or `@`
- * (`hrn:org:company`, `https://company/`, `a@company`), or as the whole value (a text value, a list element, a JSON
- * string). In prose (`the company is`), inside a longer atom (`accompany`, `company-x`) or next to an atom character
- * (`company.example`) it is a word, not a reference. A URN with a `.` (a dotted root such as `baragaun.com`) or a `:` (a
- * former form) counts wherever it stands as a segment, prose included: a domain written without a scheme is a reference
- * a reader follows, and no English word looks like one (Xan's gate amendment on #8342). The second list reads them in a
- * JSON document, where a whole string is quoted.
+ * (`hrn:org:company`, `https://company/`, `a@company`), or as the whole value (a text value or a list element, trailing
+ * full stops aside) or a whole JSON string, also inside JSON kept as text (`{"org":"company"}`). In prose (`the company
+ * is`), inside a longer atom (`accompany`, `company-x`) or next to an atom character (`company.example`) it is a word,
+ * not a reference. A URN with a `.` (a dotted root such as `baragaun.com`) or a `:` (a former form) counts wherever it
+ * stands as a segment, prose included: a domain written without a scheme is a reference a reader follows, and no
+ * English word looks like one (Xan's gate amendment on #8342). The second list reads them in a JSON document, where a
+ * whole string is quoted.
  */
 function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
   const esc = (h: string) => h.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
@@ -580,8 +581,10 @@ function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
   for (let i = 0; i < bare.length; i += 300) {
     const alt = bare.slice(i, i + 300).map(esc).join('|');
     const root = `(^|${NOT_ATOM})(${alt}):|[:/@](${alt})${RIGHT}`;
-    text.push(`${root}|^(${alt})$`);
-    json.push(`${root}|"(${alt})"`);
+    // A whole JSON string, in a jsonb document or in JSON kept in a text column, its quotes escaped or not (#8358).
+    const quoted = `"(${alt})\\.*\\\\?"`;
+    text.push(`${root}|${quoted}|^(${alt})\\.*$`);
+    json.push(`${root}|${quoted}`);
   }
   for (let i = 0; i < dotted.length; i += 300) {
     const alt = dotted.slice(i, i + 300).map(esc).join('|');
