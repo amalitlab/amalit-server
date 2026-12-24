@@ -8886,8 +8886,8 @@ const restTypeDefs = `#graphql
     the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
     key answers SESSION_EXPIRED when the page would return a message, and each message returned is recorded as read. A
     call that returns no message (limit: 0, an empty chat, or a cursor with nothing below it) decrypts nothing: it
-    answers items: [] with total and hasMore and no SESSION_EXPIRED, as chatHistory(limit: 0) does (counts only, no
-    content).
+    answers items: [] with total and hasMore (counts, no content) and raises no SESSION_EXPIRED, as chatHistory(limit: 0)
+    raises none.
 
     total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
     it: it is a position, not a filter.
