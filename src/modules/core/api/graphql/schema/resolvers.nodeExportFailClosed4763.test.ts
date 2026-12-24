@@ -144,8 +144,9 @@ describe('#7053 the one-memory gate fails closed on an answer that is not a plai
     } finally {
       brokenGateAnswer = null;
     }
-    // #48: eight, not five: the shared node resolver asks the same gate for the ref it resolves, before each read's own question.
-    // Each read was refused by its first question, before any transaction
+    // #48: eight, not five: node(ref:), resolveUrn and the one-ref nodeBatch each go through the shared node resolver, which asks this
+    // gate once for the ref it resolves (three more calls); the other two reads do not resolve a ref. Each read is still refused by its
+    // gate question, before any transaction
     expect(gateCalls).toHaveLength(8);
     expect(filterCalls).toEqual([]);
   });

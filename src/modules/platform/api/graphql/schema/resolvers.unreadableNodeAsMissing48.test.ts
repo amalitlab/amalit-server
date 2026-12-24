@@ -185,7 +185,38 @@ describe('#48 the edges of the predicate', () => {
     expect(await answer(() => resolveNodeRefForCaller(run, outside.id))).toEqual(missing);
   });
 
-  it('the opt-out (concealUnreadable: false) is the old behaviour: the unreadable node resolves; only runTask, importNode(taskRef:) and deleteComment pass it', async () => {
+  /** `db` with the model `model` method `method` replaced, everything else passed through (a stubbed answer for one guard). */
+  const withStub = (model: string, method: string, fn: (...a: unknown[]) => unknown): Context => {
+    const wrapped = new Proxy(db as unknown as Record<string, unknown>, {
+      get: (t, p) => p === model
+        ? new Proxy(t[model] as Record<string, unknown>, { get: (m, q) => (q === method ? fn : Reflect.get(m, q)) })
+        : Reflect.get(t, p),
+    });
+    return ctx({ userId: me.id, roles: ['READER'], db: wrapped as never });
+  };
+
+  it('fail closed: a node row that is gone after the ref resolved answers as a missing one (the readable node would otherwise resolve)', async () => {
+    const stub = withStub('node', 'findUnique', async () => null);
+    expect((await answer(() => resolveNodeRefForCaller(stub, readableNode.id))).message).toMatch(/^NODE_NOT_FOUND/);
+    expect(await resolveNodeRefForCaller(asMe(), readableNode.id)).toEqual({ id: readableNode.id });
+  });
+
+  it('fail closed: a read-gate answer that is not exactly true does not admit (#7053), and exactly true does', async () => {
+    const memoryId = (await db.node.findUniqueOrThrow({ where: { id: hiddenNode.id } })).memoryId;
+    for (const notYes of [{}, 1, 'yes', [true]]) {
+      const c = asMe(); c.memoryReadCache = new Map([[memoryId, Promise.resolve(notYes as never)]]);
+      expect((await answer(() => resolveNodeRefForCaller(c, hiddenNode.id))).message, JSON.stringify(notYes)).toMatch(/^NODE_NOT_FOUND/);
+    }
+    const yes = asMe(); yes.memoryReadCache = new Map([[memoryId, Promise.resolve(true)]]);
+    expect(await resolveNodeRefForCaller(yes, hiddenNode.id)).toEqual({ id: hiddenNode.id });
+  });
+
+  it('an unexpected error from the write gate propagates as itself, never as NODE_NOT_FOUND (a database fault is not a "no")', async () => {
+    const stub = withStub('memory', 'findUniqueOrThrow', async () => { throw new Error('db fault 48'); });
+    await expect(resolveNodeRefForCaller(stub, hiddenNode.id)).rejects.toThrow('db fault 48');
+  });
+
+  it('the opt-out (concealUnreadable: false) skips the check: the unreadable node resolves', async () => {
     expect(await resolveNodeRefForCaller(asMe(), hiddenNode.id, undefined, { concealUnreadable: false })).toEqual({ id: hiddenNode.id });
   });
 });
