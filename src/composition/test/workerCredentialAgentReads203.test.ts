@@ -259,4 +259,16 @@ describe('hadron-internal#203: every Agent read and the App selector ask the cre
     expect(listed).toContain(pia.agent.id);
     expect(listed).not.toContain(away.agentId);
   }, 60_000);
+
+  it('TeamRole.roleAgent: a role Agent of "away" that the App runs through an import (no install row) is null for the credential; Leo\'s key reads it', async () => {
+    const team = await M.createAgent({}, { orgRef: home.orgId, name: 'Team Agent' }, { db, userId: holder, roles: ['READER'] } as Context);
+    await db.appAgent.create({ data: { appId: home.appId, agentId: team.id } });
+    await db.node.create({ data: { id: generateId(), memoryId: team.systemMemoryId, loc: 'roles:reviewer', name: 'reviewer', content: 'Reviewer.' } });
+    const role = await awayAgent('away reviewer', { personaRole: 'reviewer', visibility: 'ORGANIZATION' });
+    await db.agentOrgGrant.create({ data: { orgId: home.orgId, agentId: role.id, activatedAt: new Date() } });
+    await db.agentImport.create({ data: { parentAgentId: team.id, importedAgentId: role.id, position: 0, agentOrgGrantOrgId: home.orgId, agentOrgGrantAgentId: role.id } });
+    const Q = 'query($a:ID!,$t:ID){teamRoles(appRef:$a,teamAgentRef:$t){items{role roleAgent{id}}}}';
+    expect(await graphql(key, Q, { a: home.appId, t: team.id })).toBe(`OK {"teamRoles":{"items":[{"role":"reviewer","roleAgent":{"id":"${role.id}"}}]}}`);
+    expect(await graphql(cred, Q, { a: home.appId, t: team.id })).toBe('OK {"teamRoles":{"items":[{"role":"reviewer","roleAgent":null}]}}');
+  }, 60_000);
 });

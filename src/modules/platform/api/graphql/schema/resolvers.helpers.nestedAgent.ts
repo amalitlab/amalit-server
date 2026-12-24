@@ -51,7 +51,9 @@ export async function readableNestedAgent<T extends NestedAgentRow>(ctx: Context
   if (ctx.appId && !ctx.userId && !ctx.impersonation) {
     // The join can outlive a revoked or expired grant. Reuse the live
     // install+license predicate that gates App-key session memory scope.
-    if (await isAgentInstalledAndLicensed(ctx.db, ctx.appId, agent.id)) return agent;
+    // hadron-internal#203: narrowed after this arm too (defence in depth: a worker session's credential carries its
+    // holder's userId, so it does not take this arm).
+    if (await isAgentInstalledAndLicensed(ctx.db, ctx.appId, agent.id)) return (await credentialReachesAgent(ctx.db, ctx, agent)) ? agent : null;
   }
   try {
     await requireAgentAccess(ctx, agent, 'READER');
