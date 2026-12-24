@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, type FieldClass } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass } from './config.js';
 import type { RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
@@ -61,13 +61,18 @@ export function validatePolicy(p: RateLimitPolicy): RateLimitPolicy {
 export async function seedRateConfig(tx: RateTx) {
   await configFence(tx, true);
   const ring = readRateKeys();
+  // #8333: judged before the first write, so a bad value refuses with nothing seeded; used only by a create below.
+  const credentialsMode = readCredentialsSeedMode();
   const manifest = await tx.rateLimitManifest.findUnique({ where: { id: 'global' } });
   if (!manifest && (await tx.rateLimitPolicy.count() || await tx.rateLimitBucket.count() || await tx.rateLimitPolicyAudit.count())) throw new RateConfigurationError();
   if (!manifest) await tx.rateLimitManifest.create({ data: { id: 'global', keyIds: [ring.current], fingerprints: { [ring.current]: keyFingerprint(ring.keys.get(ring.current)!) } } });
   for (const fieldClass of RATE_CLASSES) {
     const exists = await tx.rateLimitPolicy.findUnique({ where: { fieldClass } });
     if (!exists && manifest) throw new RateConfigurationError();
-    if (!exists) await tx.rateLimitPolicy.create({ data: { fieldClass, ...seedLimits(fieldClass) } });
+    if (!exists) {
+      await tx.rateLimitPolicy.create({ data: { fieldClass, ...seedLimits(fieldClass),
+        ...(fieldClass === 'CREDENTIALS' ? { enforcementMode: credentialsMode } : {}) } });
+    }
     else validatePolicy(exists);
   }
   if (await tx.rateLimitPolicy.count() !== RATE_CLASSES.length) throw new RateConfigurationError();
