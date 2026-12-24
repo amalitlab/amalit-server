@@ -2854,13 +2854,20 @@ function closeOnce(text: string): string | null {
 /** {@link tryCloseFenceAtEnd}: a line that is a link label and a colon with nothing after them (marked reads its destination on the next line). */
 const DANGLING_LINK_LABEL = /^ {0,3}\[(?!\s*\])(?:\\[^]|[^[\]\\])+\]:[ \t]*\r?$/;
 
-/** {@link tryCloseFenceAtEnd}: whether a line of the text's last block (back to a blank line) starts with `<` within three spaces. Read from the end. */
+/** A line that opens an HTML block of type 1 to 6 (CommonMark 0.31; marked's `html` rule starts at the same lines). */
+const HTML_BLOCK_START_LINE = new RegExp(`^ {0,3}(?:<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!|<\\?|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`, 'i');
+/** A line, indent and trailing blanks cut, that is one complete open or close tag alone: an HTML block of type 7. */
+const HTML_ONE_TAG_LINE = { test: (line: string): boolean => CM_OPEN_TAG.test(line) || CM_CLOSE_TAG.test(line) };
+/**
+ * {@link tryCloseFenceAtEnd}: whether a line of the text's last block (back to a blank line) opens an HTML block, so the block may hold a label
+ * at its end. A bare `<` or a tag with text after it (`<y></y>`) opens none (E001's LOCAL delta at a99c4fdc, F2). Read from the end.
+ */
 function lastBlockMayHoldHtml(text: string): boolean {
   for (let end = text.length; ;) {
     const start = text.lastIndexOf('\n', end - 1) + 1;
     const line = text.slice(start, end);
     if (/^[ \t]*\r?$/.test(line)) return false;
-    if (/^ {0,3}</.test(line)) return true;
+    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(line.replace(/^ {0,3}/, '').replace(/[ \t]*\r?$/, ''))) return true;
     if (start === 0) return false;
     end = start - 1;
   }
@@ -2890,15 +2897,17 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // `  ~~~` / `[b]:`). Not in the legacy pass.
   // Not where a line of that last block may open an HTML block (`<y>` above `[b]:`): there the label is the block's text, and a blank line
   // would end the block before the closer (E001's LOCAL delta at f093476c, F2).
+  // Only before a closer of two lines or more: a one-line closer is the destination there and changes nothing, while after a blank line it
+  // opens a fence in marked wherever the label stands outside the fence (E001's LOCAL delta at a99c4fdc, F3: `- --` / `  ```` / `[b]:`).
   const trimmed = text.replace(/\r?\n$/, '');
-  const sep = (text.endsWith('\n') ? '' : '\n') +
-    (!legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed) ? '\n' : '');
+  const blankFirst = !legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed);
+  const sep = (closer: string): string => (text.endsWith('\n') ? '' : '\n') + (blankFirst && closer.includes('\n') ? '\n' : '');
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);
     if (run === null) return text;
     // Taken only where both walks then find the anchor live: marked can still hold a fence open here, and half a rescue is none.
-    const t = `${text}${sep}${run}`;
+    const t = `${text}${sep(run)}${run}`;
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
     // #7593: only where that failed, so a body the plain check takes keeps its output; the walk then places an item's continuation-line fence in the item.
     // Taken only when a second pass leaves it as it is: a closer the plain walk still reads as hidden would get another one.
@@ -2945,8 +2954,8 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
         { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
       ];
   for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
-    const t = `${text}${sep}${closingLines.join('\n')}`;
-    const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
+    const t = `${text}${sep(closingLines.join('\n'))}${closingLines.join('\n')}`;
+    const probe = commonmarkProbeLines ? `${text}${sep(closingLines.join('\n'))}${commonmarkProbeLines.join('\n')}` : t;
     if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
   }
   return null;
