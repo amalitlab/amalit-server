@@ -21,10 +21,9 @@
  * | `shared/db.refusalOfDatabaseError` | `null` | the one error it recognises names a worker, and there are none |
  *
  * The test setup fills these slots too, at the `core` level (`test/fillMemoryOnly.ts`), and a module a setup file imports is
- * evaluated before a test's `vi.mock` applies. So the erasure answers load `core`'s erasure file when first called, as
- * `core`'s own test filler does (`core/test/fill.ts`), and the two answers that name every error class this server meets
- * (`clientErrorMappings`, `toolRefusal`) are handed in: the server's `fill.ts` hands in the lists themselves, the test setup
- * loads them before a file's first test, as `test/fillComposition.ts` does for the full lists.
+ * evaluated before a test's `vi.mock` applies. So this file imports no code of `core`'s erasure or of the error lists: they
+ * are handed in (`MemoryOnlyParts`). The server's `fill.ts` hands in the functions themselves; the test setup hands in ones
+ * that load them when first called, as `core`'s own test filler does (`core/test/fill.ts`).
  *
  * This file loads nothing of a module above `core` (`src/composition/test/memoryOnlyImports6899.test.ts`).
  */
@@ -34,6 +33,7 @@ import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import type { Prisma } from '../../generated/prisma/index.js';
 import type { SlotFunction } from '../../shared/lib/needs.js';
 import type { CoreNeeds } from '../../modules/core/needs.js';
+import type { CollectedAssetKeys } from '../../modules/core/lib/asset/purge.js';
 import { memoryOnlyAccessRules } from '../memoryOnlyAccessRules.js';
 import { memoryOnlyAppRowActs } from '../memoryOnlyAppRowActs.js';
 import { memoryOnlyGitFields } from '../memoryOnlyGitFields.js';
@@ -48,47 +48,58 @@ import {
 /** The provider name every answer here is registered under. */
 export const MEMORY_ONLY_PROVIDER = 'memory-only';
 
-const erasure = () => import('../../modules/core/controller/operations/erasePersonMemories.js');
-const purge = () => import('../../modules/core/lib/asset/purge.js');
+/** `core`'s erasure of a person's memories, handed in (`core/controller/operations/erasePersonMemories.ts`, `core/lib/asset/purge.ts`). */
+export interface PersonMemoryErasure {
+  readonly collectPersonMemoryAssetKeys: (tx: Prisma.TransactionClient, userId: string) => Promise<CollectedAssetKeys>;
+  readonly erasePersonMemories: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  readonly erasePersonMemoryLinks: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  readonly erasePersonConfigTemplates: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  readonly purgeCollectedAssetObjects: (collected: CollectedAssetKeys, reason: string) => Promise<void>;
+}
 
 /**
  * `auth.erasePersonOwnedData`: the asset keys of the person's memories are collected before anything is deleted (the
  * order of `platform`'s filler, which collects them before its App delete), then the memories go, with their nodes, shares
  * and members by the cascade. The purge of the file bytes runs after the commit.
  */
-export async function memoryOnlyErasePersonOwnedData(tx: Prisma.TransactionClient, userId: string): Promise<AfterCommit> {
-  const { collectPersonMemoryAssetKeys, erasePersonMemories } = await erasure();
-  const { purgeCollectedAssetObjects } = await purge();
-  const assetKeys = await collectPersonMemoryAssetKeys(tx, userId);
-  await erasePersonMemories(tx, userId);
-  return () => { void purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`); };
+export function memoryOnlyErasePersonOwnedData(core: PersonMemoryErasure) {
+  return async (tx: Prisma.TransactionClient, userId: string): Promise<AfterCommit> => {
+    const assetKeys = await core.collectPersonMemoryAssetKeys(tx, userId);
+    await core.erasePersonMemories(tx, userId);
+    return () => { void core.purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`); };
+  };
 }
 
 /** `auth.erasePersonMemberships`: what links the person to memories that survive, then the person's own templates. */
-export async function memoryOnlyErasePersonMemberships(tx: Prisma.TransactionClient, userId: string): Promise<void> {
-  const { erasePersonConfigTemplates, erasePersonMemoryLinks } = await erasure();
-  await erasePersonMemoryLinks(tx, userId);
-  await erasePersonConfigTemplates(tx, userId);
+export function memoryOnlyErasePersonMemberships(core: PersonMemoryErasure) {
+  return async (tx: Prisma.TransactionClient, userId: string): Promise<void> => {
+    await core.erasePersonMemoryLinks(tx, userId);
+    await core.erasePersonConfigTemplates(tx, userId);
+  };
 }
 
 const nothingToDo = async (): Promise<void> => {};
 const nothingAfterCommit = async (): Promise<AfterCommit> => () => {};
 
-/** The two answers handed in: `../api/graphql/memoryLayerErrorMappings.ts` and `../mcp/memoryLayerToolRefusal.ts`. */
-export interface MemoryLayerRefusals {
+/**
+ * What is handed in: the two answers that name every error class (`../api/graphql/memoryLayerErrorMappings.ts`,
+ * `../mcp/memoryLayerToolRefusal.ts`), and `core`'s erasure of a person's memories.
+ */
+export interface MemoryOnlyParts {
   readonly clientErrorMappings: SlotFunction<CoreNeeds['clientErrorMappings']>;
   readonly toolRefusal: SlotFunction<CoreNeeds['toolRefusal']>;
+  readonly erasure: PersonMemoryErasure;
 }
 
 /** Fills every slot this file answers, and the `core` slots the earlier memory-only files answer, under `memory-only`. */
-export function provideMemoryOnlyAnswers(refusals: MemoryLayerRefusals): void {
+export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   const p = MEMORY_ONLY_PROVIDER;
   // `auth`, deleting an owner, in the order of a person's erasure (`auth/needs.ts`).
   authNeeds.provide('ownerLedgerSnapshotFresh', p, nothingToDo);
-  authNeeds.provide('erasePersonOwnedData', p, memoryOnlyErasePersonOwnedData);
+  authNeeds.provide('erasePersonOwnedData', p, memoryOnlyErasePersonOwnedData(parts.erasure));
   authNeeds.provide('releasePersonHoldsAndSessions', p, nothingToDo);
   authNeeds.provide('erasePersonConnections', p, nothingAfterCommit);
-  authNeeds.provide('erasePersonMemberships', p, memoryOnlyErasePersonMemberships);
+  authNeeds.provide('erasePersonMemberships', p, memoryOnlyErasePersonMemberships(parts.erasure));
   authNeeds.provide('deleteOwnerSecrets', p, nothingToDo);
   authNeeds.provide('detachOwnerFromLedger', p, nothingToDo);
   authNeeds.provide('endPersonGrants', p, nothingToDo);
@@ -103,8 +114,8 @@ export function provideMemoryOnlyAnswers(refusals: MemoryLayerRefusals): void {
   coreNeeds.provide('beforeMemoryReconfigured', p, nothingToDo);
   coreNeeds.provide('ownedNodeFamilies', p, () => []);
   coreNeeds.provide('agentListsTask', p, async () => false);
-  coreNeeds.provide('clientErrorMappings', p, refusals.clientErrorMappings);
-  coreNeeds.provide('toolRefusal', p, refusals.toolRefusal);
+  coreNeeds.provide('clientErrorMappings', p, parts.clientErrorMappings);
+  coreNeeds.provide('toolRefusal', p, parts.toolRefusal);
   coreNeeds.provide('memoryAccessRules', p, memoryOnlyAccessRules);
   coreNeeds.provide('appRowActs', p, memoryOnlyAppRowActs);
   coreNeeds.provide('memoryGitFields', p, memoryOnlyGitFields);

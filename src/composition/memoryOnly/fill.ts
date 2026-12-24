@@ -23,12 +23,23 @@ import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { MEMORY_LAYER_CLIENT_ERROR_MAPPINGS } from '../api/graphql/memoryLayerErrorMappings.js';
 import { memoryLayerToolRefusal } from '../mcp/memoryLayerToolRefusal.js';
 import { provideMemoryOnlyAnswers } from './answers.js';
+import {
+  collectPersonMemoryAssetKeys,
+  erasePersonConfigTemplates,
+  erasePersonMemories,
+  erasePersonMemoryLinks,
+} from '../../modules/core/controller/operations/erasePersonMemories.js';
+import { purgeCollectedAssetObjects } from '../../modules/core/lib/asset/purge.js';
 
 registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
 registerUsersMergedHandler('core', coreUsersMerged);
 
 fillCore();
-provideMemoryOnlyAnswers({ clientErrorMappings: () => MEMORY_LAYER_CLIENT_ERROR_MAPPINGS, toolRefusal: memoryLayerToolRefusal });
+provideMemoryOnlyAnswers({
+  clientErrorMappings: () => MEMORY_LAYER_CLIENT_ERROR_MAPPINGS,
+  toolRefusal: memoryLayerToolRefusal,
+  erasure: { collectPersonMemoryAssetKeys, erasePersonMemories, erasePersonMemoryLinks, erasePersonConfigTemplates, purgeCollectedAssetObjects },
+});
 
 markNeedsComposed();
 urnKindsByWord();

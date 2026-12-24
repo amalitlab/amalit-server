@@ -11,7 +11,7 @@
  */
 import type { SlotFunction } from '../../shared/lib/needs.js';
 import type { CoreNeeds } from '../../modules/core/needs.js';
-import { provideMemoryOnlyAnswers } from '../memoryOnly/answers.js';
+import { provideMemoryOnlyAnswers, type PersonMemoryErasure } from '../memoryOnly/answers.js';
 
 let mappings: ReturnType<SlotFunction<CoreNeeds['clientErrorMappings']>> | null = null;
 let toolRefusal: SlotFunction<CoreNeeds['toolRefusal']> | null = null;
@@ -27,9 +27,25 @@ const early = (slot: string): Error => new Error(
   + 'loads it before the first test of a file). Format the error from a test or a hook, not while the file is collected.',
 );
 
+const erasure = () => import('../../modules/core/controller/operations/erasePersonMemories.js');
+const purge = () => import('../../modules/core/lib/asset/purge.js');
+
+/**
+ * `core`'s erasure, each function loaded when first called (the rule above), so a test's `vi.mock` of `core/lib/asset/purge.js`
+ * (three test files mock it) applies to the purge the answer calls.
+ */
+const LAZY_ERASURE: PersonMemoryErasure = {
+  collectPersonMemoryAssetKeys: async (tx, userId) => (await erasure()).collectPersonMemoryAssetKeys(tx, userId),
+  erasePersonMemories: async (tx, userId) => (await erasure()).erasePersonMemories(tx, userId),
+  erasePersonMemoryLinks: async (tx, userId) => (await erasure()).erasePersonMemoryLinks(tx, userId),
+  erasePersonConfigTemplates: async (tx, userId) => (await erasure()).erasePersonConfigTemplates(tx, userId),
+  purgeCollectedAssetObjects: async (collected, reason) => (await purge()).purgeCollectedAssetObjects(collected, reason),
+};
+
 /** Fills the slots a memory-only server answers itself. */
 export function fillMemoryOnlyForTests(): void {
   provideMemoryOnlyAnswers({
+    erasure: LAZY_ERASURE,
     clientErrorMappings: () => { if (mappings === null) throw early('clientErrorMappings'); return mappings; },
     toolRefusal: (error) => { if (toolRefusal === null) throw early('toolRefusal'); return toolRefusal(error); },
   });
