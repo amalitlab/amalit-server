@@ -16,8 +16,8 @@ import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../..
 // amalit-server#8145, the account-holder half (cor:api:010:02 'Who May Call It', Holger's ruling relayed at #8945,
 // option A): either account's holder starts an ordered-pair merge consent with no platform role. Every refusal stays:
 // an unrelated caller is concealed with the one FORBIDDEN; the forbidden credential classes still refuse; both accounts
-// approve with a fresh login; the 15-minute single-use proof stays bound to its requester. Org support (QYH) and who
-// executes after both approve (QYI) are NOT built here: initiation by an org admin and execution stay as on main.
+// approve with a fresh login; the 15-minute single-use proof stays bound to its requester. Org support (QYH A) and
+// execution by whoever started it (QYI A) are pinned in resolvers.mergeSupport8145.test.ts.
 
 beforeEach(() => cleanDb(db));
 
@@ -161,7 +161,7 @@ describe('#8145 every refusal stays', () => {
   });
 });
 
-describe('#8145 execution stays as on main (QYI open)', () => {
+describe('#8145 execution (QYI A): whoever started it executes it, and no one else', () => {
   async function approvedByBoth() {
     const p = await people();
     const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
@@ -170,12 +170,12 @@ describe('#8145 execution stays as on main (QYI open)', () => {
     return { ...p, proof };
   }
 
-  it('the holder who started it cannot execute without a platform role, and nothing moves', async () => {
+  it('the holder who started it executes without a platform role (was: refused FORBIDDEN before QYI A)', async () => {
     const p = await approvedByBoth();
     await expect(orgMutations.mergeUsers({}, { input: { source: p.source.id, target: p.target.id, consentProof: p.proof } }, person(p.source.id)))
-      .rejects.toMatchObject(forbidden);
-    expect((await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(p.proof) } })).consumedAt).toBeNull();
-    expect(await db.userMerge.count()).toBe(0);
+      .resolves.toMatchObject({ id: p.target.id });
+    expect((await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(p.proof) } })).consumedAt).not.toBeNull();
+    expect(await db.userMerge.count()).toBe(1);
   });
 
   it('a platform admin cannot spend a proof a holder started: the proof stays bound to its requester', async () => {
