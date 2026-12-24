@@ -4,6 +4,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import type { Role } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { QueryCount3638 } from '../../../../../shared/test/diagnostics/queryCount3638.js';
 import { orgMutations } from './resolvers.mutation.org.js';
@@ -27,7 +28,22 @@ const forbidden = { extensions: { code: 'FORBIDDEN' } };
 /** Runs a call in the request-actor scope a principal needs; most need none. */
 type Scope = <T>(fn: () => Promise<T>) => Promise<T>;
 const plain: Scope = (fn) => fn();
-interface Principal { label: string; extra: Partial<AuthRequest>; scope?: Scope }
+/** `prepare` writes the rows a principal stands on (for the account holder `holderId`) and returns its extra context. */
+interface Principal { label: string; extra: Partial<AuthRequest>; scope?: Scope; prepare?: (holderId: string) => Promise<Partial<AuthRequest>> }
+
+/** BLIND P3 (Andi): a session row bound to a worker the holder holds, so the pin does not rest on a dangling session id. */
+async function workerSession(holderId: string): Promise<Partial<AuthRequest>> {
+  const o = await db.organization.create({ data: { id: generateId(), name: 'M8394 Org', urn: `m8394-${generateId()}.test` } });
+  const app = await db.app.create({ data: { organizationId: o.id, name: 'M8394 App', urn: `${o.urn}:app` } });
+  const agent = await db.agent.create({ data: { organizationId: o.id, name: 'M8394 Agent', urn: `${o.urn}:agent` } });
+  const worker = await db.worker.create({ data: { appId: app.id, agentId: agent.id, name: 'M8394 Worker', slug: 'm8394-worker',
+    heldByUserId: holderId, signature: '', trailer: '' } });
+  const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: holderId, tool: 'vitest' } });
+  return { sessionId: session.id };
+}
+
+/** The principal's whole context for the holder: its fixed extra, then whatever its rows add. */
+const extraFor = async ({ extra, prepare }: Principal, holderId: string) => ({ ...extra, ...(await prepare?.(holderId)) });
 
 const impersonation: ImpersonationContext = { sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 60_000) };
 
@@ -41,6 +57,7 @@ const PRINCIPALS: Principal[] = [
   { label: 'an OAuth client key', extra: { apiKeyId: 'm8394-oauth-key', oauthClientId: 'm8394-client', oauthScopes: ['read'] } as Partial<AuthRequest> },
   { label: 'an App key', extra: { appId: 'm8394-app', appKeyId: 'm8394-app-key' } as Partial<AuthRequest> },
   { label: 'a session-bound credential', extra: { sessionId: 'm8394-session' } },
+  { label: 'a worker-bound session, with its session row', extra: {}, prepare: workerSession },
   { label: 'an impersonation', extra: { impersonation } },
   { label: 'no user', extra: { userId: undefined } },
   { label: 'a refused session binding', extra: { sessionBindingRefused: true } as Partial<AuthRequest> },
@@ -79,22 +96,28 @@ async function started({ approved }: { approved: boolean }) {
 }
 
 describe('#8394 item 2: one gate, the same principal list on begin, approve and execute', () => {
-  it.each(PRINCIPALS)('begin: the source holder through $label is refused FORBIDDEN and no consent is written', async ({ extra, scope = plain }) => {
+  it.each(PRINCIPALS)('begin: the source holder through $label is refused FORBIDDEN and no consent is written', async (principal) => {
+    const { scope = plain } = principal;
     const p = await pair();
+    const extra = await extraFor(principal, p.source.id);
     await expect(scope(() => orgMutations.beginMergeUsersConsent({}, { source: p.source.id, target: p.target.id }, person(p.source.id, extra))))
       .rejects.toMatchObject(forbidden);
     expect(await db.userMergeConsent.count()).toBe(0);
   });
 
-  it.each(PRINCIPALS)('approve: the source holder through $label, with a fresh login, is refused FORBIDDEN and the consent is untouched', async ({ extra, scope = plain }) => {
+  it.each(PRINCIPALS)('approve: the source holder through $label, with a fresh login, is refused FORBIDDEN and the consent is untouched', async (principal) => {
+    const { scope = plain } = principal;
     const c = await started({ approved: false });
+    const extra = await extraFor(principal, c.source.id);
     await expect(scope(() => orgMutations.approveMergeUsersConsent({}, { proof: c.proof, source: c.source.id, target: c.target.id },
       person(c.source.id, { login: c.login, ...extra })))).rejects.toMatchObject(forbidden);
     await c.untouched();
   });
 
-  it.each(PRINCIPALS)('execute: the starter through $label, both approvals in, is refused FORBIDDEN and nothing moves', async ({ extra, scope = plain }) => {
+  it.each(PRINCIPALS)('execute: the starter through $label, both approvals in, is refused FORBIDDEN and nothing moves', async (principal) => {
+    const { scope = plain } = principal;
     const c = await started({ approved: true });
+    const extra = await extraFor(principal, c.source.id);
     await expect(scope(() => orgMutations.mergeUsers({}, { input: { source: c.source.id, target: c.target.id, consentProof: c.proof } },
       person(c.source.id, extra)))).rejects.toMatchObject(forbidden);
     await c.untouched();
@@ -147,8 +170,20 @@ describe('#8394 item 1: org support, answers as on main', () => {
     ['an org ADMIN whose own membership is revoked', async (t: Awaited<ReturnType<typeof trio>>) => {
       await org([[t.support.id, 'ADMIN', 'revoked'], [t.source.id, 'READER'], [t.target.id, 'READER']]);
     }],
-    ['an org ADMIN where one account\'s membership is revoked', async (t: Awaited<ReturnType<typeof trio>>) => {
+    ['a caller in none of the orgs, while another user is ADMIN of an org both accounts are in (LOCAL P2, Antonio)', async (t: Awaited<ReturnType<typeof trio>>) => {
+      const admin = await db.user.create({ data: { handle: 'm8394-other-admin' } });
+      await org([[admin.id, 'OWNER'], [t.source.id, 'READER'], [t.target.id, 'READER']]);
+    }],
+    ['a caller who is ADMIN only of an unrelated org, while another user is ADMIN of the accounts\' org', async (t: Awaited<ReturnType<typeof trio>>) => {
+      const admin = await db.user.create({ data: { handle: 'm8394-other-admin' } });
+      await org([[admin.id, 'ADMIN'], [t.source.id, 'READER'], [t.target.id, 'READER']]);
+      await org([[t.support.id, 'OWNER']]);
+    }],
+    ['an org ADMIN where the target\'s membership is revoked', async (t: Awaited<ReturnType<typeof trio>>) => {
       await org([[t.support.id, 'ADMIN'], [t.source.id, 'READER'], [t.target.id, 'READER', 'revoked']]);
+    }],
+    ['an org ADMIN where the source\'s membership is revoked', async (t: Awaited<ReturnType<typeof trio>>) => {
+      await org([[t.support.id, 'ADMIN'], [t.source.id, 'READER', 'revoked'], [t.target.id, 'READER']]);
     }],
     ['an org ADMIN of a deleted org both accounts are in', async (t: Awaited<ReturnType<typeof trio>>) => {
       await org([[t.support.id, 'OWNER'], [t.source.id, 'READER'], [t.target.id, 'READER']], { deleted: true });
@@ -170,11 +205,14 @@ let logged: ReturnType<typeof loggedClient>;
 const counter = new QueryCount3638();
 beforeAll(() => {
   logged = loggedClient();
-  logged.$on('query', (e) => counter.record(e.query));
+  logged.$on('query', (e) => { counter.record(e.query); sent.push(e.query); });
 });
 afterAll(async () => { await logged.$disconnect(); });
 
+/** What the predicate sends: the statement count (QueryCount3638) and the statements themselves. */
+const sent: string[] = [];
 const statements = async (fn: () => Promise<unknown>) => {
+  sent.length = 0;
   counter.begin();
   let count = -1;
   try { await fn(); } finally { count = counter.end().sqlCount; }
@@ -182,7 +220,7 @@ const statements = async (fn: () => Promise<unknown>) => {
 };
 
 describe('#8394 item 1: org support costs one statement, however many orgs the three belong to', () => {
-  it.each([true, false])('with 40 orgs each (admitted: %s), the predicate sends one statement', async (admitted) => {
+  it.each([true, false])('with 40 orgs each (admitted: %s), the predicate sends one statement, which asks for one row', async (admitted) => {
     const t = await trio();
     for (let i = 0; i < 40; i++) {
       await org([[t.support.id, 'ADMIN'], [t.source.id, 'READER']]);
@@ -192,5 +230,9 @@ describe('#8394 item 1: org support costs one statement, however many orgs the t
     let answer: boolean | undefined;
     expect(await statements(async () => { answer = await isMergeOrgSupport(logged, t.support.id, t.source.id, t.target.id); })).toBe(1);
     expect(answer).toBe(admitted);
+    // BLIND P2 (Andi): one statement is also what the old load-every-membership findMany sent; what changed is that the
+    // database is asked for one org, not every membership of the three. The statement asks for one row.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/\bLIMIT\b/i);
   });
 });

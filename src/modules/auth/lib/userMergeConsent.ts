@@ -32,15 +32,16 @@ const ORG_SUPPORT_ROLES = (Object.keys(ROLE_ORDER) as Role[]).filter(r => orgRol
 export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionClient, actorUserId: string,
   sourceUserId: string, targetUserId: string): Promise<boolean> {
   // #8394: one statement asks for one such org, instead of loading every membership of the three and judging in memory.
-  // Each of the three memberships is live by LIVE_ORG_MEMBERSHIP's own terms (the row's deletedAt; the org is the same
-  // live org for all three), and the actor's role is one orgRoleAtLeast(role, 'ADMIN') admits.
-  const liveIn = (userId: string) => ({ members: { some: { userId, deletedAt: LIVE_ORG_MEMBERSHIP.deletedAt } } });
+  // Each of the three memberships is live by the whole of LIVE_ORG_MEMBERSHIP, joined by AND and never copied in part or
+  // spread, so a condition the shared predicate gains reaches all three and none of its keys is overwritten here. The
+  // actor's role is one orgRoleAtLeast(role, 'ADMIN') admits.
+  const liveIn = (userId: string) => ({ members: { some: { AND: [{ userId }, LIVE_ORG_MEMBERSHIP] } } });
   const found = await db.orgMember.findFirst({
     where: {
-      userId: actorUserId,
-      role: { in: ORG_SUPPORT_ROLES },
-      ...LIVE_ORG_MEMBERSHIP,
-      organization: { ...LIVE_ORG_MEMBERSHIP.organization, AND: [liveIn(sourceUserId), liveIn(targetUserId)] },
+      AND: [
+        { userId: actorUserId, role: { in: ORG_SUPPORT_ROLES }, organization: { AND: [liveIn(sourceUserId), liveIn(targetUserId)] } },
+        LIVE_ORG_MEMBERSHIP,
+      ],
     },
     select: { organizationId: true },
   });
