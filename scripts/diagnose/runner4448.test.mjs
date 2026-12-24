@@ -2,7 +2,7 @@
 // E2E_* across the Incus boundary, so ${DIAG_SESSION_CAP:-25} would interpolate to the default) and
 // runs the load generator inside the app container, never on the shared host. Real run.sh, synthetic
 // boundary adapters (fake git/incus/node on PATH) — the runner2619 pattern; no stack or container.
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -10,8 +10,37 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// One run.sh run is capped at this many ms by spawnSync; a test that makes N runs needs N times this, not vitest's 5 s default.
+// One run.sh run is capped at this many ms (boundedRun, whole process group); a test that makes N runs needs N times this, not vitest's 5 s default (set file-wide below).
 const RUN_CAP_MS = 20_000;
+// #8339: the default 5 s fails a test that makes two runs when each fork is slow (the pre-settle test on #8170). Every test
+// here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test's `5 * RUN_CAP_MS`).
+vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
+
+// #8339: one bounded run of a command. The command runs in its own process group, with its output in files rather
+// than pipes; at the cap the whole group gets SIGKILL (a child that ignores TERM, or a grandchild, cannot outlive it),
+// and the group is killed again when the command exits, so nothing it started is left to hold the shard. spawnSync's
+// own timeout stays as the outer backstop. Returns what spawnSync did, plus timedOut.
+const GROUP_RUNNER = `
+const { spawn } = require('node:child_process');
+const { openSync, writeFileSync } = require('node:fs');
+const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
+const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
+let timedOut = false;
+const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
+const t = setTimeout(() => { timedOut = true; writeFileSync(outFile + '.timedout', '1'); killGroup(); }, Number(capMs));
+// The outer spawnSync backstop signals this runner, not the workload: take the group down with it.
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { writeFileSync(outFile + '.timedout', '1'); killGroup(); process.exit(124); });
+c.on('error', () => { clearTimeout(t); process.exit(127); });
+c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); process.exit(code ?? (signal ? 128 : 1)); });
+`;
+function boundedRun(cmd, args, { env, capMs = RUN_CAP_MS, dir }) {
+  // run.out and run.err are overwritten by each run and read straight after it; the .timedout marker says the cap fired, out of band of the exit status.
+  const outFile = join(dir, 'run.out'), errFile = join(dir, 'run.err');
+  rmSync(outFile + '.timedout', { force: true });
+  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, stdio: 'ignore', timeout: capMs + 10_000 });
+  const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
+  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: existsSync(outFile + '.timedout') || r.signal !== null };
+}
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
 function fixture(mode) {
@@ -23,6 +52,10 @@ function fixture(mode) {
   const compose = '      GRAPHS_PATH: /private\n' + (mode === 'missing' ? '' : '      MCP_MAX_SESSIONS_PER_PRINCIPAL: ${DIAG_SESSION_CAP:-25}\n');
   writeFileSync(join(dir, 'compose.fixture'), compose);
   put('git', `if [ "\${1:-}" = -C ]; then shift 2; fi
+# #8339: a loaded host makes every fork slow; FIXTURE_SLOW_S is that condition, pinned (a real sleep, not the recording one).
+[ -z "\${FIXTURE_SLOW_S:-}" ] || /bin/sleep "$FIXTURE_SLOW_S"
+# #8339: a child that ignores TERM and holds the pipes, as a hung grandchild would.
+if [ "$MODE" = hang ]; then trap '' TERM HUP; echo $$ > "$FIXTURE/hang.pid"; /bin/sleep 60 & echo $! > "$FIXTURE/hang.sleep.pid"; wait; fi
 case "$1" in
  rev-parse) echo "$FIXTURE";;
  worktree) if [ "$2" = add ]; then mkdir -p "$4/scripts/e2e"; cp "$FIXTURE/stack.sh" "$4/scripts/e2e/stack.sh"; cp "$FIXTURE/compose.fixture" "$4/scripts/e2e/compose.yaml"; fi;;
@@ -75,7 +108,7 @@ esac\n`, { mode: 0o755 });
     TMPDIR: dir, XDG_STATE_HOME: join(dir, 'state'), DIAG_OUT: join(dir, 'samples'), DIAG_IDLE_S: '0.01', DIAG_SETTLE_S: '0.01', E2E_BACKEND: 'incus',
     DIAG_SESSION_CAP: mode === 'range' ? '1001' : '100', DIAG_PROBE_N: '7' };
   const args = [join(here, 'run.sh'), 'fixture', '41001', '41002', 'held', '1'];
-  return { dir, env, args, run: () => spawnSync('bash', args, { env, encoding: 'utf8', timeout: RUN_CAP_MS }), clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, env, args, run: (opts = {}) => boundedRun('bash', args, { env, dir, ...opts }), clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('a requested cap is baked into the staged compose as a literal and reaches the run record', () => {
@@ -123,7 +156,7 @@ test.each(['0', '1001', '-5', 'abc'])('a cap of %j is refused before any reserva
   const f = fixture('range');
   try {
     f.env.DIAG_SESSION_CAP = cap;
-    const r = spawnSync('bash', f.args, { env: f.env, encoding: 'utf8', timeout: RUN_CAP_MS });
+    const r = f.run();
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('DIAG_SESSION_CAP must be an integer 1..1000');
     expect(existsSync(join(f.dir, 'state'))).toBe(false);
@@ -326,7 +359,7 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   const settles = (extra) => {
     const f = fixture('cap');
     try {
-      Object.assign(f.env, { DIAG_SETTLE_S: '7' }, extra);
+      Object.assign(f.env, { DIAG_SETTLE_S: '7', FIXTURE_SLOW_S: '0.4' }, extra);
       const r = f.run();
       expect(r.status, r.stderr).toBe(0);
       return readFileSync(join(f.dir, 'sleeps'), 'utf8').split('\n').filter((x) => x === '7').length;
@@ -335,3 +368,30 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   expect(settles({})).toBe(1);                         // the settle window before the load only
   expect(settles({ DIAG_SNAPSHOTS: '1' })).toBe(2);    // plus the idle past the snapshot
 });
+
+// #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
+// ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
+// pipes, would hold the shard until the CI watchdog's 40 minutes.
+// A killed child is a zombie until its parent reaps it, and a container may have no reaping init: a zombie is dead. Linux only (/proc), like the CI that runs this file.
+// The fixture's `hang` mode is the git shim ignoring TERM/HUP and sleeping 60 s as a grandchild (see the shim above).
+const alive = (pid) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
+};
+test('a hung child that ignores TERM fails its run at the cap and leaves no process behind', () => {
+  const f = fixture('hang');
+  try {
+    const t0 = Date.now();
+    const r = f.run({ capMs: 1500 });
+    // The run must return near its own 1.5 s cap, well before the test's 15 s timeout (which this bound must beat) and the old harness's 20 s cap.
+    expect(Date.now() - t0).toBeLessThan(1500 + 5_000);
+    expect(r.timedOut, `timedOut=${r.timedOut} status=${r.status}: a cap hit reports status 128 or 124, not a run.sh exit`).toBe(true);
+    expect(r.status).not.toBe(0);
+    // Both the shim shell and its grandchild sleep must be gone.
+    const pids = ['hang.pid', 'hang.sleep.pid'].map((n) => Number(readFileSync(join(f.dir, n), 'utf8')));
+    for (let i = 0; i < 20 && pids.some(alive); i++) spawnSync('/bin/sleep', ['0.1']);
+    expect(pids.map(alive)).toEqual([false, false]);
+  } finally {
+    f.clean();
+  }
+}, 15_000);
