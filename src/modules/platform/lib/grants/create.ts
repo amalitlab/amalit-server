@@ -210,7 +210,8 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
  * #8390 (cor:acl:140:01, QAAN = A): ask for a pending grant, at most ONE per (App, holder, action, values). The same judgement and
  * refusals as {@link createPendingGrant}, all before any write; then, under a lock the install path shares, a pending twin (not signed,
  * not revoked or withdrawn, holder not departed, not past its expiry) is returned with `existing: true` and NOTHING is written. The caller
- * projects the id under its OWN read gate. The terms of the second ask (dates, count, reason) are not compared: the ruled key is
+ * projects the id under its OWN read gate. The twin path writes nothing at all (no row, and createGrant records no event), so a caller
+ * that gets `existing: true` has no creation side effect to skip. The terms of the second ask (dates, count, reason) are not compared: the ruled key is
  * holder, action and values. Secret read-client issuance keeps {@link createPendingGrant}: each client owns its grant.
  */
 export async function askPendingGrant(tx: Prisma.TransactionClient, args: CreateGrantArgs): Promise<{ id: string; existing: boolean }> {
@@ -231,7 +232,7 @@ async function findPendingTwin(tx: Prisma.TransactionClient, appId: string, hold
 
 async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrantArgs, reuse: boolean): Promise<{ id: string; existing: boolean }> {
   const { appId, requester, holder } = args;
-  // One ask per (App, holder) at a time, before any row lock, so two concurrent asks cannot both find no twin. An agent holder takes the
+  // One ask per (App, holder) at a time, after the caller's authority anchors and before this writer's own row locks, so two concurrent asks cannot both find no twin. An agent holder takes the
   // install path's own key, so an ask and an install of the same agent serialize too.
   if (reuse) {
     const key = holder.kind === 'agent' ? `grant-request-install:${appId}:${holder.id}` : `grant-ask:${appId}:${holder.kind}:${holder.id}`;

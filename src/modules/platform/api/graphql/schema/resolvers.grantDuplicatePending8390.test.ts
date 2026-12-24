@@ -16,7 +16,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
@@ -133,6 +133,22 @@ describe('a second identical ask answers with the existing pending grant and wri
     expect(await rows()).toHaveLength(1);
   });
 
+  it('a worker and a manager asking at once for the worker\'s own holder write exactly one row', async () => {
+    const [a, b] = await Promise.all([asWorker(), asManager()]);
+    expect(a.errors, JSON.stringify(a)).toBeUndefined();
+    expect(b.errors, JSON.stringify(b)).toBeUndefined();
+    expect(a.data.createGrant.id).toBe(b.data.createGrant.id);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('an agent holder through GraphQL: the repeat answers the first grant, one row', async () => {
+    const a = await asManager({ holderKind: 'AGENT', holderRef: w.agentId });
+    expect(a.errors, JSON.stringify(a)).toBeUndefined();
+    const b = await asManager({ holderKind: 'AGENT', holderRef: w.agentId });
+    expect(b.data.createGrant.id).toBe(a.data.createGrant.id);
+    expect(await rows()).toHaveLength(1);
+  });
+
   it('a refused ask is refused whether or not a twin exists (no oracle)', async () => {
     await asWorker();
     const bad = await asWorker({ values: { entryNode: pubNode }, maxUses: 0 });
@@ -167,6 +183,29 @@ describe('what is not a duplicate', () => {
     await new Promise((r) => setTimeout(r, 1800));
     const b = await asWorker();
     expect(b.errors).toBeUndefined();
+    expect(b.data.createGrant.id).not.toBe(a.data.createGrant.id);
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it('a SIGNED (active) grant is not pending, so the ask writes a new pending one', async () => {
+    const signed = await insertGrantUnguarded(w, {
+      user_id: null, worker_id: otherWorkerId, action: 'schedule.create', action_values: { entryNode: pubNode }, requested_by_user_id: managerId,
+      issuer_user_id: managerId, verification_kind: 'passkey', verified_by: managerId, activated_at: raw(DB_NOW),
+    });
+    const b = await asManager({ holderRef: otherWorkerId });
+    expect(b.errors, JSON.stringify(b)).toBeUndefined();
+    expect(b.data.createGrant.id).not.toBe(signed);
+    expect(b.data.createGrant.activatedAt).toBeNull();
+    expect(await rows()).toHaveLength(2);
+  });
+
+  it('an agent whose grant departed with an uninstall and is installed again is not served that dead grant', async () => {
+    const a = await asManager({ holderKind: 'AGENT', holderRef: w.agentId });
+    await db.appAgent.deleteMany({ where: { appId: w.appId, agentId: w.agentId } });
+    await db.$transaction((tx) => endHeldGrants(tx, 'agent', w.agentId, 'AGENT_UNINSTALLED'));
+    await db.appAgent.create({ data: { appId: w.appId, agentId: w.agentId } });
+    const b = await asManager({ holderKind: 'AGENT', holderRef: w.agentId });
+    expect(b.errors, JSON.stringify(b)).toBeUndefined();
     expect(b.data.createGrant.id).not.toBe(a.data.createGrant.id);
     expect(await rows()).toHaveLength(2);
   });
