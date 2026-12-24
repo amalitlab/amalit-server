@@ -275,7 +275,7 @@ string, and connect as another role); or that role reaches beyond the test datab
 connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
 any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
 any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
-read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+read the answer; or another role that reaches as far logs in from loopback without a password, or the probe for one could not tell (hadron-server#8236, below); or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
 directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
 URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
 value. A host without a working bubblewrap therefore stops testing until it has one.
@@ -295,13 +295,26 @@ value. A host without a working bubblewrap therefore stops testing until it has 
   as a template (`template0`, `template1`, `hadron_train_empty`, and a template another tool left). It can still read
   what any role may read in `postgres` (the catalog: other databases' and roles' names), take connections and memory
   from the cluster, and hold a transaction open long enough to time out another suite on it.
-- **The local Postgres, as any other role pg_hba admits from loopback without a password.** The check bounds the role
-  the URL names; the batch can open a connection of its own, as any role, and it carries no password (no `PG*`
-  variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
-  loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
-  cluster's OS user through it. Closing that is a host change (`holger` moves to `peer` on the unix socket, which the
-  sandbox cannot reach, and the workspaces' URLs to socket URLs: Holger, QYB) followed by a check that refuses while any
-  role but the train's is admitted from loopback without a password: hadron-server#8236. Until then #8028 stays open.
+- **The local Postgres, as any other role pg_hba admits from loopback without a password** (hadron-server#8236).
+  Before the batch, `test` reads from `pg_roles`, as the train's role, every role that can log in and is a superuser,
+  has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member of any role (the train's own role left out), and tries
+  to log in as each one on every loopback address the URL's host stands for (`localhost` is `127.0.0.1` and `::1`: a
+  `reject` on one must not hide a `trust` on the other), to `postgres` and to the URL's database: no password, no
+  prompt (`-w`), five seconds to connect, 120 seconds for the whole probe, and an environment of the connection fields
+  only (no `PG*` variable of the operator; the `.pgpass`, service file, TLS certificate and Kerberos sources libpq finds
+  through the user's home point at nothing). It refuses when one connects, and names up to five such roles (never a part
+  of the URL; a name that is not a plain identifier is counted, not shown). A role that cannot log in is not probed: the
+  server refuses it whatever pg_hba says. Only a refusal passes a role (`no password supplied`, `password authentication
+  failed`, `no pg_hba.conf entry`, an explicit `reject`, a role that may not log in), and an address where nothing listens
+  is skipped when another answered. The role list unreadable, a timeout, the server down, no address answering, or any
+  other answer (including a server that words its refusals in another language) refuses the train too. The probe is as
+  wide as pg_hba at the time of the run: not a rule added later, a role created after it, or a login that works only
+  from another source address or a unix socket. The batch's own login as the train's role is the one left open (it is
+  bounded by the entry above). A role that has none of those attributes is not probed, so a plain login role pg_hba
+  admits without a password reaches what that role owns or may connect to (a database of its own, for one): keep every
+  such role off loopback `trust`, or give it a password. Nor are a role whose only reach is a grant on a server
+  parameter, and a `trust` rule that names a database other than `postgres` and the URL's: pg_hba is read through the
+  logins it admits, to those two databases.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.

@@ -325,7 +325,8 @@ export const orgMutations = {
      * The proof is judged before any ref resolves: a caller who did not start this proof (no proof, an unknown one,
      * or another requester's) is refused MERGE_CONSENT_REQUIRED, the refusal a proof for a different requester always
      * got, and learns nothing about the refs it names. The starter naming a pair that is not the proof's gets the
-     * same refusal, whether or not the refs name accounts. `mergeUsers` then re-judges the starter's standing and
+     * same refusal, whether or not the refs name accounts or name one account twice (#8392: no answer tells two refs
+     * outside the proof apart, or carries an account id). `mergeUsers` then re-judges the starter's standing and
      * spends the proof under the account locks.
      */
     mergeUsers: async (
@@ -349,11 +350,9 @@ export const orgMutations = {
           e instanceof AmbiguousUserRefError) throw mergeConsentRequired();
         throw e;
       }
-      if (sourceUserId === targetUserId) {
-        throw new GraphQLError('mergeUsers: source and target are the same user.', {
-          extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: sourceUserId },
-        });
-      }
+      // #8392: the proof's pair is the first thing judged about the resolved refs, so a pair outside it (two refs to one
+      // account included) answers as an unknown ref does and carries no id. No proof names a same-account pair
+      // (`beginUserMergeConsent` refuses one), so no same-user check is needed here; the operation keeps its own.
       if (sourceUserId !== pair.sourceUserId || targetUserId !== pair.targetUserId) throw mergeConsentRequired();
       return mergeUsers(ctx.db, {
         sourceUserId,

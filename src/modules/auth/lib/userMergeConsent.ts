@@ -48,10 +48,53 @@ export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionCli
  * started a merge executes it), so a starter who has since lost that standing cannot spend the proof.
  */
 export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionClient, actor: { id: string; roles: Role[] },
-  sourceUserId: string, targetUserId: string): Promise<boolean> {
+  sourceUserId: string, targetUserId: string, { lock = false }: { lock?: boolean } = {}): Promise<boolean> {
   if (actor.id === sourceUserId || actor.id === targetUserId) return true;
   if (actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) return true;
+  if (lock) {
+    // Only the merge transaction can hold the lock to commit; a lock taken on the pool would end with its statement.
+    if ('$transaction' in db) throw new Error('mayStartUserMerge: lock needs the merge transaction, not the pool client');
+    await lockMergeOrgSupportStanding(db, actor.id, sourceUserId, targetUserId);
+  }
   return isMergeOrgSupport(db, actor.id, sourceUserId, targetUserId);
+}
+
+/**
+ * amalit-server#8395 (cor:api:010:02 'Executing it'; option A): hold an org-support starter's standing for the rest of the
+ * merge transaction. Only an org with a membership row for all three of the starter and both accounts can make the starter
+ * org support, and a row added meanwhile can only add standing, so only those orgs and the three users' rows in them are
+ * locked, orgs first, each in id order: the order membership writes take them (the org's anchor row in withAuthorizedTx,
+ * then the member row). A concurrent demotion, removal or org deletion then waits for the merge or is seen by it. Revoked
+ * rows and deleted orgs are locked too: their state is part of the judgement.
+ *
+ * Each row is locked at the strength the merge will later need, so the merge never upgrades a lock it holds (a shared
+ * lock upgraded while another holder does the same deadlocks: deleteOrganization holds its org FOR SHARE, then asks FOR
+ * UPDATE). The merge rewrites an org row whose audit columns name the source (FOR NO KEY UPDATE), and moves or deletes
+ * both accounts' membership rows and rewrites any naming the source in its audit columns (FOR UPDATE); the rest are
+ * only read (FOR SHARE).
+ */
+export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, actorUserId: string, sourceUserId: string,
+  targetUserId: string): Promise<void> {
+  const userIds = [actorUserId, sourceUserId, targetUserId];
+  const orgs = await tx.$queryRaw<Array<{ id: string; rewritten: boolean }>>`
+    SELECT o.id, (${sourceUserId} IN (o.created_by, o.updated_by, o.deleted_by)) IS TRUE AS rewritten FROM organizations o
+     WHERE o.id IN (SELECT organization_id FROM org_members WHERE user_id = ANY(${userIds}::text[])
+                     GROUP BY organization_id HAVING count(DISTINCT user_id) = 3)
+     ORDER BY o.id`;
+  for (const org of orgs) {
+    if (org.rewritten) await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR NO KEY UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR SHARE`;
+  }
+  if (orgs.length === 0) return;
+  const members = await tx.$queryRaw<Array<{ id: string; written: boolean }>>`
+    SELECT m.id, (m.user_id IN (${sourceUserId}, ${targetUserId})
+                  OR ${sourceUserId} IN (m.created_by, m.updated_by, m.deleted_by)) IS TRUE AS written FROM org_members m
+     WHERE m.organization_id = ANY(${orgs.map((o) => o.id)}::text[]) AND m.user_id = ANY(${userIds}::text[])
+     ORDER BY m.id`;
+  for (const m of members) {
+    if (m.written) await tx.$queryRaw`SELECT id FROM org_members WHERE id = ${m.id} FOR UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM org_members WHERE id = ${m.id} FOR SHARE`;
+  }
 }
 
 /**

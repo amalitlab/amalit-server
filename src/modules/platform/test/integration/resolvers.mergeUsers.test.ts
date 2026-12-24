@@ -120,9 +120,13 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),
     ).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
-    await expect(merge(target.id, 'hrn:user:merge-target')).rejects.toMatchObject({
-      extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: target.id },
-    });
+    // #8392: a pair outside the proof is refused before anything else is judged about it, so naming one account twice
+    // answers MERGE_CONSENT_REQUIRED and carries no id (was MERGE_SOURCE_EQUALS_TARGET with the account's id).
+    const consentProof = await approvedMergeProof(db, source.id, target.id, admin.id);
+    const refused = await orgMutations.mergeUsers({}, { input: { source: target.id, target: 'hrn:user:merge-target', consentProof } }, adminCtx())
+      .then(() => null, (e: { extensions?: Record<string, unknown> }) => e);
+    expect(refused?.extensions?.code).toBe('MERGE_CONSENT_REQUIRED');
+    expect(refused?.extensions).not.toHaveProperty('userId');
   });
 
   it.each(['ADMIN', 'OWNER'] as const)(

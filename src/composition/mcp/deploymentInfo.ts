@@ -730,11 +730,17 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // other fields are as before. A person who is a member, and a platform admin, read the roster. No migration, no MCP change.
 // 0.128.0 — ADDITIVE (GraphQL) (#8375, #2213 S4, cor:api:120:04): `Query.resolveAiServiceConfigsPage(appRef, agentRef, limit, offset): AiServiceConfigPage!` (`items`, `total`, `hasMore`), the page sibling of
 // `resolveAiServiceConfigs`. The same read gate, refusals and per-row masking; the rows are the deduped set in `name` order; offset only, no cursor. `resolveAiServiceConfigs` is unchanged and still returns every row. No migration, no MCP change.
-// 0.129.0 — ADDITIVE (GraphQL) (#8378, #2213 S5, cor:api:120:04): `exchangeFoldersPage(connectionId, limit, offset): ExchangeFolderPage!`, `calendarsPage(connectionRef, limit, offset): CalendarInfoPage!` and
+// 0.129.0 — ADDITIVE (GraphQL) (#8376, #2212 A4, cor:api:120:04): `chatHistoryPage(chatId, limit, beforeSeq): ChatMessagePage`
+// (`items`, `total`, `hasMore`), the paged sibling of `chatHistory`: the same gate, window, order, messages, read records and
+// SESSION_EXPIRED. `total` counts the whole chat, whatever `beforeSeq`; `hasMore` is true only if the page's lowest seq as
+// `beforeSeq` would return a message it did not, so it is false on a page that reaches the messages with no seq. Capped by the
+// shared page bounds (default 20, over 200 served as 200, 0 count-only), where `chatHistory` stays uncapped and unchanged.
+// No migration, no MCP change.
+// 0.130.0 — ADDITIVE (GraphQL) (#8378, #2213 S5, cor:api:120:04): `exchangeFoldersPage(connectionId, limit, offset): ExchangeFolderPage!`, `calendarsPage(connectionRef, limit, offset): CalendarInfoPage!` and
 // `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
 // calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
 // calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.129.0';
+export const HADRON_SERVER_VERSION = '0.130.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
