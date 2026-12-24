@@ -555,6 +555,12 @@ function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
  */
 const NOT_ATOM = '[^A-Za-z0-9._-]';
 /**
+ * The right-hand bound of a segment: as {@link NOT_ATOM}, or a run of `.` that ends the value or is followed by a
+ * non-atom character. A full stop that ends a sentence (`see hrn:org:company.`) ends the URN; `company.example` does
+ * not.
+ */
+const RIGHT = `($|${NOT_ATOM}|\\.+($|${NOT_ATOM}))`;
+/**
  * Regular expressions that match a removed organization's URN, current or former, as a URN or an address names it
  * (#8342), in chunks of 300 like {@link handlePatterns}. A bare root, with neither `.` nor `:` (`company`), counts only
  * as a segment in a root's place: followed by `:` (`company:mem`, `hrn:node:company:x`), after `:`, `/` or `@`
@@ -573,13 +579,13 @@ function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
   const dotted = urns.filter((u) => /[.:]/.test(u));
   for (let i = 0; i < bare.length; i += 300) {
     const alt = bare.slice(i, i + 300).map(esc).join('|');
-    const root = `(^|${NOT_ATOM})(${alt}):|[:/@](${alt})($|${NOT_ATOM})`;
+    const root = `(^|${NOT_ATOM})(${alt}):|[:/@](${alt})${RIGHT}`;
     text.push(`${root}|^(${alt})$`);
     json.push(`${root}|"(${alt})"`);
   }
   for (let i = 0; i < dotted.length; i += 300) {
     const alt = dotted.slice(i, i + 300).map(esc).join('|');
-    const segment = `(^|${NOT_ATOM})(${alt})($|${NOT_ATOM})`;
+    const segment = `(^|${NOT_ATOM})(${alt})${RIGHT}`;
     text.push(segment);
     json.push(segment);
   }

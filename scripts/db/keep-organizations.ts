@@ -17,7 +17,8 @@
  * `allowReferences` in input.json lists `table.column:count` entries: that many hits of that scan, which you have read,
  * pass; one more fails. An entry with no hit is shown as `accepted: 0 of M allowed` (#8132) and does not fail.
  * A round that `apply` refuses on this scan costs one full `apply` (#8349): the refusal lists every column over its
- * allowance with its count, not only the first, and rolls everything back. Read those columns, restore the same dump
+ * allowance with its count, not only the first (`removedValues` in keep-organizations/apply.ts reads every column and
+ * `apply` refuses with all their lines at once; pinned in keep-organizations.test.ts), and rolls everything back. Read those columns, restore the same dump
  * and carry each as `table.column:count` into `allowReferences` for the next round. The counts hold only for the same
  * dump and the same input: a new dump, a changed plan or a changed `renames` changes them, so read them again. Do not
  * take them from `plan`, which reads the rows before the wipe and the renames. The scan stays in `apply`.

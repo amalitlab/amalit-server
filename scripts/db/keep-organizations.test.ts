@@ -2280,6 +2280,28 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     await expect(apply(url, input, p.hash, SAFE)).resolves.toMatchObject({ hash: p.hash });
   });
 
+  it('a refused apply names every column over its allowance, and the next round passes on those counts (#8349)', async () => {
+    await sql(
+      url,
+      `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot'
+        , surfaces = ARRAY['web', 'hrn:mem:gone.test:docs'] WHERE id = 'child'`,
+    );
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    // Round one: one refusal, both columns, each with its count; nothing is changed.
+    const refused = await apply(url, INPUT, p.hash, SAFE).then(
+      () => '',
+      (e: Error) => e.message,
+    );
+    expect(refused).toContain('nothing was changed');
+    expect(refused).toContain("agents.boot_prompt_urn holds a removed organization's value: 1");
+    expect(refused).toContain("agents.surfaces holds a removed organization's value: 1");
+    // Round two, same database and input, the counts carried into allowReferences: it passes.
+    const input = { ...INPUT, allowReferences: ['agents.boot_prompt_urn:1', 'agents.surfaces:1'] };
+    const again = await plan(url, input, SAFE);
+    await expect(apply(url, input, again.hash, SAFE)).resolves.toMatchObject({ hash: again.hash });
+  });
+
   it('a handle is matched literally: a dot is not a wildcard, and a bracket does not break the scan', async () => {
     await cut();
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
@@ -2336,9 +2358,10 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
   // is the whole value. A bare root like `company` is too often an ordinary word to count anywhere else.
   describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
     const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
-      'company', 'hrn:org:company', 'x/company'];
+      'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next'];
     const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
-      'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem'];
+      'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem',
+      'the company.', 'x/company.example'];
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
     const q = (v: string) => v.replace(/'/g, "''");
     // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.
@@ -2371,8 +2394,10 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       // p.removed.urns is ['gone.test']: dotted, as a real root such as baragaun.com (Xan's amendment: the segment bound
       // alone, so a domain without a scheme in prose is still a hit).
       for (const [v, n] of [['hrn:mem:gone.test:docs', 1], ['mail@gone.test', 1], ['https://gone.test/x', 1],
-        ['visit gone.test today', 1], ['gone.test, Inc.', 1], ['gone.test', 1],
-        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['gone.test.example', 0], ['x.gone.test', 0]] as const) {
+        ['visit gone.test today', 1], ['gone.test, Inc.', 1], ['gone.test', 1], ['visit gone.test.', 1],
+        ['gone.test. Next', 1], ['gone.test...', 1],
+        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['gone.test.example', 0], ['x.gone.test', 0],
+        ['gone.test..x', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
