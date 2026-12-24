@@ -240,11 +240,13 @@ export const secretMutations = {
     if (!found || found.ownerType !== 'app' || !(await canSeeSecretOwner(ctx, 'app', found.ownerId))) throw notFound();
     const app = await loadLiveApp(ctx, found.ownerId);
     if (!app) throw notFound();
-    return deliverStaged(await withAuthorizedTx<SecretRow | GraphQLError>(ctx, appAnchors(app), async (txCtx) => {
-      await requirePersonOnlyAct(txCtx, 'secret.change', needsPasskey);
-      if (protect) await requireAppMember(txCtx, found.ownerId);
-      else if (!(await appManager(txCtx, found.ownerId))) throw forbiddenError();
-    }, async (tx) => {
+    const gate = async (c: ContextBase) => {
+      await requirePersonOnlyAct(c, 'secret.change', needsPasskey);
+      if (protect) await requireAppMember(c, found.ownerId);
+      else if (!(await appManager(c, found.ownerId))) throw forbiddenError();
+    };
+    await judgeBeforeAnchoring(ctx, gate);
+    return deliverStaged(await withAuthorizedTx<SecretRow | GraphQLError>(ctx, appAnchors(app), gate, async (tx) => {
       if (!(await lockSecretRow(tx, found.id))) throw notFound();
       const secret = await tx.secret.findUniqueOrThrow({ where: { id: found.id } });
       if (protect && secret.protected) throw badInput('Secret is already protected.');
@@ -362,10 +364,8 @@ function notFound(): GraphQLError {
 }
 
 /**
- * hadron-internal#216: judge the caller on the pooled connection BEFORE the App's authority anchors are taken, so a
- * caller the gate refuses locks nothing. The same `gate` then runs again inside `withAuthorizedTx`, on the transaction's
- * own context, and stays the authority; this pre-check takes no lock and no advisory key, on a context with no request
- * memo, and refuses with whatever the gate refuses with.
+ * Run the door's gate once on the pooled connection before the App's authority anchors are taken (hadron-internal#216).
+ * The same gate runs again inside `withAuthorizedTx` and decides. This pass reads only: no lock, no advisory key.
  */
 async function judgeBeforeAnchoring(ctx: Context, gate: (c: ContextBase) => Promise<void>): Promise<void> {
   await gate(withoutRequestCaches(ctx));
