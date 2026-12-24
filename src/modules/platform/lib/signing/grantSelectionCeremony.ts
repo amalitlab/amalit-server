@@ -17,9 +17,10 @@
  *
  * LOCK ORDER at completion (all locks before the ONE clock read): the authority anchors (App, org, owner; shared); the secret rows of
  * every `secret.reveal` item in ascending secret id, then the held workers FOR SHARE in ascending id; the App row; the ceremony; the
- * signer's App and org memberships FOR SHARE (`lockAppManagerMemberships`, #8365); every offered item's GRANT FOR UPDATE in ASCENDING grant id, each its own statement (so a race pin
- * can pause between them); the selection; every offered item's request in ascending grant id; the signer's credential. Every other
- * writer that ends an item takes the grant rows first (ascending) and then the request or the selection, so no order cycles.
+ * signer's App and org memberships FOR SHARE (`lockAppManagerMemberships`, #8365); every offered item's GRANT FOR UPDATE in
+ * ASCENDING grant id, each its own statement (so a race pin can pause between them); the selection; every offered item's request
+ * in ascending grant id; the signer's credential. Every other writer that ends an item takes the grant rows first (ascending) and
+ * then the request or the selection, so no order cycles.
  */
 import { randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
@@ -288,8 +289,8 @@ async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { cerem
     SELECT challenge_hash, browser_nonce_hash, consumed_at, expires_at FROM passkey_ceremonies
      WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SELECTION_SIGN' AND user_id = ${loc.signerId} FOR UPDATE`;
   if (!cer) throw new CeremonyRefused();
-  // #8365: the signer's App and org memberships, as the one-grant completion and the GraphQL manage doors hold them: an owner-role
-  // App member is a manager (cor:acl:140:04), and self-leave deletes that row without the App authority anchor.
+  // #8365: the signer's App and org memberships, as the one-grant completion (`lockAndJudge`, which says why) and the GraphQL
+  // manage doors hold them: an owner-role App member is a manager (cor:acl:140:04).
   await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
   // Every grant FOR UPDATE, ascending, each its own statement, through the module export so a race pin can pause between them.
   for (const id of loc.ids) if (!(await grantLocks.lockGrantForSigning(tx, id, loc.appId))) throw new CeremonyRefused();

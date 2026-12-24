@@ -938,8 +938,8 @@ describe('#8365 item 3: the selection completion holds the signer\'s app_members
       await waitForLockWaitersBlockedBy(db, b.pid, 1);
       await b.c.query('COMMIT');
       const r = await done;
-      if (r.status === 200) expect((await outcomesOf(r))[g]).toBe('SIGNER_NOT_ELIGIBLE');
-      else expect(((await r.json()) as { error: string }).error).toBe('SIGNER_NOT_ELIGIBLE');
+      // One item, and it fails: the whole call is refused (R9), never a 200 with a per-item outcome.
+      expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
     } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
     expect((await grantRow(g)).activated_at).toBeNull();
     expect(await activateEvents(g)).toBe(0);

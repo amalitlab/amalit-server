@@ -34,7 +34,7 @@ let requester: { id: string };
 type Person = { id: string; key: SoftPasskey; passkeyId: string };
 let owner: Person;
 
-async function person(handle: string, role: 'ADMIN' | 'CONTRIBUTOR' | null, opts: { firstWindow?: boolean } = {}): Promise<Person> {
+async function person(handle: string, role: 'CONTRIBUTOR' | null, opts: { firstWindow?: boolean } = {}): Promise<Person> {
   const u = await db.user.create({ data: { handle, roles: [] } });
   if (role) await db.orgMember.create({ data: { organizationId: orgId, userId: u.id, role } });
   const key = softPasskey();
@@ -126,10 +126,12 @@ function signingBody(p: Proved, who: { key: SoftPasskey }, counter = 2) {
 
 const activatedAt = (id: string) => db.$queryRawUnsafe<Array<{ activated_at: Date | null }>>('SELECT activated_at FROM grants WHERE id = $1', id).then((r) => r[0].activated_at);
 
-async function waitingOn(blockerPid: number): Promise<boolean> {
+/** True once a backend waits behind `blockerPid` on a statement that names `app_members` (the row these pins are about), not on
+ * any lock; polls for 5 s. The shared `waitForLockWaitersBlockedBy` counts waiters of any kind, so it is not used here. */
+async function waitingOnAppMembers(blockerPid: number): Promise<boolean> {
   for (let i = 0; i < 200; i++) {
     await new Promise((res) => setTimeout(res, 25));
-    if ((await lockWaitersBehind(db, blockerPid)).size > 0) return true;
+    if ([...(await lockWaitersBehind(db, blockerPid)).values()].some((w) => /app_members/.test(w.query))) return true;
   }
   return false;
 }
@@ -170,7 +172,7 @@ describe('#8365 item 3: completion holds the signer\'s app_members row (cor:acl:
     try {
       await b.c.query(REMOVE_OWNER, [appId, owner.id]);
       const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
-      expect(await waitingOn(b.pid), 'the completion must wait on the signer\'s app_members row').toBe(true);
+      expect(await waitingOnAppMembers(b.pid), 'the completion must wait on the signer\'s app_members row').toBe(true);
       await b.c.query('COMMIT');
       const r = await done;
       expect([r.status, await r.json()]).toEqual([403, { error: 'SIGNER_NOT_ELIGIBLE' }]);
@@ -184,12 +186,15 @@ describe('#8365 item 3: completion holds the signer\'s app_members row (cor:acl:
     const p = await prove(req.id, owner);
     const pause = pauseAfterGrantLock();
     const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
-    const completionPid = await pause.held;
+    // A completion that ends before it reaches the grant lock fails here with its status, not at the suite timeout.
+    const endedEarly = done.then((r): never => { throw new Error(`the completion ended (${r.status}) before it locked the grant`); });
+    endedEarly.catch(() => undefined); // once the pause holds, the completion's later end is not a failure
+    const completionPid = await Promise.race([pause.held, endedEarly]);
     const b = await blocker();
     try {
       const removed = b.c.query(REMOVE_OWNER, [appId, owner.id]);
       removed.catch(() => undefined);
-      expect(await waitingOn(completionPid), 'the removal must wait for the completion holding the row').toBe(true);
+      expect(await waitingOnAppMembers(completionPid), 'the removal must wait for the completion holding the row').toBe(true);
       pause.release();
       expect((await done).status).toBe(200);
       await removed;

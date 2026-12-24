@@ -18,8 +18,7 @@ import { lockSecretRow } from '../secrets/appSecrets.js';
  *
  * LOCK ORDER at completion (the refold's C row): the authority anchors (App, its org, its owner, the signer; shared), the
  * App and org rows (`withAuthorizedTx`), then the GRANT_SIGN ceremony, the signer's App and org memberships (FOR SHARE,
- * `lockAppManagerMemberships`, #8365), the grant
- * (FOR UPDATE, `lockGrantForSigning`), the request, the signer's credential. The decision is taken on ONE database clock
+ * `lockAppManagerMemberships`, #8365), the grant (FOR UPDATE, `lockGrantForSigning`), the request, the signer's credential. The decision is taken on ONE database clock
  * read after the last lock. Every other writer that ends a request (revocation, a holder's departure, withdrawal) takes
  * the grant row before the request, so the two orders cannot cycle.
  */
@@ -485,8 +484,10 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
      WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SIGN' AND user_id = ${loc.signerId} FOR UPDATE`;
   if (!cer) throw new CeremonyRefused();
   // The signer's memberships, held so a demotion or removal that commits first is seen and one that comes later waits for this
-  // commit. #8365: the App row as well as the org row, as the GraphQL manage doors hold them: an owner-role App member is a
-  // manager (cor:acl:140:04), and self-leave deletes that row without the App authority anchor.
+  // commit. #8365: the App row as well as the org row, as the GraphQL manage doors hold them (#3307), because an owner-role App
+  // member is a manager (cor:acl:140:04). Today every writer that removes either row first takes an exclusive anchor this
+  // transaction holds shared (leaveApp and removeAppMember the App, an org departure the org, a merge or an erasure the signer),
+  // so no lock cycle can form; the row lock holds the decision on the rows themselves, not on that convention.
   await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
   // Through the module export: the reverse-order race pins pause a real completion right after this lock.
   if (!(await grantLocks.lockGrantForSigning(tx, loc.request.grantId, loc.appId))) throw new CeremonyRefused();
