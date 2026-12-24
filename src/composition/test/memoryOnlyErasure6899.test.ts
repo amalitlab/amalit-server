@@ -40,7 +40,7 @@ beforeEach(async () => {
   other = (await db.user.create({ data: { handle: 'erase6899-other', roles: ['READER'] } })).id;
 });
 
-afterEach(() => { while (restores.length > 0) restores.pop()!(); });
+afterEach(() => { vi.restoreAllMocks(); while (restores.length > 0) restores.pop()!(); });
 
 describe('#6899 PR 4: erasure on the memory-only server', () => {
   it('leaves no memory, share, membership or configuration template of the person, and the other person\'s memory', async () => {
@@ -60,5 +60,27 @@ describe('#6899 PR 4: erasure on the memory-only server', () => {
     expect(await db.memoryConfigTemplate.count({ where: { ownerUserId: person } })).toBe(0);
     expect(await db.memory.findUnique({ where: { id: shared.id }, select: { name: true } })).toEqual({ name: 'Shared' });
     expect((await db.user.findUnique({ where: { id: person }, select: { deletedAt: true } }))?.deletedAt).not.toBeNull();
+  });
+
+  it('runs the purge of the person\'s file objects after the commit, and a purge that rejects is logged, never unhandled (#8311)', async () => {
+    const own = await db.memory.create({ data: { class: 'private', userId: person, ownerUserId: person, name: 'Files', urn: 'erase6899-person:files' } });
+    const storageKey = `erase8311/${own.id}/file.txt`;
+    await db.asset.create({ data: { memoryId: own.id, filename: 'file.txt', mimeType: 'text/plain', sizeBytes: 1, storageKey } });
+    // The purge's own audit line is the one thing that can reject it (it catches every object delete): make it throw.
+    const audited: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      if (typeof line === 'string' && line.includes('"eventType":"asset"')) { audited.push(line); throw new Error('audit sink down'); }
+    });
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+
+    await expect(deleteUserAccount(db, { targetUserId: person, actorUserId: person })).resolves.not.toThrow();
+    await vi.waitFor(() => expect(errors.filter((line) => line.includes('purge of the erased person'))).toHaveLength(1));
+
+    // The purge ran for this object, the erasure stayed committed, and the log names the person but not the error text.
+    expect(audited.some((line) => line.includes(storageKey) || line.includes('deleteUserAccount(' + person + ')'))).toBe(true);
+    expect(await db.memory.count({ where: { id: own.id } })).toBe(0);
+    expect((await db.user.findUnique({ where: { id: person }, select: { deletedAt: true } }))?.deletedAt).not.toBeNull();
+    expect(errors.join('\n')).not.toContain('audit sink down');
   });
 });

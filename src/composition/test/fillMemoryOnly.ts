@@ -18,8 +18,8 @@ let toolRefusal: SlotFunction<CoreNeeds['toolRefusal']> | null = null;
 
 /** Loads the memory-only lists; the setup runs it in a `beforeAll`, when the test file's mocks are in place. */
 export async function loadMemoryOnlyLists(): Promise<void> {
-  mappings = (await import('../api/graphql/memoryLayerErrorMappings.js')).MEMORY_LAYER_CLIENT_ERROR_MAPPINGS;
-  toolRefusal = (await import('../mcp/memoryLayerToolRefusal.js')).memoryLayerToolRefusal;
+  mappings = (await import('../api/graphql/memoryOnlyErrorMappings.js')).MEMORY_ONLY_CLIENT_ERROR_MAPPINGS;
+  toolRefusal = (await import('../mcp/memoryOnlyToolRefusal.js')).memoryOnlyToolRefusal;
 }
 
 const early = (slot: string): Error => new Error(
