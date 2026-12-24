@@ -918,3 +918,77 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
     }, 30_000);
   }
 });
+
+// #8365 item 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:04): the selection completion judges each item's issuer rule under its
+// locks, and an owner-role App member is a manager, so it holds the signer's app_members row as well as the org_members one
+// (`lockAppManagerMemberships`). The signer here issues only through that row (appOwner), on an APP_MANAGER action.
+describe('#8365 item 3: the selection completion holds the signer\'s app_members row', () => {
+  const REMOVE_OWNER = 'DELETE FROM app_members WHERE app_id = $1 AND user_id = $2';
+
+  it('removed first: the completion waits on the owner-member row, then the item is not activated', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, appOwner);
+    expect(p.json.canSign).toBe(true);
+    const body = await signingBody(p, appOwner);
+    const b = await blockerConn();
+    try {
+      await b.c.query(REMOVE_OWNER, [appId, appOwner.id]);
+      const done = post(sel.id, 'complete', body, p.cookie);
+      await waitForLockWaitersBlockedBy(db, b.pid, 1);
+      await b.c.query('COMMIT');
+      const r = await done;
+      // One item, and it fails: the whole call is refused (R9), never a 200 with a per-item outcome.
+      expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).toBeNull();
+    expect(await activateEvents(g)).toBe(0);
+  });
+
+  it('completion first: a removal of the owner-member row waits until the activation commits', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, appOwner);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, appOwner), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const removed = b.c.query(REMOVE_OWNER, [appId, appOwner.id]);
+      removed.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await removed;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
+
+  // The org half of the same call (a surviving mutant at the first head: no selection pin held the org_members lock).
+  it('completion first: an org demotion of the signer waits until the activation commits', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const demoted = b.c.query(`UPDATE org_members SET role = 'CONTRIBUTOR' WHERE organization_id = $1 AND user_id = $2`, [orgId, admin.id]);
+      demoted.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await demoted;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
+});

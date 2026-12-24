@@ -406,7 +406,7 @@ export const prProtocolMutations = {
       // #8237: name the command, and tell "never frozen" from "frozen at another head".
       const buildRef = build.handle ?? build.id; // a trigger fills the handle and forbids changing it; the id is only the type's null branch
       frozen(buildEvents, row.parentTaskId, head, 'REVIEW_HEAD_MISMATCH', frozenHead => frozenHead === null
-        ? `This build task has no frozen head. Freeze it first: pr freeze ${buildRef} --head ${head}. Then bind the seat. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`
+        ? `This build task has no frozen head. Freeze it first; only the build task's assignee records it: pr freeze ${buildRef} --head ${head}. Then bind the seat. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`
         : `This is not the build task's frozen head (frozen: ${frozenHead}; given: ${head}). Bind at the frozen head. Only if the head has really moved, the build assignee re-freezes: pr freeze ${buildRef} --head <new head>. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`);
       if (!scheduled(buildEvents, row.parentTaskId).includes(slot)) throw taskError('REVIEW_SLOT_UNKNOWN', 'The slot is not scheduled.');
       const siblings = await tx.agentTask.findMany({ where: { appId: app.id, parentTaskId: row.parentTaskId }, select: { id: true } });

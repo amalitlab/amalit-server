@@ -9,7 +9,7 @@
  * and Sentry column.
  *
  * hadron-server#6899 (pull request 4): the entries whose classes belong to `shared`, `auth`, `core` and the composition are
- * written in `memoryLayerErrorMappings.ts` (`layer.*` below), which the memory-only server's list is made of; the entries of
+ * written in `memoryOnlyErrorMappings.ts` (`layer.*` below), which the memory-only server's list is made of; the entries of
  * the modules above `core` are written here, at their places in the order.
  *
  * Each entry states its Sentry column (`silenceInSentry`) on purpose; see `ClientErrorMapping` in
@@ -20,7 +20,7 @@ import { SetAssetEnabledError } from '../../../modules/platform/controller/opera
 import { TeamReadBusyError } from '../../../modules/proj/lib/agentTasks/teamReadBudget.js';
 import { TemplateArgsTooDeepError } from '../../../modules/platform/lib/templateArgs.js';
 import { GitCommandError } from '../../../tools/gh/integrations/github/execGit.js';
-import * as layer from './memoryLayerErrorMappings.js';
+import * as layer from './memoryOnlyErrorMappings.js';
 
 export const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   layer.taskRoleNotRunnable,
