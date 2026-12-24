@@ -18,13 +18,15 @@ const WARNING: IncludePinWarning = {
 };
 const OVERSIZE: IncludePinWarning = {
   code: 'content.resolution.oversize',
-  text: 'Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved may be refused; read it with raw: true to get the stored text.',
+  text: 'Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.',
 };
 
 /**
  * hadron-internal#40 (ruling 0197 (3)): a write whose stored text alone is over the resolved-read byte limit WARNS and
  * never refuses. It judges the written text only (no include is followed, nothing is resolved or read), so it needs no
- * access and cannot fail. A body with no template syntax is served as stored and gets no warning.
+ * access and cannot fail. A body with no template syntax is served as stored and gets no warning. The splice charges
+ * the root's literal text against the same limit, so such a read is refused unless removed tag text brings it back
+ * under (hadron-internal#42): "almost always", not "always".
  */
 export function oversizeContentWarnings(content: string | null | undefined): IncludePinWarning[] {
   if (!content?.includes('{{')) return [];
