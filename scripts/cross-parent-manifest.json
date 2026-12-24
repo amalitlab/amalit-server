@@ -917,6 +917,12 @@
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
       "target": "AgentTask"
     },
+    "ChatMessagePage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.chat.ts::chatTranscriptHost",
+      "gate": "chatTranscriptHost",
+      "target": "ChatMessage"
+    },
     "ChatPage.items": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.chat.ts::myChatsScope",

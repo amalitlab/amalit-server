@@ -71,6 +71,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.channelMessages",
   "Query.channels",
   "Query.chatHistory",
+  "Query.chatHistoryPage", // #8376 (#2212 A4): pageTake, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.chatServedPrompts", // #2862: default 20, cap 200 (the field's own paging); under the shared 100 default.
   "Query.commentThreads",
   "Query.compiledPromptProvenance",
