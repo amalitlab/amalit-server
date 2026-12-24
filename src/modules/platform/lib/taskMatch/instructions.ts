@@ -158,7 +158,7 @@ function ownAgentId(): string {
 async function ownAgentRef(ctx: Context, agentId: string): Promise<string> {
   const row = await ctx.db.agent.findUnique({
     where: { id: agentId },
-    select: { urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
+    select: { id: true, urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
   });
   const ref = row ? emitEntityUrnV2('agent', row.urn) : 'implicit asking Agent';
   await requireReadableAgent(ctx, row, ref);
