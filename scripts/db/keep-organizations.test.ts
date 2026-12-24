@@ -2469,18 +2469,23 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
   describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
     const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
       'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next',
-      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}'];
+      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}',
+      // A JSON key, and a bare root in double quotes in prose: the whole-JSON-string arm (#8359 item 9, an accepted
+      // over-hit).
+      '{"company":"x"}', 'He said "company"'];
     const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
       'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem',
       'the company.', 'x/company.example',
-      '{"org":"company-x"}', 'said "the company"'];
+      '{"org":"company-x"}', 'said "the company"',
+      // Given up in the header of keep-organizations.ts (#8359 items 2, 5 and 6, Xan's gate).
+      'acme-sub', 'company/x', 'org=company', "'company'", '[company]', ' company ', 'hrn%3Anode%3Acompany%3Ax'];
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
     const q = (v: string) => v.replace(/'/g, "''");
     // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.
     const seed = (v: string) =>
       sql(
         url,
-        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}';
+        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}' WHERE id = 'sch';
         UPDATE agents SET surfaces = ARRAY['web', '${q(v)}'], chat_turn_limits = jsonb_build_object('v', '${q(v)}')
           WHERE id = 'child'`,
       );
@@ -2488,6 +2493,18 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     const hits = (found: string[]) =>
       found.map((f) => f.match(/^(\S+) holds a removed organization's value: (\d+)/)).filter(Boolean)
         .map((m) => `${m![1]}:${m![2]}`).sort();
+    // The scan of a cut copy for these removed values, by name rather than as `checked`'s seven arguments (#8359
+    // item 5).
+    type Removed = NonNullable<Parameters<typeof check>[5]>;
+    const scan = async (removed: Removed) =>
+      hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
+    /** Each value seeded on its own: 1 is a hit in all three columns, 0 in none. */
+    const expectHits = async (removed: Removed, cases: readonly (readonly [string, 0 | 1])[]) => {
+      for (const [v, n] of cases) {
+        await seed(v);
+        expect(await scan(removed), v).toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+    };
 
     it('each hit form is found in text, text[] and jsonb; each other form in none', async () => {
       const p = await cut();
@@ -2511,19 +2528,59 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
         ['x.gone.test', 1], ['a.b.gone.test', 1], ['srv.gone.test', 1], ['a@mail.gone.test', 1],
         ['https://srv.gone.test/x', 1],
         ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['notgone.test', 0], ['gone.test.example', 0],
-        ['gone.test..x', 0]] as const) {
+        // The `.` of a removed URN is escaped, not a wildcard (#8359 item 7).
+        ['gone.test..x', 0], ['goneXtest:mem', 0], ['goneXtest', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
       }
       // A removed URN that holds colons itself (a former form): any segment bound counts, prose included.
       const removed = { ...p.removed, urns: ['hrn:org:company'] };
+      // With no `.` in it, a `.` on its left is not a bound (#8359 item 11).
       for (const [v, n] of [['see hrn:org:company now', 1], ['hrn:org:company:mem', 1], ['hrn:org:companyx', 0],
-        ['xhrn:org:company', 0]] as const) {
+        ['xhrn:org:company', 0], ['x.hrn:org:company', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, removed, [])), v)
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
       }
+    });
+
+    it('a colon-form URN with a dotted root takes the dotted bound; a mixed list keeps both bounds (#8359)', async () => {
+      await cut();
+      // `u.includes('.')` reads the whole URN: the safe side, kept on purpose (Xan's gate on #8359 item 12).
+      await expectHits({ ids: [], urns: ['hrn:org:acme.corp'], handles: [] }, [
+        ['x.hrn:org:acme.corp', 1], ['see hrn:org:acme.corp now', 1], ['xhrn:org:acme.corp', 0],
+        ['hrn:org:acme.corpx', 0],
+      ]);
+      // One removed list with a dotted root and a colon-only former URN: each keeps its own left bound.
+      await expectHits({ ids: [], urns: ['gone.test', 'hrn:org:company'], handles: [] }, [
+        ['srv.gone.test', 1], ['see hrn:org:company now', 1], ['x.hrn:org:company', 0], ['notgone.test', 0],
+      ]);
+    });
+
+    it('a removed list longer than one chunk of 300 is read in full, in each list (#8359 items 5, 8, 11)', async () => {
+      await cut();
+      const n300 = (f: (i: number) => string) => Array.from({ length: 300 }, (_, i) => f(i));
+      // 301 of each kind: the last of the first chunk (299) and the first of the second (the 301st) must both be read.
+      const removed = {
+        ids: [],
+        urns: [...n300((i) => `bare${i}`), 'barelast', ...n300((i) => `dom${i}.test`), 'gone.test',
+          ...n300((i) => `hrn:org:col${i}`), 'hrn:org:collast'],
+        handles: [],
+      };
+      await expectHits(removed, [
+        ['bare299:mem', 1], ['barelast:mem', 1], ['srv.dom299.test', 1], ['srv.gone.test', 1],
+        ['see hrn:org:col299 now', 1], ['see hrn:org:collast now', 1], ['bare300:mem', 0],
+      ]);
+    });
+
+    // #8359 item 3: an empty URN builds `()` patterns that match every value, so every kept row would count as a hit.
+    // `organizations.urn` cannot hold one today; the scan refuses it loudly instead of reading the copy.
+    it('an empty removed URN is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
+      ).rejects.toThrow('an empty URN');
     });
   });
 });
