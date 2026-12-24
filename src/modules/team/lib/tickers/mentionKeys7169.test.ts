@@ -23,6 +23,10 @@ import { computeDueWakes, mentionKeyOf } from './dueWakes.js';
 import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+// #8028: one test counts the write function's calls through track_functions, a superuser-only setting (ROLE_SKIPS).
+const caps = await suiteRoleCapabilities();
 
 const now = new Date('2026-12-18T12:00:00Z');
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };
@@ -176,7 +180,7 @@ describe('#7169 — the mention keys stay exact', () => {
     expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:sealed-w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
   });
 
-  it('only a chat message fires the triggers: a write of any other node leaves the table alone and never calls the write function', async () => {
+  it.skipIf(!caps.superuser)('only a chat message fires the triggers: a write of any other node leaves the table alone and never calls the write function', async () => {
     const defs = await db.$queryRaw<{ tgname: string }[]>`
       SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname LIKE 'chat_message_mention_keys_%' ORDER BY tgname`;
     expect(defs.map((d) => d.tgname)).toEqual(['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update']);

@@ -13,7 +13,6 @@
  * server.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,6 +46,11 @@ import {
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
 import { type Moved, scannable } from './keep-organizations/rename.js';
 import { type Rule, RULES } from './keep-organizations/rules.js';
+import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 /** `check` with its lines only. Every argument is given: `removed` has no default (#8000 item 1); `null` is no plan. */
 const checked = async (...args: Parameters<typeof check>): Promise<string[]> =>
@@ -63,9 +67,10 @@ const CLI_TIMEOUT = 180_000;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 // vitest.config.ts always sets it, to the test cluster. This file only makes and drops databases of its own there.
 const admin = new URL(process.env.DATABASE_URL!);
-const run = randomBytes(5).toString('hex');
-const TEMPLATE = `keep_orgs_${run}_tpl`;
-const NAME = `keep_orgs_${run}`;
+// Named under the base test database and built from its empty template (#8028: the merge train's role reaches only
+// databases named under its base, and cannot create pgvector itself).
+const TEMPLATE = scratchDbName('keeporgstpl');
+const NAME = scratchDbName('keeporgs');
 // `withHostOnly` keeps `?host=`: on the socket-form test URL (#8236) a bare `localhost` goes over TCP, where the role has
 // no trust line (#8334, train 257).
 const at = (db: string) => withHostOnly(Object.assign(new URL(admin), { pathname: `/${db}` }).toString());
@@ -195,7 +200,7 @@ INSERT INTO credit_ledger_entries (id, organization_id, kind, amount_micro_cents
 `;
 
 beforeAll(async () => {
-  await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE}`);
+  await sql(at('postgres'), `CREATE DATABASE ${TEMPLATE} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
   await sql(at(TEMPLATE), 'CREATE EXTENSION IF NOT EXISTS vector');
   execFileSync(join(ROOT, 'node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], {
     cwd: ROOT,
@@ -1518,7 +1523,9 @@ describe('keep-organizations: the guards', () => {
       ).toContain('not an https address');
       writeFileSync(join(dir, 'broken.json'), '{');
       expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
-      const failed = command(at('no_such_database'), 'plan', good, safe);
+      // A name under the base that does not exist: pg_hba admits the train's role only to names under it (#8028), and a
+      // refusal there is not the missing-database error this checks.
+      const failed = command(at(scratchDbName('nosuchdb')), 'plan', good, safe);
       expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([
         1,
         '',
@@ -1667,7 +1674,9 @@ describe('keep-organizations: the guards', () => {
       'agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair',
     );
   });
-  it('sees a session of another role without being superuser, and runs once per mark', async () => {
+  // #8028: SET ROLE pg_signal_backend needs membership of it, which a superuser has and the merge train's role does not
+  // (it could end other roles' sessions anywhere on the cluster); skips, visibly, there and runs in hosted CI.
+  it.skipIf(!caps.superuser)('sees a session of another role without being superuser, and runs once per mark', async () => {
     const [other, c] = [new Client({ connectionString: url }), new Client({ connectionString: url })];
     await Promise.all([other.connect(), c.connect()]);
     try {

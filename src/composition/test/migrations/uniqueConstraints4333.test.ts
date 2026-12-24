@@ -9,8 +9,8 @@ import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { maintenanceUrl, withDbName } from '../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, quoteDbIdent } from '../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../shared/test/schemaTemplate.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 
 const CONSTRAINTS: Array<[table: string, name: string, columns: string]> = [
@@ -55,12 +55,12 @@ const cols = (name: string) => CONSTRAINTS.find((c) => c[1] === name)![2].replac
  * and a same-name unique index, no constraint. `indexes` overrides one table's index definition (the columns part).
  */
 async function withPushOnlyDb(indexes: Record<string, string>, body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `uc4333_${generateId().toLowerCase()}`;
+  const name = scratchDbName('uc4333');
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let pg: Client | undefined;
   try {
-    await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
     await pg.connect();
     for (const [table, index] of CONSTRAINTS) {

@@ -9,8 +9,8 @@ import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { maintenanceUrl, withDbName } from '../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, quoteDbIdent } from '../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../shared/test/schemaTemplate.js';
 
 /** The full definitions, uniqueness included (#4672 BLIND F3), with `<s>` for the schema. */
 const INDEXES: Array<[name: string, definition: string]> = [
@@ -86,13 +86,13 @@ const FILE = readFileSync(new URL('../../../../prisma/partial-index-invariants.s
  * error never hides the test's own failure (#4672 BLIND F4).
  */
 async function withLegacyFullIndexes(body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `pi4335_${generateId().toLowerCase()}`;
+  const name = scratchDbName('pi4335');
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let pg: Client | undefined;
   let failure: unknown;
   try {
-    await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
     await pg.connect();
     await pg.query('CREATE TABLE memories (id text PRIMARY KEY, user_id text)');
