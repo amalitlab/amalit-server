@@ -11,7 +11,7 @@ import {
   PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl, socketFileExists, tcpFormOf,
 } from './defaultTestDbUrl.js';
 import {
-  baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, withDbName, withHostOnly, workerDbName, workerDbUrl,
+  baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, psqlEnvFromUrl, withDbName, withHostOnly, workerDbName, workerDbUrl,
 } from './dbWorkers.js';
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -140,5 +140,16 @@ describe('#8334 withHostOnly', () => {
 
   it('leaves a URL with no host with no query string', () => {
     expect(withHostOnly('postgresql://holger@localhost:5432/hadron_test?connection_limit=3')).toBe('postgresql://holger@localhost:5432/hadron_test');
+  });
+});
+
+// #8334 (widened): the psql environment a test builds from DATABASE_URL takes PGHOST from ?host=.
+describe('#8334 psqlEnvFromUrl', () => {
+  it('turns ?host=/var/run/postgresql into PGHOST=/var/run/postgresql', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost/hadron_test?host=/var/run/postgresql').PGHOST).toBe('/var/run/postgresql');
+  });
+
+  it('keeps PGHOST=localhost for a TCP URL', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost:5432/hadron_test').PGHOST).toBe('localhost');
   });
 });

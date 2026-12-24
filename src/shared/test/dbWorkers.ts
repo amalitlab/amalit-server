@@ -112,6 +112,25 @@ export function withHostOnly(url: string): string {
   return u.toString();
 }
 
+/**
+ * libpq's PG* variables for a postgres URL (#4978, moved here from `mirrorObligations430.test.ts` by #8334), for a test
+ * that runs `psql`. The user, password and database come from the URL; the query string is not read, except `host`:
+ * on the socket-form URL (`?host=/var/run/postgresql`, #8236) `PGHOST` is that socket directory, not the `localhost`
+ * of the authority, which would send `psql` over TCP, where the role has no trust line.
+ */
+export function psqlEnvFromUrl(raw: string): Record<string, string> {
+  const u = new URL(raw);
+  const out: Record<string, string> = {};
+  const host = u.searchParams.get('host') || decodeURIComponent(u.hostname);
+  if (host) out.PGHOST = host;
+  if (u.port) out.PGPORT = u.port;
+  if (u.username) out.PGUSER = decodeURIComponent(u.username);
+  if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
+  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ''));
+  if (dbName) out.PGDATABASE = dbName;
+  return out;
+}
+
 export function baseDbName(url = baseTestDbUrl()): string {
   return new URL(url).pathname.replace(/^\//, '');
 }

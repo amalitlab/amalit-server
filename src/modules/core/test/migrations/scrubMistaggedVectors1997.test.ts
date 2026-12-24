@@ -21,6 +21,7 @@ import { upsertAbstractVector } from '../../services/embedding/vectors.js';
 import { restampFailedEmbeddings } from '../../services/embedding/enqueue.js';
 import { endApprovalsOnEncryptedEntry } from '../../lib/nodeApproval.js';
 import { RAW_CHAT_TURN_LOC_PATTERN } from '../../services/embedding/rawChat.js';
+import { psqlEnvFromUrl } from '../../../../shared/test/dbWorkers.js';
 
 const run = promisify(execFile);
 const FILE = resolve('prisma/migrations/20261025030000_scrub_mistagged_node_embeddings/migration.sql');
@@ -43,8 +44,7 @@ async function runFile(opts: { attempts?: number } = {}): Promise<void> {
   expect(['localhost', '127.0.0.1', '[::1]']).toContain(url.hostname);
   await run('psql', ['--no-psqlrc', '-q', '-v', 'ON_ERROR_STOP=1', '-f', FILE], {
     env: {
-      ...process.env, PGHOST: url.hostname, PGPORT: url.port || '5432', PGDATABASE: url.pathname.slice(1),
-      PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password), PGAPPNAME: APP,
+      ...process.env, ...psqlEnvFromUrl(url.toString()), PGAPPNAME: APP,
       ...(opts.attempts ? { PGOPTIONS: `-c hadron.scrub_1997_attempts=${opts.attempts}` } : {}),
     },
     timeout: 30_000,
