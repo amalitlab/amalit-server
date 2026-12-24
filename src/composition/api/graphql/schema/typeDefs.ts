@@ -3840,6 +3840,55 @@ const restTypeDefs = `#graphql
     channelIncarnation: Int
   }
 
+  """
+  #1616 (QHR = A): the verdict on the caller's OWN read mark for one chat read. Only the caller's own state, never
+  another worker's. A read with no own live Worker session answers NOT_APPLICABLE with both positions null.
+  """
+  type ChatReadMark {
+    "True when this read moved the mark: the read position, or on an own mentions read delivered-through."
+    moved: Boolean!
+    "Why the mark moved or stayed."
+    reason: ChatReadMarkReason!
+    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING or FAILED."
+    readPosition: Int
+    "Where the caller's delivered-through stands for the channel's current incarnation. Null as readPosition."
+    deliveredThrough: Int
+  }
+
+  "Why a chat read did or did not move the caller's own read mark (#1616)."
+  enum ChatReadMarkReason {
+    "The mark moved."
+    ADVANCED
+    "A contiguous forward read that ended at or below the mark."
+    ALREADY_CURRENT
+    "sinceSeq is past the mark: a skipped interval is not evidence it was consumed, so nothing moved. Read from the mark."
+    GAP
+    "A beforeSeq (backward) window."
+    BEFORE_WINDOW
+    "A nonzero offset."
+    OFFSET
+    "A limit of 0 or less (a count-only read)."
+    NO_LIMIT
+    "No sinceSeq: a newest-page read."
+    CURSORLESS
+    "A reply, team-tag or untagged window, or a mentions filter that is not this worker's own reach."
+    FILTERED
+    "A mentions read in an encrypted channel."
+    ENCRYPTED
+    "An ALL-relevance ticker covers a full attendance of the channel, so a mentions page does not cover what is due."
+    ALL_TICKER
+    "The caller asked to acknowledge later (advanceReadState: false)."
+    DEFERRED
+    "The session's worker has no readable, non-POST attendance of the channel."
+    NOT_ATTENDING
+    "The channel was recreated or removed while the read ran."
+    CHANNEL_CHANGED
+    "No own live Worker session drove this read, so there is no mark to report."
+    NOT_APPLICABLE
+    "The cursor write failed; the page stands and the mark is unknown."
+    FAILED
+  }
+
   type TeamChatMessagesPage {
     items: [TeamChatMessage!]!
     """
@@ -3852,6 +3901,8 @@ const restTypeDefs = `#graphql
     channelId: ID
     "#2181 — that Channel's incarnation at the read; pin the next read or mark with expectedIncarnation."
     channelIncarnation: Int
+    "#1616 — whether this read moved the caller's own read mark, and if not why and where it stands. Always set by teamChatMessages and channelMessages."
+    readMark: ChatReadMark
   }
 
   """
