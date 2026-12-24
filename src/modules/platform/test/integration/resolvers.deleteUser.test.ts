@@ -25,6 +25,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
 import { credentialContextOf } from '../../../auth/test/credentialContext.js';
+import { portalPersonFields } from '../../../auth/test/portalPerson.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -61,12 +62,13 @@ async function makeOrgWithMember(userId: string, role: 'OWNER' | 'ADMIN' | 'READ
   return org;
 }
 
-/** Context for a user credential (JWT-shaped: userId + global roles). */
+/** Context for a person on a fresh portal sign-in, the caller deleteUser accepts (hadron-internal#29): userId + global roles. */
 function userCtx(user: { id: string; roles?: string[] }): Context {
   return {
     db,
     userId: user.id,
     roles: (user.roles ?? ['READER']) as Context['roles'],
+    ...portalPersonFields(user.id),
   };
 }
 

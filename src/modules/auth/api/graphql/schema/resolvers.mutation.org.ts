@@ -9,6 +9,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/userRef.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
@@ -378,6 +379,10 @@ export const orgMutations = {
           extensions: { code: 'UNAUTHENTICATED' },
         });
       }
+      // hadron-internal#29 (cor:aut:020:03, QXD = A): the FIRST gate, on both paths: a person on a fresh portal sign-in.
+      // Judged before the blank ref, the target, SOLE_ORG_OWNER, the cooling-off and staging; the passkey confirmation
+      // below stacks second when its switches are on. With them off, the fresh sign-in alone suffices.
+      await requireFreshPortalPerson(ctx);
       // #3016 (cor:aut:020:03): only an OMITTED (or null) userRef means "me".
       // A supplied ref that is empty after JS trim ('', spaces, a stray U+FEFF
       // BOM, an empty template variable) names nobody, so it is refused here,

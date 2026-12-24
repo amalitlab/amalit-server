@@ -835,8 +835,17 @@ export const authTypeDefs = `#graphql
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
     """
     Delete a user account (self-serve account deletion, Apple 5.1.1(v) /
-    GDPR erasure posture). Requires a user credential (JWT or hdr_user key);
-    App-key callers are rejected.
+    GDPR erasure posture). A caller with no user (an App key) is refused
+    UNAUTHENTICATED.
+
+    Who may call it (hadron-internal#29, hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
+    admin-names-another path alike, only a person on a fresh portal sign-in: the portal's sign-in JWT on /graphql, whose
+    sign-in (an identity provider or an email link) is no more than ten minutes old by the server clock
+    (hrn:node:hadronmemory.com:specs:cor:aut:040:09's window). Every other caller is refused FRESH_SIGN_IN_REQUIRED and
+    nothing changes: an hdr_user key (OAuth-issued and key-minted keys included), a worker or other session-bound
+    credential, an App, an impersonation, a run, a sign-in JWT outside the portal or with no sign-in time, and a
+    sign-in older than ten minutes (sign in again and retry). It is judged first, before the userRef, the target, the
+    reason and SOLE_ORG_OWNER. Where the passkey switches are off, the fresh sign-in alone suffices.
 
     Omitting userRef (or passing null) deletes the CALLER's own account
     (no role needed). A userRef that is supplied but empty after trimming
@@ -868,11 +877,9 @@ export const authTypeDefs = `#graphql
     are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
-    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
-    reached today. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
+    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     The sole-owner block is judged again when the page completes.
     """
@@ -928,11 +935,9 @@ export const authTypeDefs = `#graphql
     are both on, an invitation with memberRole OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
-    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
-    reached today. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
+    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserInvitation(orgRef: ID!, memberRole: Role!, name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
@@ -964,11 +969,9 @@ export const authTypeDefs = `#graphql
     are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
-    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
-    reached today. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
+    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     addOrgMember(
@@ -985,11 +988,9 @@ export const authTypeDefs = `#graphql
     are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
-    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
-    reached today. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
+    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
+    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     updateOrgMember(

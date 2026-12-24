@@ -16,6 +16,7 @@ import { credentialContextOf } from '../../../test/credentialContext.js';
 import { bearerRequest, portalPersonCtx } from '../../../test/portalPerson.js';
 import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 
 const REFUSAL = 'FRESH_SIGN_IN_REQUIRED';
@@ -138,5 +139,27 @@ describe('internal#29 controls: a person on a fresh portal sign-in', () => {
     expect(await codeOf(deleteUser(await portalPersonCtx(db, me.id)))).toBe('PASSKEY_CONFIRMATION_REQUIRED');
     expect(await staged()).toHaveLength(1);
     expect(await isLive(me.id)).toBe(true);
+  });
+});
+
+describe('internal#29: a passkey completion is judged on its staged credential, not on a sign-in', () => {
+  // completeAct builds the completion context from the request: the requester, the staged credential, the verified
+  // assertion, and no JWT. The credential kinds are the only gate there, so each is pinned on that shape directly.
+  const completion = { requestId: 'r', ceremonyId: 'c', browserNonceHash: 'h', verified: {} } as never;
+  it.each([
+    ['an API key', { apiKeyId: 'k' }],
+    ['an App key', { appKeyId: 'ak' }],
+    ['an App', { appId: 'a' }],
+    ['a session', { sessionId: 's' }],
+    ['an impersonation', { impersonation: { sessionId: 'imp', actorUserId: 'x', orgId: 'o', expiresAt: new Date(Date.now() + 60_000) } }],
+  ])('%s: refused', async (_label, extra) => {
+    const me = await makeUser();
+    const e = await requireFreshPortalPerson({ db, userId: me.id, actConfirmation: completion, ...extra } as never).catch((x) => x as Refusal);
+    expect((e as Refusal).extensions?.code).toBe(REFUSAL);
+  });
+
+  it('the person with no credential beyond the completion passes (control)', async () => {
+    const me = await makeUser();
+    expect(await requireFreshPortalPerson({ db, userId: me.id, actConfirmation: completion } as never)).toBe(me.id);
   });
 });
