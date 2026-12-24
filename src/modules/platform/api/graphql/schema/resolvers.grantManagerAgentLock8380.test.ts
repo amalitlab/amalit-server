@@ -123,17 +123,26 @@ describe('#8380: the manager arm takes no lock on an agent the App may not name'
     expect(await grantCount()).toBe(0);
   });
 
-  it('an agent installed in the App but not licensed to it is not locked either', async () => {
+  // The licence alone decides here: one agent, one install row, refused without the organization's grant and anchored with it. An
+  // agent of the App's own organization has no unlicensed direct install (its installation is implicit, appAgent.ts), so only a
+  // foreign one can be installed and unlicensed.
+  it('an installed agent with no licence is not locked, and the same install is anchored once it is licensed', async () => {
     await db.appAgent.create({ data: { appId: w.appId, agentId: foreignId } });
-    const { blocked, result } = await whileAgentLocked(foreignId, () => create(foreignId));
-    expect(blocked, 'createGrant waited for a lock on the unlicensed agent').toBe(false);
-    expect(result.errors?.[0]?.extensions?.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
+    const without = await whileAgentLocked(foreignId, () => create(foreignId));
+    expect(without.blocked, 'createGrant waited for a lock on the unlicensed agent').toBe(false);
+    expect(without.result.errors?.[0]?.extensions?.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
     expect(await grantCount()).toBe(0);
+
+    await db.agentOrgGrant.create({ data: { orgId: w.orgId, agentId: foreignId, activatedAt: new Date(Date.now() - 60_000) } });
+    const licensed = await whileAgentLocked(foreignId, () => create(foreignId));
+    expect(licensed.blocked, "createGrant did not take the licensed agent's anchor").toBe(true);
+    expect(licensed.result.errors).toBeUndefined();
+    expect(licensed.result.data.createGrant).toMatchObject({ holderKind: 'AGENT', holderId: foreignId });
   });
 
-  it('an agent of the organization whose licence was revoked is not locked, though it is still imported into the App', async () => {
+  it('an agent of the organization whose licence was revoked is not locked, though its import edge remains', async () => {
     const importedId = await newAgent(w.orgId);
-    await db.agentOrgGrant.create({ data: { orgId: w.orgId, agentId: importedId, activatedAt: new Date(), revokedAt: new Date() } });
+    await db.agentOrgGrant.create({ data: { orgId: w.orgId, agentId: importedId, activatedAt: new Date(Date.now() - 120_000), revokedAt: new Date(Date.now() - 60_000) } });
     await db.agentImport.create({
       data: { parentAgentId: w.agentId, importedAgentId: importedId, position: 100, required: true, agentOrgGrantOrgId: w.orgId, agentOrgGrantAgentId: importedId },
     });
