@@ -8,17 +8,12 @@ import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import { createServer } from '../../../../../composition/server.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
-import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
-import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { isGrantLive } from '../../../lib/grants/live.js';
 import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
@@ -37,12 +32,8 @@ afterAll(async () => { await closeServerIfStarted(http); await cleanDb(db); awai
 let w: World;
 /** #4067: node ids the requester can read (a node-typed value must name one). */
 let pubNode: string;
-let pubNodes: string[];
 let rawKey: string;
 let sessionId: string;
-let otherWorkerId: string;
-let otherAppWorkerId: string;
-let personKey: string;
 
 async function keyFor(userId: string): Promise<string> {
   const k = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
@@ -106,7 +97,7 @@ async function whileBlocking<T>(block: (tx: Prisma.TransactionClient) => Promise
 beforeEach(async () => {
   await cleanDb(db);
   w = await seedWorld();
-  [pubNode, ...pubNodes] = await seedReadableNodes(w.orgId, 3);
+  [pubNode] = await seedReadableNodes(w.orgId, 1);
   await upsertPlatformActions(db);
   const org = await db.organization.findUniqueOrThrow({ where: { id: w.orgId } });
   for (const userId of [w.userId, w.user2Id]) await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'CONTRIBUTOR' } });
@@ -114,9 +105,6 @@ beforeEach(async () => {
   await db.worker.update({ where: { id: w.workerId }, data: { heldByUserId: w.userId } });
   sessionId = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.userId, workerId: w.workerId, agentId: w.agentId } })).id;
   rawKey = await keyFor(w.userId);
-  otherAppWorkerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.app2Id, agentId: w.agentId, name: 'o', slug: `o-${generateId().slice(0, 6)}` } })).id;
-  otherWorkerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.appId, agentId: w.agentId, name: 'p', slug: `p-${generateId().slice(0, 6)}` } })).id;
-  personKey = await keyFor(w.user2Id);
 });
 
 
@@ -144,6 +132,31 @@ describe('#8379: the worker arm of createGrant fences the caller\'s session row,
     const r = await asWorker(selfInput());
     expect(r.data?.createGrant ?? null).toBeNull();
     expect(code(r)).toBe('SESSION_SUPERSEDED');
+    expect(await rowCount()).toBe(0);
+  });
+  // #8385 security P2: the bind that supersedes a session locks the worker row FOR UPDATE and then ends the session; the fence must take the
+  // worker row (shared) before the session row, in that order, or the two deadlock (40P01) and the caller gets a server error.
+  it('a superseding bind that holds the worker row and then ends the session: the create answers GRANT_REQUESTER_NOT_WORKER, no deadlock, nothing written', async () => {
+    const next = await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.userId, workerId: w.workerId, agentId: w.agentId } });
+    // The bind's order: the worker row first, then the session row. whileBlocking cannot hold the second statement back until the create
+    // waits, so this one drives the transaction itself: lock the worker, start the create, see it wait, then end the session.
+    let pending!: Promise<any>;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.workerId} FOR UPDATE`;
+      const pid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      pending = asWorker(selfInput());
+      pending.catch(() => undefined);
+      let waited = false;
+      for (let i = 0; i < 400 && !waited; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        waited = (await lockWaitersBehind(db, pid)).size > 0;
+      }
+      expect(waited, 'the create waited on the worker row').toBe(true);
+      await tx.$executeRaw`UPDATE sessions SET ended_at = (clock_timestamp() AT TIME ZONE 'UTC'), end_reason = 'superseded', superseded_by_session_id = ${next.id} WHERE id = ${sessionId}`;
+    }, { timeout: 30_000 });
+    const r = await pending;
+    expect(r.data?.createGrant ?? null).toBeNull();
+    expect(code(r)).toBe('GRANT_REQUESTER_NOT_WORKER');
     expect(await rowCount()).toBe(0);
   });
 });
