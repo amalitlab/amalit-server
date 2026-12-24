@@ -48,10 +48,24 @@ export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionCli
  * started a merge executes it), so a starter who has since lost that standing cannot spend the proof.
  */
 export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionClient, actor: { id: string; roles: Role[] },
-  sourceUserId: string, targetUserId: string): Promise<boolean> {
+  sourceUserId: string, targetUserId: string, { lock = false }: { lock?: boolean } = {}): Promise<boolean> {
   if (actor.id === sourceUserId || actor.id === targetUserId) return true;
   if (actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) return true;
+  if (lock) await lockMergeOrgSupportStanding(db as Prisma.TransactionClient, [actor.id, sourceUserId, targetUserId]);
   return isMergeOrgSupport(db, actor.id, sourceUserId, targetUserId);
+}
+
+/**
+ * amalit-server#8395 (cor:api:010:02 'Executing it'; option A): hold an org-support starter's standing for the rest of the
+ * merge transaction. Locks FOR SHARE the organizations these users belong to, then their membership rows, in id order:
+ * the order every membership write takes them (the org's anchor row in withAuthorizedTx, then the member row), so a
+ * concurrent demotion, removal or org deletion waits for the merge, or the merge sees it (a SERIALIZABLE caller retries
+ * on the conflict and re-judges). Revoked rows and deleted orgs are locked too: their state is part of the judgement.
+ */
+export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, userIds: string[]): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM organizations
+    WHERE id IN (SELECT organization_id FROM org_members WHERE user_id = ANY(${userIds}::text[])) ORDER BY id FOR SHARE`;
+  await tx.$queryRaw`SELECT id FROM org_members WHERE user_id = ANY(${userIds}::text[]) ORDER BY id FOR SHARE`;
 }
 
 /**
