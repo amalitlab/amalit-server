@@ -40,6 +40,7 @@
  */
 
 import type { Prisma } from '../../../generated/prisma/index.js';
+import { RootNameTakenError } from '../../auth/lib/principal/mintPrincipal.js';
 import { recordUrnRenameBulk } from '../../core/lib/urnAlias.js';
 import { renameUserMemories } from '../../core/lib/ownerRootRename.js';
 import { ANY_SCHEME_PATTERN } from '../../../shared/lib/urnScheme.js';
@@ -59,10 +60,14 @@ export async function renamePlatformOwnerUrns(
 
   // Reclaim any SOFT-DELETED holder already parked in the target namespace so
   // the globally-unique `urn` index can't abort the rewrite. App.urn is only
-  // partial-unique (active rows), so apps need no reclaim.
+  // partial-unique (active rows), so apps need no reclaim. A tombstone an install
+  // memory still records (`install_of_agent_id`) is KEPT, like the other reclaim
+  // paths (#8320, cor:agt:040:06: an install memory outlives the uninstall); a
+  // detached one (reference cleared by an erasure) is not referenced.
   await tx.$executeRaw`
-    DELETE FROM agents
-    WHERE deleted_at IS NOT NULL AND starts_with(urn, ${newColon})
+    DELETE FROM agents a
+    WHERE a.deleted_at IS NOT NULL AND starts_with(a.urn, ${newColon})
+      AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.install_of_agent_id = a.id)
   `;
   const agents = await tx.$queryRaw<Array<{ id: string; urn: string }>>`
     SELECT id, urn FROM agents WHERE owner_user_id = ${userId} AND strpos(urn, ':') > 0
@@ -75,11 +80,20 @@ export async function renamePlatformOwnerUrns(
     ...agents.map((row) => ({ urn: row.urn, entityType: 'AGENT' as const, entityId: row.id, replacedByUrn: reRooted(row.urn) })),
     ...apps.map((row) => ({ urn: row.urn, entityType: 'APP' as const, entityId: row.id, replacedByUrn: reRooted(row.urn) })),
   ], 'RENAME', null);
-  await tx.$executeRaw`
-    UPDATE agents
-    SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
-    WHERE id = ANY(${agents.map((row) => row.id)}::text[])
-  `;
+  try {
+    await tx.$executeRaw`
+      UPDATE agents
+      SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
+      WHERE id = ANY(${agents.map((row) => row.id)}::text[])
+    `;
+  } catch (err) {
+    // #8320: a tombstone kept above (or a live Agent) already holds a URN this rename moves in. The unique index refuses
+    // the rewrite (a raw query: P2010 carrying SQLSTATE 23505), which would surface as an internal error; the rename
+    // is refused as a taken name instead, and the transaction rolls back whole.
+    if ((err as { code?: unknown; meta?: { code?: unknown } })?.code === 'P2010'
+      && (err as { meta?: { code?: unknown } }).meta?.code === '23505') throw new RootNameTakenError(newHandle);
+    throw err;
+  }
   await tx.$executeRaw`
     UPDATE apps
     SET urn = ${newPrefix} || substr(urn, strpos(urn, ':'))
