@@ -193,7 +193,7 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
       // The rows the load was summed from, so the breakdown cannot disagree with the total.
       tasks: state.openTasks.map((t) => ({
         taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
-        reason: t.status === 'started' && t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        reason: t.status === 'started' && t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? (t.openChildrenUnavailable ? 'started: open-child count unavailable' : 'started: no open child') : 'pending',
         taskWeight: t.taskWeightHundredths / WEIGHT_SCALE,
         basis: t.weighing.basis, expressionResult: t.weighing.expressionResult, fallbackReason: t.weighing.fallbackReason,
         inputs: t.weighing.inputs.map((i) => ({ name: i.name, value: JSON.stringify(i.value ?? null) })),
