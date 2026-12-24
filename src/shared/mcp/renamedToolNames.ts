@@ -64,7 +64,8 @@ export function listedTools<T extends { name: string }>(tools: readonly T[], wit
  * #7861 item 3: the `tools/list` answer with {@link listedTools} applied. The SDK's handler answers `{ tools }`; one that
  * ever answers without a tools array is a fault to see, not a `[...undefined]` TypeError from inside the listing.
  */
-export function listedAnswer<A extends { tools: Array<{ name: string }> }>(answer: A | null | undefined): A {
-  if (!answer || !Array.isArray(answer.tools)) throw new Error('#7861: tools/list answered without a tools array; the MCP SDK handler changed');
-  return { ...answer, tools: listedTools(answer.tools) };
+export function listedAnswer(answer: unknown): { tools: Array<{ name: string }> } {
+  const tools = (answer as { tools?: unknown } | null | undefined)?.tools;
+  if (!Array.isArray(tools)) throw new Error('tools/list handler returned no tools array');
+  return { ...(answer as object), tools: listedTools(tools as Array<{ name: string }>) };
 }

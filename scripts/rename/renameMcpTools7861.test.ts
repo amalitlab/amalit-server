@@ -9,7 +9,13 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const script = resolve(__dirname, 'rename-mcp-tools.mjs');
-const run = (cwd: string, ...args: string[]) => spawnSync('node', [script, ...args], { cwd, encoding: 'utf8' });
+/** The environment without the `GIT_*` variables a git hook sets, which would point a scratch repo at the real one. */
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+const run = (cwd: string, ...args: string[]) => {
+  const got = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env: cleanEnv() });
+  if (got.error) throw got.error;
+  return got;
+};
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
@@ -17,14 +23,14 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 function scratchRepo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'rename7861-'));
   dirs.push(dir);
-  const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'ignore' });
+  const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'ignore', env: cleanEnv() });
   git('init', '-q');
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
   git('add', '.');
-  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'x');
   return dir;
 }
 
@@ -61,9 +67,19 @@ describe('rename-mcp-tools.mjs (#7861 item 5)', () => {
     expect(readFileSync(join(dir, 'src/composition/mcp/deploymentInfo.ts'), 'utf8')).toBe(log.replace("const x = 'hadron_get_node'", "const x = 'amalit_get_node'").replace('doc: hadron_get_node', 'doc: amalit_get_node'));
   });
 
-  it('is idempotent on this repository: --check finds nothing left to change', () => {
-    const got = run(resolve(__dirname, '../..'), '--check');
-    expect(got.stdout + got.stderr).toMatch(/would change 0 files/);
-    expect(got.status).toBe(0);
+  it('outside a git repository it says so in one line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rename7861-nogit-'));
+    dirs.push(dir);
+    const got = run(dir);
+    expect(got.status).toBe(2);
+    expect(got.stderr.trim()).toBe('rename-mcp-tools: not inside a git repository');
   });
+
+  const repoRoot = resolve(__dirname, '../..');
+  const inGit = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: repoRoot, env: cleanEnv() }).status === 0;
+  it.skipIf(!inGit)('is idempotent on this repository: --check finds nothing left to change', () => {
+    const got = run(repoRoot, '--check');
+    expect(got.stdout, got.stderr).toMatch(/would change 0 files/);
+    expect(got.status).toBe(0);
+  }, 60_000);
 });

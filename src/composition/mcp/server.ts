@@ -1052,7 +1052,7 @@ export function createMcpServerInstance(
       }
     });
     const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      return listedAnswer(await handler(request, ctx) as { tools: Array<{ name: string }> });
+      return listedAnswer(await handler(request, ctx));
     };
     mcp.server.setRequestHandler = (method, handler) =>
       setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);

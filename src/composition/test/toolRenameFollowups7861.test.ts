@@ -9,7 +9,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { redirectLogOutput } from '../../shared/lib/log/index.js';
-import * as renamed from '../../shared/mcp/renamedToolNames.js';
+import { FORMER_TOOL_NAMES, LIST_FORMER_TOOL_NAMES, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { createMcpServerInstance } from '../mcp/server.js';
 
@@ -72,11 +72,10 @@ describe('item 2: the not-found refusal names what the caller sent, with one err
 
 describe('item 3: a tools/list answer without tools is a loud error', () => {
   it('listedAnswer returns the answer with the listing applied, and throws a named error on a missing or non-array tools', () => {
-    const listedAnswer = (renamed as unknown as { listedAnswer?: (a: unknown) => unknown }).listedAnswer;
-    expect(listedAnswer, 'listedAnswer is exported').toBeTypeOf('function');
-    expect(listedAnswer!({ tools: [{ name: 'amalit_get_node' }], nextCursor: 'c' })).toEqual({ tools: [{ name: 'amalit_get_node' }], nextCursor: 'c' });
+    expect(LIST_FORMER_TOOL_NAMES, 'these expectations are for a listing of current names only').toBe(false);
+    expect(listedAnswer({ tools: [{ name: 'amalit_get_node' }], nextCursor: 'c' })).toEqual({ tools: [{ name: 'amalit_get_node' }], nextCursor: 'c' });
     for (const bad of [{}, { tools: null }, { tools: 'x' }, null, undefined]) {
-      expect(() => listedAnswer!(bad), JSON.stringify(bad)).toThrow(/tools\/list answered without a tools array/);
+      expect(() => listedAnswer(bad), JSON.stringify(bad)).toThrow(/tools\/list handler returned no tools array/);
     }
   });
 });
@@ -96,8 +95,11 @@ describe('item 4: the tools that reach the gate are named, not counted', () => {
       const gated: string[] = [];
       for (const t of (await c.listTools()).tools) {
         if (binds.has(t.name)) continue;
-        const [a, b] = [await answer(c, t.name, { session: 'not-mine' }), await answer(c, t.name.replace(/^amalit_/, 'hadron_'), { session: 'not-mine' })];
-        if (a.text.startsWith('[session_not_bound]')) { gated.push(t.name); expect(b.text.startsWith('[session_not_bound]'), t.name).toBe(true); }
+        const a = await answer(c, t.name, { session: 'not-mine' });
+        if (!a.text.startsWith('[session_not_bound]')) continue;
+        gated.push(t.name);
+        const old = t.name.replace(/^amalit_/, 'hadron_');
+        if (FORMER_TOOL_NAMES.includes(old)) expect((await answer(c, old, { session: 'not-mine' })).text.startsWith('[session_not_bound]'), old).toBe(true);
       }
       expect(gated.sort()).toEqual(REACH_THE_GATE);
     });

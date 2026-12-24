@@ -21,7 +21,7 @@
 // context to keep a former name in (pull request 1 had one, as a hand-made list; BLIND F2 on #7715).
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const check = process.argv.includes('--check');
@@ -94,8 +94,10 @@ const SKIP_PATH = [
 ];
 /** The version log says what a version shipped, under the names it had then. */
 const VERSION_LOG = 'src/composition/mcp/deploymentInfo.ts';
-/** Every comment line of the log, indented or not (#7861): `//` and the start of a `/*` block. */
-const isVersionLogLine = (line) => /^\s*(?:\/\/|\/\*)/.test(line);
+/** A version-log comment line (#7861): `//`, or the start of a plain block comment (`/*`, not the `/**` of a doc). */
+const isVersionLogLine = (line) => /^\s*(?:\/\/|\/\*(?!\*))/.test(line);
+/** A plain block comment that starts on this line and does not end on it: its following lines are log lines too. */
+const opensLogBlock = (line) => /^\s*\/\*(?!\*)/.test(line) && !line.includes('*/');
 
 /** A line carrying this marker is left as written: it names a former tool name on purpose (stored content, a test of it). */
 const KEEP = 'rename:keep';
@@ -107,16 +109,28 @@ const PART = /(?<![A-Za-z0-9_])hadron_(?=\$\{|\*|(?:set_active|register|chatbot)
 
 let changed = 0;
 // #7861: paths are the repository's, whatever directory the script runs from (the skip list is anchored at the root).
-const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+let root;
+try {
+  root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+} catch {
+  console.error('rename-mcp-tools: not inside a git repository');
+  process.exit(2);
+}
 const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 for (const path of files) {
   if (SKIP_PATH.some((re) => re.test(path)) || !/\.(ts|mts|js|mjs|json|md|sh|ya?ml|prisma|example)$|Dockerfile/.test(path)) continue;
   const file = join(root, path);
-  if (!existsSync(file)) continue; // tracked, deleted from the working tree
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue; // deleted from the working tree, or a gitlink (a directory)
   const before = readFileSync(file, 'utf8');
   if (!/hadron_|\b[Aa] [`'"]?amalit_/.test(before)) continue;
+  let inLogBlock = false;
   const after = before.split('\n').map((line, i) => {
-    if (path === VERSION_LOG && isVersionLogLine(line)) return line;
+    if (path === VERSION_LOG) {
+      const protectedLine = inLogBlock || isVersionLogLine(line);
+      if (inLogBlock) inLogBlock = !line.includes('*/');
+      else if (opensLogBlock(line)) inLogBlock = true;
+      if (protectedLine) return line;
+    }
     if (line.includes(KEEP)) return line; // a line that names a former name on purpose (#8160)
     let out = line.replace(NAME, 'amalit_$1').replace(PART, 'amalit_');
     out = out.replace(/\b([Aa]) (?=[`'"]?amalit_)/g, '$1n '); // "a hadron_x call" → "an amalit_x call"
