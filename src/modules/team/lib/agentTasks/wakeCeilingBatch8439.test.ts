@@ -326,6 +326,16 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(await episodesOf()).toEqual(workers); // the holds still ran
   });
 
+  it('the deadline is capped at half the quiet window, so an unreached worker is reached before its episode could end', async () => {
+    workers = await mkWorkers(40);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let t = 0;
+    const clockMs = () => (t += 100);
+    // floor 1000 ms: quiet window 2000 ms, so the cap is 1000 ms whatever is asked for.
+    await recordCeilingHolds(db, appId, workers, at(0), 1000, { batchSize: 5, deadlineMs: 20_000, clockMs });
+    expect(passLog(warn)[0].deadlineMs).toBe(1000);
+  });
+
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
     workers = await mkWorkers(12);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

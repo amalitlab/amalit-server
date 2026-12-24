@@ -59,7 +59,8 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
  *   one, so a store slower than the deadline still advances. A batch in flight completes (its own transaction timeout bounds it).
  *   When workers are held, the sweep (housekeeping) may use only the first half of the deadline, so the holds, which raise
  *   the alarms, are never starved by it.
- * - CARRY (per App, in memory; a restart resets it, and nothing here is a durable queue): the sweep goes on next pass from the
+ * - CARRY (per App, in this process's memory; a restart resets it, and nothing here is a durable queue; the bound below assumes the
+ *   one long-lived poller process the wake poll runs in: with several processes or constant restarts each pass starts from the front): the sweep goes on next pass from the
  *   first worker it did not reach (wrapping round to the front), and the held workers it did not reach go FIRST next pass, each
  *   in id order. A worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever. The
  *   unreached workers of a pass are listed in one log line (ids only).
@@ -96,7 +97,12 @@ const chunks = <T>(items: readonly T[], size: number): T[][] => {
   return out;
 };
 
-/** Take the advisory locks of `workerIds` blocking, in the one order every batch uses: by lock key, then id. */
+/**
+ * Take the advisory locks of `workerIds` blocking, in the one order every batch uses: by lock key, then id. The order rests on the
+ * ordered subquery (OFFSET 0 keeps the planner from flattening it) being evaluated row by row in that order, which PostgreSQL does
+ * in practice for a plain sort feeding a select-list function but does not document; `wakeCeilingBatch8439.test.ts` pins the SQL
+ * and runs overlapping passes against it.
+ */
 async function lockWorkers(tx: Prisma.TransactionClient, workerIds: string[]): Promise<void> {
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtext('wake-ceiling:' || s.id))
@@ -119,7 +125,10 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   const clock = options.clockMs ?? Date.now;
   const started = clock();
   const wanted = options.deadlineMs ?? WAKE_CEILING_PASS_DEADLINE_MS;
-  const deadline = started + (Number.isFinite(wanted) && wanted > 0 ? wanted : WAKE_CEILING_PASS_DEADLINE_MS);
+  // The deadline never exceeds half the quiet window (2 x the floor): a worker unreached for longer than that could lose its episode
+  // and so its alarm, which would make the deadline the thing that suppresses what the pass is for.
+  const deadlineLimit = Math.max(1, Math.floor(quietMs / 2));
+  const deadline = started + Math.min(Number.isFinite(wanted) && wanted > 0 ? wanted : WAKE_CEILING_PASS_DEADLINE_MS, deadlineLimit);
   const held = [...new Set(workerIds)].sort();
   // The sweep is housekeeping: with workers to hold it may use only the first half of the time.
   const sweepDeadline = held.length ? started + Math.floor((deadline - started) / 2) : deadline;
@@ -152,7 +161,7 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
     }, { timeout: 30_000, maxWait: 10_000 });
     const batches = chunks(order, batchSize);
     for (let i = 0; i < batches.length; i++) {
-      if (i > 0 && clock() >= sweepDeadline) { sweepUnreached.push(...batches.slice(i).flat()); break; }
+      if (i > 0 && clock() >= sweepDeadline) { for (const b of batches.slice(i)) for (const id of b) sweepUnreached.push(id); break; }
       const ids = batches[i]!;
       try { await sweepBatch(ids); } catch (err) {
         // The batch's failure is thrown only if a worker's own retry fails too (or the time ran out): a transient failure the retry recovered costs nothing.
@@ -179,7 +188,7 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   const holdUnreached: string[] = [];
   const batches = chunks(ordered, batchSize);
   for (let i = 0; i < batches.length; i++) {
-    if (i > 0 && clock() >= deadline) { holdUnreached.push(...batches.slice(i).flat()); break; }
+    if (i > 0 && clock() >= deadline) { for (const b of batches.slice(i)) for (const id of b) holdUnreached.push(id); break; }
     const ids = batches[i]!;
     const one = async (group: string[]) => {
       const candidates = await holdBatch(db, appId, group, now, floorMs);
