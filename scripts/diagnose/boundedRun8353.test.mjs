@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, existsSync, mkdtempSync, writeFileSync, rmSy
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { boundedSpawnSync } from './boundedRun.mjs';
+import { boundedRun, boundedSpawnSync } from './boundedRun.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 vi.setConfig({ testTimeout: 30_000 });
@@ -36,6 +36,11 @@ test('a child that ignores TERM and a grandchild that holds the pipes are stoppe
 test('a run that hit the cap, or could not start, throws instead of reading as a non-zero exit', () => {
   expect(() => boundedSpawnSync('bash', ['-c', 'sleep 30'], { timeout: 500 })).toThrow(/hit its 500 ms cap/);
   expect(() => boundedSpawnSync('/nonexistent/bounded8353', [])).toThrow(/could not start/);
+});
+
+test('a runner that dies before the command finishes throws, it is not an ordinary exit', () => {
+  // The output files cannot be created in a directory that is not there: the runner crashes before it starts the command.
+  expect(() => boundedRun('true', [], { dir: '/nonexistent/bounded8353' })).toThrow(/runner died before the command finished/);
 });
 
 test('a command that finishes returns its status and both streams, as spawnSync does', () => {

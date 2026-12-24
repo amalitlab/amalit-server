@@ -23,16 +23,21 @@ const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
 const t = setTimeout(() => { timedOut = true; writeFileSync(outFile + '.timedout', '1'); killGroup(); }, Number(capMs));
 // The outer spawnSync backstop signals this runner, not the workload: take the group down with it.
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { writeFileSync(outFile + '.timedout', '1'); killGroup(); process.exit(124); });
-c.on('error', (e) => { clearTimeout(t); writeFileSync(errFile, LAUNCH_FAILED + cmd + ': ' + e.message + '\\n'); process.exit(127); });
-c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); process.exit(code ?? (signal ? 128 : 1)); });
+c.on('error', (e) => { clearTimeout(t); writeFileSync(errFile, LAUNCH_FAILED + cmd + ': ' + e.message + '\\n'); writeFileSync(outFile + '.done', '127'); process.exit(127); });
+c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); const status = code ?? (signal ? 128 : 1); writeFileSync(outFile + '.done', String(status)); process.exit(status); });
 `;
 export function boundedRun(cmd, args, { env, capMs = DEFAULT_CAP_MS, dir, cwd }) {
   // run.out and run.err are overwritten by each run and read straight after it; the .timedout marker says the cap fired, out of band of the exit status.
   const outFile = join(dir, 'run.out'), errFile = join(dir, 'run.err');
   rmSync(outFile + '.timedout', { force: true });
-  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, cwd, stdio: 'ignore', timeout: capMs + 10_000 });
+  rmSync(outFile + '.done', { force: true });
+  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, cwd, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: capMs + 10_000 });
   const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
-  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: existsSync(outFile + '.timedout') || r.signal !== null, error: r.error };
+  const timedOut = existsSync(outFile + '.timedout') || r.signal !== null;
+  // The runner writes .done as it exits with the command's status. No marker and no cap means the runner itself died
+  // (an unwritable output file, a crash in it): its own exit status says nothing about the command, so it is never returned as one.
+  if (!r.error && !timedOut && !existsSync(outFile + '.done')) throw new Error(`bounded run of ${cmd}: the runner died before the command finished (status ${r.status}): ${String(r.stderr ?? '').trim().slice(0, 400)}`);
+  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut, error: r.error };
 }
 
 /**
