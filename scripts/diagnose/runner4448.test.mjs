@@ -2,7 +2,7 @@
 // E2E_* across the Incus boundary, so ${DIAG_SESSION_CAP:-25} would interpolate to the default) and
 // runs the load generator inside the app container, never on the shared host. Real run.sh, synthetic
 // boundary adapters (fake git/incus/node on PATH) — the runner2619 pattern; no stack or container.
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -10,8 +10,32 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// One run.sh run is capped at this many ms by spawnSync; a test that makes N runs needs N times this, not vitest's 5 s default.
+// One run.sh run is capped at this many ms (boundedRun, whole process group); a test that makes N runs needs N times this, not vitest's 5 s default (set file-wide below).
 const RUN_CAP_MS = 20_000;
+// #8339: the default 5 s fails a test that makes two runs when each fork is slow (the pre-settle test on #8170). Every test
+// here may make up to two runs, so the file default is two caps; a test with more says so (the freshness test, five).
+vi.setConfig({ testTimeout: 2 * RUN_CAP_MS });
+
+// #8339: one bounded run of a command. The command runs in its own process group, with its output in files rather
+// than pipes; at the cap the whole group gets SIGKILL (a child that ignores TERM, or a grandchild, cannot outlive it),
+// and the group is killed again when the command exits, so nothing it started is left to hold the shard. spawnSync's
+// own timeout stays as the outer backstop. Returns what spawnSync did, plus timedOut.
+const GROUP_RUNNER = `
+const { spawn } = require('node:child_process');
+const { openSync } = require('node:fs');
+const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
+const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
+let timedOut = false;
+const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
+const t = setTimeout(() => { timedOut = true; killGroup(); }, Number(capMs));
+c.on('exit', (code) => { clearTimeout(t); killGroup(); process.exit(timedOut ? 124 : (code ?? 128)); });
+`;
+function boundedRun(cmd, args, { env, capMs = RUN_CAP_MS, dir }) {
+  const outFile = join(dir, 'run.out'), errFile = join(dir, 'run.err');
+  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, stdio: 'ignore', timeout: capMs + 10_000 });
+  const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
+  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: r.status === 124 || r.signal !== null };
+}
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
 function fixture(mode) {
@@ -79,7 +103,7 @@ esac\n`, { mode: 0o755 });
     TMPDIR: dir, XDG_STATE_HOME: join(dir, 'state'), DIAG_OUT: join(dir, 'samples'), DIAG_IDLE_S: '0.01', DIAG_SETTLE_S: '0.01', E2E_BACKEND: 'incus',
     DIAG_SESSION_CAP: mode === 'range' ? '1001' : '100', DIAG_PROBE_N: '7' };
   const args = [join(here, 'run.sh'), 'fixture', '41001', '41002', 'held', '1'];
-  return { dir, env, args, run: () => spawnSync('bash', args, { env, encoding: 'utf8', timeout: RUN_CAP_MS }), clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, env, args, run: (opts = {}) => boundedRun('bash', args, { env, dir, ...opts }), clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('a requested cap is baked into the staged compose as a literal and reaches the run record', () => {
@@ -127,7 +151,7 @@ test.each(['0', '1001', '-5', 'abc'])('a cap of %j is refused before any reserva
   const f = fixture('range');
   try {
     f.env.DIAG_SESSION_CAP = cap;
-    const r = spawnSync('bash', f.args, { env: f.env, encoding: 'utf8', timeout: RUN_CAP_MS });
+    const r = f.run();
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('DIAG_SESSION_CAP must be an integer 1..1000');
     expect(existsSync(join(f.dir, 'state'))).toBe(false);
