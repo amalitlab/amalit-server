@@ -155,12 +155,19 @@ describe('getServerOrigin — BASE_URL precedence', () => {
     expect(getServerOrigin(req)).toBe('https://canonical.example');
   });
 
-  it('module load throws when BASE_URL is malformed', async () => {
+  it('mounting the routes throws when BASE_URL is malformed; loading the module does not (#7697)', async () => {
     vi.stubEnv('BASE_URL', 'not-a-url');
-    // The import() promise rejects because the module's IIFE throws.
-    await expect(import('./oauth.js')).rejects.toThrow(
-      /BASE_URL must be of the form/,
-    );
+    const { buildOAuthRouter } = await import('./oauth.js');
+    expect(() => buildOAuthRouter()).toThrow(/BASE_URL must be of the form/);
+  });
+
+  it('getServerOrigin called before the mount, with a malformed BASE_URL, throws at the call, as the mount does (#8249)', async () => {
+    // Wanted: a caller that builds an absolute URL from a value the server would refuse to start with must not get a
+    // derived origin instead. The server's mount runs before any request, so a request never reaches this throw.
+    vi.stubEnv('BASE_URL', 'not-a-url');
+    const { getServerOrigin } = await import('./oauth.js');
+    const req = { protocol: 'http', get: () => '127.0.0.1:4000' } as unknown as Request;
+    expect(() => getServerOrigin(req)).toThrow(/BASE_URL must be of the form/);
   });
 
   it('BASE_URL === "/" is treated as the Vite-sentinel for unset (test-mode collision avoidance)', async () => {
@@ -184,7 +191,7 @@ describe('getServerOrigin — BASE_URL precedence', () => {
     expect(getServerOrigin(req)).toBe('http://127.0.0.1:4000');
   });
 
-  it('BASE_URL === "/" outside test mode still throws (sentinel is test-scoped)', async () => {
+  it('BASE_URL === "/" outside test mode still refuses the mount (sentinel is test-scoped)', async () => {
     // The carve-out must NOT weaken the fail-loud posture in
     // production: if a real deployment somehow ended up with
     // BASE_URL=/, the validator should still reject it. This test
@@ -193,8 +200,7 @@ describe('getServerOrigin — BASE_URL precedence', () => {
     // the strict charset rule.
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('BASE_URL', '/');
-    await expect(import('./oauth.js')).rejects.toThrow(
-      /BASE_URL must be of the form/,
-    );
+    const { buildOAuthRouter } = await import('./oauth.js');
+    expect(() => buildOAuthRouter()).toThrow(/BASE_URL must be of the form/);
   });
 });

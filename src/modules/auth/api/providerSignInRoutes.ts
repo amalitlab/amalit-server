@@ -271,7 +271,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // **`path: '/'`** is a deliberately broad scope: amalit_token
       // is the universal session cookie. /mcp does NOT consume
       // cookies (resolveAuthContext reads Authorization headers
-      // only; see src/middleware/auth.ts), so this doesn't bypass
+      // only; see src/modules/auth/middleware/auth.ts), so this doesn't bypass
       // the explicit Bearer-token requirement at the MCP boundary.
       //
       // **Option-C honors the caller's returnTo regardless of isNew**,

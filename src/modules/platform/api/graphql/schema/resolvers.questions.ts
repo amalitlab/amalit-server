@@ -51,6 +51,7 @@ import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../
 import { generateId } from '../../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from '../../../../core/api/graphql/schema/resolvers.comments.js';
+import { mayNameUsers } from '../../../../core/api/graphql/schema/actorRefGate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -118,6 +119,7 @@ import {
 import { evaluateQuestion, type QuestionEvaluation, type QuestionNodeRow, type QuestionState } from '../../../lib/questions/evaluate.js';
 import { DEFAULT_QUESTION_PREFIX, QUESTION_PREFIX_RE, questionCode, questionLoc, parseQuestionCitation } from '../../../lib/questions/codes.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -857,7 +859,7 @@ async function finalize(tx: Tx, d: QuestionData): Promise<QuestionData> {
 /** Highest question number ever issued under the log: the counter, or a question child above it. */
 async function highWaterN(tx: Pick<Tx, 'node'>, log: LogRow, data: QuestionLogData): Promise<number> {
   const top = await tx.node.findFirst({
-    where: { memoryId: log.memoryId, loc: { startsWith: `${log.loc}:` }, role: QUESTION_ROLE },
+    where: { memoryId: log.memoryId, loc: { startsWith: escapePrismaLikePattern(`${log.loc}:`) }, role: QUESTION_ROLE },
     orderBy: { seq: 'desc' },
     select: { seq: true },
   });
@@ -990,7 +992,7 @@ export const questionMutations = {
       if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
       // C and the address keys (the ancestors and the loc itself) were taken at entry, before the first row lock (#1777).
       const occupied = await tx.node.findFirst({
-        where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: `${args.loc}:` } }] },
+        where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: escapePrismaLikePattern(`${args.loc}:`) } }] },
         select: { loc: true },
       });
       if (occupied) {
@@ -1433,7 +1435,7 @@ export const questionMutations = {
       }
       const purgedCode = d ? d.code : row.loc.slice(row.loc.lastIndexOf(':') + 1);
       const purgedN = d ? d.n : (row.seq as number);
-      const descendants = await tx.node.count({ where: { memoryId: target.memoryId, loc: { startsWith: `${row.loc}:` } } });
+      const descendants = await tx.node.count({ where: { memoryId: target.memoryId, loc: { startsWith: escapePrismaLikePattern(`${row.loc}:`) } } });
       if (descendants > 0) throw questionContainedError('Purging this question', [row.loc]);
       const data: QuestionLogData = questionLogDataSchema.parse({
         ...logData,
@@ -1739,7 +1741,7 @@ export const questionQueries = {
       if (args.logRef) {
         const log = await loadLogView(ctx, args.logRef);
         if (!log) return { items: [], total: 0 };
-        where = { ...where, memoryId: log.row.memoryId, loc: { startsWith: `${log.row.loc}:` } };
+        where = { ...where, memoryId: log.row.memoryId, loc: { startsWith: escapePrismaLikePattern(`${log.row.loc}:`) } };
       } else if (args.appRef) {
         const ids = new Set(await readableAppMemoryIds(ctx, args.appRef));
         where = { ...where, memoryId: { in: accessible.filter((id) => ids.has(id)) } };
@@ -1751,7 +1753,7 @@ export const questionQueries = {
     } else {
       const log = await loadLogView(ctx, args.logRef!);
       if (!log) return { items: [], total: 0 };
-      where = { role: QUESTION_ROLE, deletedAt: null, memoryId: log.row.memoryId, loc: { startsWith: `${log.row.loc}:` } };
+      where = { role: QUESTION_ROLE, deletedAt: null, memoryId: log.row.memoryId, loc: { startsWith: escapePrismaLikePattern(`${log.row.loc}:`) } };
     }
     const cap = questionListBounds.cap();
     // #4604 F2: ONE statement bounds the evaluation: fetch at most cap + 1 and refuse, before evaluating anything, when the extra row is there.
@@ -2013,11 +2015,17 @@ async function answerOut(ctx: Context, a: AnswerEntry) {
 const optionOut = (o: QuestionData['options'][number]) => ({ key: o.key, label: o.label, whyChoose: o.whyChoose, whyNot: o.whyNot, risks: o.risks });
 
 async function actorOut(ctx: Context, a: QuestionActor) {
+  // Each id goes only with its gated ref: a worker or an App the caller may not read is left out whole, the id included, and a user is
+  // named to a signed-in caller or an App key only.
+  const worker = a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null;
+  const app = a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null;
   return {
-    userId: a.userId, workerId: a.workerId, appId: a.appId,
+    userId: a.userId && mayNameUsers(ctx) ? a.userId : null,
+    workerId: worker ? a.workerId : null,
+    appId: app ? a.appId : null,
     user: a.userId ? await loadCommentActor(ctx, 'user', a.userId) : null,
-    worker: a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null,
-    app: a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null,
+    worker,
+    app,
   };
 }
 

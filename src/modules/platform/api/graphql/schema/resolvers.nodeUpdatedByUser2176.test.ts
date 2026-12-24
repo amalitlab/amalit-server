@@ -39,7 +39,9 @@ const stamps = async () => {
   const r = await db.node.findUniqueOrThrow({ where: { id: node.id } });
   return { user: r.updatedByUserId, worker: r.updatedByWorkerId, agent: r.updatedByAgentId };
 };
-const wire = (c: Context = { workerCredential: null, db, roles: ['READER'] }) =>
+// hadron-internal#195: a user is named to a signed-in caller or an App key, never to an anonymous one.
+const READER = 'signed-in-reader';
+const wire = (c: Context = { workerCredential: null, db, userId: READER, roles: ['READER'] }) =>
   db.node.findUniqueOrThrow({ where: { id: node.id } }).then((r) => N.updatedByUser(r, {}, c));
 
 beforeEach(async () => {
@@ -136,10 +138,10 @@ describe('Node.updatedByUser on the wire', () => {
   it('a slim parent without the column re-reads the LIVE row pinned to its memory', async () => {
     await asRequest({ user: u1.id }, () => edit('1'));
     const slim = { id: node.id, memoryId: memory.id };
-    expect((await N.updatedByUser(slim, {}, { db, roles: ['READER'] })).handle).toBe(u1.handle);
+    expect((await N.updatedByUser(slim, {}, { db, userId: READER, roles: ['READER'] })).handle).toBe(u1.handle);
     // wrong memory: fails closed rather than reading an unpinned row
-    expect(await N.updatedByUser({ id: node.id, memoryId: generateId() }, {}, { db, roles: ['READER'] })).toBeNull();
-    expect(await N.updatedByUser({ id: node.id }, {}, { db, roles: ['READER'] })).toBeNull();
+    expect(await N.updatedByUser({ id: node.id, memoryId: generateId() }, {}, { db, userId: READER, roles: ['READER'] })).toBeNull();
+    expect(await N.updatedByUser({ id: node.id }, {}, { db, userId: READER, roles: ['READER'] })).toBeNull();
   });
 
   it('N nodes edited by M users cost M user lookups, not N', async () => {
@@ -150,7 +152,7 @@ describe('Node.updatedByUser on the wire', () => {
     }
     const rows = await db.node.findMany({ where: { memoryId: memory.id } });
     const spy = vi.spyOn(db.user, 'findFirst');
-    const ctx: Context = { workerCredential: null, db, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: READER, roles: ['READER'] };
     const out = await Promise.all(rows.map((r) => N.updatedByUser(r, {}, ctx)));
     expect(out.every((o) => o !== null)).toBe(true);
     expect(spy).toHaveBeenCalledTimes(2);

@@ -5,6 +5,8 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { resolveUserRef } from './entityRef/userRef.js';
 import type { AuthRequest } from './auth/authRequest.js';
+import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
+import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
 /** Live (unexpired, unconsumed) proofs one requester may hold (cor:api:010:02, #1770 ruling). */
@@ -20,15 +22,27 @@ const denied = () => new GraphQLError('Both accounts must approve this merge aft
  * Begin an exact ordered-pair consent; only its SHA-256 digest is persisted.
  * Refuses `MERGE_CONSENT_LIMIT_REACHED`, writing nothing, when the requester
  * already holds {@link MERGE_CONSENT_LIVE_CAP} live proofs (cor:api:010:02).
+ *
+ * The requester is either account's holder (amalit-server#8145, cor:api:010:02
+ * 'Who May Call It', Holger's ruling relayed at #8945, option A) or a platform
+ * ADMIN/OWNER, as before. Org support (QYH) is not admitted here yet. Both are
+ * judged again under the account locks, so a requester deleted or demoted
+ * before the lock is refused.
+ *
+ * `charged`: the caller already charged this attempt to CREDENTIALS before it
+ * resolved any ref (a requester who is no platform admin, #8292), so it is not
+ * charged a second time here.
  */
-export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string, rateIdentity: RateIdentity) {
+export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string,
+  rateIdentity: RateIdentity, { charged = false }: { charged?: boolean } = {}) {
   if (sourceUserId === targetUserId) throw denied();
   const proof = randomBytes(32).toString('hex');
+  const holder = requestedBy === sourceUserId || requestedBy === targetUserId;
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${requestedBy}) ORDER BY id FOR SHARE`;
     const [source, target, actor] = await Promise.all([sourceUserId, targetUserId, requestedBy].map(id => tx.user.findUnique({ where: { id } })));
     if (!source || source.deletedAt || !target || target.deletedAt || !actor || actor.deletedAt ||
-      !actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) throw denied(); // Conceal invalid/deleted requester or parties with one refusal.
+      !(holder || actor.roles.some(r => r === 'ADMIN' || r === 'OWNER'))) throw denied(); // Conceal invalid/deleted requester or parties with one refusal.
     // #1770: serialize one requester's begins so the count below and the
     // insert act as one step; concurrent begins cannot pass the cap together.
     // Taken after the authorization refusal, so only an authorized requester
@@ -39,7 +53,7 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
     if (live >= MERGE_CONSENT_LIVE_CAP) throw new GraphQLError(
       `You already have ${MERGE_CONSENT_LIVE_CAP} merge requests waiting. Complete one or let it expire, then start another.`,
       { extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED', limit: MERGE_CONSENT_LIVE_CAP } });
-    await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
+    if (!charged) await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
     const expiresAt = new Date(now.getTime() + MERGE_CONSENT_TTL_MS);
     await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
       scope: SCOPE, createdAt: now, expiresAt } });
@@ -47,11 +61,21 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
   });
 }
 
-/** A signed login callback claim, not JWT issuance/refresh, proves re-authentication. */
+/**
+ * A signed login callback claim, not JWT issuance/refresh, proves re-authentication.
+ *
+ * amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
+ * impersonated session, or a session bound to a worker"): only a person acting as themselves approves, judged by the
+ * shared person gate as begin is since #8292. Every other principal (an API key, an App, an impersonation, a
+ * session-bound caller, a refused session binding, a worker credential, a bound or ambiguous MCP worker, a run
+ * principal) is refused FORBIDDEN, the spec's code for a caller who may not approve, before the proof is read.
+ * MERGE_CONSENT_REQUIRED stays the answer for a problem with the proof or the fresh login.
+ */
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
+  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId) throw forbiddenError();
+  await requirePersonAsThemselves(ctx, forbiddenError);
   const login = ctx.login;
-  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId ||
-    !login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
+  if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
   if (!hint || (ctx.userId !== hint.sourceUserId && ctx.userId !== hint.targetUserId)) throw denied();

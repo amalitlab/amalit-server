@@ -74,6 +74,7 @@ const DOORS: Door[] = [
   { name: 'teamUtilization', at: 'resolvers.utilization.ts:23 (withRosterAppRead)', expect: 'APP_NOT_FOUND', call: (r, c) => Q.teamUtilization({}, { appRef: r }, c) },
   { name: 'accountUsageAccounts', at: 'resolvers.accountUsage.ts:85', call: (r, c) => Q.accountUsageAccounts({}, { appRef: r }, c) },
   { name: 'accountUsageProjection', at: 'resolvers.accountUsage.ts:92', call: (r, c) => Q.accountUsageProjection({}, { appRef: r, account: 'a' }, c) },
+  { name: 'accountUseByWorker', at: 'resolvers.accountUsage.ts (#7987)', call: (r, c) => Q.accountUseByWorker({}, { appRef: r, from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z' }, c) },
   { name: 'reviewQualityReport', at: 'resolvers.reviewQuality.ts:110', call: (r, c) => Q.reviewQualityReport({}, { appRef: r, month: '2026-11' }, c) },
 ];
 

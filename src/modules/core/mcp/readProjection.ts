@@ -10,6 +10,8 @@ import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor } from './branchRead.js';
+import { mcpValidationReadCtx } from './callContext.js';
+import { loadGatedActorRef } from '../api/graphql/schema/actorRefGate.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
 import { inheritedEdges } from '../lib/memoryInheritance.js';
@@ -301,29 +303,25 @@ export async function renderSignatureLine(status: NodeSignatureStatusView, names
 // #1610: one name/URN lookup per actor per batch read.
 export const actorLabelCaches = new WeakMap<object, Map<string, Promise<string | null>>>();
 
-/** The Worker (else Agent) behind a write, as `name (urn)`; '' when none. */
+/**
+ * The Worker (else Agent) behind a write, as `name (urn)`; '' when none, and '' when the caller may not read that Worker or Agent
+ * (the same reads the GraphQL fields answer to, actorRefGate.ts). `auth` is the caller: without it nothing is named. A `batch`'s cache
+ * is one call's, so its caller is fixed.
+ */
 export async function actorMetaLine(
-  client: typeof db,
   label: string,
   workerId: string | null,
   agentId: string | null,
+  auth: AuthContext | undefined,
   batch?: object,
 ): Promise<string> {
   const kind = workerId ? 'worker' : agentId ? 'agent' : null;
   const id = workerId ?? agentId;
-  if (!kind || !id) return '';
+  if (!kind || !id || !auth) return '';
   const lookup = async (): Promise<string | null> => {
-    if (kind === 'worker') {
-      const w = await client.worker.findUnique({
-        where: { id }, select: { name: true, slug: true, app: { select: { urn: true } } },
-      });
-      if (!w) return null;
-      let urn: string | null = null;
-      try { urn = composeWorkerUrn(normalizeUrnForLookup(w.app.urn), w.slug); } catch { urn = null; }
-      return urn ? `${w.name} (${urn})` : w.name;
-    }
-    const a = await client.agent.findUnique({ where: { id }, select: { name: true, urn: true } });
-    return a ? `${a.name} (${safeCanonicalUrn('agent', a.urn)})` : null;
+    const ref = await loadGatedActorRef(mcpValidationReadCtx(auth), kind, id);
+    if (!ref) return null;
+    return ref.urn ? `${ref.name} (${ref.urn})` : ref.name;
   };
   let pending: Promise<string | null>;
   if (batch) {
@@ -710,8 +708,8 @@ export async function renderNodeReadProjection(
 
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
-  const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
-  const updatedByLine = await actorMetaLine(db, 'Last edited by', node.updatedByWorkerId, node.updatedByAgentId, opts.batch);
+  const createdByLine = await actorMetaLine('Created by', node.createdByWorkerId, node.createdByAgentId, opts.auth, opts.batch);
+  const updatedByLine = await actorMetaLine('Last edited by', node.updatedByWorkerId, node.updatedByAgentId, opts.auth, opts.batch);
 
   // #186: surface nodeType so callers can tell `parent` from `info`.
   const meta = [

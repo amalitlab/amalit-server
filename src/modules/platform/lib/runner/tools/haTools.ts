@@ -28,6 +28,7 @@ import {
 import type { RunToolDef } from './types.js';
 import { type OwnerRef, orgIdOf, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 import { orgOnlyToolsMessage, orgOnlyToolsRefused } from './orgOnly.js';
+import { SERVICE_NAME } from '../../../../../shared/lib/serviceName.js';
 
 /** Cap on the serialized result handed to the LLM — core's own ceiling on
  *  top of the tool's per-op bounding (a 500-entity states payload is
@@ -137,7 +138,7 @@ export async function materializeHaRunTools(
           return {
             result:
               text.length > MAX_RESULT_LENGTH
-                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by hadron-server]`
+                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by ${SERVICE_NAME}]`
                 : text,
           };
         } catch (err) {

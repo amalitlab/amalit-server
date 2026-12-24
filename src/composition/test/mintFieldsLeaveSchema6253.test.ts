@@ -75,6 +75,16 @@ const REMOVED_6253 = [
 
 /** Coordinates later issues removed from the schema, each under its issue number. */
 const LATER_REMOVALS: Record<string, readonly string[]> = {
+  // #6242 (contract step of #6159/#6241, ruling QWV = yes): the two legacy AppGrant names; they stay as signed Grant actions.
+  '#6242': ['AppGrantName.APP_MEMBERS', 'AppGrantName.WORKERS_STAFF'],
+  // #7896 (remove the AppMembershipRole enum): no field, argument or return type used it after #7791 (#4574 stage 2).
+  '#7896': [
+    'AppMembershipRole',
+    'AppMembershipRole.ADMIN',
+    'AppMembershipRole.CONTRIBUTOR',
+    'AppMembershipRole.OWNER',
+    'AppMembershipRole.READER',
+  ],
   '#6388': [
     'Agent.memoryProvisioning',
     'AppMemoryKind',

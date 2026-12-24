@@ -40,6 +40,7 @@ const REVIEWED_PAGED_FIELDS = [
   "PublicOrganization.publicAgentsPage", // #3873: pageArgs, default 20, cap 200.
   "PublicOrganization.publicMemoriesPage", // #3873: pageArgs, default 20, cap 200.
   "Query.accountLogins", // #6688: pageTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.accountUseByWorker", // #7987: first defaults to 50, refused above 200; the common omitted bound 100 is conservative.
   "Query.actionRegisterIndex", // #3287: pageArgs, default 20, cap 200; below the common 100, so omission overestimates.
   "Query.actionTickets",
   "Query.agentAssets",
@@ -575,8 +576,8 @@ describe('plugin branches the stack cannot reach', () => {
       console.log('RESULT ' + JSON.stringify(lines.map((l) => JSON.parse(l).outcome)));
     `;
     const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-      // Vitest sets BASE_URL to '/', which auth's manifest refuses outside tests (`auth/oauth.ts`): not a deployment's value.
-      cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production', BASE_URL: '' }, encoding: 'utf8',
+      // Vitest sets BASE_URL to '/': importing the composition no longer judges it (#7697), only mounting the OAuth routes does.
+      cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production' }, encoding: 'utf8',
     });
     expect(out).toContain('RESULT ["error"]');
   }, 60_000);

@@ -12,7 +12,8 @@
  */
 
 import { GraphQLError } from 'graphql';
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 
 /** The role of a task: the base of the family. */
 export const TASK_ROLE = 'task';
@@ -137,11 +138,11 @@ const TASK_ROLE_CHECK_RE = /\\?["«»]\s*chk_nodes_task_role_runnable\s*\\?["«�
  * constraint name echoed in a detail line or request text proves nothing; anything else stays untyped.
  */
 export function isTaskRoleRunnableViolation(err: unknown): boolean {
-  if (err instanceof Prisma.PrismaClientUnknownRequestError) {
+  if (err instanceof prismaRuntime.PrismaClientUnknownRequestError) {
     const primary = ENGINE_PRIMARY_ERROR_RE.exec(err.message);
     return primary !== null && primary[1] === '23514' && TASK_ROLE_CHECK_RE.test(primary[2]);
   }
-  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2010') {
+  if (err instanceof prismaRuntime.PrismaClientKnownRequestError && err.code === 'P2010') {
     const meta = err.meta as { code?: unknown; message?: unknown } | undefined;
     return meta?.code === '23514' && typeof meta.message === 'string' && TASK_ROLE_CHECK_RE.test(meta.message.split('\n', 1)[0]);
   }

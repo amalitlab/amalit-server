@@ -111,19 +111,17 @@ describe('#3308 red-first staffing/member narrowing', () => {
    expect(schema.getMutationType()!.getFields()[name].args.map(a => a.name)).toContain('instruction');
   }
   expect(schema.getQueryType()!.getFields().castWorkerPreview.args.map(a => a.name)).toContain('instruction');
-  expect(schema.getMutationType()!.getFields().grantApp.description).toContain('accepted for compatibility but no longer authorize acts');
+  // #6242: the two legacy AppGrant names left the enum; workers.staff and app.members are signed Grant actions only.
+  expect(schema.getMutationType()!.getFields().grantApp.description).toContain('removed in #6242');
   const names = (schema.getType('AppGrantName') as any).getValues().map((v: any) => v.name);
-  expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS', 'WORKERS_STAFF', 'APP_MEMBERS']);
-  const legacy = (schema.getType('AppGrantName') as any).getValues();
-  expect(legacy.find((v: any) => v.name === 'WORKERS_STAFF').description).toContain('no longer authorizes staffing acts');
-  expect(legacy.find((v: any) => v.name === 'APP_MEMBERS').description).toContain('no longer authorizes App-member changes');
+  expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS']);
  });
 });
 
-const grantName = (door: string) => door === 'add' || door === 'remove' ? 'APP_MEMBERS' : 'WORKERS_STAFF';
-const give = async (door: string, workerId = f.worker.id, name = grantName(door), appId = f.app.id) => {
+/** The signed Grant action a door needs (#6242: these names are Grant actions only; they are no longer AppGrant names). */
+const actionOf = (door: string) => door === 'add' || door === 'remove' ? 'app.members' : 'workers.staff';
+const give = async (door: string, workerId = f.worker.id, action = actionOf(door), appId = f.app.id) => {
  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
- const action = name === 'APP_MEMBERS' ? 'app.members' : 'workers.staff';
  await ensureTestAction(action);
  const id = await insertGrantUnguarded({ appId, userId: f.holder.id } as never, {
   user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
@@ -151,10 +149,10 @@ describe('#3308 grant identity and holder ceiling', () => {
      const app = await db.app.create({ data: { organizationId: f.org.id, name: 'Other', urn: 'staff3308.test:other' } });
      await db.appMember.create({ data: { appId: app.id, userId: f.holder.id, role: 'owner' } });
      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: f.agent.id, name: 'Foreign', slug: 'foreign', heldByUserId: f.holder.id } });
-     await give(door, worker.id, grantName(door), app.id);
+     await give(door, worker.id, actionOf(door), app.id);
     } else {
      const row = await give(door, mismatch === 'other-worker' ? f.target.id : f.worker.id,
-      mismatch === 'wrong-name' ? (grantName(door) === 'APP_MEMBERS' ? 'WORKERS_STAFF' : 'APP_MEMBERS') : grantName(door));
+      mismatch === 'wrong-name' ? (actionOf(door) === 'app.members' ? 'workers.staff' : 'app.members') : actionOf(door));
      if (mismatch === 'revoked') await M.revokeGrant({}, { ref: row.id }, ctx());
      expect(row.id).toBeTruthy();
     }
@@ -678,9 +676,21 @@ it('#6159 preview does not spend a single-use staffing grant', async () => {
  expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
 });
 
+// #6242: only the AppGrant NAMES left; the signed Grant ACTIONS workers.staff and app.members stay, and a live signed Grant held by
+// the worker still admits the door that needs it (the contract step must not touch the action list).
+for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']] as const) {
+ it(`#6242 ${door}: a live signed Grant for ${action} still authorizes the headless worker`, async () => {
+  await give(door);
+  expect(actionOf(door)).toBe(action);
+  expect((await answer(calls[door]())).code).toBe('RESOLVED');
+ });
+}
+
+// #6242: the legacy AppGrant names are gone, so a row that carries one cannot exist (chk_app_grants_shape): the database refuses it,
+// and the door still answers FORBIDDEN with no signed Grant. (Before #6242 this loop wrote the row and showed it admitted nothing.)
 for (const [door, name] of [['cast', 'workers.staff'], ['add', 'app.members'], ['remove', 'app.members']] as const) {
- it(`#6159 ${door}: a legacy AppGrant alone no longer admits an act`, async () => {
-  await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name, grantedBy: f.holder.id } });
+ it(`#6242 ${door}: an AppGrant named ${name} cannot exist, and the door still refuses without a signed Grant`, async () => {
+  await expect(db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name, grantedBy: f.holder.id } })).rejects.toThrow(/chk_app_grants_shape/);
   const before = await snapshot();
   expect((await answer(calls[door]())).code).toBe('FORBIDDEN');
   expect(await snapshot()).toEqual(before);

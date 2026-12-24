@@ -15,6 +15,7 @@
  * | `beforeMemoryRemoved` | A memory's row is about to be hard-deleted or soft-deleted, directly or by its owner's cascade: does a module above hold it? | `platform` (a memory that contains a question) | **Refused.** The slot is required: the server does not start, and every removal of a memory throws. |
  * | `beforeMemoryReconfigured` | A memory is about to be given a Git mirror, or to be encrypted: does a module above hold it against that change? | `platform` (a memory that contains a question log) | **Refused.** The slot is required: the server does not start, and the two doors that ask throw. |
  * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family, the question family, the message family and the chat-root family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
+ * | `actorGates` | May this caller read the worker, or the session, that a projection names (a node's author, a comment's author, who asked for a signature)? (see "Who may read the worker and the session behind a named actor" below) | `platform` (the worker's profile read and the session read) | **Left out.** The slot is optional: with no filler every worker and session answers no, and the field or id is null (the Agent and the App are `core`'s own and still answer). |
  *
  * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of hadron-server#6273):
  * `cor:dmo:140:04` refuses destroying a memory that holds a question log on every path, and no rule says a server
@@ -277,7 +278,7 @@
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
- * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess` |
+ * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms) |
  * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
@@ -939,6 +940,13 @@ export interface AccessAsk {
   db: DbClient;
 }
 
+/** hadron-internal#202: an App as `sessionCredentialReach.appsReached` judges it: its id and its owner. */
+export interface CredentialReachApp {
+  id: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
+}
+
 /** The caller as the gate holds it (`auth`'s context, or the GraphQL request's); a rule reads only these fields. */
 export interface AccessCaller {
   userId?: string | null;
@@ -1212,6 +1220,12 @@ export interface MemoryAccessRules {
     appliesTo(caller: AuthContext): boolean;
     /** The ids of `memoryIds` the caller may keep for `operation` (a point check asks with one id); asked only where `appliesTo`. */
     allows(ask: AccessAsk & { caller: AuthContext; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
+    /**
+     * hadron-internal#202: the ids of `apps` the caller may keep on an App read (a point check asks with one App), judged
+     * by each App's owner (its organization, or its person) against the owner of the credential's own App; asked only
+     * where `appliesTo`. NARROWS like `allows`: an App it leaves out is refused, and it never admits one.
+     */
+    appsReached(ask: AccessAsk & { caller: AuthContext; apps: readonly CredentialReachApp[] }): Promise<ReadonlySet<string>>;
   };
   /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach
@@ -1491,6 +1505,33 @@ export interface AppRowActs {
   recordAct(ask: { tx: Prisma.TransactionClient; appId: string; admission: ActAdmission; act: AppRowAct }): Promise<void>;
 }
 
+// ── Who may read the worker and the session behind a named actor ──
+
+/** The App row of a worker, as `core` read it for the gate: the columns the worker's profile read judges on. */
+export interface ActorGateApp {
+  id: string;
+  name: string;
+  urn: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
+  uninstalledAt: Date | null;
+  deletedAt: Date | null;
+}
+
+/**
+ * The reads a module above owns that a name or an id in a `core` projection must answer to: the worker's profile
+ * read and the session read. `core` names an actor (a node's author, a comment's author, who asked for a signature) and
+ * a field that names an entity shows it only as far as that entity's own read admits this caller. The Agent and the App
+ * are `core`'s own; the worker and the session are not, so `core` asks. Without a filler every worker and session
+ * answers no: the name is left out. Both read with `ctx.db`, take no lock and write nothing.
+ */
+export interface ActorGates {
+  /** Whether `ctx` may read the profile of a worker of `app` (the worker profile tier). Judged on the App row given. */
+  workerReadable(ctx: Context, app: ActorGateApp): Promise<boolean>;
+  /** Whether `ctx` may read the session `sessionId`: the session read's one predicate, a missing session reads as no. */
+  sessionReadable(ctx: ContextBase, sessionId: string): Promise<boolean>;
+}
+
 /** A memory's Git fields as a caller is about to write them. A key left out is not written; null clears the field. */
 export interface MemoryGitFields {
   source?: string | null;
@@ -1695,6 +1736,9 @@ export interface CoreNeeds {
   // An optional record: see "Where a write that names an App's install memory runs" above.
   /** The App/Agent side's runner of a write into an App's install memory, or null. Answers at once. Default: null (the doors refuse `install`). */
   installTarget: () => InstallTargetWrites | null;
+  // An optional record: see "Who may read the worker and the session behind a named actor" above.
+  /** The worker profile read and the session read, for a projection that names an actor. Answers at once. Default: none (a worker and a session are left out). */
+  actorGates: () => ActorGates | null;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1725,4 +1769,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
   agentListsTask: { required: true },
   installTarget: { otherwise: () => null },
+  actorGates: { otherwise: () => null },
 });

@@ -199,6 +199,8 @@ import { readStateMutations } from '../../modules/team/api/graphql/schema/resolv
 // reconnect recovery admits exactly whom startSession admitted, rather than a
 // narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
+import { sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
+import { credentialIsNarrowed } from '../../modules/core/lib/auth/credentialReach.js';
 import {
   composeWorkerPrompt,
   describeServedWorker,
@@ -1943,7 +1945,9 @@ export function createMcpServerInstance(
       // production today; guard defensively so a future auth path that
       // populates clientId without userId can't crash here.
       if (!auth.userId) return textResult('No accessible apps.');
-      const apps = await resolveUserAppsWithMeta(auth.userId, db);
+      const held = await resolveUserAppsWithMeta(auth.userId, db);
+      // hadron-internal#202 (cor:dmo:050:12): a worker session's credential lists only the Apps of its own App's owner.
+      const apps = !credentialIsNarrowed(auth) ? held : auth.workerCredential?.id ? await sessionCredentialAppsReached(db, auth.workerCredential.id, held) : [];
       if (apps.length === 0) {
         return textResult(
           'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',
@@ -2553,7 +2557,7 @@ export function createMcpServerInstance(
     'amalit_start_session',
     'Start a session: a record of this stint that later tool calls can name for attribution. Pass `agent` to work as an Agent in this chat (#7430, cor:agt:020:03): the answer carries the Agent\'s boot prompt, which you adopt for the rest of the session, and names its tasks and processes; every write that names the session is credited to you and the Agent. Any number of chats may be bound to one Agent. You may bind to an Agent installed in the session\'s App or one you manage; any other answers AGENT_NOT_FOUND, exactly like one that does not exist. Pass `workerRef` instead to work as a named worker, a WORKER SESSION, as the CLI\'s bind does: a worker has one live session, so a taken one refuses WORKER_TAKEN. With neither it is a plain session, credited to nobody but you. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with amalit_end_session. Starting a session PINS its App as the active App for this session, so no amalit_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A host\'s launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written.',
     SHAPE_HADRON_START_SESSION,
-    async ({ description, app: givenApp, agent: givenAgent, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
+    async ({ description, app: givenApp, agent: givenAgent, type, repo, branch, prNumber, customerId, language, llmModel, family, accountLabel, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2), narrowed by #7430: a launch grant is the host's, and MCP does not redeem one. The FIRST statement, so
       // the answer is the same whether the grant exists and nothing is read or consumed. It counts even when empty, because
       // the resolver keys on `!= null`.
@@ -2655,6 +2659,7 @@ export function createMcpServerInstance(
               language: language ?? undefined,
               llmModel: llmModel ?? undefined,
               family: family ?? undefined,
+              accountLabel: accountLabel ?? undefined,
               parentSessionId: parentSessionId ?? undefined,
               prevSessionId: prevSessionId ?? undefined,
               reportsTo: reportsTo ?? undefined,

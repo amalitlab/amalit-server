@@ -44,7 +44,7 @@ describe('#7097 the logger', () => {
     log.info({ event: 'probe', token: 't0k', nested: { email: 'a@b.c', fine: 1 }, err });
     expect(lines).toHaveLength(1);
     const [line] = lines;
-    expect(line).toMatchObject({ level: 'info', service: 'hadron-server', event: 'probe', token: '[redacted]', nested: { email: '[redacted]', fine: 1 } });
+    expect(line).toMatchObject({ level: 'info', service: 'amalit-server', event: 'probe', token: '[redacted]', nested: { email: '[redacted]', fine: 1 } });
     expect(typeof line.time).toBe('string');
     expect(line).toHaveProperty('release');
     expect(line).not.toHaveProperty('pid');

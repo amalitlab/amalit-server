@@ -75,7 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialReaches, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import {
   granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
 } from '../../../lib/auth/granteeShareAccess.js';
@@ -1206,6 +1206,27 @@ export async function requireAgentAccess(
 }
 
 /**
+ * #6114: does the caller pass `updateAgent`'s gate on this Agent (`requireAgentAccess(..., 'ADMIN')`)? The same gate as a
+ * boolean, for a READ that shows a manager-only setting (the weight expression) and answers null to anyone else, so the
+ * reader and the writer cannot drift. Only an authorization refusal is a false; any other failure propagates.
+ * A worker session's credential is false (security review P3): `createAgent` and `updateAgent` are not on its surface
+ * (`WORKER_CREDENTIAL_SURFACE`), so it cannot write the setting and does not read it either.
+ */
+export async function passesAgentManageGate(
+  ctx: ContextBase & { workerCredential?: unknown },
+  agent: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (ctx.workerCredential) return false;
+  try {
+    await requireAgentAccess(ctx, agent, 'ADMIN');
+    return true;
+  } catch (e) {
+    if (e instanceof GraphQLError && (e.extensions?.code === 'FORBIDDEN' || e.extensions?.code === 'UNAUTHENTICATED')) return false;
+    throw e;
+  }
+}
+
+/**
  * The gate half of `resolveReadableAgentRef` (`platform/lib/auth/readableAgentRef.ts`), on a row the caller has
  * already read: a missing or retired row, or one the caller can't read (not
  * PUBLIC and no READER), throws `AgentNotFoundError(ref)`, by the same narrow
@@ -1220,12 +1241,25 @@ export async function requireReadableAgent(
   ref: string,
 ): Promise<void> {
   if (!agent || agent.deletedAt) throw new AgentNotFoundError(ref);
-  if (agent.visibility === 'PUBLIC') return;
+  if (!(await agentRowReadable(ctx, agent))) throw new AgentNotFoundError(ref);
+}
+
+/**
+ * The visibility half of {@link requireReadableAgent}, as a boolean and with the row's `deletedAt` left to the caller: PUBLIC, or a READER
+ * of the Agent (`requireAgentAccess`). The ONE predicate of "may this caller read this Agent's row", shared by the read gate and by the
+ * projections that name an Agent (a node's author, a comment's author), which keep a retired Agent's name for its own readers.
+ */
+export async function agentRowReadable(
+  ctx: ContextBase,
+  agent: Pick<Agent, 'visibility' | 'organizationId' | 'ownerUserId'>,
+): Promise<boolean> {
+  if (agent.visibility === 'PUBLIC') return true;
   try {
     await requireAgentAccess(ctx, agent, 'READER');
+    return true;
   } catch (e) {
     if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
-    throw new AgentNotFoundError(ref);
+    return false;
   }
 }
 
@@ -1403,6 +1437,18 @@ export async function requireAppRead(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<AppAdmission | undefined> {
+  const admission = await holderAppRead(ctx, app);
+  // hadron-internal#202 (cor:dmo:050:12): a caller the credential rule narrows keeps only the Apps it reaches; it is
+  // refused with the denial an outsider gets, so the refusal says nothing the holder's arms would not.
+  if (!(await credentialReachesApp(ctx.db, ctx, app))) throw authorizationDenied();
+  return admission;
+}
+
+/** {@link requireAppRead}'s holder arms, before the credential rule narrows them. */
+async function holderAppRead(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
+): Promise<AppAdmission | undefined> {
   if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return undefined;
   if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER').then(() => undefined);
   // #5761 (R1, cor:dmo:050:04): a member of an organization's App reads it whether or not they are in the organization.
@@ -1427,7 +1473,9 @@ export async function canReadApp(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
-  return (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
+  const holderReads = (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
+  // hadron-internal#202: narrowed as in {@link requireAppRead}.
+  return holderReads && (await credentialReachesApp(ctx.db, ctx, app));
 }
 
 /**

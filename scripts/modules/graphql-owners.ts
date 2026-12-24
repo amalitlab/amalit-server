@@ -42,7 +42,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
-import { buildSchema, getNamedType, isInterfaceType, isObjectType, type GraphQLInterfaceType, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isInterfaceType, isObjectType, Kind, parse, type GraphQLInterfaceType, type GraphQLObjectType } from 'graphql';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const SRC = join(REPO, 'src');
@@ -64,14 +64,16 @@ const rankOf = (module: string): number => {
 /**
  * The types that have no home today (#7926): the schema text of no module states them, none of their fields has a
  * resolver and nothing returns them from a field that has an owner. They are emitted with `home: null` and their fields
- * with module `''`. Any other type without a home fails the script, and a type here that finds one fails it too, so the
- * list cannot go stale.
+ * with module `''`. Any other type without a home fails the script. So does a type here that has found a home, and one
+ * that is no longer in the schema (#8065): a line of the list that is not true fails, so the list is kept true by the
+ * script, though it is still a list somebody edits.
  */
 export const HOMELESS_TYPES: readonly string[] = [
   'AgentAIConfig',
   'AppAIConfig',
   // Declared in the SDL, returned by no field since regenerateAppKey answers AppKeyRegenerated (80bb27dde8): dead text.
-  // Removing it changes the served schema, so it is not this tooling's to do; when it goes, this line goes with it.
+  // Removing it changes the served schema, so it is not this tooling's to do; when it goes, this line goes with it
+  // (the script fails on a listed type that is no longer in the schema, #8065).
   'AppCreated',
 ];
 
@@ -191,13 +193,24 @@ function tableOwners(): Map<string, string> {
 
 /** The rows of a `table-owners.tsv` text. Exported for the test of its header check (#7926). */
 export function parseTableOwners(text: string): Map<string, string> {
-  const [header, ...rows] = text.split('\n').filter((line, at) => at === 0 || line);
+  // `\r?\n`: a CRLF file must not leave a `\r` on its last column. The line numbers are the file's (blank lines are skipped, not renumbered).
+  const lines = text.split(/\r?\n/);
+  const header = lines[0];
   // The columns are read by position: a file whose layout moved must fail here and not give every table a wrong owner.
   const columns = header.split('\t');
   if (columns[0] !== 'model' || columns[2] !== 'owner') {
     throw new Error(`scripts/modules/table-owners.tsv must have "model" as its first column and "owner" as its third; the header is "${header}".`);
   }
-  return new Map(rows.map((row) => { const [model, , owner] = row.split('\t'); return [model, owner] as const; }));
+  const owners = new Map<string, string>();
+  lines.forEach((line, at) => {
+    if (at === 0 || !line) return;
+    const row = line.split('\t');
+    // A row shorter than the header has lost a column: the owner it names may be another column's value (#8065).
+    if (row.length < columns.length) throw new Error(`scripts/modules/table-owners.tsv line ${at + 1} has ${row.length} columns and the header has ${columns.length}: "${line}".`);
+    if (owners.has(row[0])) throw new Error(`scripts/modules/table-owners.tsv lists the model "${row[0]}" twice (line ${at + 1}): its owner cannot be decided.`);
+    owners.set(row[0], row[2]);
+  });
+  return owners;
 }
 
 interface SourceFile {
@@ -322,7 +335,22 @@ async function compositionExports(): Promise<Map<unknown, { file: string; name: 
 
 interface Written { file: SourceFile; node: ts.Node }
 
+/**
+ * The composition fields, read once per process (#7926). The cache has no key: a run that reads other composition files than
+ * the real ones (a test that plants one) must call `resetCompositionCaches()` first and after, or it reads the first run's.
+ */
 let writtenIndex: Map<string, Written[]> | null = null;
+
+/** How many parsed composition files and how many indexed fields the caches hold: what a test reads to see a reset empty them (#8065). */
+export function compositionCacheSize(): { files: number; fields: number } {
+  return { files: sourceFiles.size, fields: writtenIndex?.size ?? 0 };
+}
+
+/** Forgets the parsed composition files and the field index, so the next run reads the files again (#8065). */
+export function resetCompositionCaches(): void {
+  writtenIndex = null;
+  sourceFiles.clear();
+}
 
 /**
  * Every field the composition writes as a property, by `Type.field` (#7926: indexed once, where each field used to
@@ -437,12 +465,20 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   const stated = new Map<string, string>();
   for (const manifest of input.manifests) {
     if (!manifest.graphql) continue;
-    // Descriptions (`"""` blocks) and comments are not declarations: a line of one that starts with `type X` is no type.
-    const text = manifest.graphql.typeDefs.replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '');
-    for (const match of text.matchAll(/^\s*(?:type|interface|input|enum|union|scalar)\s+([A-Za-z_]\w*)/gm)) {
-      const before = stated.get(match[1]);
-      if (before !== undefined) throw new Error(`The type ${match[1]} is declared in the schema text of more than one place (${before} and ${manifest.name}): its home cannot be decided.`);
-      stated.set(match[1], manifest.name);
+    // The parser reads the text, so a description, a comment, a `#` inside a string and several declarations on one line are
+    // read as GraphQL does (#8065). An extension (`extend type X`) adds to a type and does not state it. Text with no
+    // definition (empty, or only comments) is no text to parse; text that does not parse fails, naming the module.
+    if (!manifest.graphql.typeDefs.replace(/#.*$/gm, '').trim()) continue;
+    let definitions: ReturnType<typeof parse>['definitions'];
+    try { definitions = parse(manifest.graphql.typeDefs, { noLocation: true }).definitions; }
+    catch (error) { throw new Error(`The schema text of the module "${manifest.name}" does not parse: ${error instanceof Error ? error.message : String(error)}`); }
+    for (const definition of definitions) {
+      if (definition.kind !== Kind.OBJECT_TYPE_DEFINITION && definition.kind !== Kind.INTERFACE_TYPE_DEFINITION && definition.kind !== Kind.INPUT_OBJECT_TYPE_DEFINITION
+        && definition.kind !== Kind.ENUM_TYPE_DEFINITION && definition.kind !== Kind.UNION_TYPE_DEFINITION && definition.kind !== Kind.SCALAR_TYPE_DEFINITION) continue;
+      const name = definition.name.value;
+      const before = stated.get(name);
+      if (before !== undefined) throw new Error(`The type ${name} is declared in the schema text of more than one place (${before} and ${manifest.name}): its home cannot be decided.`);
+      stated.set(name, manifest.name);
     }
   }
 
@@ -514,12 +550,14 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   }
 
   // A type with no home has fields with no module, so the table has nothing to say about it. Today three types are in that
-  // state; any other is a hole in the table, and a listed type that found a home makes the list stale (#7926).
+  // state; any other is a hole in the table. A listed type that found a home, or that left the schema, is a stale line (#7926, #8065).
   const allowed = new Set(input.homeless ?? HOMELESS_TYPES);
   const holes = Object.entries(types).filter(([name, entry]) => !entry.home && !allowed.has(name)).map(([name]) => name);
   if (holes.length) throw new Error(`No home for ${holes.join(', ')}: no module's schema text states it, none of its fields has a resolver and no field returns it. Give it a home, or list it in HOMELESS_TYPES.`);
-  const stale = [...allowed].filter((name) => types[name]?.home);
+  const stale = [...allowed].filter((name) => Object.hasOwn(types, name) && types[name].home);
   if (stale.length) throw new Error(`HOMELESS_TYPES lists ${stale.join(', ')}, which now has a home: remove it from the list.`);
+  const gone = [...allowed].filter((name) => !Object.hasOwn(types, name));
+  if (gone.length) throw new Error(`HOMELESS_TYPES lists ${gone.join(', ')}, which is not an object or interface type of the schema: remove it from the list.`);
 
   const upward: UpwardField[] = [];
   for (const [typeName, entry] of Object.entries(types)) {

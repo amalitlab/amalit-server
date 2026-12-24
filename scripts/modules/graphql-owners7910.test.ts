@@ -5,7 +5,7 @@
  * attribute fails the script with the field's name, and that two runs agree.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildSchema } from 'graphql';
+import { buildSchema, Kind, parse, type ObjectTypeExtensionNode } from 'graphql';
 import '../../src/composition/hooks.js';
 import { resolvers } from '../../src/composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../src/composition/api/graphql/schema/typeDefs.js';
@@ -44,14 +44,13 @@ describe('#7910 the client table: root field to module', () => {
         const says = Object.entries(real.owners[root]).filter(([, owner]) => owner === name).map(([field]) => field).sort();
         const serves = rootResolverKeys(module.graphql, root);
         // serverInfo is written in the composition and would move to auth (it uses auth's sign-in pages), but auth's
-        // endpoint does not serve it today: the one field the table says before the endpoint does.
-        expect(says.filter((field) => !(name === 'auth' && root === 'Query' && field === 'serverInfo')), `${name} ${root}`).toEqual(serves);
-        // #7926: the exception must go when it is no longer true. Once auth's endpoint serves serverInfo, the line above
-        // passes without it, so this is what fails: remove the exception then.
+        // endpoint does not serve it today: the one field the table says before the endpoint does (#8065: the guard is
+        // first, because the comparison below drops serverInfo from `says` and fails first when auth serves it).
         if (name === 'auth' && root === 'Query') {
           expect(says, 'the table says auth for serverInfo').toContain('serverInfo');
-          expect(serves, "auth's endpoint serves serverInfo now: drop the exception above").not.toContain('serverInfo');
+          expect(serves, "auth's endpoint serves serverInfo now: drop the exception below").not.toContain('serverInfo');
         }
+        expect(says.filter((field) => !(name === 'auth' && root === 'Query' && field === 'serverInfo')), `${name} ${root}`).toEqual(serves);
       }
     }
   });
@@ -78,12 +77,16 @@ describe('#7910 the inventory', () => {
   // lower module (`Node`, `User`, `Organization`, `Memory`), and the resolvers of `resolvers.types.ts` and a module's
   // `composedResolvers` add the rest (`Agent`, `Worker`, `App`, `AppRun`, `Session`). The list is a literal on purpose:
   // a new upward field is a decision of the slices that move schema text, so it fails here until it is written down.
-  // The pin below holds the one link that can be read from the text: every type the composition extends has one.
-  it('every type the composition extends with `extend type` has an upward field', () => {
-    const extended = [...typeDefs.matchAll(/^\s*extend type (\w+)/gm)].map((m) => m[1]).filter((type) => type !== 'Query' && type !== 'Mutation');
-    expect(extended.length).toBeGreaterThan(0);
-    const upwardTypes = new Set(real.inventory.upward.map((u) => u.type));
-    for (const type of extended) expect(upwardTypes.has(type), `extend type ${type}`).toBe(true);
+  // The pin below holds the one link that can be read from the text (#8065: read with the parser, one extension at a
+  // time): every field an `extend type` block adds to a type is an upward field of it.
+  it('every field an `extend type` of the composition adds to a type is an upward field', () => {
+    const upward = new Set(real.inventory.upward.map((u) => `${u.type}.${u.field}`));
+    const extensions = parse(typeDefs).definitions.filter((d): d is ObjectTypeExtensionNode => d.kind === Kind.OBJECT_TYPE_EXTENSION && d.name.value !== 'Query' && d.name.value !== 'Mutation');
+    expect(extensions.length).toBeGreaterThan(0);
+    for (const extension of extensions) {
+      expect(extension.fields?.length, `extend type ${extension.name.value}`).toBeGreaterThan(0);
+      for (const field of extension.fields ?? []) expect(upward.has(`${extension.name.value}.${field.name.value}`), `extend type ${extension.name.value}: ${field.name.value}`).toBe(true);
+    }
   });
 
   it("pins today's upward fields: a field whose module is above its type's home", () => {
@@ -172,6 +175,7 @@ describe("#7910 a type's home is the module of most of its fields, the lowest on
     const [qa, qb, pa, pb, pc, ta, tb] = Array.from({ length: 7 }, () => () => 'x');
     const home = await collectOwners({
       typeDefs: text,
+      homeless: [],
       resolvers: { Query: { planted: qa, tied: qb }, Planted: { a: pa, b: pb, c: pc }, Tied: { a: ta, b: tb } },
       manifests: [
         { name: 'core', graphql: { typeDefs: '', resolvers: { Query: { planted: qa, tied: qb }, Tied: { b: tb } } } },

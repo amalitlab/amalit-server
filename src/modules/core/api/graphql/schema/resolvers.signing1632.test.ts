@@ -81,7 +81,7 @@ describe('requestNodeSignature (cor:dmo:130:03)', () => {
     const req = await request(n.id, reader.id, {}, { sessionId: 'sess-1' });
     expect(req).toMatchObject({ nodeId: n.id, revision: 1, state: 'open', requesterUserId: reader.id, requesterSessionId: 'sess-1' });
     expect(R.state(req, {}, as(reader.id))).toBe('OPEN');
-    expect(R.requestedBy(req, {}, as(reader.id))).toEqual({ userId: reader.id, appId: null, workerId: null, sessionId: 'sess-1' });
+    expect(await R.requestedBy(req, {}, as(reader.id))).toEqual({ userId: reader.id, appId: null, workerId: null, sessionId: 'sess-1' });
   });
 
   it('a non-reader gets NODE_NOT_FOUND, the same as an unknown ref', async () => {

@@ -100,6 +100,33 @@ const observed = {
 const wideExclusions = ['shadow3596', 'wide-shadow3596'];
 const read = (parent: string) => readLocSegments(observed, { memoryIds: [memoryId], excludeNodeIds: wideExclusions, parent, limit: 20, after: null });
 
+// #8075: two indexes can serve the flat scan: the whole-table one and the all-types partial one (it leaves out only comments and
+// deleted rows, and the 100k fixture has none of either in `wide`). Their costs are a near-tie that the indexes' physical size
+// decides, and that size varies with how a database was filled, so a test must not pin the name the planner happens to pick.
+const WHOLE_TABLE_INDEX = 'nodes_memory_segment_key_idx';
+const ALL_TYPES_INDEX = 'nodes_memory_segment_key_all_types_idx';
+const SEGMENT_KEY_INDEXES = new RegExp(`^(?:${WHOLE_TABLE_INDEX}|${ALL_TYPES_INDEX})$`);
+class RolledBack extends Error {}
+/**
+ * Runs `body` in a transaction that is always rolled back, so a DDL change made for it (a hidden index) is never seen by another test.
+ * A `DROP INDEX` holds an ACCESS EXCLUSIVE lock on `nodes` until the rollback: harmless here because each test worker has its own
+ * database, but do not copy the pattern into a test that shares one.
+ */
+async function rolledBack(body: (tx: Prisma.TransactionClient) => Promise<void>): Promise<void> {
+  try {
+    await db.$transaction(async tx => {
+      await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '60s'");
+      await body(tx);
+      throw new RolledBack();
+    }, { timeout: 120_000 });
+  } catch (error) { if (!(error instanceof RolledBack)) throw error; }
+}
+const readWide = (tx: Prisma.TransactionClient, generic: boolean) => {
+  const client = observe(tx, generic);
+  return readLocSegments(client, { memoryIds: [memoryId], excludeNodeIds: wideExclusions, parent: 'wide', limit: 20, after: null });
+};
+const wideFlatScans = () => nodes(plans.at(-1).Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
+
 // #6101: the 100k-row insert holds one transaction open for about 30 s, which stalls every horizon wait on the
 // instance, so it runs under the horizon gate. A hook that times out while waiting leaves the queue at afterAll.
 const setupAbort = new AbortController();
@@ -215,7 +242,9 @@ describe('#3596 sibling-bounded hybrid', () => {
     const flatScans = nodes(plan.Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
     expect(flatScans.length).toBeGreaterThan(0);
     for (const scan of flatScans) {
-      expect(scan['Index Name']).toBe('nodes_memory_segment_key_all_types_idx');
+      // #8075: which of the two indexes that can serve this scan the planner takes is a near-tie decided by their physical size,
+      // not a contract (see the pins below), so the contract here is the work: bounded, whichever one it takes.
+      expect(scan['Index Name']).toMatch(SEGMENT_KEY_INDEXES);
       // Per-loop bounds alone would hide work repeated across every block.
       expect(tupleVisits(scan)).toBeLessThanOrEqual(110_000);
     }
@@ -223,6 +252,34 @@ describe('#3596 sibling-bounded hybrid', () => {
     const blocks = nodes(plan.Plan).find(n => n['Subplan Name'] === 'CTE flat_blocks');
     expect(blocks?.['Actual Rows']).toBeGreaterThan(0);
     expect(blocks?.['Actual Rows']).toBeLessThan(5000);
+  }, 120_000);
+
+  // #8075: the contract the old name pin stood for, made deterministic: the index is judged where only it can serve the scan.
+  it.each([false, true])('the flat scan is served by the all-types index, within the work bound, when the whole-table index is not there (generic %s)', async generic => {
+    await rolledBack(async tx => {
+      await tx.$executeRawUnsafe(`DROP INDEX ${WHOLE_TABLE_INDEX}`);
+      if (generic) await tx.$executeRaw`SET LOCAL plan_cache_mode = force_generic_plan`;
+      await readWide(tx, generic);
+      const scans = wideFlatScans();
+      expect(scans.length).toBeGreaterThan(0);
+      for (const scan of scans) expect(scan['Index Name']).toBe(ALL_TYPES_INDEX);
+      expect(scans.reduce((sum, scan) => sum + tupleVisits(scan), 0)).toBeLessThanOrEqual(110_000);
+    });
+  }, 120_000);
+
+  it('the work bound holds whichever of the two indexes serves the scan: with the all-types index not there, the whole-table one does', async () => {
+    await rolledBack(async tx => {
+      // The index the planner took on the shard when it was the cheaper of the two, made the only one: nothing here depends on how the
+      // planner costs the pair, so it cannot flip with their physical sizes (#8075).
+      await tx.$executeRawUnsafe(`DROP INDEX ${ALL_TYPES_INDEX}`);
+      await readWide(tx, false);
+      const scans = wideFlatScans();
+      expect(scans.length).toBeGreaterThan(0);
+      for (const scan of scans) expect(scan['Index Name']).toBe(WHOLE_TABLE_INDEX);
+      expect(scans.reduce((sum, scan) => sum + tupleVisits(scan), 0)).toBeLessThanOrEqual(110_000);
+      expect(nodes(plans.at(-1).Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk')
+        .reduce((sum, n) => sum + n['Actual Rows'], 0)).toBe(0);
+    });
   }, 120_000);
 
   it('two deep segments do not scan their 16k descendants or unrelated wide siblings', async () => {

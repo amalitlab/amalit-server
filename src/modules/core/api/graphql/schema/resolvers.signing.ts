@@ -6,6 +6,7 @@ import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess, requireCallerIdentity } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
+import { gatedRequester } from './actorRefGate.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -262,7 +263,8 @@ export const signingFieldResolvers = {
       effectiveRequestState(r, new Date()) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt,
     namedSigner: (r: SigningRequestRow, _: unknown, ctx: Context) =>
       r.namedSignerId ? resolveRevisionEditor(ctx, [r.namedSignerId]) : null,
-    requestedBy: (r: SigningRequestRow) => ({
+    // Recorded in full, shown part by part, each as far as that part's own read admits the caller (cor:dmo:130:03).
+    requestedBy: (r: SigningRequestRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     signature: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {

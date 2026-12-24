@@ -52,6 +52,7 @@ import { ExportFailureWarning } from './otelExportFailure.js';
 import { createMetrics, METER_NAME, type Metrics, type MetricsOptions } from './otelMetrics.js';
 import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
+import { SERVICE_NAME } from '../serviceName.js';
 
 /** The instrumentation scope of every span made here: the metrics' scope, one name for both. */
 export const TRACER_NAME = METER_NAME;
@@ -207,7 +208,7 @@ export interface TelemetryOptions {
 export function createTelemetry(options: TelemetryOptions): Telemetry {
   const exporter = new FailureReportingExporter(options.exporter ?? new OTLPTraceExporter());
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
-  const resource = resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' });
+  const resource = resourceFromAttributes({ 'service.name': SERVICE_NAME, 'service.version': process.env.SENTRY_RELEASE || 'unknown' });
   const provider = new BasicTracerProvider({
     resource,
     sampler: traceSampler(options.ratio),

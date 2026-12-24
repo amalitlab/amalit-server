@@ -17,7 +17,7 @@ import { coreNeeds, type CoreNeeds } from '../../core/needs.js';
 import { platformNeeds, type WorkerTerminalNeed } from '../../platform/needs.js';
 import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
-  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type WakeBudget,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps,
 } from '../../proj/needs.js';
 import { loadStoppedAndHeld } from './stoppedAndHeld.js';
 
@@ -169,10 +169,6 @@ export function fillTeamForTests(): void {
   projNeeds.provide('assigneeStops', 'team', async () => {
     const enforce = await import('../lib/stopSignals/enforce.js');
     return Object.freeze<AssigneeStops>({ refuseStoppedAssignee: enforce.refuseStoppedAssignee });
-  });
-  projNeeds.provide('wakeBudget', 'team', async () => {
-    const dueWakes = await import('../lib/tickers/dueWakes.js');
-    return Object.freeze<WakeBudget>({ lockWakeBudget: dueWakes.lockWakeBudget });
   });
   projNeeds.provide('assignmentLaunch', 'team', async () => {
     const launch = await import('../lib/hostOperations/launch.js');

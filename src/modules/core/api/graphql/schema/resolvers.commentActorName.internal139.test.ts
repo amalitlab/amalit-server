@@ -40,9 +40,8 @@ describe('hadron-internal#139: the user actor of a comment, question or task', (
     expect(ref).toMatchObject({ id: author.id, handle: author.handle, name: null });
   });
 
-  it('an unauthenticated caller gets a null name too', async () => {
-    const ref = await loadCommentActor(ctx(undefined, []), 'user', author.id);
-    expect(ref).toMatchObject({ id: author.id, handle: author.handle, name: null });
+  it('an unauthenticated caller is told nothing of the user (hadron-internal#195, QXH B)', async () => {
+    expect(await loadCommentActor(ctx(undefined, []), 'user', author.id)).toBeNull();
   });
 
   it('the person, a co-member and a platform admin still see the name', async () => {

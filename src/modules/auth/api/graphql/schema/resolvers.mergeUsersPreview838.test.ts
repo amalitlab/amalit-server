@@ -225,3 +225,73 @@ it('rechecks the requester role before resolving either account after proof vali
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   }
 });
+
+/**
+ * #8246: the preview-then-merge differential for the columns the first grid left out. Each row seeds a source and a target, reads
+ * both back, asks the preview, executes the merge on the same proof and compares EVERY field below with the merged user: a row the
+ * plan calls SOURCE must hold the source's value, TARGET the target's, NONE null. A change to `planUserMerge` for one field (its
+ * winner, or the value it writes) turns a row red. A field that disagrees is a bug to report on #8246, not to fix in this file.
+ */
+const GRID_FIELDS = ['externalAppId', 'externalId', 'linkedAt', 'identityProvider', 'name', 'avatarUrl'] as const;
+type GridField = typeof GRID_FIELDS[number];
+const S_AT = new Date('2026-01-02T03:04:05.000Z');
+const T_AT = new Date('2026-06-07T08:09:10.000Z');
+/** Source / target presence of each of the three profile columns, rotated so every pattern meets every field. */
+const PROFILE = {
+  identityProvider: { source: 'GITHUB', target: 'EMAIL' },
+  name: { source: 'Source Name', target: 'Target Name' },
+  avatarUrl: { source: 'https://example.test/source.png', target: 'https://example.test/target.png' },
+} as const;
+const PATTERNS: Array<{ source: boolean; target: boolean }> = [
+  { source: true, target: true }, { source: true, target: false }, { source: false, target: true }, { source: false, target: false },
+];
+const profileRow = (shift: number) => {
+  const source: Record<string, string | null> = {}; const target: Record<string, string | null> = {};
+  (['identityProvider', 'name', 'avatarUrl'] as const).forEach((field, i) => {
+    const p = PATTERNS[(i + shift) % PATTERNS.length]!;
+    source[field] = p.source ? PROFILE[field].source : null;
+    target[field] = p.target ? PROFILE[field].target : null;
+  });
+  return { source, target };
+};
+type Seed = { source: Record<string, unknown>; target: Record<string, unknown> };
+/** The external group needs real Apps for externalAppId; `a1`/`a2` are theirs. */
+const externalRows: Array<[string, (a1: string, a2: string) => Seed]> = [
+  ['source linked, target empty', (a1) => ({ source: { externalAppId: a1, externalId: 'ext-s', linkedAt: S_AT }, target: {} })],
+  ['both linked, both with linkedAt', (a1, a2) => ({ source: { externalAppId: a1, externalId: 'ext-s', linkedAt: S_AT }, target: { externalAppId: a2, externalId: 'ext-t', linkedAt: T_AT } })],
+  ['source linked, target empty but for a linkedAt', (a1) => ({ source: { externalAppId: a1, externalId: 'ext-s', linkedAt: S_AT }, target: { linkedAt: T_AT } })],
+  ['source linked, target has only an externalAppId', (a1, a2) => ({ source: { externalAppId: a1, externalId: 'ext-s', linkedAt: S_AT }, target: { externalAppId: a2 } })],
+  ['source linked, target has only an externalId', (a1) => ({ source: { externalAppId: a1, externalId: 'ext-s', linkedAt: S_AT }, target: { externalId: 'ext-t' } })],
+  ['source empty, target linked', (_a1, a2) => ({ source: {}, target: { externalAppId: a2, externalId: 'ext-t', linkedAt: T_AT } })],
+  ['source has only a linkedAt, target empty', () => ({ source: { linkedAt: S_AT }, target: {} })],
+  ['source has only an externalId, target empty', () => ({ source: { externalId: 'ext-s' }, target: {} })],
+  ['both empty', () => ({ source: {}, target: {} })],
+];
+
+describe('#8246 differential grid: externalAppId, externalId, linkedAt and the identityProvider / name / avatarUrl group', () => {
+  const rows: Array<[string, number, Seed | ((a1: string, a2: string) => Seed)]> = [];
+  externalRows.forEach(([label, seed], i) => rows.push([`external: ${label}; profile rotation ${i % 4}`, i % 4, seed]));
+  for (let shift = 0; shift < 4; shift++) rows.push([`profile only, rotation ${shift}`, shift, { source: {}, target: {} }]);
+
+  it.each(rows)('%s: every listed field of the merged user is the one the preview named', async (_label, shift, seedOf) => {
+    const f = await fixture();
+    const a1 = (await db.app.create({ data: { ownerUserId: f.source.id, name: 'Grid one', urn: 'preview-source:grid-one' } })).id;
+    const a2 = (await db.app.create({ data: { ownerUserId: f.target.id, name: 'Grid two', urn: 'preview-target:grid-two' } })).id;
+    const seed = typeof seedOf === 'function' ? seedOf(a1, a2) : seedOf;
+    const profile = profileRow(shift);
+    await db.user.update({ where: { id: f.source.id }, data: { ...seed.source, ...profile.source } as never });
+    await db.user.update({ where: { id: f.target.id }, data: { ...seed.target, ...profile.target } as never });
+    const source = await db.user.findUniqueOrThrow({ where: { id: f.source.id } });
+    const target = await db.user.findUniqueOrThrow({ where: { id: f.target.id } });
+    const input = { source: source.id, target: target.id, consentProof: f.proof };
+    const plan = await preview(input, f.ctx);
+    await orgMutations.mergeUsers({}, { input }, f.ctx);
+    const merged = await db.user.findUniqueOrThrow({ where: { id: target.id } });
+    for (const field of GRID_FIELDS) {
+      const outcome = plan.fields.find((x: { field: string }) => x.field === field);
+      expect(outcome, `the plan lists ${field}`).toBeDefined();
+      const expected = outcome.winner === 'SOURCE' ? source[field as GridField] : outcome.winner === 'TARGET' ? target[field as GridField] : null;
+      expect(merged[field as GridField], `${field}: the plan said ${outcome.winner}`).toEqual(expected);
+    }
+  });
+});

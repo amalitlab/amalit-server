@@ -146,6 +146,8 @@ export interface SessionInput {
   family?: string | null;
   // #4291: the effort this session runs at, as the launcher applied it (src/lib/agentTasks/runSettings.ts).
   effort?: string | null;
+  // #7987: the subscription account this session runs on (the collector's label, cor:agt:140:01), recorded once at start.
+  accountLabel?: string | null;
   // #928 / cor:api:140: the role-Agent driving this session (PK or URN).
   agentRef?: string;
   // #943 / cor:api:140: the App this session is a unit of work for (PK or URN),

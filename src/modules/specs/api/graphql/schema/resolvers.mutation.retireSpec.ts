@@ -41,6 +41,7 @@ import {
   requireMemoryWriteAccess,
   withoutRequestCaches,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /** The edge a supersede inserts, as the door selects it. */
 export type RetiredEdge = Prisma.EdgeGetPayload<{ include: { source: true; target: true } }>;
@@ -240,7 +241,7 @@ async function retireSpecWrite(input: RetireSpecInput, ctx: Context) {
       await assertEdgeSourceWritersById(tx, txCtx, specId);
       const base = deriveEdgeLoc(locked.loc, SUPERSEDED_BY, successor.loc);
       const taken = new Set((await tx.edge.findMany({
-        where: { memoryId: pre.memoryId, OR: [{ loc: base }, { loc: { startsWith: `${base}:` } }] },
+        where: { memoryId: pre.memoryId, OR: [{ loc: base }, { loc: { startsWith: escapePrismaLikePattern(`${base}:`) } }] },
         select: { loc: true },
       })).map((r) => r.loc));
       let loc = base;

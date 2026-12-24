@@ -426,8 +426,8 @@ export const tickerQueries = {
   /**
    * #7219 (cor:agt:080:24, cor:api:120:04): a manager's paged read of an App's AppGrant rows. The gate is `appGrants`': a person
    * acting as themselves who manages the App (`resolveGrantManager`); everyone else, and an unknown or deleted App, gets the
-   * same empty page. Rows are the record's own fields: there is no "allows" field, since WORKERS_STAFF and APP_MEMBERS allow
-   * nothing since #6241 and only `revokedAt` tells live from revoked.
+   * same empty page. Rows are the record's own fields: there is no "allows" field, and only `revokedAt` tells live from
+   * revoked. The only name left is ticker.subscribe-workers (#6242 removed WORKERS_STAFF and APP_MEMBERS).
    */
   appWorkerGrants: async (
     _: unknown,
