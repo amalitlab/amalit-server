@@ -6,7 +6,7 @@ import type { Prisma, PrismaClient, Role } from '../../../generated/prisma/index
 import { resolveUserRef } from './entityRef/userRef.js';
 import type { AuthRequest } from './auth/authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
-import { orgRoleAtLeast } from './auth/orgRole.js';
+import { ROLE_ORDER, orgRoleAtLeast } from './auth/orgRole.js';
 import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 
@@ -20,6 +20,9 @@ const digest = (proof: string) => createHash('sha256').update(proof).digest('hex
 const denied = () => new GraphQLError('Both accounts must approve this merge after a fresh login. Request new consent.',
   { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
+/** The org roles {@link orgRoleAtLeast} ranks at ADMIN or above, read from {@link ROLE_ORDER} so the two never drift. */
+const ORG_SUPPORT_ROLES = (Object.keys(ROLE_ORDER) as Role[]).filter(r => orgRoleAtLeast(r, 'ADMIN'));
+
 /**
  * amalit-server#8145, org support (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23, QYH A): is `actorUserId` an
  * org ADMIN or OWNER of an org where BOTH accounts are live members? Every membership is read through
@@ -28,17 +31,21 @@ const denied = () => new GraphQLError('Both accounts must approve this merge aft
  */
 export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionClient, actorUserId: string,
   sourceUserId: string, targetUserId: string): Promise<boolean> {
-  const rows = await db.orgMember.findMany({
-    where: { userId: { in: [actorUserId, sourceUserId, targetUserId] }, ...LIVE_ORG_MEMBERSHIP },
-    select: { organizationId: true, userId: true, role: true },
+  // #8394: one statement asks for one such org, instead of loading every membership of the three and judging in memory.
+  // Each of the three memberships is live by the whole of LIVE_ORG_MEMBERSHIP, joined by AND and never copied in part or
+  // spread, so a condition the shared predicate gains reaches all three and none of its keys is overwritten here. The
+  // actor's role is one orgRoleAtLeast(role, 'ADMIN') admits.
+  const liveIn = (userId: string) => ({ members: { some: { AND: [{ userId }, LIVE_ORG_MEMBERSHIP] } } });
+  const found = await db.orgMember.findFirst({
+    where: {
+      AND: [
+        { userId: actorUserId, role: { in: ORG_SUPPORT_ROLES }, organization: { AND: [liveIn(sourceUserId), liveIn(targetUserId)] } },
+        LIVE_ORG_MEMBERSHIP,
+      ],
+    },
+    select: { organizationId: true },
   });
-  const orgs = new Map<string, Map<string, Role>>();
-  for (const r of rows) {
-    const members = orgs.get(r.organizationId) ?? new Map<string, Role>();
-    members.set(r.userId, r.role);
-    orgs.set(r.organizationId, members);
-  }
-  return [...orgs.values()].some(m => orgRoleAtLeast(m.get(actorUserId), 'ADMIN') && m.has(sourceUserId) && m.has(targetUserId));
+  return found !== null;
 }
 
 /**
@@ -140,6 +147,21 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
 }
 
 /**
+ * amalit-server#8394 (item 6 of #8373): the ONE gate of the three merge doors (begin, approve, execute), which
+ * hrn:node:hadronmemory.com:specs:cor:api:010:02 'Who May Call It' makes person-only: "Never an App key, an App, an
+ * impersonated session, or a session bound to a worker". It is the shared person gate ({@link requirePersonAsThemselves}:
+ * no user, an impersonation, a run principal, a worker credential, a bound or ambiguous MCP worker, a refused session
+ * binding, a worker-bound session row), plus the three credential shapes that gate admits and a merge still refuses:
+ * an API key (`apiKeyId`, OAuth client keys included), an App (`appId`), and any session-bound caller (`sessionId`,
+ * a session with no worker included: only an unbound sign-in credential merges accounts). All refuse FORBIDDEN, before
+ * any proof or ref is read. Returns the person's user id.
+ */
+export async function requireMergePerson(ctx: AuthRequest): Promise<string> {
+  if (ctx.apiKeyId || ctx.appId || ctx.sessionId) throw forbiddenError();
+  return requirePersonAsThemselves(ctx, forbiddenError);
+}
+
+/**
  * A signed login callback claim, not JWT issuance/refresh, proves re-authentication.
  *
  * amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
@@ -150,13 +172,12 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
  * MERGE_CONSENT_REQUIRED stays the answer for a problem with the proof or the fresh login.
  */
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
-  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId) throw forbiddenError();
-  await requirePersonAsThemselves(ctx, forbiddenError);
+  const userId = await requireMergePerson(ctx);
   const login = ctx.login;
   if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
-  if (!hint || (ctx.userId !== hint.sourceUserId && ctx.userId !== hint.targetUserId)) throw denied();
+  if (!hint || (userId !== hint.sourceUserId && userId !== hint.targetUserId)) throw denied();
   // Only a party with signed login evidence reaches ref resolution. Conceal missing or
   // mismatched refs with the same consent refusal; reveal no account metadata.
   let sourceId: string, targetId: string;
@@ -176,7 +197,7 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
     if (!consent || consent.sourceUserId !== sourceId || consent.targetUserId !== targetId || accounts.length !== 2 || consent.consumedAt || consent.scope !== SCOPE ||
       consent.expiresAt <= now || login.at < consent.createdAt.getTime() || login.at > now.getTime()) throw denied();
-    const source = ctx.userId === consent.sourceUserId;
+    const source = userId === consent.sourceUserId;
     // First approval is sealed; a later call cannot replace its identity/time.
     if (source ? consent.sourceLoginAt : consent.targetLoginAt) return true;
     await tx.userMergeConsent.update({ where: { id: consent.id }, data: source

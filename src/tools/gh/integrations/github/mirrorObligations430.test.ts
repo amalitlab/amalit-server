@@ -52,7 +52,7 @@ import { writeNodeToGit } from './writeNodeToGit.js';
 import { settleMirrorObligations, takeAttemptSeq, type MirrorObligationRef } from './mirrorObligations.js';
 
 describe('psqlEnvFromUrl (#4978)', () => {
-  it('moves the credentials into PG* variables and ignores every query parameter', () => {
+  it('moves the credentials into PG* variables and ignores the query parameters Prisma uses, schema and the pool settings (#8372)', () => {
     expect(psqlEnvFromUrl('postgresql://u%40x:p%2Fw%3Ad@db.example:6543/my%20db?schema=public&connection_limit=5&pool_timeout=3')).toEqual({
       PGHOST: 'db.example', PGPORT: '6543', PGUSER: 'u@x', PGPASSWORD: 'p/w:d', PGDATABASE: 'my db',
     });
