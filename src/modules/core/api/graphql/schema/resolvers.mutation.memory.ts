@@ -159,6 +159,7 @@ import { requireCallerIdentity,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
+  isLiveMemoryMember,
   isMemoryMemberManager,
   memoryMemberForbidden,
   resolveMemoryRefForMemberGate,
@@ -3162,6 +3163,8 @@ export const memoryMutations = {
       if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
+        // The caller is judged on the memory first, before the target is resolved and before any anchor is taken.
+        if (!(await isLiveMemoryMember(ctx, resolvedMemoryId))) throw memoryMemberForbidden();
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);
         if (resolvedUserId !== ctx.userId) throw memoryMemberForbidden();
       }

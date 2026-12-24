@@ -2435,6 +2435,26 @@ export async function isMemoryMemberOwner(ctx: ContextBase, memoryId: string): P
 }
 
 /**
+ * Is the caller a member, in any role, of a live memory whose organization (if it has one) is live? The judgement of
+ * the caller on the memory for a surface that lets a member act on their own row: a memory that is missing, deleted or
+ * in a deleted organization, and a memory the caller is not a member of, all read false alike, so the refusal built from
+ * it is one answer (cor:api:140:02).
+ */
+export async function isLiveMemoryMember(ctx: ContextBase, memoryId: string): Promise<boolean> {
+  if (!ctx.userId) return false;
+  const memory = await ctx.db.memory.findUnique({
+    where: { id: memoryId },
+    select: { deletedAt: true, organization: { select: { deletedAt: true } } },
+  });
+  if (!memory || memory.deletedAt || memory.organization?.deletedAt) return false;
+  const member = await ctx.db.memoryMember.findUnique({
+    where: { memoryId_userId: { memoryId, userId: ctx.userId } },
+    select: { role: true },
+  });
+  return member !== null;
+}
+
+/**
  * #801 (QJP = B, hrn:node:hadronmemory.com:specs:cor:dmo:060:07): the organization-OWNER arm of the member-management
  * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
  * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
