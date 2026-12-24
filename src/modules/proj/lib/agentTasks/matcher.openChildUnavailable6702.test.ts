@@ -1,4 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * #6702: a FAILED open-child count read must not read as "no open child". `loadOpenChildCounts` still answers an empty map
  * (every task weighs 1, by design, #6113) but marks it unavailable; `teamWorkerLoad` words the reason of a started task
@@ -8,6 +7,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  * map as before: on a failed read their results equal those of a healthy read of the same started tasks with no children,
  * apart from the one marker.
  */
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -26,6 +26,8 @@ const SONNET = 'claude-sonnet-5-5';
 
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
 
+// A counter, not Math.random, so a failing run's names are the same on the next run.
+let seq = 0;
 let org: { id: string };
 let admin: { id: string };
 let app: { id: string };
@@ -35,9 +37,10 @@ let baloo: { id: string };
 let liam: { id: string };
 
 beforeEach(async () => {
+  refused = 0;
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
-  org = await db.organization.create({ data: { name: 'Limit', urn: `limit-${n}.example` } });
+  const n = ++seq;
+  org = await db.organization.create({ data: { name: 'Unread', urn: `unread6702-${n}.example` } });
   admin = await db.user.create({ data: { githubId: 800_000 + n, githubUsername: `ol-admin-${n}`, roles: ['READER'] } });
   mia = await db.user.create({ data: { githubId: 900_000 + n, githubUsername: `ol-mia-${n}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
@@ -79,9 +82,6 @@ const holds = (w: { id: string }, status: 'pending' | 'started' = 'pending', ext
   });
 
 const setLimit = (n: number, ofAgent: string = agentId) => db.agent.update({ where: { id: ofAgent }, data: { openTaskLimit: n } });
-const assigneeOf = async (taskId: string) =>
-  (await db.agentTask.findUniqueOrThrow({ where: { id: taskId }, select: { assigneeWorkerId: true } })).assigneeWorkerId;
-const openCount = (w: { id: string }) => db.agentTask.count({ where: { assigneeWorkerId: w.id, status: { in: ['pending', 'started'] } } });
 
 
 const setWeight = (hundredths: number, ofAgent: string = agentId) => db.agent.update({ where: { id: ofAgent }, data: { waitingTaskWeightHundredths: hundredths } });
@@ -111,6 +111,8 @@ async function waiting(w: { id: string }, childStatus = 'pending') {
 
 
 /** `client` with every open-children read refused by the DATABASE, which aborts the transaction it runs in. */
+/** How many child reads `refusingChildReads` refused: a test that expects a failed read asserts it is above zero, so a changed query cannot turn it into a healthy-vs-healthy comparison. */
+let refused = 0;
 function refusingChildReads<T extends object>(client: T): T {
   return new Proxy(client, {
     get(target, prop) {
@@ -119,7 +121,7 @@ function refusingChildReads<T extends object>(client: T): T {
       if (prop === 'agentTask') {
         return new Proxy(value, {
           get: (model, op) => op === 'groupBy'
-            ? (args: any) => (args.by[0] === 'parentTaskId' ? (target as any).$queryRaw`SELECT 1 / 0` : model.groupBy(args))
+            ? (args: any) => (args.by[0] === 'parentTaskId' ? (refused++, (target as any).$queryRaw`SELECT 1 / 0`) : model.groupBy(args))
             : model[op],
         });
       }
@@ -138,6 +140,7 @@ describe('#6702 teamWorkerLoad words a failed child read as unavailable', () => 
     await bind(baloo);
     await holds(baloo, 'started');
     expect(await reasons({ ...ctx(mia.id), db: refusingChildReads(db) })).toEqual([[1, 'started: open-child count unavailable']]);
+    expect(refused).toBeGreaterThan(0);
   });
   it('a failed read leaves a pending task as pending', async () => {
     await bind(baloo);
@@ -170,10 +173,26 @@ describe('#6702 the other callers read a failed read as before (weight stays 1)'
   it('loadWorkerWorkStates (the roster and the lead cadence read it): equal to a healthy read of the same tasks, but the marker', async () => {
     const healthy = await states(db);
     const failed = await states(refusingChildReads(db));
+    expect(refused).toBeGreaterThan(0);
     expect(bare(failed)).toBe(bare(healthy));
     expect(failed.find((w) => w.id === baloo.id)).toMatchObject({ openTaskLoadHundredths: 200, openTaskCount: 2 });
     expect(failed.find((w) => w.id === baloo.id)!.openTasks.map((t) => t.openChildrenUnavailable)).toEqual([true, true]);
     expect(healthy.find((w) => w.id === baloo.id)!.openTasks.map((t) => t.openChildrenUnavailable)).toEqual([undefined, undefined]);
+  });
+  it('only a task whose count was asked for carries the marker: a pending task beside a started one does not', async () => {
+    await holds(baloo, 'pending');
+    const failed = (await states(refusingChildReads(db))).find((w) => w.id === baloo.id)!;
+    expect(refused).toBeGreaterThan(0);
+    expect(failed.openTasks.map((t) => [t.status, t.openChildrenUnavailable])).toEqual(
+      expect.arrayContaining([['started', true], ['started', true], ['pending', undefined]]));
+  });
+  it('an Agent whose weight expression reads task.openChildren asks for every open task, so a failed read marks the pending one too', async () => {
+    await db.agent.update({ where: { id: agentId }, data: { weightExpression: JSON.stringify({ or: [{ and: [{ '>': [{ var: 'task.openChildren' }, 0] }, 0.5] }, 1] }) } });
+    await holds(baloo, 'pending');
+    const failed = (await states(refusingChildReads(db))).find((w) => w.id === baloo.id)!;
+    expect(refused).toBeGreaterThan(0);
+    expect(failed.openTasks.map((t) => t.openChildrenUnavailable)).toEqual([true, true, true]);
+    expect(failed.openTaskLoadHundredths).toBe(300);
   });
   it('the lock-time check (stillFreeAs through tryAssign): the same answer on a failed and on a healthy read', async () => {
     await setLimit(2);
