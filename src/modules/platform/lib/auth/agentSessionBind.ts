@@ -17,7 +17,7 @@
  * Every refusal is the `AgentNotFoundError` an Agent that does not exist gets, so no answer tells which Agents exist.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { withoutPlatformRole } from '../../../auth/lib/auth/platformRole.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
@@ -38,7 +38,7 @@ import { personalOrgAgentServeAllowed } from './personalOrgAgentInstall.js';
 export type AgentBindGround = 'install' | 'manager';
 
 /** Why the caller may bind a session of `appId` (null: a session in no App) to this Agent, or null when they may not. */
-export async function agentBindGround(ctx: Context, agentId: string, appId: string | null): Promise<AgentBindGround | null> {
+export async function agentBindGround(ctx: ContextBase, agentId: string, appId: string | null): Promise<AgentBindGround | null> {
   // An impersonated session acts as nobody of its own, and a run is not a person starting a chat.
   if (ctx.impersonation || isRunPrincipal(ctx)) return null;
   const agent = await ctx.db.agent.findFirst({
@@ -50,7 +50,7 @@ export async function agentBindGround(ctx: Context, agentId: string, appId: stri
   return await managesAgentDefinition(ctx, agent) ? 'manager' : null;
 }
 
-async function hasUsableInstall(ctx: Context, agentId: string, appId: string): Promise<boolean> {
+async function hasUsableInstall(ctx: ContextBase, agentId: string, appId: string): Promise<boolean> {
   const app = await ctx.db.app.findUnique({
     where: { id: appId },
     select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
@@ -64,7 +64,7 @@ async function hasUsableInstall(ctx: Context, agentId: string, appId: string): P
 }
 
 /** {@link agentBindGround}, refusing as an Agent that does not exist. `ref` is what the caller named. */
-export async function requireAgentBindable(ctx: Context, agentId: string, appId: string | null, ref: string): Promise<AgentBindGround> {
+export async function requireAgentBindable(ctx: ContextBase, agentId: string, appId: string | null, ref: string): Promise<AgentBindGround> {
   const ground = await agentBindGround(ctx, agentId, appId);
   if (!ground) throw new AgentNotFoundError(ref);
   return ground;

@@ -632,7 +632,7 @@ export const appMutations = {
         // doors use the same canonical read gate and eligibility predicate.
         const installAgent = await ctx.db.agent.findUniqueOrThrow({
           where: { id: resolvedAgentId },
-          select: { visibility: true, ownerUserId: true, organizationId: true, deletedAt: true },
+          select: { id: true, visibility: true, ownerUserId: true, organizationId: true, deletedAt: true },
         });
         personalAgentOrgId = installAgent.organizationId;
         const isOwnAgent = installAgent.ownerUserId !== null && installAgent.ownerUserId === ctx.userId;
@@ -751,7 +751,7 @@ export const appMutations = {
           } else {
             const current = await txCtx.db.agent.findUnique({
               where: { id: resolvedAgentId },
-              select: { visibility: true, ownerUserId: true, organizationId:true, deletedAt: true },
+              select: { id: true, visibility: true, ownerUserId: true, organizationId:true, deletedAt: true },
             });
             await requirePersonalAppAgentInstall(txCtx,current,agentRef,ctx.userId ?? null);
           }

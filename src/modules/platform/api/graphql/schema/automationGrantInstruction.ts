@@ -8,6 +8,7 @@ import { lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { requireTransaction } from '../../../../../shared/integrations/db/dbClient.js';
 
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };
 const denied = () => authorizationDenied();
@@ -32,6 +33,6 @@ export async function lockAutomationGrantActor(tx: Prisma.TransactionClient, adm
 }
 export async function finalAutomationGrantAdmission(ctx: ContextBase, app: App, instruction: ActInstruction | null | undefined,
   allows: (c: ContextBase) => Promise<boolean>, expected: ActAdmission) {
-  if (expected.kind === 'instructed-worker') await lockInstructedActRows(ctx.db as Prisma.TransactionClient, [expected.workerId], ctx.sessionId);
+  if (expected.kind === 'instructed-worker') await lockInstructedActRows(requireTransaction(ctx.db), [expected.workerId], ctx.sessionId);
   return automationGrantAdmission(ctx, app, instruction, allows, expected);
 }

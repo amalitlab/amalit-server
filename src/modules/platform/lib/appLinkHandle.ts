@@ -8,8 +8,8 @@
  *   - It is authenticated: the GCM tag, and the IV check below; a forged or edited handle does not open.
  *   - It is bound to ONE memory: the memory id is the GCM associated data and enters the IV, so the same App on two memories
  *     gives two unrelated handles, and a handle opened against another memory fails.
- *   - It is the SAME for every row of one App within a memory, and stable across reads (the list's total order is
- *     `createdAt`, then the handle): the IV is synthetic, HMAC-SHA256(ivKey, memoryId, appId) cut to 12 bytes, so one
+ *   - It is the SAME for every row of one App within a memory, and stable across reads (the list's order is
+ *     `createdAt`, `appId`, `attachedBy` in the database, #6959; the handle is minted for the page only): the IV is synthetic, HMAC-SHA256(ivKey, memoryId, appId) cut to 12 bytes, so one
  *     (memory, App) pair always encrypts to one handle. A GCM nonce repeats only for the identical pair, whose plaintext and
  *     associated data are then identical too, so a repeat reveals nothing the equal handles do not already say.
  *   - It opens after its links are gone (detach answers success then): it decrypts to the App id; no link row is needed.
