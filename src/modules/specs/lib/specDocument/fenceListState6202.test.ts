@@ -854,6 +854,11 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['`1.\\t` / `-\\t--` / `-`: a setext heading', '</textarea>\n1.\t\n-\t--\n-\n\tc\n  ~~~'],
     ['`1.\\t` / `-\\t--` / `-  `: a setext heading', '</textarea>\n1.\t\n-\t--\n-  \n\tc\n  ~~~'],
     ['`-\\t--` then `-    `: an empty item holding a fence', '</textarea>\n-\t--\n-    \n   ~~~\n\t# h\n***\n  ~~~\n  ```'],
+    // From the author's differential with `1.\t` added: no heading's text runs across bare markers (empty items), into a line after an empty
+    // item, or out of an item past its column.
+    ['bare markers, then `=`', '</textarea>\n-\n-\n-\n=\n  ~~~'],
+    ['empty items, then `-\\t--` / `--`', '</textarea>\n-\n-\n-\t--\n--\n  ~~~'],
+    ['an item\'s paragraph, then `-\\t--` at column 0 / `--`', '</textarea>\n- \t\n  x\n-\t--\n--\n  ~~~'],
     // #6600 item 10 after a break that no paragraph text came before: `-  ` opens an empty item there (marked's list rule comes before
     // `lheading`, and no paragraph is open), so this body main loses in marked is now kept.
     ['item 10 after a break: `***` / `-  `', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],

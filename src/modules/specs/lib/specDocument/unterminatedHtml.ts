@@ -2172,12 +2172,14 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // it takes no lazy line, or the line starts like a bullet (`* `, `- `: its next-item test). A lazy line stays the item's (`_\t__` under
     // `* >`: E001's LOCAL delta at b7db1861, F1). Under a paragraph with a setext underline ahead in this range, `lheading` may take the line
     // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`); not a line `lheading` refuses (` -  \t--`: a bullet and a space),
-    // nor the end tag's own paragraph (`lheading` starts at no HTML line, and the paragraph stops at the break: `-\t--` / `- `).
+    // nor the end tag's own paragraph (`lheading` starts at no HTML line, and the paragraph stops at the break: `-\t--` / `- `), nor a line
+    // after one that takes no lazy line (an empty item: a block of its own starts there), nor one before the innermost open item's column (the
+    // item ends there, and its paragraph with it: `- \t` / `  x` / `-\t--`).
     const shapeAt = line.slice(indent);
     let endsShape = ENDS_ITEM_SHAPE.exec(shapeAt);
     if (endsShape === null && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
       const top = ENDS_TOP_SHAPE.exec(shapeAt);
-      if (top !== null && !(underParagraph && !ownParagraph && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
+      if (top !== null && !(underParagraph && !ownParagraph && !noLazy && (listed.length === 0 || indent >= listed.at(-1)!) && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
     }
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
@@ -2231,10 +2233,12 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
     if (opensNoItem && !endsList && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest) && (underParagraph || breakAfterPara)) &&
       (!underParagraph || (!quotePara && /^(?:[-*+]|1[.)])$/.test(item![2]) && /^ /.test(rest)))) opensNoItem = false;
-    // A marker with a tab after it (`1.\t>`, `-\t--`) is no bullet-and-space to `lheading`, so in a paragraph `lheading` may take from its
+    // A marker with a tab right after it (`1.\t>`, `-\t--`) is no bullet-and-space to `lheading`, so in a paragraph `lheading` may take from its
     // first line (`1.\t`, which is no item: marked's list rule wants a character after the blank) it is heading text when an underline follows
-    // in this range: it opens no item there (Cedric's QA delta at f093476c: `1.\t` / `1.\t>` / `-`).
-    if (!opensNoItem && item !== null && underParagraph && !paraNoSetext && !quotePara &&
+    // in this range: it opens no item there (Cedric's QA delta at f093476c: `1.\t` / `1.\t>` / `-`). A bare marker is an empty item, which
+    // marked's list rule takes before `lheading` (`-` / `-` / `=`), and a line after one that takes no lazy line (an empty item) starts a
+    // block of its own, which no heading's text runs into (`-` / `-` / `-\t--` / `--`).
+    if (!opensNoItem && atBlock && underParagraph && !paraNoSetext && !noLazy && !quotePara && rest.startsWith('\t') &&
       !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e)) opensNoItem = true;
     if (item !== null && opensNoItem && /^[ \t]{2,}\r?$/.test(rest)) markerBlanksDoubt = true;
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
