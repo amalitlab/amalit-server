@@ -390,6 +390,8 @@ export const coreTypeDefs = `#graphql
   type GraphNodesPage {
     nodes: [GraphNode!]!
     total: Int!
+    "Where the next page continues (the after argument): an opaque cursor, null exactly when no row remains (hrn:node:hadronmemory.com:specs:cor:api:120:05, #471)."
+    nextCursor: String
   }
 
   "Paged envelope for memoryMembers (#6784): hasMore is whether rows remain past this page."
@@ -403,6 +405,8 @@ export const coreTypeDefs = `#graphql
   type GraphEdgesPage {
     edges: [GraphEdge!]!
     total: Int!
+    "Where the next page continues (the after argument): an opaque cursor, null exactly when no row remains (hrn:node:hadronmemory.com:specs:cor:api:120:05, #471)."
+    nextCursor: String
   }
 
   # ── Uniform find-many envelopes (#473) ────────────────────────────────
@@ -3843,10 +3847,19 @@ export const coreTypeDefs = `#graphql
     this memory" node count. Deterministic loc-ascending order so offset paging
     never drops/duplicates.
 
+    Cursor paging (#471, hrn:node:hadronmemory.com:specs:cor:api:120:05 and hrn:node:hadronmemory.com:specs:cor:api:110:01): after takes the
+    previous page's nextCursor and continues after the last row that page returned, in loc then id order, so a
+    node inserted or deleted between two pages (the anchor row included) is never skipped or repeated; offset
+    paging stays alongside it, unchanged. The cursor is opaque, authenticated and bound to this list and this
+    memory; a malformed, modified or mismatched one is refused BAD_USER_INPUT, the same whatever it points at.
+    after together with any offset (0 included), or with a limit of 0 or less, is BAD_USER_INPUT before
+    anything is read. A cursor carries no authority: the read gate runs on every page. nextCursor is null exactly
+    when no row remains on a page that asked for rows (a count-only page, limit 0, is refused with after and has none); total is exact on every page.
+
     Temporarily OFF by default (#2990, server env GRAPH_VIEW_DISABLED): every memory,
-    readable or not, answers the empty page (nodes [], total 0) without a read.
+    readable or not, answers the empty page (nodes [], total 0) without a read, with or without a cursor.
     """
-    memoryNodes(memoryRef: ID!, limit: Int, offset: Int): GraphNodesPage!
+    memoryNodes(memoryRef: ID!, limit: Int, offset: Int, after: String): GraphNodesPage!
 
     """
     Slim, paginated edge list for a memory's graph view (issue #466) — phase two
@@ -3857,10 +3870,12 @@ export const coreTypeDefs = `#graphql
     which the client drops as a dangling endpoint. An edge whose target is in a
     memory the caller cannot read is left out, and total counts only the edges
     returned. Same access gate, paging, and
-    deterministic loc-ascending order as memoryNodes. Temporarily OFF by default like
-    memoryNodes (#2990): the empty page (edges [], total 0) for every memory.
+    deterministic loc-ascending order as memoryNodes (loc then id), and the same after cursor and
+    nextCursor (#471, hrn:node:hadronmemory.com:specs:cor:api:120:05): the cursor is bound to the edge
+    list, not the node list. Temporarily OFF by default like memoryNodes (#2990): the empty page
+    (edges [], total 0) for every memory.
     """
-    memoryEdges(memoryRef: ID!, limit: Int, offset: Int): GraphEdgesPage!
+    memoryEdges(memoryRef: ID!, limit: Int, offset: Int, after: String): GraphEdgesPage!
 
     """
     Spec 049 Phase 2 — the uniform single-scope read (cor:api:120). 'ref' is
