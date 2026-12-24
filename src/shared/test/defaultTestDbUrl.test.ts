@@ -11,7 +11,7 @@ import {
   PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl, socketFileExists, tcpFormOf,
 } from './defaultTestDbUrl.js';
 import {
-  baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, withDbName, workerDbName, workerDbUrl,
+  baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, psqlEnvFromUrl, withDbName, withHostOnly, workerDbName, workerDbUrl,
 } from './dbWorkers.js';
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -128,5 +128,28 @@ describe('the URL helpers take the one accepted socket form (#8236)', () => {
 
   it('the empty-host form is not accepted: new URL throws on it, which is why it is not the default', () => {
     expect(() => new URL('postgresql://holger@/hadron_test?host=/var/run/postgresql')).toThrow();
+  });
+});
+
+// #8334: the helper the tests use in place of `u.search = ''`, which dropped `?host=` and sent the socket-form URL over TCP.
+describe('#8334 withHostOnly', () => {
+  it('keeps host and drops every other query parameter', () => {
+    expect(withHostOnly('postgresql://holger@localhost/hadron_test?connection_limit=3&host=/var/run/postgresql&application_name=t&options=-c%20x%3Dy'))
+      .toBe('postgresql://holger@localhost/hadron_test?host=%2Fvar%2Frun%2Fpostgresql');
+  });
+
+  it('leaves a URL with no host with no query string', () => {
+    expect(withHostOnly('postgresql://holger@localhost:5432/hadron_test?connection_limit=3')).toBe('postgresql://holger@localhost:5432/hadron_test');
+  });
+});
+
+// #8334 (widened): the psql environment a test builds from DATABASE_URL takes PGHOST from ?host=.
+describe('#8334 psqlEnvFromUrl', () => {
+  it('turns ?host=/var/run/postgresql into PGHOST=/var/run/postgresql', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost/hadron_test?host=/var/run/postgresql').PGHOST).toBe('/var/run/postgresql');
+  });
+
+  it('keeps PGHOST=localhost for a TCP URL', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost:5432/hadron_test').PGHOST).toBe('localhost');
   });
 });
