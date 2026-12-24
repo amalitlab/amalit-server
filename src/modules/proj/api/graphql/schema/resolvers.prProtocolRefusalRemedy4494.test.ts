@@ -69,12 +69,29 @@ describe('#4494 refusal texts name the remedy (rows 1-7)', () => {
     const other = await M.createAgentTask!({}, { input: { appRef: app.id, title: 'Not frozen', source: 'synthetic', assignee: { user: author.id } } }, ctx(owner.id));
     const t = await child(other.id);
     await expect(seatCmd(t.id)).rejects.toMatchObject(refused('REVIEW_HEAD_MISMATCH',
-      `This build task has no frozen head. Freeze it first: pr freeze ${other.handle} --head ${H}. Then bind the seat. If the seat truly cannot bind, ${UNBINDABLE}`));
+      `This build task has no frozen head. Freeze it first; only the build task's assignee records it: pr freeze ${other.handle} --head ${H}. Then bind the seat. If the seat truly cannot bind, ${UNBINDABLE}`));
   });
   it('row 6b: pr seat at a head other than the frozen one says which head is frozen, binds there by default and names pr freeze only for a moved head (#8237)', async () => {
     await readyBuild(); const t = await child(build.id);
     await expect(seatCmd(t.id, H2)).rejects.toMatchObject(refused('REVIEW_HEAD_MISMATCH',
       `This is not the build task's frozen head (frozen: ${H}; given: ${H2}). Bind at the frozen head. Only if the head has really moved, the build assignee re-freezes: pr freeze ${build.handle} --head <new head>. If the seat truly cannot bind, ${UNBINDABLE}`));
+  });
+  it('#8383: the head-mismatch refusal says who runs pr freeze, and a non-assignee who follows it is refused', async () => {
+    const other = await M.createAgentTask!({}, { input: { appRef: app.id, title: 'Not frozen', source: 'synthetic', assignee: { user: author.id }, references: PR } }, ctx(owner.id));
+    const t = await child(other.id);
+    await expect(seatCmd(t.id)).rejects.toMatchObject({ extensions: { code: 'REVIEW_HEAD_MISMATCH' }, message: expect.stringContaining("only the build task's assignee records it: pr freeze") });
+    await expect(M.freezePullRequestHead!({}, { taskRef: other.id, head: H }, ctx(owner.id))).rejects.toBeDefined(); // the seat's owner is not the build assignee
+  });
+  it('#8383: pr seat lower-cases the head it is given, so an upper-case SHA binds the frozen head', async () => {
+    await readyBuild(); const t = await child(build.id);
+    await M.assignReviewSeat!({}, { taskRef: t.id, slot: 'local', head: H.toUpperCase() }, ctx(author.id));
+    const seat = await db.agentTeamEvent.findFirst({ where: { taskId: t.id, type: 'review.seat.assigned' } });
+    expect((seat!.payload as any).head).toBe(H);
+  });
+  it('#8383: the readiness caller keeps the default text of frozen()', async () => {
+    await M.setReviewSchedule!({}, { taskRef: build.id, slots: ['local'] }, ctx(owner.id));
+    await expect(resolvers.Query.pullRequestReadiness!({}, { taskRef: build.id, head: H }, ctx(owner.id)))
+      .rejects.toMatchObject(refused('PR_HEAD_NOT_FROZEN', "This is not the build task's frozen head."));
   });
   it('row 7: pr verdict at a head other than the assigned one', async () => {
     await readyBuild(); const t = await child(build.id); await seatCmd(t.id); await M.startAgentTask!({}, { taskRef: t.id }, ctx(reviewer.id));
