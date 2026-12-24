@@ -82,10 +82,11 @@ const skipOnly = {
     return db.$queryRawUnsafe(sql.text.replace('NOT EXISTS (', 'false AND NOT EXISTS ('), ...sql.values);
   },
 } as unknown as PrismaClient;
-/** The rows the plan's `CTE walk` recursive union produced. */
+/** The rows the plan's `CTE walk` recursive union produced. A plan with no such node is refused, not counted as 0 rows (#8284). */
 function walkRows(plan: any): number {
-  return nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk')
-    .reduce((sum, n) => sum + n['Actual Rows'], 0);
+  const walk = nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk');
+  expect(walk.length).toBeGreaterThan(0);
+  return walk.reduce((sum, n) => sum + n['Actual Rows'], 0);
 }
 function expectFlat(plan: any) {
   const all = nodes(plan.Plan);
