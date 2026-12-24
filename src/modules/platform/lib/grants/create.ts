@@ -69,6 +69,13 @@ const MESSAGES: Record<GrantCreateCode, string> = {
   GRANT_TERMS_INVALID: 'The grant\'s terms cannot be recorded.',
 };
 
+/**
+ * #8389 (cor:acl:140:01): `grants.max_uses` is a Postgres `Int`, so a count above this cannot be stored. The writer refuses it typed
+ * (GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE) before any write, for every door that reaches it (MCP, the run tool, install requests);
+ * GraphQL's own `Int` scalar refuses it earlier.
+ */
+export const MAX_GRANT_USES = 2_147_483_647;
+
 /** A refusal of a create. The text is fixed for each refusal case: it never carries a submitted value or an id. */
 export class GrantCreateRefusal extends Error {
   constructor(readonly code: GrantCreateCode, readonly detail?: string) {
@@ -79,6 +86,8 @@ export class GrantCreateRefusal extends Error {
         ? 'Each grant value list must contain at most 100 entries.'
         : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_OUTSIDE_ACTION_LIMIT'
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
+          : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_TOO_LARGE'
+            ? `A grant's number of uses must be at most ${MAX_GRANT_USES.toLocaleString('en-US')}.`
           : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
             ? 'A grant for a described act must state an end date or a number of uses.'
             : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'
@@ -430,6 +439,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
   const startsAt = args.startsAt ?? null;
   const expiresAt = args.expiresAt ?? null;
   const maxUses = args.maxUses ?? null;
+  if (maxUses !== null && maxUses > MAX_GRANT_USES) throw new GrantCreateRefusal('GRANT_TERMS_INVALID', 'MAX_USES_TOO_LARGE');
   const limit = autoDeleteLimitRefusal(['secret.reveal', 'secret.use'].includes(args.action) && (values as Record<string, unknown>)['auto-delete'] === 'delete', expiresAt, maxUses);
   if (limit) throw new GrantCreateRefusal(limit.code);
   // #6406 (cor:acl:140:02): a described act always has an end date or a count, since nothing but the holder's judgement bounds it.
