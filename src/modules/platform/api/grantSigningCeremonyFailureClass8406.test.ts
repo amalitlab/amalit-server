@@ -58,7 +58,7 @@ describe('#8406 item 1: ceremonyFailureClass', () => {
     ['a number', 42, 'other'],
     ['a plain object with a Prisma code', { code: 'P2028', message: SECRET }, 'prisma:P2028'],
     ['a plain object with a forged name', { name: 'TypeError', message: SECRET }, 'other'],
-  ] as const)('%s → %s', (_label, error, expected) => {
+  ] as const)('%s', (_label, error, expected) => {
     expect(ceremonyFailureClass(error)).toBe(expected);
   });
 

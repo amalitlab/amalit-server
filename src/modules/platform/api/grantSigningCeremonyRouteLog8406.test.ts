@@ -19,9 +19,10 @@ import { log, redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { CeremonyRefused } from '../lib/signing/grantCeremony.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
+import { CEREMONY_ROUTE_FAILED } from './grantSigningCeremonyRoutes.js';
 
 const ORIGIN = 'https://sign.example.test';
-const LINE = 'grant.signing.ceremony.route_failed';
+const LINE = CEREMONY_ROUTE_FAILED;
 const REQUEST_ID = 'req_8406_token';
 const NONCE = 'NONCE_SECRET_8406_aaaaaaaaaaaa';
 const COOKIE = `amalit_grant_signing=${NONCE}`;
