@@ -728,7 +728,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
 // 0.127.0 — BEHAVIOUR (GraphQL; no SDL shape change) (cor:api:120:03): `Organization.members` is an empty list for an App key and for a caller with no user id. The organization row and its
 // other fields are as before. A person who is a member, and a platform admin, read the roster. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.127.0';
+// 0.128.0 — ADDITIVE (GraphQL) (#8378, #2213 S5, cor:api:120:04): `exchangeFoldersPage(connectionId, limit, offset): ExchangeFolderPage!`, `calendarsPage(connectionRef, limit, offset): CalendarInfoPage!` and
+// `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
+// calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
+// calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.128.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -99,6 +99,10 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #8378 (#2213 S5): the same pageArgs cap on the three provider-tool siblings (pinned in resolvers.pagedSiblings2213S5.test.ts).
+  'Query.exchangeFoldersPage',
+  'Query.calendarsPage',
+  'Query.mcpServerToolsPage',
   // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
   'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',

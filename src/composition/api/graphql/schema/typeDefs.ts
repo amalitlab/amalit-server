@@ -8132,6 +8132,16 @@ const restTypeDefs = `#graphql
     """
     mcpServerTools(ref: ID!): [McpServerTool!]
 
+    """
+    #2213 S5 (amalit-server#8378) — \`mcpServerTools\` as a page: the same answers in the same order, before the tool is
+    called and before anything is counted (null for a missing server and for a non-member alike; MCP_SERVER_DISABLED for a
+    member of a disabled server, so a non-member learns nothing about \`enabled\`). \`total\` counts only the ADMISSIBLE tools
+    (allowlist, name grammar, length: what a run can call). Ordered by \`name\`; a duplicate upstream name keeps the first and
+    drops the rest before counting. The old field keeps the upstream's own order, and the page does not: a client that shows the
+    upstream's order must not read it from the page. A page past the end is an empty page, not null. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    mcpServerToolsPage(ref: ID!, limit: Int, offset: Int): McpServerToolPage
+
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
@@ -8242,6 +8252,13 @@ const restTypeDefs = `#graphql
     ): [ExchangeMessage!]!
     exchangeFolders(connectionId: ID!): [ExchangeFolder!]!
 
+    """
+    #2213 S5 (amalit-server#8378) — \`exchangeFolders\` as a page: the same owner-only gate and refusals, in the same order,
+    before the tool is called. Ordered by \`id\` (unique). The old field keeps the tool's own order, and the page does not: a
+    client that shows the tool's order must not read it from the page. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    exchangeFoldersPage(connectionId: ID!, limit: Int, offset: Int): ExchangeFolderPage!
+
     # ── Calendar reads (hadrontool-google-cal) ─────────────────────────
     # Owner-only for interactive users; App/headless callers need a
     # ConnectionGrant covering calendar.read (calendar.freebusy for
@@ -8249,6 +8266,13 @@ const restTypeDefs = `#graphql
 
     "Calendars the connected account can see. Grant scope: calendar.read."
     calendars(connectionRef: ID!): [CalendarInfo!]!
+
+    """
+    #2213 S5 (amalit-server#8378) — \`calendars\` as a page: the same gate (owner-only; an App needs a grant covering
+    calendar.read) and refusals, in the same order, before the tool is called. Ordered by \`id\` (unique). The old field keeps
+    the tool's own order, and the page does not: a client that shows the tool's order must not read it from the page. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    calendarsPage(connectionRef: ID!, limit: Int, offset: Int): CalendarInfoPage!
 
     """
     Events in a time window (recurring events expand to instances, ordered
@@ -13917,6 +13941,27 @@ const restTypeDefs = `#graphql
   "#2212 — one page of usage events in the caller's readable memories."
   type UsageEventPage {
     items: [UsageEvent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the folders the provider tool returned for a mailbox, by id."
+  type ExchangeFolderPage {
+    items: [ExchangeFolder!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the calendars the provider tool returned for an account, by id."
+  type CalendarInfoPage {
+    items: [CalendarInfo!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the admissible tools an external MCP server advertises, by name."
+  type McpServerToolPage {
+    items: [McpServerTool!]!
     total: Int!
     hasMore: Boolean!
   }
