@@ -61,6 +61,9 @@ beforeEach(async () => {
     user[who] = (await db.user.create({ data: { handle: `ha1054-${who}-${n}`, roles: ['READER'] } })).id;
   }
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.holderA!, role: 'READER' } });
+  // hadron-internal#195: the session id goes to a caller who may read that session (cor:acl:090:02), so the readers here are
+  // org members; `stranger` below is an App member who is not, and reads the handle without the id.
+  await db.orgMember.create({ data: { organizationId: org.id, userId: user.holderB!, role: 'READER' } });
   appId = (await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } })).id;
   await db.appMember.create({ data: { appId, userId: user.holderB!, role: 'member' } });
   const sys = (await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'Iris system', urn: `${org.urn}:iris-system` } })).id;
@@ -86,6 +89,18 @@ describe('#1054 — WorkerContinuity.handoffAuthor', () => {
     expect(r.data.worker.continuity.status).toBe('CURRENT');
     expect(r.data.worker.continuity.handoffAuthor).toEqual({ userHandle: `ha1054-holderA-${n}`, sessionId: sid });
     expect(r.data.worker.continuity.previousSession.id).toBe(sid);
+  });
+
+  it('an App member who is not in the organization reads the author\'s handle but not the session id (cor:acl:090:02)', async () => {
+    const sid = `s-mask-${n}`;
+    await endedSession(sid, user.holderA!);
+    await handoff('handoffs:0001', { sessionId: sid });
+    await db.appMember.create({ data: { appId, userId: user.stranger!, role: 'member' } });
+    const r = await post(await keyFor('stranger'), Q, { w: workerId, a: appId });
+    expect(r.errors).toBeUndefined();
+    expect(r.data.worker.continuity.status).toBe('CURRENT');
+    expect(r.data.worker.continuity.handoffAuthor).toEqual({ userHandle: `ha1054-holderA-${n}`, sessionId: null });
+    expect(r.data.worker.continuity.previousSession).toBeNull();
   });
 
   it('a handoff written by holder B whose envelope names holder A\'s session reports A (recorded, not authenticated)', async () => {
