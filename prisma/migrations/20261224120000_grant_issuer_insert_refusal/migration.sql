@@ -1,10 +1,14 @@
 -- #8366: the INSERT arm of hadron_guard_grant now refuses issuer_user_id too (cor:acl:140:01, :04: the issuer is set only by the
--- activation, from the signer). The canonical grant-invariants.sql follows verbatim. It refuses on no data: it changes a trigger
--- function, not a row or a constraint, so it needs no HDPRF preflight. A caller of the previous image never inserts an issuer.
+-- activation, from the signer). The canonical grant-invariants.sql follows verbatim, as every carrier of it does: it re-creates
+-- every function and trigger of the grant tables and re-states each CHECK constraint idempotently (DROP CONSTRAINT IF EXISTS, then
+-- ADD), with the text the previous carrier (20261220170000_grant_event_detail_blanking) ran; only the INSERT arm's predicate is new.
+-- It refuses on no data: no constraint or row changes meaning, so it needs no HDPRF preflight of its own (the constraints are
+-- re-validated against existing rows, which they satisfied before). A caller of the previous image never inserts an issuer
+-- (the only INSERT into grants, src/modules/platform/lib/grants/create.ts, names none).
 -- It resets every function's own search_path setting, so 20261224120100_guard_function_search_path_repin follows it.
 -- expand-safe: the previous image runs against this schema
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261220170000_grant_event_detail_blanking) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261224120000_grant_issuer_insert_refusal) ends with it verbatim (pinned by src/modules/platform/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
