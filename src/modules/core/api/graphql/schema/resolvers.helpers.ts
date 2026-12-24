@@ -1206,6 +1206,27 @@ export async function requireAgentAccess(
 }
 
 /**
+ * #6114: does the caller pass `updateAgent`'s gate on this Agent (`requireAgentAccess(..., 'ADMIN')`)? The same gate as a
+ * boolean, for a READ that shows a manager-only setting (the weight expression) and answers null to anyone else, so the
+ * reader and the writer cannot drift. Only an authorization refusal is a false; any other failure propagates.
+ * A worker session's credential is false (security review P3): `createAgent` and `updateAgent` are not on its surface
+ * (`WORKER_CREDENTIAL_SURFACE`), so it cannot write the setting and does not read it either.
+ */
+export async function passesAgentManageGate(
+  ctx: ContextBase & { workerCredential?: unknown },
+  agent: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (ctx.workerCredential) return false;
+  try {
+    await requireAgentAccess(ctx, agent, 'ADMIN');
+    return true;
+  } catch (e) {
+    if (e instanceof GraphQLError && (e.extensions?.code === 'FORBIDDEN' || e.extensions?.code === 'UNAUTHENTICATED')) return false;
+    throw e;
+  }
+}
+
+/**
  * The gate half of `resolveReadableAgentRef` (`platform/lib/auth/readableAgentRef.ts`), on a row the caller has
  * already read: a missing or retired row, or one the caller can't read (not
  * PUBLIC and no READER), throws `AgentNotFoundError(ref)`, by the same narrow

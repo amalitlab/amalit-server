@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error plain .mjs module
-import { readBatchFile, testDatabaseUrl, runBuiltSuite, establishBoundary, testCommand, execSuiteCommand } from './merge-train-test.mjs';
+import { readBatchFile, testDatabaseUrl, runBuiltSuite, establishBoundary, testCommand, execSuiteCommand, PROBE } from './merge-train-test.mjs';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
@@ -78,6 +78,13 @@ describe('#8083 item 2: testDatabaseUrl refuses every libpq way to name another 
     expect(r.reason).not.toContain(SENTINEL);
   });
 
+  // #8127 item 3 (the train owner's nod, on the issue): libpq parameters that name a file or pass server settings are refused too.
+  it.each(['sslcert', 'sslrootcert', 'sslcrl', 'options'])('%s is refused (#8127 item 3)', (k) => {
+    const r = testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://t@localhost/x?${k}=${SENTINEL}` });
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/names a file or passes server settings/) });
+    expect(r.reason).not.toContain(SENTINEL);
+  });
+
   it.each(['password', 'sslpassword', 'passfile', 'sslkey'])('%s is refused as a secret', (k) => {
     const r = testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://t@localhost/x?${k}=${SENTINEL}` });
     expect(r).toEqual({ ok: false, reason: expect.stringMatching(/carries a password or a key/) });
@@ -138,7 +145,7 @@ describe('#8083 item 7: the probe takes its lists on stdin, not argv', () => {
 });
 
 describe('#8083 item 8: HOME and the bound paths are compared as real paths', () => {
-  it('the probe looks for each HOME entry under the real HOME and under the name HOME was given by (BLIND F1)', () => {
+  it('the probe looks for each HOME entry under the real HOME and under the name HOME was given by (#8115 review comment 7977668402, finding 1)', () => {
     const { worktree, runDir } = linkedWorktree();
     const home = join(root, 'operator-home');
     mkdirSync(home);
@@ -155,7 +162,7 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
     expect(input?.paths.map((forms) => [...forms].sort())).toContainEqual([join(home, 'secret'), join(linkHome, 'secret')].sort());
   });
 
-  it('a HOME named through a link whose direct entry is itself a link: a bind of that entry is refused (SECURITY F1)', () => {
+  it('a HOME named through a link whose direct entry is itself a link: a bind of that entry is refused (#8115 review comment 7977668402, security finding 1)', () => {
     const { worktree, runDir } = linkedWorktree();
     const home = join(root, 'operator-home');
     mkdirSync(home);
@@ -167,7 +174,7 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
   });
 
-  it('a bound path that contains HOME is refused (SECURITY F2)', () => {
+  it('a bound path that contains HOME is refused (#8115 review comment 7977668402, security finding 2)', () => {
     const { worktree, runDir } = linkedWorktree();
     const home = join(root, 'outer', 'operator-home');
     mkdirSync(home, { recursive: true });
@@ -178,7 +185,7 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it, or contains it/) });
   });
 
-  it('a HOME entry a bind passes through by its written path is not probed as hidden, even when it is a link (SECURITY F3)', () => {
+  it('a HOME entry a bind passes through by its written path is not probed as hidden, even when it is a link (#8115 review comment 7977668402, security finding 3)', () => {
     const { worktree, runDir } = linkedWorktree();
     const home = join(root, 'operator-home');
     mkdirSync(home);
@@ -262,7 +269,9 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
     writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify({ repo: 'amalitlab/amalit-server', base: head, head, worktree, historical: true, diagnostic: false, merged: [{ number: 1, head }], dropped: [] }));
     // The run directory test makes lives under tmpdir; record what ran there before it is removed.
     const ran: string[] = [];
+    const urls: string[] = []; // #8127 item 2: the DATABASE_URL each command of the batch was handed
     const commandRunner = (command: string, args: string[], opts: Record<string, unknown>) => {
+      urls.push((opts.env as Record<string, string>).DATABASE_URL);
       const r = execSuiteCommand(command, args, opts);
       const log = join(String((opts.env as Record<string, string>).TMPDIR), 'ran.txt');
       if (existsSync(log)) ran.splice(0, ran.length, ...readFileSync(log, 'utf8').trim().split('\n'));
@@ -275,5 +284,79 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
     expect({ code, suite: state.suite, reason: state.reason, err: err.mock.calls }).toEqual({ code: 0, suite: 'PASS', reason: null, err: [] });
     expect(state).toMatchObject({ batchHead: head, failures: [], flaky: [] });
     expect(ran).toEqual(['prisma generate', 'tsc --noEmit', expect.stringMatching(/^vitest run --reporter=json /)]);
+    // #8127 item 2: install, generate, typecheck and the suite, in this one full run, all got the URL the boundary checked.
+    expect(urls.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(urls)).toEqual(new Set([fence.databaseUrl]));
   }, 600_000);
+});
+
+describe('#8127: the boundary pins the #8115 seats left open', () => {
+  it('item 1: a HOME of over 128 KiB of entry names passes through the real sandbox that hides it', (ctx) => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'big-home');
+    mkdirSync(home);
+    for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
+    const fence = establishBoundary({ worktree, runDir, home });
+    if (!fence.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(fence.reason)) throw new Error(fence.reason);
+    if (!fence.ok) {
+      // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
+      expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
+      ctx.skip();
+    }
+    // With the list too long for one argument the probe would not start (E2BIG) and the boundary would refuse: ok is the proof.
+    expect(fence.ok).toBe(true);
+  });
+
+  it('item 5: the probe counts an entry visible when either spelling of it is, through the probe itself', () => {
+    const present = join(root, 'present');
+    writeFileSync(present, '');
+    const out = spawnSync(process.execPath, ['-e', PROBE], { input: JSON.stringify({ paths: [[join(root, 'missing'), present], [join(root, 'absent-1'), join(root, 'absent-2')]], allowed: [] }), encoding: 'utf8' });
+    expect(out.status).toBe(0);
+    expect(JSON.parse(out.stdout).visible).toBe(1);
+  });
+
+  it('item 7: HOME named through a link, a bind under the REAL home passes through; neither spelling of that entry is probed as hidden (#8115 review comment 7977668402, local finding 2)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(join(home, '.cache', 'node', 'corepack'), { recursive: true });
+    writeFileSync(join(home, 'secret'), SENTINEL);
+    const linkHome = join(root, 'home-link');
+    symlinkSync(home, linkHome);
+    let input: { paths: string[][] } | undefined;
+    const run = vi.fn((command: string, _args: string[], opts: { input?: string }) => {
+      if (command === 'git') return { status: 0, stdout: `${join(root, 'repo', '.git')}\n` };
+      input = JSON.parse(opts.input ?? 'null');
+      return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
+    });
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run,
+      from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
+    expect(fence.ok, fence.reason).toBe(true);
+    expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
+    expect(input?.paths.flat()).not.toContain(join(linkHome, '.cache'));
+    expect(input?.paths.flat()).toContain(join(home, 'secret'));
+  });
+
+  it('item 8: a bound path whose real path is the real path of a direct entry of HOME is refused (HOME is a link to a link, #8115 security finding 4)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(home);
+    mkdirSync(join(root, 'elsewhere'));
+    symlinkSync(join(root, 'elsewhere'), join(home, '.cfg'));
+    // The bind is outside HOME and named through another link, so only its real path shows it is what `.cfg` leads to.
+    const middle = join(root, 'middle');
+    symlinkSync(join(root, 'elsewhere'), middle);
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
+  it('item 9: a worktree under /tmp is refused with its own reason, not the user-namespace one', () => {
+    const under = mkdtempSync('/tmp/mt8127-');
+    try {
+      const fence = establishBoundary({ worktree: under, runDir: join(under, 'run') });
+      expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/the worktree is under \/tmp/) });
+      expect(fence.reason).not.toMatch(/user namespaces/);
+      // A stand-in sandbox mounts nothing over /tmp, so it is not refused for it.
+      expect(establishBoundary({ worktree: under, runDir: join(under, 'run'), bwrap: join(under, 'none') }).reason).toMatch(/bubblewrap is not installed/);
+    } finally { rmSync(under, { recursive: true, force: true }); }
+  });
 });

@@ -65,7 +65,7 @@ describe('#7498 an impersonated session writes no task', () => {
     expect(names).toEqual(expect.arrayContaining(['createAgentTask', 'startAgentTask', 'updateAgentTask', 'cancelAgentTask', 'recordAppAction']));
   });
   it.each(names)('%s refuses FORBIDDEN and changes no task', async (name) => {
-    const args = { appRef: app.id, taskRef: task.id, blockerTaskRef: task.id, code: 'x', priority: 1, until: null, instruction: null, input: { appRef: app.id, title: 'T' }, tasks: [{ title: 'T' }], reason: { code: 'REFUSED', text: 'x' }, result: { outcome: 'succeeded' },
+    const args = { appRef: app.id, taskRef: task.id, blockerTaskRef: task.id, code: 'x', priority: 1, until: null, instruction: null, input: { appRef: app.id, title: 'T' }, tasks: [{ title: 'T' }], reason: { code: 'REFUSED', text: 'x' }, result: { outcome: 'succeeded' }, weight: 1,
       ...(name === 'setAgentTaskWaiting' ? { reason: 'waiting on a gate' } : {}) };
     const snapshot = async () => JSON.stringify(await db.agentTask.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } }), (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
     const before = await snapshot();

@@ -4,8 +4,9 @@
  * deploy keeps its session. Any other issuer is refused, and the audience stays `hadron` (Vera's FIT).
  *
  * Tokens are signed here with jose and literal values, not with signJwt: a round trip reads the same constant on both
- * sides and cannot see a value change. Which issuer signJwt writes follows Holger's QXV; until it is answered it keeps
- * writing `hadron-server`, so an old image can still verify a token minted by the new one (rollback, gate item 2).
+ * sides and cannot see a value change. Which issuer signJwt writes follows Holger's QXV (answer B): #8233 kept writing
+ * `hadron-server` until every rollback target verified both; amalit-server#8240 flips it to `amalit-server` once the
+ * production rollback floor carries #8233.
  */
 import { describe, expect, it } from 'vitest';
 import { SignJWT, decodeJwt } from 'jose';
@@ -54,9 +55,9 @@ describe('#8230 the JWT issuer: both names verify for the window', () => {
     await expect(verifyJwt(await tokenWith(iss, 'amalit'))).rejects.toMatchObject({ claim: 'aud' });
   });
 
-  it('signJwt writes the issuer QXV decides (until then hadron-server, so a rollback keeps sessions) and audience hadron', async () => {
+  it('signJwt writes the new issuer amalit-server (#8240, QXV B: the rollback floor carries #8233) and audience hadron', async () => {
     const claims = decodeJwt(await signJwt(PAYLOAD));
-    expect(claims.iss).toBe('hadron-server');
+    expect(claims.iss).toBe('amalit-server');
     expect(claims.aud).toBe('hadron');
   });
 });

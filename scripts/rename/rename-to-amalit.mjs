@@ -21,7 +21,7 @@
 //
 // What it leaves, each for its own later step: the lowercase names "hadron" and "hadron-server" everywhere, comments and
 // Markdown included (there they mostly name something that still has that name: the database, a lock key, the JWT issuer,
-// the `[hadron-server]` commit marker, a memory loc, this repository) and, through PROTECT below, URNs and
+// a memory loc, this repository) and, through PROTECT below, URNs and
 // hadronmemory.com (the `ama:` scheme and the us.amalit.ai org root), `hadron_*` names (MCP tools and database objects),
 // `HADRON_*` environment variables, `X-Hadron-*` headers and the `_hadron_csrf` cookie, signature and grant domain tags,
 // every URL, package scopes, other repositories' names, the `.hadron/` sync folder, the Prisma model `HadronServer` and

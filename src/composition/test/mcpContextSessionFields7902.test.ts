@@ -68,9 +68,9 @@ const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
  * so a copy a formatter wraps over several lines (`sessionId: auth.sessionId` then `?? undefined` on the next, or a
  * destructuring spread over lines) is found as before; a hit is compared to the allowlist with its whitespace squashed.
  */
-function rawCopies(file: string): string[] {
+function rawCopies(file: string, text: string = read(file)): string[] {
   const allowed = NOT_A_CONTEXT.filter(([f]) => f === file).map(([, line]) => squash(line));
-  const hits = [...read(file).matchAll(new RegExp(RAW_COPY.source, 'g'))].map((m) => squash(m[0]));
+  const hits = [...text.matchAll(new RegExp(RAW_COPY.source, 'g'))].map((m) => squash(m[0]));
   return hits.filter((hit) => !allowed.some((line) => line.includes(hit)));
 }
 
@@ -101,9 +101,16 @@ describe('#7902: MCP tool contexts take the session through mcpContextSessionFie
     }
   });
 
-  it('rawCopies finds a wrapped copy, and clears an allowlisted one with its whitespace squashed', () => {
+  it('rawCopies finds a wrapped copy, and clears an allowlisted one with its whitespace squashed (#8217)', () => {
     const wrapped = 'ctx = {\n  sessionId: auth.sessionId\n    ?? undefined,\n};';
-    expect([...wrapped.matchAll(new RegExp(RAW_COPY.source, 'g'))].map((m) => squash(m[0]))).toEqual(['sessionId: auth.sessionId ?? undefined']);
+    expect(rawCopies('composition/mcp/other.ts', wrapped)).toEqual(['sessionId: auth.sessionId ?? undefined']);
+
+    // The allowlisted line, wrapped by a formatter: cleared in its own file, still a hit in any other file.
+    const [allowedFile, allowedLine] = NOT_A_CONTEXT[0];
+    const wrappedAllowed = allowedLine.replace('auth.sessionId ?? null', 'auth.sessionId\n    ?? null');
+    expect(wrappedAllowed).not.toBe(allowedLine);
+    expect(rawCopies(allowedFile, `x = {\n  ${wrappedAllowed}\n};`)).toEqual([]);
+    expect(rawCopies('composition/mcp/other.ts', `x = {\n  ${wrappedAllowed}\n};`)).toEqual(['sessionId: auth.sessionId ?? null']);
   });
 
   it('every NOT_A_CONTEXT line still exists in its file (a stale entry is removed)', () => {

@@ -2,15 +2,16 @@
  * #7003: the error class a diagnostic log line may name, moved out of `signingKeyUse5815.ts` (#6636) so `team`'s host-key
  * logging can use the same fixed list without importing a resolver file (the #3539 closure test forbids that edge).
  */
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 
 /** The classes the settlement diagnostic may name. A fixed list: an error's own `name`, `code` or constructor is never read. */
 const DIAGNOSTIC_ERROR_CLASSES = [
-  ['PrismaClientKnownRequestError', Prisma.PrismaClientKnownRequestError],
-  ['PrismaClientUnknownRequestError', Prisma.PrismaClientUnknownRequestError],
-  ['PrismaClientValidationError', Prisma.PrismaClientValidationError],
-  ['PrismaClientInitializationError', Prisma.PrismaClientInitializationError],
-  ['PrismaClientRustPanicError', Prisma.PrismaClientRustPanicError],
+  ['PrismaClientKnownRequestError', prismaRuntime.PrismaClientKnownRequestError],
+  ['PrismaClientUnknownRequestError', prismaRuntime.PrismaClientUnknownRequestError],
+  ['PrismaClientValidationError', prismaRuntime.PrismaClientValidationError],
+  ['PrismaClientInitializationError', prismaRuntime.PrismaClientInitializationError],
+  ['PrismaClientRustPanicError', prismaRuntime.PrismaClientRustPanicError],
   ['TypeError', TypeError],
   ['RangeError', RangeError],
   ['ReferenceError', ReferenceError],

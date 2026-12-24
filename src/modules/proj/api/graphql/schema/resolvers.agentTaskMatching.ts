@@ -12,7 +12,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 
 import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
-import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, passesAgentManageGate, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
@@ -173,15 +173,30 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
     const asOf = new Date();
     const state = (await loadWorkerWorkStates(c.db, app.id, asOf, { bySession: true })).find((w) => w.id === found.id);
     if (!state) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+    // #6114 (draft rule 6): the expression TEXT only for whoever manages the Agent it comes from (updateAgent's gate, on the
+    // caller's own identity, never through the App's gate): a team member who reads the load does not read the rule.
+    // Everything else here is a fact of a task in this App, and this door's gate (withReadableApp, cor:agt:050:21 / :23) is
+    // the App's task-read gate itself (`withReadableTask` admits exactly the same callers to each of these tasks), so every
+    // reader of the load may read each task it lists, its weight and the inputs it was judged on included.
+    const hasWeightExpression = state.weighing.expression !== null || state.weighing.expressionInvalid === true;
+    let weightExpression: string | null = null;
+    if (hasWeightExpression) {
+      const agent = await c.db.agent.findUnique({ where: { id: state.weighingAgentId }, select: { organizationId: true, ownerUserId: true, weightExpression: true } });
+      if (agent?.weightExpression && (await passesAgentManageGate(c, agent))) weightExpression = agent.weightExpression;
+    }
     return {
       appId: app.id, workerId: found.id, asOf,
-      openTaskLimit: state.openTaskLimit, waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE,
+      openTaskLimit: state.openTaskLimit, agentOpenTaskLimit: state.agentOpenTaskLimit, workerOpenTaskLimit: state.workerOpenTaskLimit,
+      waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE, hasWeightExpression, weightExpression,
       load: state.openTaskLoadHundredths / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
       hasRoom: underOpenTaskLimit(state),
       // The rows the load was summed from, so the breakdown cannot disagree with the total.
       tasks: state.openTasks.map((t) => ({
         taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
-        reason: t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        reason: t.status === 'started' && t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        taskWeight: t.taskWeightHundredths / WEIGHT_SCALE,
+        basis: t.weighing.basis, expressionResult: t.weighing.expressionResult, fallbackReason: t.weighing.fallbackReason,
+        inputs: t.weighing.inputs.map((i) => ({ name: i.name, value: JSON.stringify(i.value ?? null) })),
       })),
     };
   });
