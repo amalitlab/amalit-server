@@ -22,8 +22,7 @@ vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
 // own timeout stays as the outer backstop. Returns what spawnSync did, plus timedOut.
 const GROUP_RUNNER = `
 const { spawn } = require('node:child_process');
-const { openSync } = require('node:fs');
-const { writeFileSync } = require('node:fs');
+const { openSync, writeFileSync } = require('node:fs');
 const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
 const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
 let timedOut = false;
@@ -56,7 +55,7 @@ function fixture(mode) {
 # #8339: a loaded host makes every fork slow; FIXTURE_SLOW_S is that condition, pinned (a real sleep, not the recording one).
 [ -z "\${FIXTURE_SLOW_S:-}" ] || /bin/sleep "$FIXTURE_SLOW_S"
 # #8339: a child that ignores TERM and holds the pipes, as a hung grandchild would.
-if [ "$MODE" = hang ]; then trap '' TERM HUP; echo $$ > "$FIXTURE/hang.pid"; /bin/sleep 60; fi
+if [ "$MODE" = hang ]; then trap '' TERM HUP; echo $$ > "$FIXTURE/hang.pid"; /bin/sleep 60 & echo $! > "$FIXTURE/hang.sleep.pid"; wait; fi
 case "$1" in
  rev-parse) echo "$FIXTURE";;
  worktree) if [ "$2" = add ]; then mkdir -p "$4/scripts/e2e"; cp "$FIXTURE/stack.sh" "$4/scripts/e2e/stack.sh"; cp "$FIXTURE/compose.fixture" "$4/scripts/e2e/compose.yaml"; fi;;
@@ -373,7 +372,8 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
 // #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
 // ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
 // pipes, would hold the shard until the CI watchdog's 40 minutes.
-// A killed child is a zombie until its parent reaps it, and a container may have no reaping init: a zombie is dead.
+// A killed child is a zombie until its parent reaps it, and a container may have no reaping init: a zombie is dead. Linux only (/proc), like the CI that runs this file.
+// The fixture's `hang` mode is the git shim ignoring TERM/HUP and sleeping 60 s as a grandchild (see the shim above).
 const alive = (pid) => {
   try { process.kill(pid, 0); } catch { return false; }
   try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
@@ -383,12 +383,14 @@ test('a hung child that ignores TERM fails its run at the cap and leaves no proc
   try {
     const t0 = Date.now();
     const r = f.run({ capMs: 1500 });
-    expect(Date.now() - t0).toBeLessThan(15_000);   // the old harness returned at its 20 s cap
-    expect(r.timedOut).toBe(true);
+    // The run must return near its own 1.5 s cap, well before the test's 15 s timeout (which this bound must beat) and the old harness's 20 s cap.
+    expect(Date.now() - t0).toBeLessThan(1500 + 5_000);
+    expect(r.timedOut, `timedOut=${r.timedOut} status=${r.status}: a cap hit reports status 128 or 124, not a run.sh exit`).toBe(true);
     expect(r.status).not.toBe(0);
-    const pid = Number(readFileSync(join(f.dir, 'hang.pid'), 'utf8'));
-    for (let i = 0; i < 20 && alive(pid); i++) spawnSync('/bin/sleep', ['0.1']);
-    expect(alive(pid)).toBe(false);
+    // Both the shim shell and its grandchild sleep must be gone.
+    const pids = ['hang.pid', 'hang.sleep.pid'].map((n) => Number(readFileSync(join(f.dir, n), 'utf8')));
+    for (let i = 0; i < 20 && pids.some(alive); i++) spawnSync('/bin/sleep', ['0.1']);
+    expect(pids.map(alive)).toEqual([false, false]);
   } finally {
     f.clean();
   }
