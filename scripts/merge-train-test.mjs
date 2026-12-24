@@ -338,9 +338,19 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   const entryReals = new Set();
   try { for (const e of readdirSync(realHome)) { try { entryReals.add(realpathSync(join(realHome, e))); } catch { /* a dangling entry has no real path */ } } }
   catch { /* the listing below reports it */ }
-  const shallow = bound.filter((forms) => forms.some((b) => entryReals.has(b) || homes.some((h) =>
-    (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h))));
-  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it, or contain${shallow.length === 1 ? 's' : ''} it` };
+  const atHome = (forms) => forms.some((b) => homes.some((h) => (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h)));
+  const shallow = bound.filter((forms) => atHome(forms) || forms.some((b) => entryReals.has(b)));
+  // #8280 item 4: the two refusals keep their own reasons: a path that IS (or contains) HOME or a direct entry of it, and one that only
+  // LEADS to a direct entry (its real path is that entry's real path). The set of refused paths is the same as before the split.
+  if (shallow.length) {
+    const here = shallow.filter(atHome).length, leads = shallow.length - here;
+    const plural = (n, one, many) => `${n} bound path${n === 1 ? ' ' + one : 's ' + many}`;
+    const parts = [
+      here && `${plural(here, 'is', 'are')} the operator's home directory or a direct entry of it, or contain${here === 1 ? 's' : ''} it`,
+      leads && `${plural(leads, 'leads', 'lead')} to a direct entry of the operator's home directory`,
+    ].filter(Boolean);
+    return { ok: false, reason: `no execution boundary: ${parts.join('; ')}` };
+  }
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
   try { entries = readdirSync(realHome); }
