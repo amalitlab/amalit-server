@@ -736,7 +736,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beforeSeq` would return a message it did not, so it is false on a page that reaches the messages with no seq. Capped by the
 // shared page bounds (default 20, over 200 served as 200, 0 count-only), where `chatHistory` stays uncapped and unchanged.
 // No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.129.0';
+// 0.130.0 — ADDITIVE (GraphQL) (#8378, #2213 S5, cor:api:120:04): `exchangeFoldersPage(connectionId, limit, offset): ExchangeFolderPage!`, `calendarsPage(connectionRef, limit, offset): CalendarInfoPage!` and
+// `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
+// calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
+// calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.130.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

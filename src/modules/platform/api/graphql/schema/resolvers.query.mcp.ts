@@ -7,7 +7,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, pageArgs, pageEnvelope, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { listMcpTools } from '../../../lib/mcpToolClient.js';
 import {
@@ -18,6 +18,41 @@ import {
   MAX_RUN_TOOL_NAME_LENGTH,
   MCP_UPSTREAM_TOOL_RE,
 } from '../../../lib/mcpServers.js';
+
+/**
+ * The gated read behind `mcpServerTools` and `mcpServerToolsPage` (#8378), so the two cannot drift: the server lookup,
+ * the org-member check (null for missing and for a non-member), the typed refusal for a disabled server, one `tools/list`
+ * call, and the admissibility filter, in the upstream's order.
+ */
+async function readAdmissibleMcpTools(ctx: Context, ref: string) {
+  const server = await ctx.db.mcpServer.findUnique({ where: { id: ref } });
+  if (!server || !(await isOrgMemberOrAdmin(ctx, server.organizationId))) return null;
+  // A disabled server's tools fail run-tool resolution, so browsing them
+  // would break this query's what-you-see-is-what-runs contract — answer
+  // typed and loud instead of listing uncallable tools (PR-634 review,
+  // Codex P2). The member can see enabled: false on the mcpServer query.
+  if (!server.enabled) {
+    throw new GraphQLError('This MCP server is disabled — enable it to browse its tools.', {
+      extensions: { code: 'MCP_SERVER_DISABLED' },
+    });
+  }
+  const tools = await listMcpTools({ url: server.url, headers: decryptMcpHeaders(server) });
+  return tools
+    .filter(
+      (t) =>
+        mcpToolAllowed(server, t.name) &&
+        MCP_UPSTREAM_TOOL_RE.test(t.name) &&
+        mcpRunToolName(server.slug, t.name).length <= MAX_RUN_TOOL_NAME_LENGTH,
+    )
+    .map((t) => ({
+      name: t.name,
+      // Third-party content: same cap as the runner path, so the browse
+      // surface can't be inflated by a hostile upstream (PR-634 review).
+      description: t.description ? t.description.slice(0, MAX_MCP_DESCRIPTION_LENGTH) : null,
+      runToolName: mcpRunToolName(server.slug, t.name),
+      inputSchema: t.inputSchema,
+    }));
+}
 
 export const mcpQueries = {
   /**
@@ -66,33 +101,28 @@ export const mcpQueries = {
    * so what this returns IS what a run can call. Org membership required;
    * same null-for-missing posture as `mcpServer`.
    */
-  mcpServerTools: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
-    const server = await ctx.db.mcpServer.findUnique({ where: { id: ref } });
-    if (!server || !(await isOrgMemberOrAdmin(ctx, server.organizationId))) return null;
-    // A disabled server's tools fail run-tool resolution, so browsing them
-    // would break this query's what-you-see-is-what-runs contract — answer
-    // typed and loud instead of listing uncallable tools (PR-634 review,
-    // Codex P2). The member can see enabled: false on the mcpServer query.
-    if (!server.enabled) {
-      throw new GraphQLError('This MCP server is disabled — enable it to browse its tools.', {
-        extensions: { code: 'MCP_SERVER_DISABLED' },
-      });
-    }
-    const tools = await listMcpTools({ url: server.url, headers: decryptMcpHeaders(server) });
-    return tools
-      .filter(
-        (t) =>
-          mcpToolAllowed(server, t.name) &&
-          MCP_UPSTREAM_TOOL_RE.test(t.name) &&
-          mcpRunToolName(server.slug, t.name).length <= MAX_RUN_TOOL_NAME_LENGTH,
-      )
-      .map((t) => ({
-        name: t.name,
-        // Third-party content: same cap as the runner path, so the browse
-        // surface can't be inflated by a hostile upstream (PR-634 review).
-        description: t.description ? t.description.slice(0, MAX_MCP_DESCRIPTION_LENGTH) : null,
-        runToolName: mcpRunToolName(server.slug, t.name),
-        inputSchema: t.inputSchema,
-      }));
+  mcpServerTools: async (_: unknown, { ref }: { ref: string }, ctx: Context) => readAdmissibleMcpTools(ctx, ref),
+
+  /**
+   * #8378 (#2213 S5) — `mcpServerTools` as a page (cor:api:120:04, :02). The same answers in the same order, all before
+   * the tool is called and before anything is counted: null for a missing server and for a non-member alike, then the
+   * typed MCP_SERVER_DISABLED for a member of a disabled server (so a non-member learns nothing about `enabled`).
+   * `total` counts the ADMISSIBLE tools only (allowlist, name grammar, length: what a run can call), so it discloses
+   * nothing about upstream tools a run cannot see. A duplicate upstream name keeps the first and drops the rest before
+   * counting; the page is ordered by `name`, because the upstream order can differ between two calls and each page request
+   * makes a fresh one. A page past the end is an empty page, not null.
+   */
+  mcpServerToolsPage: async (
+    _: unknown,
+    args: { ref: string; limit?: number | null; offset?: number | null },
+    ctx: Context,
+  ) => {
+    const tools = await readAdmissibleMcpTools(ctx, args.ref);
+    if (!tools) return null;
+    const seen = new Set<string>();
+    const unique = tools.filter((t) => (seen.has(t.name) ? false : (seen.add(t.name), true)));
+    unique.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const { take, skip } = pageArgs(args);
+    return pageEnvelope(unique.slice(skip, skip + take), unique.length, skip);
   },
 };

@@ -349,6 +349,37 @@ const USAGE_EVENT_SORT_COLUMNS = {
 } as const;
 type UsageEventSortField = keyof typeof USAGE_EVENT_SORT_COLUMNS;
 
+/**
+ * #8378 (#2213 S5): the gated read behind `exchangeFolders` and `exchangeFoldersPage`, so the two cannot drift: one
+ * `runOwnedEmailOperation` (owner-only, grant scope, unknown connection), one provider call, the tool's own order.
+ */
+async function readExchangeFolders(ctx: Context, connectionId: string) {
+  const { folders } = await runOwnedEmailOperation<{ folders: ToolEmailFolder[] }>(ctx, connectionId, 'list-folders');
+  return folders.map((f) => ({
+    id: f.id,
+    displayName: f.name,
+    totalItemCount: f.totalCount,
+    unreadItemCount: f.unreadCount,
+  }));
+}
+
+/** #8378: the gated read behind `calendars` and `calendarsPage` (grant scope `calendar.read`), in the tool's order. */
+async function readCalendars(ctx: Context, connectionRef: string): Promise<ToolCalendarInfo[]> {
+  const { calendars } = await runOwnedEmailOperation<{ calendars: ToolCalendarInfo[] }>(ctx, connectionRef, 'list-calendars');
+  return calendars;
+}
+
+/**
+ * #8378 (#2213 S5, cor:api:120:02): a page of rows a provider tool returned. The tool's order can differ between two
+ * calls and each page request makes a fresh call, so the page is ordered by the unique `id` (code-unit order, never a
+ * locale collation) before it is sliced; `total` is the number of rows the tool returned for THIS request.
+ */
+function pageOfToolRows<T extends { id: string }>(rows: T[], args: { limit?: number | null; offset?: number | null }) {
+  const { take, skip } = pageArgs(args);
+  const ordered = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return pageEnvelope(ordered.slice(skip, skip + take), ordered.length, skip);
+}
+
 export const sessionQueries = {
     sessions: recordedKeyRead(async (
       _: unknown,
@@ -532,18 +563,22 @@ export const sessionQueries = {
       }));
     },
 
-    exchangeFolders: async (_: unknown, { connectionId }: { connectionId: string }, ctx: Context) => {
-      const { folders } = await runOwnedEmailOperation<{ folders: ToolEmailFolder[] }>(
-        ctx,
-        connectionId,
-        'list-folders',
-      );
-      return folders.map((f) => ({
-        id: f.id,
-        displayName: f.name,
-        totalItemCount: f.totalCount,
-        unreadItemCount: f.unreadCount,
-      }));
+    exchangeFolders: async (_: unknown, { connectionId }: { connectionId: string }, ctx: Context) =>
+      readExchangeFolders(ctx, connectionId),
+
+    /**
+     * #8378 (#2213 S5) — `exchangeFolders` as a page: the same owner-only gate and refusals, in the same order, before
+     * anything is counted (one shared read, {@link readExchangeFolders}). Ordered by `id` (unique), not by the tool's order.
+     * `total` counts the folders the tool returned for this request; paging bounds the response, not the tool call
+     * (cor:api:120:04): each request calls the tool once and caches nothing.
+     */
+    exchangeFoldersPage: async (
+      _: unknown,
+      args: { connectionId: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const rows = await readExchangeFolders(ctx, args.connectionId);
+      return pageOfToolRows(rows, args);
     },
 
     // ── Calendar reads (hadrontool-google-cal) ─────────────────────────
@@ -551,14 +586,15 @@ export const sessionQueries = {
     // runOwnedEmailOperation): interactive owner, or an App holding a
     // ConnectionGrant with the operation's calendar.* scope.
 
-    calendars: async (_: unknown, { connectionRef }: { connectionRef: string }, ctx: Context) => {
-      const { calendars } = await runOwnedEmailOperation<{ calendars: ToolCalendarInfo[] }>(
-        ctx,
-        connectionRef,
-        'list-calendars',
-      );
-      return calendars;
-    },
+    calendars: async (_: unknown, { connectionRef }: { connectionRef: string }, ctx: Context) =>
+      readCalendars(ctx, connectionRef),
+
+    /** #8378 (#2213 S5) — `calendars` as a page; the same gate, ordered by `id`, `total` over the tool's reply (see `exchangeFoldersPage`). */
+    calendarsPage: async (
+      _: unknown,
+      args: { connectionRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => pageOfToolRows(await readCalendars(ctx, args.connectionRef), args),
 
     calendarEvents: async (
       _: unknown,
