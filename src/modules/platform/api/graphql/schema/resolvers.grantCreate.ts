@@ -82,6 +82,10 @@ export const grantCreateMutations = {
         async (txCtx, tx) => {
           // #8379: the caller's session row is fenced through commit before the judgement, as revokeGrant and withdrawGrant do, so a session
           // end cannot commit between it and the insert; one that has already ended is refused as every other worker-gate refusal is.
+          // The worker row is taken FIRST, shared, as the session-superseding bind and withdrawGrant order them (worker, then session): the
+          // reverse order deadlocks with that bind. A session superseded inside this window is refused as GRANT_REQUESTER_NOT_WORKER;
+          // SESSION_SUPERSEDED is the answer for one already ended when the request binds.
+          await tx.$queryRaw`SELECT id FROM workers WHERE id = ${reader.workerId} FOR SHARE`;
           await lockCallerSession(tx, ctx.sessionId);
           if (!(await sessionOpen(tx, ctx.sessionId))) throw notWorker();
           const again = await resolveGrantReader(txCtx);
