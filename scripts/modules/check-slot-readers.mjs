@@ -25,7 +25,8 @@
 //   or list it (`.provide(`, `.providers(`, `.unfilled(`, `.clearForTests(`), so a register read through an alias, a
 //   destructuring or a namespace (`ns.coreNeeds.use(...)`) counts. Any import that is not type-only loads its file.
 // - "Loads the composition" is strict: a chain of STATIC imports from the entry point to `src/composition/hooks.ts`
-//   (or to the memory-only server's `src/composition/memoryOnly/fill.ts`, #6899; `COMPOSITIONS`) in which every link is really executed. An `import()` further down does not count: the e2e sign-in script read a
+//   (or, for an entry point under `src/composition/memoryOnly/` only, to the memory-only server's
+//   `src/composition/memoryOnly/fill.ts`, #6899, #8311; `COMPOSITIONS`, `requiredComposition`) in which every link is really executed. An `import()` further down does not count: the e2e sign-in script read a
 //   slot before it lazily loaded the server (hadron-server#6261). Neither does an import the compiler erases: one
 //   whose names are all `type`, or whose names are never used as values in the file (this repository does not set
 //   `verbatimModuleSyntax`, so `tsc` and `tsx` both drop those). A bare `import '<path>'` always counts.
@@ -64,6 +65,14 @@ const NOT_A_READ = new Set(['provide', 'providers', 'unfilled', 'clearForTests']
  * composed when a chain of static imports reaches either.
  */
 export const COMPOSITIONS = ['src/composition/hooks.ts', 'src/composition/memoryOnly/fill.ts'];
+/**
+ * The composition an entry point must load is the one that matches it (hadron-server#8311): a file under `MEMORY_ONLY_DIR` is
+ * the memory-only server's and must reach `memoryOnly/fill.ts`; every other entry point must reach `hooks.ts`. A script that
+ * loads the memory-only fill fills a few registers and leaves the rest of the full server's unfilled; the memory-only server
+ * that loads `hooks.ts` is no memory-only server. Neither is composed.
+ */
+const MEMORY_ONLY_DIR = 'src/composition/memoryOnly/';
+const requiredComposition = (entry) => (entry.startsWith(MEMORY_ONLY_DIR) ? COMPOSITIONS[1] : COMPOSITIONS[0]);
 const ENTRY_GUARD = /isProcessEntry\(|import\.meta\.url\s*===|process\.argv\[1\]|isMainModule|require\.main\s*===/;
 const JS_FILE = /\.(mjs|cjs|js)$/;
 /**
@@ -258,9 +267,10 @@ export function slotReach(root) {
 
   const entries = files.filter((f) => !isTest(f) && (f.startsWith('scripts/') || f.startsWith('prisma/') || launched.has(f) || ENTRY_GUARD.test(texts.get(f)))).sort();
   const composedBy = (entry) => {
+    const required = requiredComposition(entry);
     const seen = new Set([entry]);
     const q = [entry];
-    while (q.length) { const x = q.shift(); if (COMPOSITIONS.includes(x)) return true; for (const y of info.get(x)?.statics ?? []) if (!seen.has(y)) { seen.add(y); q.push(y); } }
+    while (q.length) { const x = q.shift(); if (x === required) return true; for (const y of info.get(x)?.statics ?? []) if (!seen.has(y)) { seen.add(y); q.push(y); } }
     return false;
   };
   const reaching = [];

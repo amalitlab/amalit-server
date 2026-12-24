@@ -160,7 +160,6 @@ export function withModuleEntries(
   return out;
 }
 
-
 /**
  * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.
  * #1302: `specDocument` reads and renders the whole document for `{ markdown }` as much as for `entries`.
