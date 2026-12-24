@@ -329,13 +329,20 @@ it('a later shared chat turn after App membership loss is refused FORBIDDEN, per
  const caller={...context(outsiderId),appId:orgApp.id};
  const started=await mutation.startChat({}, {agentRef: agentId,scope:'shared'},caller);
  expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ // A chat message is a node of the chat's memory at `<chatId>:messages:<n>` (sendChatMessage's msgLoc), so the message count is the
+ // real store; the control turn must grow it, or a refused turn that persisted nothing would prove nothing.
+ const messages=()=>db.node.count({where:{loc:{startsWith:`${started.chatId}:messages:`}}});
+ const beforeControl=await messages();
  expect((await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Member control'},caller)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBeGreaterThan(beforeControl);
  await db.appMember.deleteMany({where:{appId:orgApp.id,userId:outsiderId}});
  expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:outsiderId,deletedAt:null}})).not.toBeNull();
  const nodes=await db.node.count();
+ const kept=await messages();
  const refused=await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Continue'},caller).then(()=>null,(error:unknown)=>error);
  expect(refused).toMatchObject({extensions:{code:'FORBIDDEN'}});
- expect(JSON.stringify(refused)+String((refused as Error).message)).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(JSON.stringify(refused,Object.getOwnPropertyNames(refused))).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBe(kept);
  expect(await db.node.count()).toBe(nodes);
  expect(await db.node.count({where:{content:'Continue'}})).toBe(0);
 });
