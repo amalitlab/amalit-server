@@ -17,7 +17,7 @@
  *
  * LOCK ORDER at completion (all locks before the ONE clock read): the authority anchors (App, org, owner; shared); the secret rows of
  * every `secret.reveal` item in ascending secret id, then the held workers FOR SHARE in ascending id; the App row; the ceremony; the
- * signer's org membership FOR SHARE; every offered item's GRANT FOR UPDATE in ASCENDING grant id, each its own statement (so a race pin
+ * signer's App and org memberships FOR SHARE (`lockAppManagerMemberships`, #8365); every offered item's GRANT FOR UPDATE in ASCENDING grant id, each its own statement (so a race pin
  * can pause between them); the selection; every offered item's request in ascending grant id; the signer's credential. Every other
  * writer that ends an item takes the grant rows first (ascending) and then the request or the selection, so no order cycles.
  */
@@ -40,6 +40,7 @@ import { effectiveRequestState } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal } from './grantRequests.js';
 import * as grantLocks from './grantActivationLocks.js';
 import { CeremonyRefused } from '../../../auth/lib/signing/signingCeremony.js';
+import { lockAppManagerMemberships } from '../auth/appManagement.js';
 import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
@@ -287,9 +288,9 @@ async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { cerem
     SELECT challenge_hash, browser_nonce_hash, consumed_at, expires_at FROM passkey_ceremonies
      WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SELECTION_SIGN' AND user_id = ${loc.signerId} FOR UPDATE`;
   if (!cer) throw new CeremonyRefused();
-  if (loc.app.organizationId) {
-    await tx.$queryRaw`SELECT 1 FROM org_members WHERE organization_id = ${loc.app.organizationId} AND user_id = ${loc.signerId} FOR SHARE`;
-  }
+  // #8365: the signer's App and org memberships, as the one-grant completion and the GraphQL manage doors hold them: an owner-role
+  // App member is a manager (cor:acl:140:04), and self-leave deletes that row without the App authority anchor.
+  await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
   // Every grant FOR UPDATE, ascending, each its own statement, through the module export so a race pin can pause between them.
   for (const id of loc.ids) if (!(await grantLocks.lockGrantForSigning(tx, id, loc.appId))) throw new CeremonyRefused();
   const grants = new Map<string, GrantRow>();
