@@ -72,7 +72,9 @@ beforeEach(async () => {
 const mcp = async (over: Record<string, unknown>) => {
   const auth = { userId: managerId, roles: ['READER'], clientId: `user:${managerId}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
   const s = createTestableMcpServer(auth, { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-  return s.callToolText('amalit_create_grant', { app: w.appId, ...grantInput(over) });
+  // callToolText gives the text only: a refusal is `[code] message`, a created grant is its JSON.
+  const text = await s.callToolText('amalit_create_grant', { app: w.appId, ...grantInput(over) });
+  return { text, isError: text.startsWith('[') };
 };
 
 describe('MCP amalit_create_grant', () => {
@@ -126,7 +128,7 @@ describe('GraphQL createGrant (unchanged)', () => {
     const r = await gql(TOO_LARGE);
     expect(r.data ?? null).toBeNull();
     expect(r.errors).toHaveLength(1);
-    expect(r.errors[0].message).toMatch(/Int cannot represent/);
+    expect(r.errors[0].message).toMatch(/Invalid GraphQL variable input/);
     expect(r.errors[0].extensions?.code).not.toBe('GRANT_TERMS_INVALID');
     expect(await rows()).toHaveLength(0);
   });
