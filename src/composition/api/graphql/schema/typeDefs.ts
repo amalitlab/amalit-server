@@ -8880,6 +8880,29 @@ const restTypeDefs = `#graphql
     chatHistory(chatId: String!, limit: Int, beforeSeq: Int): [ChatMessage!]!
 
     """
+    #2212 A4 (hrn:node:hadronmemory.com:specs:cor:api:120:04): chatHistory as a page. The same gate and refusals as
+    chatHistory (unauthenticated; Forbidden for an impersonated session; chat not found when no chat you may read
+    matches; Forbidden when its memory is not readable), the same window (the newest limit messages, after beforeSeq),
+    the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
+    key answers SESSION_EXPIRED, and each message returned is recorded as read.
+
+    total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
+    it: it is a position, not a filter.
+
+    hasMore is true only if passing the lowest seq on this page as beforeSeq would return at least one message this
+    page did not. A page that reaches the messages with no seq (pre-#919 transcripts; they are the oldest,
+    hrn:node:hadronmemory.com:specs:cor:cht:050:02) offers no such cursor, so it answers false even when older
+    seq-less messages exist: they are counted in total and readable through chatHistory
+    (hrn:node:hadronmemory.com:specs:cor:cht:050:01: a cursor is not a completeness guarantee). Two legacy messages
+    sharing a seq (#992) are not split: the cursor at that seq excludes both, and hasMore says so.
+
+    Capped, where chatHistory is not: default page 20, limit: 0 is count-only (no messages; hasMore says whether this
+    cursor has any), a negative limit is 0, and a limit over 200 is served as 200, never refused. There is no offset
+    and no nextCursor: page back with beforeSeq.
+    """
+    chatHistoryPage(chatId: String!, limit: Int, beforeSeq: Int): ChatMessagePage!
+
+    """
     Read a team App's chat (#939), seq-ordered ascending, as a uniform
     { items, total } page. sinceSeq is a watermark cursor: only messages with
     seq STRICTLY GREATER than it are returned (pass the last seq you have
@@ -13899,6 +13922,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): pass as after to read the next page; null exactly when no task remains, and on a count-only page (limit 0). An offset page that has more rows also hands one out."
     nextCursor: String
+  }
+
+  "#2212 A4 — one page of a chat's messages, oldest-first, counted over the whole chat. See chatHistoryPage for hasMore."
+  type ChatMessagePage {
+    items: [ChatMessage!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
