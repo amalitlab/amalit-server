@@ -75,7 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialReaches, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialReaches, credentialReachesAgent, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import {
   granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
 } from '../../../lib/auth/granteeShareAccess.js';
@@ -437,19 +437,29 @@ export async function resolveReadableMemoryId(
   ctx: Context,
   memoryRef: string,
 ): Promise<string | null> {
-  let resolvedId: string;
+  const resolvedId = await resolveMemoryIdOrNull(ctx, memoryRef);
+  return resolvedId === null ? null : readableMemoryIdOrNull(ctx, resolvedId);
+}
+
+/**
+ * The resolve half of {@link resolveReadableMemoryId}: the memory's id, or null for a genuine miss. Only a miss
+ * collapses (no existence disclosure); a malformed URN or an unexpected DB/runtime error propagates rather than
+ * masquerade as "empty graph", mirroring the Query.memory(id:) resolver. Split out so the graph view's cursor path
+ * (#471), which must name its cursor's binding before it gates, resolves exactly as the offset path does.
+ */
+export async function resolveMemoryIdOrNull(ctx: Context, memoryRef: string): Promise<string | null> {
   try {
-    ({ id: resolvedId } = await resolveMemoryRef(ctx.db, memoryRef));
+    return (await resolveMemoryRef(ctx.db, memoryRef)).id;
   } catch (e) {
-    // Only a genuine miss collapses to an empty page (no existence disclosure).
-    // A malformed URN or an unexpected DB/runtime error must propagate rather
-    // than masquerade as "empty graph" — mirrors the Query.memory(id:) resolver.
     if (e instanceof MemoryNotFoundError) return null;
     throw e;
   }
+}
+
+/** The gate half of {@link resolveReadableMemoryId}: the id when the caller may read the memory's nodes, else null. */
+export async function readableMemoryIdOrNull(ctx: Context, resolvedId: string): Promise<string | null> {
   const accessible = await getAccessibleMemoryIds(ctx, resolvedId);
-  if (!accessible.includes(resolvedId)) return null;
-  return resolvedId;
+  return accessible.includes(resolvedId) ? resolvedId : null;
 }
 
 /**
@@ -1237,7 +1247,7 @@ export async function passesAgentManageGate(
  */
 export async function requireReadableAgent(
   ctx: ContextBase,
-  agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
+  agent: Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
 ): Promise<void> {
   if (!agent || agent.deletedAt) throw new AgentNotFoundError(ref);
@@ -1251,16 +1261,18 @@ export async function requireReadableAgent(
  */
 export async function agentRowReadable(
   ctx: ContextBase,
-  agent: Pick<Agent, 'visibility' | 'organizationId' | 'ownerUserId'>,
+  agent: Pick<Agent, 'id' | 'visibility' | 'organizationId' | 'ownerUserId'>,
 ): Promise<boolean> {
   if (agent.visibility === 'PUBLIC') return true;
   try {
     await requireAgentAccess(ctx, agent, 'READER');
-    return true;
   } catch (e) {
     if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
     return false;
   }
+  // hadron-internal#203 (cor:dmo:050:12): a worker session's credential keeps only the Agents of its own App's owner, or
+  // those installed in a live App of that owner; every other caller keeps the READER answer.
+  return credentialReachesAgent(ctx.db, ctx, agent);
 }
 
 /**

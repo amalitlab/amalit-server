@@ -19,7 +19,9 @@ import {
   withAuthorizedMemoryTx,
   withAuthorizedTx,
 } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
-import { isClient, requireClient } from '../../shared/integrations/db/dbClient.js';
+import { isClient, requireClient, requireTransaction } from '../../shared/integrations/db/dbClient.js';
+import { isRequestContext, requireRequestContext, type ContextBase } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { ensurePeriodGrant } from '../../modules/billing/lib/metering/periodGrant.js';
 
 /** Compile-time pins. Never called: vitest does not typecheck, `pnpm tsc --noEmit` does. */
 export async function compileTimePins(ctx: AuthRequest, tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]): Promise<void> {
@@ -32,6 +34,10 @@ export async function compileTimePins(ctx: AuthRequest, tx: Parameters<Parameter
     await txCtx.db.$disconnect();
     // @ts-expect-error ... no $extends
     txCtx.db.$extends({});
+    // @ts-expect-error ... no $on (#7856 item 3)
+    txCtx.db.$on('query', () => undefined);
+    // @ts-expect-error ensurePeriodGrant takes a full client: its write must never run in a transaction (#7856 item 4, cor:dmo:170:12)
+    await ensurePeriodGrant(txCtx.db, { userId: 'u' }, new Date());
   }, async () => undefined);
   await withAuthorizedMemoryTx(ctx, 'm', [], async (txCtx) => {
     // @ts-expect-error the memory variant hands out a TxContext too
@@ -72,6 +78,33 @@ describe('#7659 the transaction context at run time', () => {
   });
 });
 
+describe('#7856 the guards that tell a request from a transaction', () => {
+  const fake = (withTransaction: boolean) => (withTransaction ? { $transaction: () => undefined } : {}) as never;
+
+  it('isClient and isRequestContext read the $transaction function, not the key', () => {
+    expect(isClient(fake(true))).toBe(true);
+    expect(isClient(fake(false))).toBe(false);
+    expect(isClient({ $transaction: 1 } as never)).toBe(false);
+    expect(isRequestContext({ db: fake(true) } as ContextBase)).toBe(true);
+    expect(isRequestContext({ db: fake(false) } as ContextBase)).toBe(false);
+  });
+
+  it('requireRequestContext throws for a transaction context and returns a request context as it is', async () => {
+    const request = { db, userId: 'u' } as unknown as ContextBase;
+    expect(requireRequestContext(request)).toBe(request);
+    await db.$transaction(async (tx) => {
+      expect(() => requireRequestContext(withoutRequestCaches(request as AuthRequest, tx))).toThrow(/request context is required/);
+    });
+  });
+
+  it('requireTransaction returns a transaction client as it is and refuses a full client', async () => {
+    expect(() => requireTransaction(db)).toThrow(/transaction client is required/);
+    await db.$transaction(async (tx) => {
+      expect(requireTransaction(tx)).toBe(tx);
+    });
+  });
+});
+
 /** Every non-test source file under src/, as [path, text]. */
 function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
   return readdirSync(dir).flatMap((name) => {
@@ -86,6 +119,34 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
     // Test doubles under a `test/` folder (a plain object posing as a client) are not production code.
     const casts = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && /\bas\s+(unknown\s+as\s+)?PrismaClient\b/.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
     expect(casts).toEqual(['src/shared/integrations/db/client.ts']);
+  });
+
+  it('no transaction context is hidden behind a cast to Context (#7856 item 2): `txCtx as Context` and `liveTxContext(..) as Context` are gone', () => {
+    const hidden = /\btxCtx\s+as\s+(?:unknown\s+as\s+)?Context\b|liveTxContext\([^)]*\)\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/;
+    const sites = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && hidden.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    expect(sites).toEqual([]);
+  });
+
+  it('a rebuilt transaction context `{ ...ctx, db: tx } as Context` may only fall in number: these files still hold one, no new file may (#7856 item 2)', () => {
+    const rebuilt = /db:\s*(?:tx|lockedTx)\s*(?:,[^}]*)?\}\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/;
+    const known = [
+      'src/modules/core/controller/operations/assetMemoryWriteGate.ts',
+      'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts',
+      'src/modules/core/lib/signing/requestCeremony.ts',
+      'src/modules/core/lib/signing/requests.ts',
+      'src/modules/platform/api/graphql/schema/resolvers.secret.ts',
+      'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts',
+      'src/modules/platform/lib/secrets/changeRequests.ts',
+      'src/modules/platform/lib/secrets/readClientReveal.ts',
+      'src/modules/platform/lib/signing/grantCeremony.ts',
+      'src/modules/platform/lib/workerSessionCredential.ts',
+      'src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts',
+      'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts',
+      'src/modules/team/api/graphql/schema/resolvers.ticker.ts',
+      'src/modules/team/lib/tickers/tickActions.ts',
+    ];
+    const sites = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && rebuilt.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    expect(sites.filter((f) => !known.includes(f))).toEqual([]);
   });
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {

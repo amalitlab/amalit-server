@@ -20,6 +20,7 @@ import { appKeyCaller, refuseSessionBound } from '../../../lib/appKeyScopes/scop
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { appendManagerInstructionEvent, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from './resolvers.instruction.js';
+import { requireTransaction } from '../../../../../shared/integrations/db/dbClient.js';
 
 // ── Errors ────────────────────────────────────────────────────────────────
 
@@ -223,7 +224,7 @@ export async function admitOnHolderRight(
   ctx: ContextBase, app: TaskApp, actor: TaskActor, instructed: ManagerInstruction, holderRight: () => boolean | Promise<boolean>,
 ): Promise<boolean> {
   if (ctx.impersonation) return false;
-  await lockCallerSession(ctx.db as Prisma.TransactionClient, ctx.sessionId);
+  await lockCallerSession(requireTransaction(ctx.db), ctx.sessionId);
   let admission: ActAdmission;
   try {
     admission = await requireInstructedActKeepingRuns(

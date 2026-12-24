@@ -17,7 +17,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { sessionCredentialReachesAgent } from '../../../lib/auth/sessionCredentialReach.js';
+import { sessionCredentialAgentWhere } from '../../../lib/auth/sessionCredentialReach.js';
 import { credentialIsNarrowed } from '../../../../core/lib/auth/credentialReach.js';
 import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
@@ -67,6 +67,35 @@ async function canManageResolvedConfig(ctx: Context, config: AiServiceConfigRow,
     if (!(error instanceof GraphQLError) || error.extensions.code !== 'FORBIDDEN') throw error;
     return false;
   }
+}
+
+/**
+ * The gated read behind `resolveAiServiceConfigs` and `resolveAiServiceConfigsPage` (#8375): the full deduped set,
+ * innermost owner winning per name, in `name` order (`resolveAiConfigs`). Both fields call it so they cannot drift.
+ *
+ * 007-entity-id-or-urn: appRef/agentRef may be ID or URN. A ref that doesn't resolve to a row simply contributes
+ * nothing to the walk. Masked picker: ALL App members may list the configs their chat context can resolve (not just
+ * org admins, no key material leaves). #1946: the App gate runs BEFORE the Agent is resolved, and for an App member
+ * "not installed in this App" answers exactly as "no such Agent" (Holger's ruling A, team chat #11863): one answer, no id.
+ */
+async function readGatedAiServiceConfigs(ctx: Context, args: { appRef?: string | null; agentRef?: string | null }) {
+  const { appRef, agentRef } = args;
+  const resolvedAppId = appRef ? (await resolveAppRef(ctx.db, appRef)).id : null;
+  await requireAiConfigPickerAccess(ctx, resolvedAppId, null);
+  let resolvedAgentId: string | null = null;
+  if (agentRef) {
+    resolvedAgentId = (await resolveAgentRef(ctx.db, agentRef)).id;
+    if (!isPlatformAdmin(ctx) && !(await isAgentInstalledAndLicensed(ctx.db, resolvedAppId!, resolvedAgentId))) {
+      throw new AgentNotFoundError(agentRef);
+    }
+  }
+  return resolveAiConfigs(ctx.db, { appId: resolvedAppId, agentId: resolvedAgentId });
+}
+
+/** One picker row: the masked view, with `params` and `apiKeyPreview` nulled unless the caller manages the config. */
+async function maskPickerRow(ctx: Context, config: AiServiceConfigRow) {
+  const masked = toGqlAiServiceConfigForPicker(config);
+  return await canManageResolvedConfig(ctx, config) ? masked : { ...masked, params: null, apiKeyPreview: null };
 }
 
 /**
@@ -224,11 +253,9 @@ export const agentQueries = {
         // memories PUBLIC carve-out, #362); non-public needs READER. #1944: the
         // shared read gate answers a denied Agent exactly like an absent one,
         // so both come back null here, never FORBIDDEN.
+        // hadron-internal#202/#203 (cor:dmo:050:12): the gate also keeps a worker session's credential to the Agents of its
+        // own App's owner (or installed in a live App of that owner) and the PUBLIC ones; another is answered as absent.
         await requireReadableAgent(ctx, agent, ref);
-        // hadron-internal#202 (cor:dmo:050:12): a worker session's credential reads an Agent of its own App's owner or
-        // installed in an App of that owner, or a PUBLIC one (which every caller reads); another is answered as an absent one.
-        if (credentialIsNarrowed(ctx) && agent!.visibility !== 'PUBLIC'
-          && !(ctx.workerCredential?.id && (await sessionCredentialReachesAgent(ctx.db, ctx.workerCredential.id, agent!)))) throw new AgentNotFoundError(ref);
         return agent;
       } catch (e) {
         // Genuine miss (AgentNotFoundError) → null. A malformed /
@@ -365,6 +392,13 @@ export const agentQueries = {
           }
           where = { ...filters, OR: ownerClauses };
         }
+      }
+      // hadron-internal#203 (cor:dmo:050:12): a worker session's credential lists only the Agents of its own App's owner
+      // and those installed in a live App of that owner, in every view; a credential that reaches none lists none.
+      if (credentialIsNarrowed(ctx)) {
+        const reach = ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ctx.db, ctx.workerCredential.id) : null;
+        if (!reach) return { items: [], total: 0 };
+        where = { AND: [where, reach] };
       }
       const [total, items] = await Promise.all([
         ctx.db.agent.count({ where }),
@@ -585,36 +619,31 @@ export const agentQueries = {
 
     resolveAiServiceConfigs: async (
       _: unknown,
-      { appRef, agentRef }: { appRef?: string | null; agentRef?: string | null },
+      args: { appRef?: string | null; agentRef?: string | null },
       ctx: Context,
     ) => {
       try {
-        // 007-entity-id-or-urn: appRef/agentRef may be ID or URN. A ref that
-        // doesn't resolve to a row simply contributes nothing to the walk.
-        const resolvedAppId = appRef ? (await resolveAppRef(ctx.db, appRef)).id : null;
-        // Masked picker: ALL App members may list the configs their chat
-        // context can resolve (not just org admins — no key material leaves).
-        // #1946: the App gate runs BEFORE the Agent is resolved, and for an App
-        // member "not installed in this App" answers exactly as "no such Agent"
-        // (Holger's ruling A, team chat #11863): one answer, no id.
-        await requireAiConfigPickerAccess(ctx, resolvedAppId, null);
-        let resolvedAgentId: string | null = null;
-        if (agentRef) {
-          resolvedAgentId = (await resolveAgentRef(ctx.db, agentRef)).id;
-          if (!isPlatformAdmin(ctx) && !(await isAgentInstalledAndLicensed(ctx.db, resolvedAppId!, resolvedAgentId))) {
-            throw new AgentNotFoundError(agentRef);
-          }
-        }
-        const resolved = await resolveAiConfigs(ctx.db, {
-          appId: resolvedAppId,
-          agentId: resolvedAgentId,
-        });
-        return await Promise.all(resolved.map(async ({ config }) => {
-          const masked = toGqlAiServiceConfigForPicker(config);
-          return await canManageResolvedConfig(ctx, config)
-            ? masked
-            : { ...masked, params: null, apiKeyPreview: null };
-        }));
+        const resolved = await readGatedAiServiceConfigs(ctx, args);
+        return await Promise.all(resolved.map(({ config }) => maskPickerRow(ctx, config)));
+      } catch (e) {
+        rethrowAiConfigTyped(e);
+      }
+    },
+
+    // #8375 (#2213 S4, cor:api:120:04): `resolveAiServiceConfigs` as a page. The same gate, refusals and rows in the same
+    // order (the deduped walk, `name` order, unique after the dedup so offsets are repeatable), with the real total. The
+    // gate runs once, before anything is counted, so `total` discloses nothing to a refused caller; only the rows on the
+    // page are masked (masking hides fields, never rows, so `total` counts every config the caller may list).
+    resolveAiServiceConfigsPage: async (
+      _: unknown,
+      args: { appRef?: string | null; agentRef?: string | null; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      try {
+        const resolved = await readGatedAiServiceConfigs(ctx, args);
+        const { take, skip } = pageArgs(args);
+        const items = await Promise.all(resolved.slice(skip, skip + take).map(({ config }) => maskPickerRow(ctx, config)));
+        return pageEnvelope(items, resolved.length, skip);
       } catch (e) {
         rethrowAiConfigTyped(e);
       }

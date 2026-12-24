@@ -2971,8 +2971,8 @@ const restTypeDefs = `#graphql
     UNAUTHENTICATED signed out; FORBIDDEN for an App key, run, worker session or impersonation. No platform-admin bypass.
     An App is named only when you may see it; any other row has 'app' and its attacher null and carries nothing of the App
     (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Only links that can be
-    detached are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
-    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
+    detached now are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
+    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then the App, then the attacher (no ceiling: 'total' is exact); limit default 20, cap 200, 0 = count only
     (hrn:node:hadronmemory.com:specs:cor:api:120:02).
     """
     appLinksPage(limit: Int, offset: Int): MemoryAppLinksPage
@@ -8778,6 +8778,14 @@ const restTypeDefs = `#graphql
     resolveAiServiceConfigs(appRef: ID, agentRef: ID): [AiServiceConfig!]!
 
     """
+    #8375 (#2213 S4, hrn:node:hadronmemory.com:specs:cor:api:120:04): \`resolveAiServiceConfigs\` as a page. The same read gate, refusals
+    (an Agent not installed in the App answers as no such Agent) and per-row masking, answered before anything is counted. The rows are
+    the deduped set (innermost owner wins per name) in \`name\` order, which is unique after the dedup, so an offset is repeatable;
+    \`total\` counts every config the caller may list, masked rows included. Offset paging only, no cursor.
+    """
+    resolveAiServiceConfigsPage(appRef: ID, agentRef: ID, limit: Int, offset: Int): AiServiceConfigPage!
+
+    """
     #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): what a chat of this App may choose from — the App's OWN enabled AI configs plus one
     \`default\` entry, which resolves through the App -> Agent -> Org -> Host walk at turn time (a person's App reaches only its own and its Agent's configurations, #5075). Send an entry's
     \`value\` back as the chat's aiConfigChoice. Never a key, key preview, params or endpoint. Any App member, or the owner of a personal App, may
@@ -13956,6 +13964,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
     nextCursor: String
+  }
+
+  "#8375 (#2213 S4) — one page of the masked AI configs a chat context can resolve."
+  type AiServiceConfigPage {
+    items: [AiServiceConfig!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2213 — one page of the caller's own user API keys."

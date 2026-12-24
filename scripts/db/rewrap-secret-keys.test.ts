@@ -16,7 +16,10 @@ import { generateId } from '../../src/shared/lib/id.js';
 import { decryptBytesAad, encryptBytesAad } from '../../src/shared/lib/tokenCrypto.js';
 import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
 import { main, type SecretRewrapToolIo } from './rewrap-secret-keys.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
 import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
+
+const caps = await suiteRoleCapabilities();
 
 /** #4553 §10 F3 (G4): a library re-wrap that reports success but wrote nothing, so the tool's own AFTER check is tested. */
 const fake = vi.hoisted(() => ({ silentRewrap: false, skipBefore: false }));
@@ -264,7 +267,8 @@ describe('secrets-root re-wrap tool: the run', () => {
 });
 
 describe('secrets-root re-wrap tool: the credential (#4573)', () => {
-  it('the serve role is refused by name, exits 1, and changes nothing: keys, root check, and no URL or password in the log', async () => {
+  // #8028: creates a role (CREATEROLE or a superuser); skips, visibly, under the merge train's role, and runs in hosted CI.
+  it.skipIf(!caps.createRole)('the serve role is refused by name, exits 1, and changes nothing: keys, root check, and no URL or password in the log', async () => {
     await mint();
     const before = await wrapped();
     const role = `rewrap_serve_${randomBytes(5).toString('hex')}`;

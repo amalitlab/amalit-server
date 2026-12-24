@@ -617,6 +617,13 @@
       "resolver": "src/modules/billing/api/graphql/schema/resolvers.metering.ts::aiModelPrices",
       "target": "AiModelPrice"
     },
+    "AiServiceConfigPage.items": {
+      "class": "parent-implies-child",
+      "audience": "any member of the App (or the owner of a person's App, or a platform admin) through requireAiConfigPickerAccess, run once before the Agent is resolved; an Agent not installed in the App answers as no such Agent; each row is the masked picker view, params and apiKeyPreview nulled unless canManageResolvedConfig (#8375)",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.agent.ts::readGatedAiServiceConfigs",
+      "gate": "requireAiConfigPickerAccess",
+      "target": "AiServiceConfig"
+    },
     "AiServiceConfigsPage.items": {
       "class": "parent-implies-child",
       "audience": "owner admins of the filtered owner (requireAiConfigOwnerAdmin) or a platform admin; aiServiceConfig(ref) uses the same gate; carries hasApiKey/apiKeyPreview only",
@@ -2344,7 +2351,7 @@
     "TeamRole.roleAgent": {
       "class": "self-gated",
       "resolver": "src/modules/team/api/graphql/schema/resolvers.teamRole.ts::buildTeamRole",
-      "gate": "requireAgentAccess",
+      "gate": "agentRowReadable",
       "target": "Agent"
     },
     "TeamRolesPage.items": {

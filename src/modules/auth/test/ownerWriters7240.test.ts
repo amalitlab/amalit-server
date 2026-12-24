@@ -34,7 +34,7 @@ const WRITERS: Record<string, Entry> = {
   [`${ORG}#acceptInvitation`]: { exempt: 'carries a gated invitation\'s role; older OWNER invitations grandfathered per QQV = A', writes: 2 },
   [`${ORG}#createOrganization`]: { exempt: 'not a grant to another person: the creator owns their own new organization', writes: 1 },
   // QQW = A (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QQW).
-  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (platform admin plus both accounts\' fresh-login consent); its user_invitations write only retargets sender and new user', writes: 3 },
+  'src/modules/auth/controller/operations/mergeUsers.ts#runMergeTxn': { exempt: 'out of scope per QQW = A: OWNER carried between one person\'s two accounts (the merge\'s starter plus both accounts\' fresh-login consent, #8145); its user_invitations write only retargets sender and new user', writes: 3 },
   [`${ORG}#inviteUser`]: { exempt: `${CANNOT}an invitation to no organization, as READER`, writes: 1 },
   [`${ORG}#removeOrgMember`]: { exempt: `${CANNOT}sets deletedAt only`, writes: 1 },
   'src/modules/auth/controller/operations/deleteUser.ts#runDeletionTxn': { exempt: `${CANNOT}soft-deletes the deleted person's memberships`, writes: 1 },
