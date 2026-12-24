@@ -400,7 +400,7 @@ export const prProtocolMutations = {
       if (!await tx.agentTask.count({ where: { id: row.parentTaskId, appId: app.id } })) throw taskError('TASK_NOT_FOUND', 'Build task not found.');
       const head = headValue(args.head), slot = slotValue(args.slot);
       const buildEvents = await taskEvents(tx, [row.parentTaskId]);
-      frozen(buildEvents, row.parentTaskId, head, 'REVIEW_HEAD_MISMATCH', `Bind at the build task's frozen head (pr freeze records it). If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`);
+      frozen(buildEvents, row.parentTaskId, head, 'REVIEW_HEAD_MISMATCH', `Bind at the build task's frozen head, which only the build task's assignee records (pr freeze). If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`);
       if (!scheduled(buildEvents, row.parentTaskId).includes(slot)) throw taskError('REVIEW_SLOT_UNKNOWN', 'The slot is not scheduled.');
       const siblings = await tx.agentTask.findMany({ where: { appId: app.id, parentTaskId: row.parentTaskId }, select: { id: true } });
       const history = await taskEvents(tx, siblings.map(s => s.id));
