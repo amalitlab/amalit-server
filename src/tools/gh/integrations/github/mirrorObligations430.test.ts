@@ -145,12 +145,20 @@ beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   await cleanDb(db);
 });
-afterEach(() => {
+afterEach(async () => {
+  // #8335: a test vitest abandons (a timeout) must not leave the legacy-shaped CHECK in this worker's clone.
+  await releaseLegacyTable();
   vi.restoreAllMocks();
   rmSync(env.root, { recursive: true, force: true });
   rmSync(env.bare, { recursive: true, force: true });
 });
 
+
+/**
+ * #8335: what afterEach runs after vitest abandons a test mid-way. It ends the legacy-table connection a still-running
+ * `landOnLegacyTable` holds, if any; nothing yet (the red pin (n) shows the legacy shape outlives the test).
+ */
+async function releaseLegacyTable(): Promise<void> {}
 
 const rows = () => db.gitMirrorObligation.findMany({ where: { memoryId }, orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }, { removeLoc: 'asc' }] });
 const row = (extra: Partial<MirrorObligationRef> = {}) => ({
@@ -452,7 +460,7 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
    * assertion), so everything from the first DDL on runs inside the try. Cleanup steps are each attempted and none replaces
    * the error that came first (an AggregateError carries both).
    */
-  async function landOnLegacyTable(migrationFile: string): Promise<void> {
+  async function landOnLegacyTable(migrationFile: string, beforeMigration?: () => void): Promise<void> {
     await setup();
     let failure: unknown;
     try {
@@ -473,6 +481,7 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
       await insertObligation('legacy-not-cloned', 'NOT_CLONED', 'NOT_CLONED');
       const before = await snapshot();
       expect(before).toHaveLength(15);
+      beforeMigration?.(); // #8335's pin (n) abandons the test here, with the legacy CHECK in place
       // psql, one file, ON_ERROR_STOP: the same runner the test globalSetup uses. It autocommits each statement, which
       // `prisma migrate deploy` does not, so this proves the file's SQL against the data, not Prisma's transaction handling.
       await runPsqlFile(migrationFile);
@@ -510,4 +519,22 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     expect(await constraintDef()).toContain('PENDING'); // the legacy-shaped CHECK is gone
     expect(await db.gitMirrorObligation.count()).toBe(0);
   });
+
+  it('(n) a test abandoned mid-way (a vitest timeout) leaves the current invariants, and the next cleanDb passes (#8335)', async () => {
+    // Train 256: (l) and (m) hit the 5 s timeout under load while the legacy CHECK was in place, and every later file
+    // in that worker failed at cleanDb. Stall the migration step, abandon the test the way vitest does (afterEach runs,
+    // the test body is left running), then look from another connection, as the next test does.
+    const stall = join(env.root, 'stalling-migration.sql');
+    writeFileSync(stall, 'SELECT pg_sleep(20);\n');
+    let reached!: () => void;
+    const midway = new Promise<void>((r) => { reached = r; });
+    const abandoned = landOnLegacyTable(stall, () => reached()).then(() => null, (err: unknown) => err);
+    await midway;
+    await new Promise((r) => setTimeout(r, 200)); // let the stalling step start
+    await releaseLegacyTable();
+    expect(await constraintDef()).toContain('PENDING'); // the current CHECK, not the legacy one
+    await cleanDb(db);
+    expect(await db.gitMirrorObligation.count()).toBe(0);
+    expect(await abandoned).toBeInstanceOf(Error); // the abandoned body ends on its released connection
+  }, 30_000);
 });
