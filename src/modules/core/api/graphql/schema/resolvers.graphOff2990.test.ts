@@ -91,7 +91,7 @@ describe('#2990 with GRAPH_VIEW_DISABLED=false the queries behave as before', ()
 
   it('limit: 0 still returns just the total', async () => {
     const page = await Q.memoryNodes(null, { memoryRef: mem.id, limit: 0 }, readerCtx);
-    expect(page).toEqual({ nodes: [], total: 2 });
+    expect(page).toEqual({ nodes: [], total: 2, nextCursor: null }); // #471: a count-only page has no cursor to continue from
   });
 
   it('an unreadable or missing memory still returns the identical empty page (no oracle with the flag off either)', async () => {

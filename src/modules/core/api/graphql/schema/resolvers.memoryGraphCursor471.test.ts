@@ -9,9 +9,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { memoryQueries } from './resolvers.query.memory.js';
+import type { Context } from './resolvers.helpers.js';
+import { coreTypeDefs } from './typeDefs.js';
+import { parse, type ObjectTypeDefinitionNode } from 'graphql';
 
-const Q = resolvers.Query as any;
+// The core module's own resolvers, not the assembled server: a core test must not import the composition (#6867).
+const Q = memoryQueries as any;
 const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-gc' });
 const nodesOf = (args: any, c: Context = admin()) => Q.memoryNodes(null, args, c);
@@ -52,6 +56,7 @@ beforeEach(async () => {
   const o1 = await mkNode(otherMem.id, 'o.01');
   const o2 = await mkNode(otherMem.id, 'o.02');
   await mkEdge(otherMem.id, 'oe.01', o1.id, o2.id);
+  await mkEdge(otherMem.id, 'oe.02', o2.id, o1.id); // two rows each, so a limit-1 page there has a cursor
 });
 
 afterEach(() => { delete process.env.GRAPH_VIEW_DISABLED; });
@@ -164,6 +169,7 @@ describe('a cursor carries no authority (acceptance 4)', () => {
     const otherKind = KINDS.find((x) => x.kind !== k.kind)!;
     const crossList = (await otherKind.call({ memoryRef: mem.id, limit: 2 })).nextCursor as string;
     const crossMemory = (await k.call({ memoryRef: otherMem.id, limit: 1 })).nextCursor as string;
+    expect(crossMemory).toEqual(expect.any(String));
     const flipped = mine.slice(0, -2) + (mine.endsWith('AA') ? 'BB' : 'AA');
     const bad = [flipped, mine.slice(0, 10), `${mine}x`, '', '!!!', 'AAAA', crossList, crossMemory];
     const outcomes = [];
@@ -177,7 +183,7 @@ describe('a cursor carries no authority (acceptance 4)', () => {
     const bad = `${mine.slice(0, -2)}${mine.endsWith('AA') ? 'BB' : 'AA'}`;
     const readable = await refusal(k.call({ memoryRef: mem.id, limit: 2, after: bad }));
     const unreadable = await refusal(k.call({ memoryRef: mem.id, limit: 2, after: bad }, strangerCtx));
-    const missing = await refusal(k.call({ memoryRef: 'no-such-memory', limit: 2, after: bad }));
+    const missing = await refusal(k.call({ memoryRef: 'hrn:mem:nowhere.example:no-such-memory', limit: 2, after: bad }));
     expect(unreadable).toEqual(readable);
     expect(missing).toEqual(readable);
   });
@@ -239,5 +245,18 @@ describe('order is loc, then id', () => {
     const page = await nodesOf({ memoryRef: mem.id, limit: 5 });
     expect(page.nodes.map((n: any) => n.loc)).toEqual(LOCS.slice(0, 5));
     expect(page.nodes.every((n: any) => typeof n.id === 'string')).toBe(true);
+  });
+});
+
+describe('the SDL names the contract', () => {
+  const defs = parse(coreTypeDefs.replace(/^#graphql/, '')).definitions as ObjectTypeDefinitionNode[];
+  const field = (type: string, name: string) => defs.filter((d) => d.name?.value === type).flatMap((d) => d.fields ?? []).find((f) => f.name.value === name);
+  it.each([['memoryNodes', 'GraphNodesPage'], ['memoryEdges', 'GraphEdgesPage']])('%s takes after: String and %s has a nullable nextCursor', (query, page) => {
+    const after = field('Query', query)?.arguments?.find((a) => a.name.value === 'after');
+    expect(after).toBeDefined();
+    expect((after!.type as any).kind).toBe('NamedType'); // nullable String, beside limit and offset
+    expect(field('Query', query)?.arguments?.map((a) => a.name.value)).toEqual(['memoryRef', 'limit', 'offset', 'after']);
+    const next = field(page, 'nextCursor');
+    expect((next!.type as any).kind).toBe('NamedType');
   });
 });
