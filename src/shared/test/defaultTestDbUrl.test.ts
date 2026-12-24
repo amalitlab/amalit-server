@@ -8,7 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl, socketFileExists,
+  PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl, socketFileExists, tcpFormOf,
 } from './defaultTestDbUrl.js';
 import {
   baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, withDbName, workerDbName, workerDbUrl,
@@ -36,6 +36,22 @@ describe('defaultTestDbUrl (#8236)', () => {
   it('with no option, it reads process.env (the override wins over whatever the real socket path holds)', () => {
     vi.stubEnv('TEST_DATABASE_URL', 'postgresql://ci@localhost:5433/ci_db');
     expect(defaultTestDbUrl()).toBe('postgresql://ci@localhost:5433/ci_db');
+  });
+});
+
+describe('tcpFormOf: a role with a password logs in over TCP (#8236, merge train 250)', () => {
+  it('a socket URL becomes its TCP form: host= dropped, port 5432 when none, the rest kept', () => {
+    const tcp = new URL(tcpFormOf('postgresql://holger@localhost/hadron_test_w3?host=/var/run/postgresql&connection_limit=3'));
+    expect(tcp.searchParams.has('host')).toBe(false);
+    expect(tcp.port).toBe('5432');
+    expect(tcp.hostname).toBe('localhost');
+    expect(tcp.pathname).toBe('/hadron_test_w3');
+    expect(tcp.searchParams.get('connection_limit')).toBe('3');
+    expect(tcpFormOf(SOCKET_TEST_DB_URL)).toBe('postgresql://holger@localhost:5432/hadron_test');
+  });
+
+  it('a URL with no host= is returned as it is, so CI and a TCP override are untouched', () => {
+    for (const url of [TCP_TEST_DB_URL, 'postgresql://postgres:postgres@localhost:5433/hadron_test?connection_limit=3']) expect(tcpFormOf(url)).toBe(url);
   });
 });
 

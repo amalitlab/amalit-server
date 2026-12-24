@@ -46,3 +46,18 @@ export function defaultTestDbUrl(opts: DefaultTestDbUrlOptions = {}): string {
 export function socketFileExists(path: string = PG_SOCKET_FILE): boolean {
   try { return statSync(path).isSocket(); } catch { return false; }
 }
+
+/**
+ * The TCP form of a harness URL, for a test that logs in as a role other than `holger` with a password (a throwaway owner, serve or
+ * rewrap role). The socket form cannot do it: `peer` authentication admits the operating-system user only, so every other role is
+ * refused over the socket (`Peer authentication failed for user ...`, merge train 250, #8236). A URL with no `host=` parameter is
+ * returned as it is, so CI's TCP URLs and a TCP `TEST_DATABASE_URL` are untouched; a socket URL loses `host=` and takes port 5432
+ * when it names none. Roles with a password reach the same cluster over TCP on loopback, by SCRAM.
+ */
+export function tcpFormOf(url: string): string {
+  const u = new URL(url);
+  if (!u.searchParams.has('host')) return url;
+  u.searchParams.delete('host');
+  if (u.port === '') u.port = '5432';
+  return u.toString();
+}
