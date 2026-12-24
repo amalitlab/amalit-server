@@ -527,15 +527,14 @@ const isFilteredWindow = (a: { replyToSeq?: number | null; teamHeadRef?: string 
 
 /** The caller's own marks in a channel, for the report: the read position and delivered-through of this incarnation. */
 async function standingMarks(db: Context['db'], workerId: string, channelId: string): Promise<{ readPosition: number; deliveredThrough: number }> {
-  const [channel, read, d] = await Promise.all([
-    db.channel.findFirst({ where: { id: channelId }, select: { incarnation: true } }),
-    db.channelReadState.findFirst({ where: { workerId, channelId }, select: { lastSeenSeq: true } }),
-    db.workerDeliveryChannel.findUnique({ where: { workerId_channelId: { workerId, channelId } } }),
-  ]);
-  return {
-    readPosition: read?.lastSeenSeq ?? 0,
-    deliveredThrough: d && channel && d.channelIncarnation === channel.incarnation ? d.deliveredThroughSeq : 0,
-  };
+  // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
+  const [row] = await db.$queryRaw<Array<{ read_position: number | null; delivered_through: number | null }>>`
+    SELECT
+      (SELECT rs.last_seen_seq FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id LIMIT 1) AS read_position,
+      (SELECT d.delivered_through_seq FROM worker_delivery_channels d
+         WHERE d.worker_id = ${workerId} AND d.channel_id = c.id AND d.channel_incarnation = c.incarnation) AS delivered_through
+    FROM channels c WHERE c.id = ${channelId}`;
+  return { readPosition: row?.read_position ?? 0, deliveredThrough: row?.delivered_through ?? 0 };
 }
 
 type ReadArgs = {
