@@ -332,7 +332,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(await episodesOf()).toEqual(workers); // the holds still ran
   });
 
-  it('the deadline is capped at half the quiet window, so an unreached worker is reached before its episode could end', async () => {
+  it('the deadline is capped at half the quiet window (it bounds one pass; the revisit time is in the log's consecutiveDeadlinePasses)', async () => {
     workers = await mkWorkers(40);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let t = 0;
@@ -359,6 +359,23 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     await expect(recordCeilingHolds(flaky, appId, [], at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs })).rejects.toThrow('transient');
     // The failed batch is workers[0..2]; the sweep carries on from the batch after it. Carried at it, the same batch would fail again for ever.
     expect(passLog(warn)[0].sweepUnreached).toEqual(workers.slice(3));
+  });
+
+  it('a hold batch that failed once and was recovered by the worker-by-worker retry does not make the pass throw', async () => {
+    workers = await mkWorkers(4);
+    let calls = 0;
+    const flaky = new Proxy(db, { get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (prop !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+      return (...a: unknown[]) => {
+        calls += 1;
+        // The sweep of the 4 live workers is the first transaction; the hold batch is the second.
+        if (calls === 2) return Promise.reject(new Error('transient'));
+        return (v as (...x: unknown[]) => unknown).apply(target, a);
+      };
+    } }) as typeof db;
+    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4 })).resolves.toEqual([]);
+    expect(await episodesOf()).toEqual(workers);
   });
 
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
