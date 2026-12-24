@@ -3,7 +3,8 @@
  *
  *   Item 2 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QCI A: "A platform admin still manages it"): a platform admin,
  *   no member of the organization, lists the grants of an organization's App through `appGrants` after the organization
- *   is soft-deleted. The owner-member arm stops there (#5978); the platform-role arm does not.
+ *   is soft-deleted, and reads their use notes, as on a live organization's App (#7044). The owner-member arm stops there
+ *   (#5978); the platform-role arm does not.
  *
  *   Item 6 (hrn:node:hadronmemory.com:specs:cor:agt:050:11, cor:dmo:050:12, cor:acl:140:03, ruling 0259): an instructed
  *   `revokeGrant` that changes nothing writes no `app.credential-act` event. A grant that is already SPENT, EXPIRED or whose
@@ -96,7 +97,7 @@ beforeEach(async () => {
 });
 
 describe('#8381 item 2: a platform admin lists a deleted organization\'s App\'s grants (cor:dmo:050:12, QCI A)', () => {
-  it('after the soft delete the admin still lists the grants through appGrants; the org ADMIN and an outsider get the empty answer', async () => {
+  it('after the soft delete the admin still lists the grants through appGrants, with their notes; the org ADMIN and an outsider get the empty answer', async () => {
     const g = await activeGrant();
     const recorded = await post(holderKey, workerSession, RECORD, { g, v: TERMS, d: NOTE });
     expect(recorded.errors, JSON.stringify(recorded.errors)).toBeUndefined();
@@ -106,8 +107,8 @@ describe('#8381 item 2: a platform admin lists a deleted organization\'s App\'s 
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect(r.data.appGrants.total).toBe(1);
     expect(r.data.appGrants.items.map((i: any) => i.id)).toEqual([g]);
-    // GATE QUESTION (#8381): the issue's acceptance says the admin "reads no notes"; on an organization's App the platform role gives
-    // 'content' (#7044, pinned as A4 in resolvers.grantRevokePlatformAdmin7632.test.ts), so the note is listed.
+    // With the notes: on an organization's App the platform role gives 'content' (#7044; A4 in resolvers.grantRevokePlatformAdmin7632.test.ts),
+    // and the organization's deletion changes nothing for that role (QCI: "A platform admin still manages it"; #8381 re-gate, option A).
     expect(r.data.appGrants.items[0].uses.total).toBe(1);
 
     for (const key of [holderKey, outsiderKey]) {
