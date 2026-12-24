@@ -267,6 +267,12 @@ describe('only live pending grants count; install-written ones never do', () => 
     expect(await count()).toBe(PER_APP + 1);
   });
 
+  it('a person\'s own count leaves out what a worker they drive asked: 50 worker-asked rows naming the manager do not refuse the manager', async () => {
+    await seed(PER_REQUESTER, { worker: w.workerId, user: managerId });
+    const r = await managerAsk();
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+  });
+
   it('a different requester\'s 50 do not count toward mine (per-requester is per requester)', async () => {
     await seed(PER_REQUESTER, { person: managerId });
     const r = await workerAsk();
