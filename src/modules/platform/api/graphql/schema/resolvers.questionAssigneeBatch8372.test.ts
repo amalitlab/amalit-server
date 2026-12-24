@@ -155,4 +155,15 @@ describe('#8372 item 2: the effective assignee of a list of merged questions', (
         expect(new Set(reads[0] as string[])).toEqual(new Set([...from, ...to].map((u) => u.id).filter((id) => id !== ctx.userId)));
       }
     });
+  // The sharing is per context: two viewers whose lists are read in the same tick each get their own answers, not each other's.
+  it.each([
+    ['a platform admin', 'a signed-in reader of another organization'],
+    ['a reader of only the retired accounts', 'a reader of only the surviving accounts'],
+    ['a reader of half of each pair', 'a reader who shares an organization with every account'],
+  ])('two viewers read in the same tick (%s, %s) are each told their own answers', async (first, second) => {
+    const [a, b] = [viewers[first], viewers[second]];
+    const [gotA, gotB] = (await Promise.all([together(a()), together(b())])).map((rows) => split(rows).ids);
+    expect(gotA).toEqual(await expectedIds(a));
+    expect(gotB).toEqual(await expectedIds(b));
+  });
 });
