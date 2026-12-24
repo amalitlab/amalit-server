@@ -115,13 +115,14 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
     // HERE, after every wait above, with `clock_timestamp()` (`now()` is the transaction's start, before the waits), on the
     // database's clock so a skewed app host cannot move it. Bounds backdating to one quiet window (Ada's ruling A, chat #204450);
     // a dropped observation is re-observed by the next pass. No watermark: that option stays closed until the ordering is shown live.
-    const [cut] = await tx.$queryRaw<{ stale: boolean }[]>`
-      SELECT ${nowNaive}::timestamp < ((clock_timestamp() AT TIME ZONE 'UTC') - (${quietMs}::double precision * interval '1 millisecond')) AS stale`;
-    if (cut?.stale !== false) return false;
+    // Read in the SAME statement as the watermark below, so the hold costs no extra database operation (#7101 budget).
     // A durable per-worker watermark: an observation not newer than a CLOSED episode's end (its last skip plus the quiet window) is a late pass that arrived after
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
-    const [closed] = await tx.$queryRaw<{ last: Date | null }[]>`
-      SELECT max(ended_at) AS last FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
+    const [closed] = await tx.$queryRaw<{ last: Date | null; stale: boolean }[]>`
+      SELECT max(ended_at) AS last,
+             ${nowNaive}::timestamp < ((clock_timestamp() AT TIME ZONE 'UTC') - (${quietMs}::double precision * interval '1 millisecond')) AS stale
+      FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
+    if (closed?.stale !== false) return false;
     if (closed?.last && closed.last.getTime() > now.getTime()) return false;
     // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`
