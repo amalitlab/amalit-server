@@ -3841,7 +3841,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #1616 (QHR = A): the verdict on the caller's OWN read mark for one chat read. Only the caller's own state, never
+  #1616: the verdict on the caller's OWN read mark for one chat read. Only the caller's own state, never
   another worker's. A read with no own live Worker session answers NOT_APPLICABLE with both positions null.
   """
   type ChatReadMark {
