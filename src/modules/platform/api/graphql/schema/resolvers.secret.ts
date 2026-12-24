@@ -64,6 +64,7 @@ import { stageSecretChange, requireStagingPerson, changeSnapshot, changeSnapshot
 import { withAuthorizedTx, assertAuthorityAnchorsLive } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
+import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
 import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
@@ -579,6 +580,24 @@ function asTime(v: Date | string | null | undefined): Date | null {
 }
 
 /**
+ * The agent holder to anchor under its own authority anchor, after the App's (every door orders them so), or null. Only for a caller
+ * the issuer rule admits, naming a live agent installed and licensed in the secret's App; anything else is not anchored and falls
+ * through to the in-transaction gates, which give every refusal (same code, text and order). This judgement throws nothing: an issuer
+ * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock.
+ */
+async function anchorableHolderAgent(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
+  try {
+    await requireSecretReadClientIssuer(ctx, secretId, autoDelete);
+  } catch (error) {
+    if (error instanceof GraphQLError) return null;
+    throw error;
+  }
+  const live = await ctx.db.agent.findFirst({ where: { id: agentId, deletedAt: null }, select: { id: true } });
+  if (!live || !(await isAgentInstalledAndLicensed(ctx.db, appId, agentId))) return null;
+  return agentId;
+}
+
+/**
  * Issue a read client (cor:sec:060:01): the pending `secret.reveal` grant and its client row, in ONE transaction. Only a person
  * acting as themselves, who manages the App or wrote the current version (`requireSecretReadClientIssuer`, judged under the
  * secret row's lock so a newer version cannot slip in). The grant still needs the issuer's passkey signature, which judges the
@@ -605,10 +624,8 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   if (!found || found.ownerType !== 'app') throw denied();
   const app = await loadLiveApp(ctx, found.ownerId);
   if (!app) throw denied();
-  // An agent holder is anchored under its own authority anchor, after the App's (every door orders them so), only if it exists and is not
-  // deleted: an unknown id falls through to the one GRANT_HOLDER_NOT_ALLOWED inside the transaction (as createAsManager does).
   const agentAnchor = input.holderKind === 'AGENT' && typeof input.holderRef === 'string'
-    && (await ctx.db.agent.findFirst({ where: { id: input.holderRef, deletedAt: null }, select: { id: true } })) ? input.holderRef : null;
+    ? await anchorableHolderAgent(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
   try {
     return await withAuthorizedTx(
       ctx,
