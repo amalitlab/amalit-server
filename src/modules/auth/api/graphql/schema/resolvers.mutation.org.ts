@@ -20,7 +20,9 @@ import {
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
-import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
+import {
+  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair,
+} from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
   SoleOrgOwnerError,
@@ -276,12 +278,14 @@ export const orgMutations = {
 
     /**
      * amalit-server#8145 (cor:api:010:02 'Who May Call It', Holger's ruling relayed at #8945, option A): either
-     * account's holder starts the consent, with no platform role; a platform admin still may, as support. Org support
-     * (QYH) is not built. Only an unbound person credential starts one: API keys (OAuth ones included), Apps,
-     * impersonation and session-bound callers refuse FORBIDDEN, as before.
+     * account's holder starts the consent, with no platform role; a platform admin still may, as support; and so may
+     * an org ADMIN or OWNER of an org where both accounts are live members (QYH A, `isMergeOrgSupport`). Org
+     * administration authorizes nothing else: a one-sided org admin and an org member refuse as an unrelated caller
+     * does. Only an unbound person credential starts one: API keys (OAuth ones included), Apps, impersonation and
+     * session-bound callers refuse FORBIDDEN, as before.
      *
      * A caller who is no platform admin learns nothing about the refs: a ref that names no live account and a pair
-     * the caller is not part of refuse with the same FORBIDDEN, before anything is written. A platform admin keeps
+     * the caller may not start refuse with the same FORBIDDEN, before anything is written. A platform admin keeps
      * the ref errors it saw on main.
      *
      * #8292 BLIND P2: such a caller may still name itself and any ref, and a proof against FORBIDDEN tells whether
@@ -305,32 +309,52 @@ export const orgMutations = {
           e instanceof AmbiguousUserRefError)) throw e;
         throw forbiddenError();
       }
-      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id) throw forbiddenError();
+      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id && !(await isMergeOrgSupport(ctx.db, ctx.userId, s.id, t.id)))
+        throw forbiddenError();
       return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, rateIdentity, { charged: !callerIsPlatformAdmin });
     },
 
     approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
       approveUserMergeConsent(ctx, proof, source, target),
 
+    /**
+     * amalit-server#8145 (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23, QYI A): only whoever started a merge
+     * executes it, once both accounts approved, with no platform role (#1642's platform-admin gate is gone). Only an
+     * unbound person credential executes, through the shared person gate, as for begin (#8292 BLIND F5).
+     *
+     * The proof is judged before any ref resolves: a caller who did not start this proof (no proof, an unknown one,
+     * or another requester's) is refused MERGE_CONSENT_REQUIRED, the refusal a proof for a different requester always
+     * got, and learns nothing about the refs it names. The starter naming a pair that is not the proof's gets the
+     * same refusal, whether or not the refs name accounts. `mergeUsers` then re-judges the starter's standing and
+     * spends the proof under the account locks.
+     */
     mergeUsers: async (
       _: unknown,
       { input }: { input: { source: string; target: string; consentProof?: string } },
       ctx: AuthRequest,
     ) => {
-      // #1642: platform administration plus both accounts' fresh-login consent.
-      // Gate before resolving either account so denied callers learn no refs.
-      requireRole(ctx, 'ADMIN');
+      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
+      await requirePersonAsThemselves(ctx, forbiddenError);
       if (!input.consentProof) throw new GraphQLError('Both accounts must consent before merging.', { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-      const [{ id: sourceUserId }, { id: targetUserId }] = await Promise.all([
-        resolveUserRef(ctx.db, input.source),
-        resolveUserRef(ctx.db, input.target),
-      ]);
+      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, ctx.userId);
+      if (!pair) throw mergeConsentRequired();
+      let sourceUserId: string, targetUserId: string;
+      try {
+        [{ id: sourceUserId }, { id: targetUserId }] = await Promise.all([
+          resolveUserRef(ctx.db, input.source),
+          resolveUserRef(ctx.db, input.target),
+        ]);
+      } catch (e) {
+        if (e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError ||
+          e instanceof AmbiguousUserRefError) throw mergeConsentRequired();
+        throw e;
+      }
       if (sourceUserId === targetUserId) {
         throw new GraphQLError('mergeUsers: source and target are the same user.', {
           extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: sourceUserId },
         });
       }
+      if (sourceUserId !== pair.sourceUserId || targetUserId !== pair.targetUserId) throw mergeConsentRequired();
       return mergeUsers(ctx.db, {
         sourceUserId,
         targetUserId,

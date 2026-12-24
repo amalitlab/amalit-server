@@ -800,15 +800,21 @@ export const authTypeDefs = `#graphql
     revoked inside the merge, and none moves to the surviving account, so
     issue the surviving account a fresh key if it needs one
     (hrn:node:hadronmemory.com:specs:cor:api:010:02).
-    Requires platform administration, both accounts' consent proof, and an
-    unbound user JWT; API keys, Apps, impersonation and session-bound callers
-    cannot authorize a merge. The platform-role and missing-proof checks run
-    before the credential-shape check. The resulting merge is global;
-    organization administration does not authorize account consolidation. Both accounts must
-    approve the exact ordered pair after fresh login, within 15 minutes.
-    The proof is single-use, consumed atomically before transfers, and recorded
-    with the merge. Invalid or missing proof refuses MERGE_CONSENT_REQUIRED.
-    There is no administrator substitute or recovery path.
+    Only whoever started the merge (beginMergeUsersConsent) executes it, with
+    no platform role, once both accounts approved, and only while it still
+    may start it: an org-support starter who lost its org role, or whose org
+    one account has left, refuses FORBIDDEN. Only a person acting as
+    themselves, through an unbound user JWT: API keys, Apps, impersonation,
+    session-bound callers, worker credentials and run principals refuse
+    FORBIDDEN, before the proof is read. A caller who did not start this
+    proof, and the starter naming a pair that is not the proof's, refuse
+    MERGE_CONSENT_REQUIRED before any account is looked up, so no ref error
+    tells whether an account exists. Both accounts must approve the exact
+    ordered pair after fresh login, within 15 minutes; no administrator
+    approves for either. The proof is single-use, consumed atomically before
+    transfers, and recorded with the merge. Invalid or missing proof refuses
+    MERGE_CONSENT_REQUIRED. There is no administrator substitute or recovery
+    path.
 
     Records the merge (#1715). User ids stored inside decisions and decision
     logs are never rewritten, since they are authenticated; readers follow
@@ -822,7 +828,7 @@ export const authTypeDefs = `#graphql
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
     """
     mergeUsers(input: MergeUsersInput!): User!
-    "Either account's holder, or a platform admin as support, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required of a holder (hrn:node:hadronmemory.com:specs:cor:api:010:02). Any other caller, and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN; API keys, Apps, impersonation and session-bound callers refuse FORBIDDEN. Every attempt by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller. A consent a holder started cannot be executed yet: mergeUsers still requires a platform admin who is the consent's requester."
+    "Either account's holder, or as support a platform admin or an org ADMIN or OWNER of an organization where both accounts are live members, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required (hrn:node:hadronmemory.com:specs:cor:api:010:02). A revoked membership or a deleted organization never counts. Any other caller (an org admin of an org only one account belongs to, an org member), and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN; API keys, Apps, impersonation and session-bound callers refuse FORBIDDEN. Every attempt by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller: only the caller executes it (mergeUsers), and org administration approves nothing."
     beginMergeUsersConsent(source: String!, target: String!): UserMergeConsentRequest!
     "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). API keys, Apps, impersonation and any session-bound caller cannot approve. Source and target name the exact ordered pair. No admin substitute."
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
