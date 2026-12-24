@@ -144,7 +144,7 @@ describe('#7053 the one-memory gate fails closed on an answer that is not a plai
     } finally {
       brokenGateAnswer = null;
     }
-    expect(gateCalls).toHaveLength(5); // each read was refused by its first question, before any transaction
+    expect(gateCalls).toHaveLength(8); // #48: the shared node resolver asks the same gate once more per ref before the read's own call; // each read was refused by its first question, before any transaction
     expect(filterCalls).toEqual([]);
   });
 
@@ -155,7 +155,8 @@ describe('#7053 the one-memory gate fails closed on an answer that is not a plai
     } finally {
       brokenGateAnswer = null;
     }
-    expect(gateCalls).toEqual([]);
+    // #48: the one gate call is the shared node resolver's own (it judges the ref it resolves); nodeExport's READ still asks only the list.
+    expect(gateCalls).toHaveLength(1);
     expect(filterCalls).toHaveLength(1);
   });
 });

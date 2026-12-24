@@ -15,7 +15,8 @@ async function maySeeThroughWrite(ctx: ContextBase, memoryId: string, loc: strin
     await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, memoryId, { loc, verb: 'update' });
     return true;
   } catch (error) {
-    if (isAuthorizationDenial(error)) return false;
+    // An anonymous caller holds no write right either: it is a "no", and the ref answers as a missing one.
+    if (isAuthorizationDenial(error) || (error as { extensions?: { code?: string } })?.extensions?.code === 'UNAUTHENTICATED') return false;
     throw error;
   }
 }
@@ -36,9 +37,11 @@ async function maySeeThroughWrite(ctx: ContextBase, memoryId: string, loc: strin
  * such as an App key's PUBLIC knowledge read #3306, plus a `branch` grant containing the loc), so nothing a caller can read
  * today stops resolving. A caller that then runs a stricter gate of its own keeps it.
  *
- * `concealUnreadable: false` is the ONE opt-out, for the two run doors whose refusal order is ruled (runTask, importNode(taskRef:):
- * #5077 acceptance 2 and 3, #7701): they keep answering FORBIDDEN / ENTRY_NOT_IN_ORG for an entry node the caller cannot read. That
- * is a known residual oracle, filed as a follow-up with a ruling request; do not copy the opt-out to a new caller.
+ * `concealUnreadable: false` is the opt-out, for three doors that decide for themselves. Two run doors whose refusal order is ruled
+ * (runTask, importNode(taskRef:): #5077 acceptance 2 and 3, #7701) keep answering FORBIDDEN / ENTRY_NOT_IN_ORG for an entry node the
+ * caller cannot read: a known residual, tracked in hadron-internal#223. deleteComment resolves with no read gate on purpose (the
+ * author's right to delete their own comment survives losing all access, #1765, cor:dmo:110:16) and answers every miss with its own
+ * concealed COMMENT_NOT_FOUND. Do not copy the opt-out to a new caller.
  */
 export async function resolveNodeRefForCaller(
   ctx: ContextBase,
@@ -48,7 +51,7 @@ export async function resolveNodeRefForCaller(
 ): Promise<{ id: string }> {
   try {
     const resolved = await resolveNodeRef(ctx.db, ref, contextMemoryId, options);
-    const at = await ctx.db.node.findUnique({ where: { id: resolved.id }, select: { memoryId: true, loc: true } });
+    const at = await ctx.db.node.findUnique({ where: { id: resolved.id }, select: { id: true, memoryId: true, loc: true } });
     if (at && options?.concealUnreadable !== false && !(await isMemoryReadableCached(ctx, at.memoryId)
       || branchAdmitsLoc((await nodeBranchScopes(ctx)).get(at.memoryId), at.loc)
       || await maySeeThroughWrite(ctx, at.memoryId, at.loc))) {
