@@ -41,22 +41,47 @@ export async function ownerUrns(db: PrismaClient, column: 'agentId' | 'appId', r
 }
 
 /**
- * What a render failure after a committed scope write says about itself, and nothing else (#6462): the class of the error
- * (its `name`, only when it is a plain identifier; any other name, a message-like one included, is just `Error`, and a
- * thrown non-error is `non_error`) and, for a Prisma error, its code (`P` and four digits). Never the message, the stack,
- * the scope's name or id, a memory's id or URN, or the caller: those can hold a tenant's text, and `requestId` (added by
- * the logger from the request, server-minted) already ties the line to the request that failed.
+ * The classes of error a line may name (#6462, BLIND F1): the language's own and Prisma's. A class is named only when it is
+ * on this list, so a name that merely looks like an identifier (a scope's name, an id, a token a message-bearing error took
+ * as its `name`) is never written; anything else is `Error`.
+ */
+const LOGGABLE_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError',
+  'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientInitializationError',
+  'PrismaClientValidationError', 'PrismaClientRustPanicError',
+]);
+
+/**
+ * What a render failure after a committed scope write says about itself, and nothing else (#6462): the class of the error,
+ * if it is on {@link LOGGABLE_ERROR_CLASSES} (otherwise `Error`; `non_error` for a thrown non-error) and, for a Prisma
+ * error, its code (`P` and four digits, from `code`, or from `errorCode` where an initialization error keeps it). Never the
+ * message, the stack, the scope's name or id, a memory's id or URN, or the caller: those can hold a tenant's text, and
+ * `requestId` (added by the logger from the request, server-minted) already ties the line to the request that failed. It never
+ * throws: a name or code that is not a string, or a getter that throws, reads as if it were absent (BLIND F2).
  */
 export function renderFailureFields(e: unknown): { errorClass: string; code?: string } {
-  if (!(e instanceof Error)) return { errorClass: 'non_error' };
-  const errorClass = /^[A-Za-z][A-Za-z0-9]{0,47}$/.test(e.name) ? e.name : 'Error';
-  const code = (e as { code?: unknown }).code;
-  return typeof code === 'string' && /^P\d{4}$/.test(code) ? { errorClass, code } : { errorClass };
+  try {
+    if (!(e instanceof Error)) return { errorClass: 'non_error' };
+    const name: unknown = e.name;
+    const errorClass = typeof name === 'string' && LOGGABLE_ERROR_CLASSES.has(name) ? name : 'Error';
+    for (const key of ['code', 'errorCode'] as const) {
+      const code: unknown = (e as unknown as Record<string, unknown>)[key];
+      if (typeof code === 'string' && /^P\d{4}$/.test(code)) return { errorClass, code };
+    }
+    return { errorClass };
+  } catch {
+    return { errorClass: 'Error' };
+  }
 }
 
-/** The one signal of the #6129 fallback: the write committed, the response is the scope id only, and an operator can see it happened. */
+/**
+ * The one signal of the #6129 fallback: the write committed, the response is the scope id only, and an operator can see it
+ * happened. It never throws either: the response of a committed write must not turn into an error because a line could not be made.
+ */
 function noteRenderFailure(tool: 'amalit_create_scope' | 'amalit_update_scope', e: unknown): void {
-  log.warn({ event: 'scope.render_failed', tool, ...renderFailureFields(e) }, 'a committed scope could not be rendered; the call returned its id only');
+  try {
+    log.warn({ event: 'scope.render_failed', tool, ...renderFailureFields(e) }, 'a committed scope could not be rendered; the call returned its id only');
+  } catch { /* a logger that fails is not the caller's failure */ }
 }
 
 export function registerScopeTools(
