@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { runBuiltSuite, execSuiteCommand, establishBoundary, testCommand, sandboxArgs, verifyBuiltHead, testDatabaseUrl } from './merge-train-test.mjs';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
-import { TCP_TEST_DB_URL, defaultTestDbUrl } from '../src/shared/test/defaultTestDbUrl.js';
+import { defaultTestDbUrl } from '../src/shared/test/defaultTestDbUrl.js';
 
 const SENTINELS = {
   store: 'SENTINEL-git-credentials-5976b',
@@ -333,8 +333,9 @@ describe('#5976 item 4: the execution boundary', () => {
     const socket = defaultTestDbUrl({ env: {}, socketExists: true });
     expect(socket).toContain('host=/var/run/postgresql');
     expect(testDatabaseUrl({ TEST_DATABASE_URL: socket }).ok).toBe(false);
-    // with no TEST_DATABASE_URL the batch takes its own default, never the harness's socket default
-    expect(testDatabaseUrl({})).toEqual({ ok: true, url: TCP_TEST_DB_URL });
+    // with no TEST_DATABASE_URL the batch takes its own TCP default (the train's role since #8028), never the harness's
+    // socket default
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://hadron_train@localhost:5432/hadron_train_test' });
     expect(testDatabaseUrl({})).not.toEqual({ ok: true, url: socket });
   });
 

@@ -301,7 +301,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     const home = join(root, 'big-home');
     mkdirSync(home);
     for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
-    const fence = establishBoundary({ worktree, runDir, home });
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: () => ({ ok: true }) });
     if (!fence.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(fence.reason)) throw new Error(fence.reason);
     if (!fence.ok) {
       // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
@@ -333,7 +333,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
       input = JSON.parse(opts.input ?? 'null');
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
-    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run,
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }),
       from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
@@ -350,7 +350,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     // The bind is outside HOME and named through another link, so only its real path shows it is what `.cfg` leads to.
     const middle = join(root, 'middle');
     symlinkSync(join(root, 'elsewhere'), middle);
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle } });
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle }, roleReach: () => ({ ok: true }) });
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
   });
 

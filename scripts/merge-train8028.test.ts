@@ -177,7 +177,8 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
 describe('#8028 item 3: the URL may not carry a parameter that changes the role between the check and the batch', () => {
   it.each(['user', 'options', 'dbname', 'target_session_attrs', 'gssencmode'])('refuses ?%s=', (k) => {
     const r = boundary.testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://hadron_train@localhost/hadron_train_test?${k}=${SECRET}` });
-    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/query parameter/) });
+    // `options` is also refused earlier by #8127's own check (it passes server settings), with that check's reason.
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/query parameter|passes server settings/) });
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
 
