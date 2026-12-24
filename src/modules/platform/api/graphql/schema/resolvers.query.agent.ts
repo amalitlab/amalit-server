@@ -70,6 +70,35 @@ async function canManageResolvedConfig(ctx: Context, config: AiServiceConfigRow,
 }
 
 /**
+ * The gated read behind `resolveAiServiceConfigs` and `resolveAiServiceConfigsPage` (#8375): the full deduped set,
+ * innermost owner winning per name, in `name` order (`resolveAiConfigs`). Both fields call it so they cannot drift.
+ *
+ * 007-entity-id-or-urn: appRef/agentRef may be ID or URN. A ref that doesn't resolve to a row simply contributes
+ * nothing to the walk. Masked picker: ALL App members may list the configs their chat context can resolve (not just
+ * org admins, no key material leaves). #1946: the App gate runs BEFORE the Agent is resolved, and for an App member
+ * "not installed in this App" answers exactly as "no such Agent" (Holger's ruling A, team chat #11863): one answer, no id.
+ */
+async function readGatedAiServiceConfigs(ctx: Context, args: { appRef?: string | null; agentRef?: string | null }) {
+  const { appRef, agentRef } = args;
+  const resolvedAppId = appRef ? (await resolveAppRef(ctx.db, appRef)).id : null;
+  await requireAiConfigPickerAccess(ctx, resolvedAppId, null);
+  let resolvedAgentId: string | null = null;
+  if (agentRef) {
+    resolvedAgentId = (await resolveAgentRef(ctx.db, agentRef)).id;
+    if (!isPlatformAdmin(ctx) && !(await isAgentInstalledAndLicensed(ctx.db, resolvedAppId!, resolvedAgentId))) {
+      throw new AgentNotFoundError(agentRef);
+    }
+  }
+  return resolveAiConfigs(ctx.db, { appId: resolvedAppId, agentId: resolvedAgentId });
+}
+
+/** One picker row: the masked view, with `params` and `apiKeyPreview` nulled unless the caller manages the config. */
+async function maskPickerRow(ctx: Context, config: AiServiceConfigRow) {
+  const masked = toGqlAiServiceConfigForPicker(config);
+  return await canManageResolvedConfig(ctx, config) ? masked : { ...masked, params: null, apiKeyPreview: null };
+}
+
+/**
  * #1892 — the full Node rows behind a list's entries, in list order, each
  * stamped `inheritedFrom` where the list marked it, so the inherited-node
  * projection (resolvers.inheritedNode.ts) applies to every Node field. The
@@ -590,36 +619,31 @@ export const agentQueries = {
 
     resolveAiServiceConfigs: async (
       _: unknown,
-      { appRef, agentRef }: { appRef?: string | null; agentRef?: string | null },
+      args: { appRef?: string | null; agentRef?: string | null },
       ctx: Context,
     ) => {
       try {
-        // 007-entity-id-or-urn: appRef/agentRef may be ID or URN. A ref that
-        // doesn't resolve to a row simply contributes nothing to the walk.
-        const resolvedAppId = appRef ? (await resolveAppRef(ctx.db, appRef)).id : null;
-        // Masked picker: ALL App members may list the configs their chat
-        // context can resolve (not just org admins — no key material leaves).
-        // #1946: the App gate runs BEFORE the Agent is resolved, and for an App
-        // member "not installed in this App" answers exactly as "no such Agent"
-        // (Holger's ruling A, team chat #11863): one answer, no id.
-        await requireAiConfigPickerAccess(ctx, resolvedAppId, null);
-        let resolvedAgentId: string | null = null;
-        if (agentRef) {
-          resolvedAgentId = (await resolveAgentRef(ctx.db, agentRef)).id;
-          if (!isPlatformAdmin(ctx) && !(await isAgentInstalledAndLicensed(ctx.db, resolvedAppId!, resolvedAgentId))) {
-            throw new AgentNotFoundError(agentRef);
-          }
-        }
-        const resolved = await resolveAiConfigs(ctx.db, {
-          appId: resolvedAppId,
-          agentId: resolvedAgentId,
-        });
-        return await Promise.all(resolved.map(async ({ config }) => {
-          const masked = toGqlAiServiceConfigForPicker(config);
-          return await canManageResolvedConfig(ctx, config)
-            ? masked
-            : { ...masked, params: null, apiKeyPreview: null };
-        }));
+        const resolved = await readGatedAiServiceConfigs(ctx, args);
+        return await Promise.all(resolved.map(({ config }) => maskPickerRow(ctx, config)));
+      } catch (e) {
+        rethrowAiConfigTyped(e);
+      }
+    },
+
+    // #8375 (#2213 S4, cor:api:120:04): `resolveAiServiceConfigs` as a page. The same gate, refusals and rows in the same
+    // order (the deduped walk, `name` order, unique after the dedup so offsets are repeatable), with the real total. The
+    // gate runs once, before anything is counted, so `total` discloses nothing to a refused caller; only the rows on the
+    // page are masked (masking hides fields, never rows, so `total` counts every config the caller may list).
+    resolveAiServiceConfigsPage: async (
+      _: unknown,
+      args: { appRef?: string | null; agentRef?: string | null; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      try {
+        const resolved = await readGatedAiServiceConfigs(ctx, args);
+        const { take, skip } = pageArgs(args);
+        const items = await Promise.all(resolved.slice(skip, skip + take).map(({ config }) => maskPickerRow(ctx, config)));
+        return pageEnvelope(items, resolved.length, skip);
       } catch (e) {
         rethrowAiConfigTyped(e);
       }
