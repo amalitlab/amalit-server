@@ -17,6 +17,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
+import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { seedBranchRig, alicesMemory, activeGrant, rig, node as mkNode } from '../../../lib/grants/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -138,6 +140,53 @@ describe('#48 resolveNodeRefForCaller: the shared resolver conceals for every ca
   it('a deleted node: refused without includeDeleted, resolved with it (the includeDeleted callers keep their behaviour)', async () => {
     expect((await answer(() => resolveNodeRefForCaller(asMe(), deletedNode.id))).message).toMatch(/^NODE_NOT_FOUND/);
     expect(await resolveNodeRefForCaller(asMe(), deletedNode.id, undefined, { includeDeleted: true })).toEqual({ id: deletedNode.id });
+  });
+});
+
+describe('#48 the edges of the predicate', () => {
+  it('an anonymous caller: an unreadable node answers as a missing one (the write arm\'s UNAUTHENTICATED is a no)', async () => {
+    const missing = await answer(() => resolveNodeRefForCaller(ctx({}), generateId()));
+    expect(missing.message).toMatch(/^NODE_NOT_FOUND/);
+    expect(await answer(() => resolveNodeRefForCaller(ctx({}), hiddenNode.id))).toEqual(missing);
+    expect(await answer(() => resolveNodeRefForCaller(ctx({}), hiddenUrn))).toEqual(missing);
+  });
+
+  it('includeDeleted does not widen it: an unreadable DELETED node answers as a missing one, a readable one resolves', async () => {
+    await db.node.update({ where: { id: hiddenNode.id }, data: { deletedAt: new Date() } });
+    const missing = await answer(() => resolveNodeRefForCaller(asMe(), generateId(), undefined, { includeDeleted: true }));
+    expect(await answer(() => resolveNodeRefForCaller(asMe(), hiddenNode.id, undefined, { includeDeleted: true }))).toEqual(missing);
+    expect(await answer(() => resolveNodeRefForCaller(asMe(), hiddenUrn, undefined, { includeDeleted: true }))).toEqual(missing);
+    expect(await resolveNodeRefForCaller(asMe(), deletedNode.id, undefined, { includeDeleted: true })).toEqual({ id: deletedNode.id });
+  });
+
+  it('a node in a deleted memory answers as a missing one (the write gate refuses a deleted memory, so the write arm adds nothing)', async () => {
+    const memoryId = (await db.node.findUniqueOrThrow({ where: { id: readableNode.id } })).memoryId;
+    await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
+    const missing = await answer(() => resolveNodeRefForCaller(asMe(), generateId()));
+    expect(await answer(() => resolveNodeRefForCaller(asMe(), readableNode.id))).toEqual(missing);
+    expect(await answer(() => resolveNodeRefForCaller(asMe(), readableNode.id, undefined, { includeDeleted: true }))).toEqual(missing);
+  });
+
+  it('the write arm: a userless App run under a prefix-scoped write grant (#2484) resolves a node it cannot read inside the prefix, and not outside it', async () => {
+    await upsertPlatformActions(db);
+    const owner = await db.user.create({ data: { githubId: 48002, githubUsername: 'u48-owner', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: orgB.id, userId: owner.id, role: 'OWNER' } });
+    const runApp = (await createDbAppWithKey(db, 'u48-run-app', orgB.id)).app;
+    const mem = await db.memory.create({ data: { id: generateId(), organizationId: orgB.id, urn: `${orgB.urn}:wg`, name: 'wg', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    await activeMemoryWriteGrant(runApp.id, mem.id, { issuerUserId: owner.id, prefix: 'reports:team' });
+    const mk = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: 'x' } as never });
+    const inside = await mk('reports:team:t1');
+    const outside = await mk('other:t2');
+    const run = ctx({ clientId: 'run:r1', appId: runApp.id, roles: [] });
+    expect(await resolveNodeRefForCaller(run, inside.id)).toEqual({ id: inside.id });
+    expect(await resolveNodeRefForCaller(run, `hrn:node:${mem.urn}:reports:team:t1`)).toEqual({ id: inside.id });
+    const missing = await answer(() => resolveNodeRefForCaller(run, generateId()));
+    expect(missing.message).toMatch(/^NODE_NOT_FOUND/);
+    expect(await answer(() => resolveNodeRefForCaller(run, outside.id))).toEqual(missing);
+  });
+
+  it('the opt-out (concealUnreadable: false) is the old behaviour: the unreadable node resolves; only runTask, importNode(taskRef:) and deleteComment pass it', async () => {
+    expect(await resolveNodeRefForCaller(asMe(), hiddenNode.id, undefined, { concealUnreadable: false })).toEqual({ id: hiddenNode.id });
   });
 });
 
