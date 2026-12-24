@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../shared/test/teamEventHorizon.js';
-import { readLocSegments, decodeLocSegmentsCursor } from './memoryLocSegments.js';
+import { readLocSegments, decodeLocSegmentsCursor, locSegmentsWalkSql } from './memoryLocSegments.js';
 
 let memoryId: string;
 const plans: any[] = [];
@@ -434,6 +434,18 @@ describe('#3596 sibling-bounded hybrid', () => {
         expect(page.items).toHaveLength(4);
       }
     }
+  });
+
+  // #3636: the chooser's `OFFSET 0` fence. On the PostgreSQL this suite runs on, removing it changes no plan: a subquery with an
+  // ORDER BY is not pulled up, so the chooser keeps its ordered probe (a Subquery Scan `ordered_nodes` over the index scan)
+  // with or without the fence, and no plan or work witness can tell the two apart. The fence is a guard against a planner
+  // that would flatten it, so what can be pinned deterministically is the statement: the ordered probe ends in the fence,
+  // directly under the descendant test, and the flat block keeps its own LIMIT (pinned in `observe`).
+  it.each(['', 'deep'])('the chooser keeps its ordered probe behind an OFFSET 0 fence (parent %j)', parent => {
+    const text = locSegmentsWalkSql({ memoryIds: [memoryId ?? 'm'], excludeNodeIds: [], parent, limit: 20, after: null }).text;
+    const probe = /FROM nodes probe_node[\s\S]*?\) ordered_nodes\s+WHERE strpos\(/.exec(text)?.[0];
+    expect(probe).toBeDefined();
+    expect(probe).toMatch(/ORDER BY \(replace\(probe_node\.loc, ':', chr\(1\)\)\) COLLATE "C" ASC\s+OFFSET 0\s+\) ordered_nodes/);
   });
 
   it('the database refuses a second node at the same memory and loc', async () => {
