@@ -244,6 +244,19 @@ describe('hadron-internal#207: a worker session credential searches only within 
     expect(await globalSearch(db, { query: token, fields: ['name'], limit: 200 }, { ...principal, credentialOwner: null })).toEqual({ hits: [], total: 0, degraded: [] });
   }, 60_000);
 
+  it('agentTask: the engine bounds tasks by the credential\'s owner itself, under a task gate and App scope that admit every App', async () => {
+    // On the GraphQL surface tasks are also held by the per-App task read gate and the bound worker's own-App task scope;
+    // this pins the engine's own owner bound, with both of those opened.
+    const principal = {
+      viewerUserId: holder, isPlatformAdmin: false, accessibleMemoryIds: [], orgIds: [home.orgId, away.orgId], viewerOrgIds: [home.orgId, away.orgId],
+      taskReadGate: async () => true,
+    };
+    const run = async (credentialOwner?: { organizationId: string }) =>
+      (await globalSearch(db, { query: token, entityTypes: ['agentTask'], fields: ['name'], limit: 200 }, { ...principal, credentialOwner })).hits.map((h) => h.id).sort();
+    expect(await run()).toEqual([...of(home, 'agentTask'), ...of(away, 'agentTask')].map((t) => t.id).sort());
+    expect(await run({ organizationId: home.orgId })).toEqual(of(home, 'agentTask').map((t) => t.id));
+  }, 60_000);
+
   it('a credential whose holder is a platform admin is bounded the same way', async () => {
     await db.user.update({ where: { id: holder }, data: { roles: ['ADMIN'] } });
     for (const kind of KINDS) {
