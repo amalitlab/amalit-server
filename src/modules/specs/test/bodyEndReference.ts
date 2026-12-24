@@ -1960,6 +1960,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (!shortestRun.has(c)) shortestRun.set(c, shortestFenceRunBefore(text, c, prefixEnd));
     return shortestRun.get(c)! <= len;
   };
+  // Whether the line before is a thematic break that came after paragraph text `lheading` may take (not the end tag's own): it may be that
+  // heading's text, so a `-` and spaces under it may be its underline.
+  let breakAfterPara = false;
   // Whether a line with a marker and two blanks or more after it opened no item here (see the closed top-level fence below).
   let markerBlanksDoubt = false;
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
@@ -2038,6 +2041,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     if (underParagraph && /^(?=[^|]*\|)[ \t|:-]+\r?$/.test(line)) tableDoubt = true;
+    // Whether a paragraph `lheading` may take is open before this line (see `breakAfterPara`).
+    const paraBefore = underParagraph && !ownParagraph;
     if (prevBareMarker !== null && /^ {0,3}- *\r?$/.test(line)) {
       // The bare marker above is an empty item: it ends every open item whose column is past it and opens inside the rest, one column past its
       // marker, and takes no lazy line, so this line is read under it as a new block.
@@ -2113,14 +2118,20 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       /^[ \t]*\r?$/.test(line.slice(it[1].length + it[2].length)) || (/^\d/.test(it[2]) && !/^1[.)]$/.test(it[2]));
     let opensNoItem: boolean = endsList || (atBlock && (blankAfter || (underParagraph && interruptsNothing(item!))));
     // Two blanks or more after the marker are a character after the first for marked's `list` rule, so where no paragraph is open (after a
-    // thematic break or a heading) the line is an empty item (`-\t--` / `- \t`: E001's LOCAL delta at b7db1861, F1). Under a paragraph too
+    // thematic break or a heading) the line is an empty item (`-\t--` / `- \t`, `-\t--` / `-    `: E001's LOCAL delta at b7db1861, F1;
+    // Cedric's QA delta at f093476c). Under a paragraph too
     // where the marker interrupts one (`-`, `*`, `+`, `1.` or `1)` then a blank: marked's paragraph rule) and `lheading` cannot take the line:
     // as text it is a bullet and a space, which no heading's text holds, and as an underline it has a tab (`=` / `* \t`, `--` / `- \t`: E001's
-    // LOCAL delta at f093476c, F3). Not for `-` and spaces alone, anywhere: that is a setext underline, whose text may run back across a
-    // break (`--` / `***` / `-  `); that form under a paragraph is what stays of #6600 item 10 (#8211).
+    // LOCAL delta at f093476c, F3). Not for `-` and spaces alone under a paragraph or right after a break that followed paragraph text: that
+    // is a setext underline, whose text may run back across the break (`--` / `***` / `-  `); that form is what stays of #6600 item 10 (#8211).
     const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
-    if (opensNoItem && !endsList && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest)) &&
+    if (opensNoItem && !endsList && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest) && (underParagraph || breakAfterPara)) &&
       (!underParagraph || (!quotePara && /^(?:[-*+]|1[.)])$/.test(item![2]) && /^ /.test(rest)))) opensNoItem = false;
+    // A marker with a tab after it (`1.\t>`, `-\t--`) is no bullet-and-space to `lheading`, so in a paragraph `lheading` may take from its
+    // first line (`1.\t`, which is no item: marked's list rule wants a character after the blank) it is heading text when an underline follows
+    // in this range: it opens no item there (Cedric's QA delta at f093476c: `1.\t` / `1.\t>` / `-`).
+    if (!opensNoItem && item !== null && underParagraph && !paraNoSetext && !quotePara &&
+      !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e)) opensNoItem = true;
     if (item !== null && opensNoItem && /^[ \t]{2,}\r?$/.test(rest)) markerBlanksDoubt = true;
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
@@ -2198,6 +2209,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const rel = line.replace(/\t/g, '    ').slice(lazyCol);
     noLazy = blank || emptyItem || wideGap || (lazyCol > 0 && (/^ {4}/.test(rel) ||
       new RegExp(`^ {0,${Math.min(3, lazyCol - 1)}}(?:#|\`{3,}|~{3,}|(?:- *){3,}\\r?$|(?:_ *){3,}\\r?$|(?:\\* *){3,}\\r?$)`).test(rel)));
+    breakAfterPara = paraBefore && ends !== null && /^[-_*]/.test(ends[0]);
     if (e === -1) return -1;
     s = e + 1;
   }

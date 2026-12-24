@@ -591,7 +591,6 @@ describe('#6600: list shapes after an end tag, fixed', () => {
 // line. These pins hold main's result until #8211 lands.
 describe('#6600 item 10, not fixed here (#8211)', () => {
   it.each([
-    ['after a break', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],
     ['after an item', '</textarea>\n* a\n-  \n  ~~~\n- a\n~~~'],
   ])('still lost in marked, as on main: %s', (_name, body) => {
     expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(['marked']);
@@ -849,6 +848,15 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['`2.  ` under the end tag, then a closed fence pair', '</textarea>\n2.  \n-\n  ```\n***\n\t# h\n```\n```'],
     ['`-    a`, `* \\t`, then a closed pair and an item fence', '</textarea>\n-\t--\n-    a\n* \t\n  ```\n```\n  ```'],
     ['a tab break under `--` / `- a` with no underline after it', '</textarea>\n--\n- a\n-\t--\n2.  \n  ~~~\n  ~~~\n  ```'],
+    // Cedric's QA delta at f093476c: `1.\t` is no item to marked, so `lheading` may take the block from it, and a marker with a tab after it is
+    // that heading's text when an underline follows; and `-` with spaces after a break no paragraph text came before is an empty item.
+    ['`1.\\t` / `1.\\t>` / `-`: a setext heading', '</textarea>\n1.\t\n1.\t>\n-\n\tc\n  ~~~'],
+    ['`1.\\t` / `-\\t--` / `-`: a setext heading', '</textarea>\n1.\t\n-\t--\n-\n\tc\n  ~~~'],
+    ['`1.\\t` / `-\\t--` / `-  `: a setext heading', '</textarea>\n1.\t\n-\t--\n-  \n\tc\n  ~~~'],
+    ['`-\\t--` then `-    `: an empty item holding a fence', '</textarea>\n-\t--\n-    \n   ~~~\n\t# h\n***\n  ~~~\n  ```'],
+    // #6600 item 10 after a break that no paragraph text came before: `-  ` opens an empty item there (marked's list rule comes before
+    // `lheading`, and no paragraph is open), so this body main loses in marked is now kept.
+    ['item 10 after a break: `***` / `-  `', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);
