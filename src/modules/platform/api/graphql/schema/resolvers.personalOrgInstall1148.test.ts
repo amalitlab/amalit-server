@@ -342,7 +342,9 @@ it('a later shared chat turn after App membership loss is refused FORBIDDEN, per
  const kept=await messages();
  const refused=await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Continue'},caller).then(()=>null,(error:unknown)=>error);
  expect(refused).toMatchObject({extensions:{code:'FORBIDDEN'}});
- expect(JSON.stringify(refused,Object.getOwnPropertyNames(refused))).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ // Three views of the error: its enumerable tree (extensions included), its own (non-enumerable) fields, and its message. A replacer
+ // array alone would filter every nested key, extensions' content among them, so it is never the only check.
+ for(const seen of [JSON.stringify(refused),JSON.stringify(refused,Object.getOwnPropertyNames(refused)),String((refused as Error).message)]) expect(seen).not.toContain('PRIVATE ORG CHAT SENTINEL');
  expect(await messages()).toBe(kept);
  expect(await db.node.count()).toBe(nodes);
  expect(await db.node.count({where:{content:'Continue'}})).toBe(0);
