@@ -524,8 +524,9 @@ describe('detachMemoryFromApp', () => {
     expect(await links(m.id)).toHaveLength(2);
     expect(await detach(asUser(bob), m.id, orgApp.id)).toBe(true);
     expect(await links(m.id)).toEqual([]);
-    // no link, and the caller may detach: success, nothing written
-    expect(await detach(asUser(bob), m.id, orgApp.id)).toBe(true);
+    // no link left: the App's manager has no link to remove, and reads the memory in their own right, so FORBIDDEN (#221)
+    expect(await refusal(detach(asUser(bob), m.id, orgApp.id))).toMatchObject({ code: 'FORBIDDEN' });
+    expect(await links(m.id)).toEqual([]);
   });
 
   it('an administrator of the memory\'s organization removes the links of that memory, with no say over the App', async () => {

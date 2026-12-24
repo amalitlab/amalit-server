@@ -436,6 +436,18 @@ describe('#3596 sibling-bounded hybrid', () => {
     }
   });
 
+  // #3636: the chooser's `OFFSET 0` fence. Removing it does not change the node types, the index or the tuples visited, but the planner then
+  // pushes the outer `strpos(...) > 0` descendant test down into the ordered probe (`probe_node`) instead of leaving it on the subquery's
+  // output (`ordered_nodes`). With the fence the probe returns rows in key order and the descendant test runs above it, which is what
+  // bounds the chooser by siblings. This pins where the filter sits, not which index or scan the planner picks.
+  const hasStrpos = (n: any) => ['Filter', 'Index Cond', 'Recheck Cond'].some(key => /strpos/.test(n[key] ?? ''));
+  it.each(['deep', 'wide'])('the descendant test stays above the chooser\'s ordered probe, behind the OFFSET 0 fence (parent %s)', async parent => {
+    await read(parent);
+    const all = nodes(plans.at(-1).Plan);
+    expect(all.filter(n => /^ordered_nodes(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(true);
+    expect(all.filter(n => /^probe_node(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(false);
+  }, 120_000);
+
   it('the database refuses a second node at the same memory and loc', async () => {
     await expect(db.node.create({ data: { id: 'duplicate3596', memoryId, loc: 'filtered:live', name: 'duplicate' } }))
       .rejects.toMatchObject({ code: 'P2002' });
