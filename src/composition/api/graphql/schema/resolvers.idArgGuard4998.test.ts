@@ -44,6 +44,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.secretChangeRequest.id': 'a staged secret change request; no URN or resolver',
   'Query.exchangeMessages.connectionId': 'ExchangeConnection: no ref resolver (#775 N/A)',
   'Query.exchangeFolders.connectionId': 'ExchangeConnection: no ref resolver (#775 N/A)',
+  'Query.exchangeFoldersPage.connectionId': 'ExchangeConnection: no ref resolver (#775 N/A)',
   'Query.calendarEvents.calendarId': "the mail, calendar or drive provider's own id, passed through to the capability tool",
   'Query.calendarEvent.eventId': "the mail, calendar or drive provider's own id, passed through to the capability tool",
   'Query.calendarEvent.calendarId': "the mail, calendar or drive provider's own id, passed through to the capability tool",
