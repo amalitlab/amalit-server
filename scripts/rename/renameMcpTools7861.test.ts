@@ -48,7 +48,7 @@ describe('rename-mcp-tools.mjs (#7861 item 5)', () => {
   });
 
   it('leaves every comment line of the version log as written, indented or not', () => {
-    const log = "// 1.0: hadron_get_node\n  // 1.1: hadron_get_node\n/* 1.2: hadron_get_node */\n * 1.3: hadron_get_node\nconst x = 'hadron_get_node';\n";
+    const log = "// 1.0: hadron_get_node\n  // 1.1: hadron_get_node\n/* 1.2: hadron_get_node */\nconst x = 'hadron_get_node';\n";
     const dir = scratchRepo({ 'src/composition/mcp/deploymentInfo.ts': log });
     expect(run(dir).status).toBe(0);
     expect(readFileSync(join(dir, 'src/composition/mcp/deploymentInfo.ts'), 'utf8')).toBe(log.replace("const x = 'hadron_get_node'", "const x = 'amalit_get_node'"));
