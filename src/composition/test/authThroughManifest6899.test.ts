@@ -205,8 +205,17 @@ describe('#6899 the composition reaches auth\'s jobs and routes only through aut
     ]);
   });
 
-  it('imports auth\'s manifest only in the list of modules', () => {
-    expect(all.filter((f) => f.imports.some((i) => i.target === 'src/modules/auth/module.js')).map((f) => f.file)).toEqual(['src/composition/modules.ts']);
+  // #6899 PR 4: and in the memory-only server's own list (`memoryOnly/server.ts`), which may not import `modules.ts`.
+  it('imports auth\'s manifest only in the lists of modules', () => {
+    expect(all.filter((f) => f.imports.some((i) => i.target === 'src/modules/auth/module.js')).map((f) => f.file).sort())
+      .toEqual(['src/composition/memoryOnly/server.ts', 'src/composition/modules.ts']);
+  });
+
+  it('the memory-only server mounts every route group of the manifest once, in the manifest\'s order, and starts its jobs in one loop', () => {
+    const server = readFileSync(join(COMPOSITION, 'memoryOnly/server.ts'), 'utf8');
+    const mounted = [...server.matchAll(/^ {2}authModule\.routes\.(\w+)\(app\);$/gm)].map((m) => m[1]);
+    expect(mounted).toEqual(Object.keys(moduleManifests.auth.routes));
+    expect(server.match(/startModuleJobs\('auth', authModule\.jobs\)/g)).toHaveLength(1);
   });
 
   it('server.ts mounts every route group of the manifest once, and starts its jobs in one loop', () => {

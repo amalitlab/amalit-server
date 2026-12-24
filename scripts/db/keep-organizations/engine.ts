@@ -39,6 +39,13 @@ export interface KeepInput {
    * domain.
    */
   keepAgents: string[];
+  /**
+   * #8266: old URN -> new URN, for a moved Agent or memory (of `keepAgents`) whose `<serverOrganization>:<slug>` is
+   * taken. The new URN is `<serverOrganization>:<slug>` too, and must be free. Left out or empty: every moved row keeps
+   * its slug, as before, and the input has the same digest. A key that is not a moved row, a new URN under another
+   * owner, or one already taken refuses at `plan`: nothing is guessed.
+   */
+  renames?: Record<string, string>;
 }
 
 export class KeepRefusal extends Error {}
@@ -52,6 +59,15 @@ export function refuseInput(input: KeepInput): void {
   // Judged here, for every verb, so a misspelled entry is not ignored when the scan does not run (#7929).
   for (const entry of input.allowReferences ?? [])
     if (!ALLOW_ENTRY.test(entry)) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
+  const renames = input.renames;
+  if (
+    renames !== undefined &&
+    (typeof renames !== 'object' ||
+      renames === null ||
+      Array.isArray(renames) ||
+      !Object.values(renames).every((v) => typeof v === 'string'))
+  )
+    throw new KeepRefusal('renames is not a map of an old URN to a new URN');
 }
 
 interface Ref {
@@ -140,14 +156,23 @@ export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const quoteLiteral = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const keepSetSelect = (name: string) => `SELECT id FROM pg_temp.${quoteIdent(`keep_${name}`)}`;
 
-/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest. */
+/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest; so are absent or empty
+ * `renames` (#8266), whose entries are hashed in order of their keys. */
 export const inputDigest = (input: KeepInput) =>
   createHash('sha256')
     .update(
       JSON.stringify(
         Object.entries(input)
           .filter(([k, v]) => !(k === 'keepAgents' && Array.isArray(v) && !v.length))
-          .map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v])
+          .filter(([k, v]) => !(k === 'renames' && (v === undefined || !Object.keys(v as object).length)))
+          .map(([k, v]) => [
+            k,
+            Array.isArray(v)
+              ? [...v].sort()
+              : k === 'renames'
+                ? Object.entries(v as Record<string, string>).sort(([a], [b]) => (a < b ? -1 : 1))
+                : v,
+          ])
           .sort(([a], [b]) => (a < b ? -1 : 1)),
       ),
     )
@@ -750,7 +775,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     )
   ).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const rename = await planRename(c, cat, input.serverOrganization);
+  const rename = await planRename(c, cat, input.serverOrganization, input.renames ?? {});
   // The vectors of a rewritten node go, and the target builds them again.
   tables.node_embeddings = { ...tables.node_embeddings, keep: tables.node_embeddings.keep - rename.embeddingsDropped };
   const gone = `SELECT id, urn FROM organizations WHERE id NOT IN (${keepSetSelect('organizations')})`;

@@ -19,7 +19,8 @@
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
  * text, other spellings): run the search for mentions.
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
- * URN.
+ * URN. A moved Agent or memory becomes `<serverOrganization>:<slug>`; where that URN is taken, `renames` in input.json
+ * names its new one, old URN -> new URN (#8266), and the plan lists it under `renamedByMap`.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
  * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and
@@ -74,7 +75,7 @@ function readJson(path: string): unknown {
 }
 
 /** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
-function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list' | 'list?'>): T {
+function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list' | 'list?' | 'map?'>): T {
   const value = readJson(path) as Record<string, unknown>;
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new KeepRefusal(`${path}: not a JSON object`);
@@ -83,9 +84,14 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
       .filter(([k, kind]) =>
         kind === 'text'
           ? typeof value[k] !== 'string' || !value[k]
-          : kind === 'list?' && value[k] === undefined
+          : (kind === 'list?' || kind === 'map?') && value[k] === undefined
             ? false
-            : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string'),
+            : kind === 'map?'
+              ? typeof value[k] !== 'object' ||
+                value[k] === null ||
+                Array.isArray(value[k]) ||
+                !Object.values(value[k] as object).every((x) => typeof x === 'string')
+              : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string'),
       )
       .map(([k]) => k),
     ...Object.keys(value).filter((k) => !Object.hasOwn(shape, k)),
@@ -108,6 +114,7 @@ function readInput(path: string): KeepInput {
     serverUrl: 'text',
     allowReferences: 'list?',
     keepAgents: 'list?',
+    renames: 'map?',
   });
   // `keepAgents` (#7862) may be left out: an input written before it means none.
   return { ...input, keepAgents: input.keepAgents ?? [] };

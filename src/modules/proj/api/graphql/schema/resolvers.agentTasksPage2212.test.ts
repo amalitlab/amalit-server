@@ -20,6 +20,7 @@ import { pageArgs } from '../../../../core/api/graphql/schema/resolvers.helpers.
 import { amalitListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureProjectZero } from '../../../lib/agentTasks/projectZero.js';
+import { FULL_ADMISSION_TABLES } from '../../../../../composition/api/graphql/fullAdmissionTables.js';
 
 let appId: string; let otherAppId: string; let userId: string; let outsiderId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
@@ -179,7 +180,7 @@ describe('#2212 A3 agentTasksPage', () => {
 
 describe('admission drift guard: agentTasksPage is charged for the page pageArgs reads (Beckett P3)', () => {
   const schema = buildSchema(typeDefs);
-  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES);
   const cost = (extra: string) => getComplexity({
     schema, query: parse(`{ agentTasksPage(appRef: "a"${extra}) { items { id } } }`), variables: {},
     estimators: [est, simpleEstimator({ defaultComplexity: 1 })],

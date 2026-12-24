@@ -7,18 +7,9 @@
  */
 import type { GraphQLError } from 'graphql';
 import { refusalResult, type ToolRefusalResult } from '../../modules/core/mcp/toolError.js';
-import { isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../../modules/platform/lib/sessionSuperseded.js';
 import { TemplateArgsTooDeepError } from '../../modules/platform/lib/templateArgs.js';
-import { refusalText } from '../../shared/lib/refEcho.js';
-
-/**
- * #700: the URN library's federation refusal as a tool result, led by its code `[federation_not_supported]`. #7902: the
- * one tool-facing function is `core`'s `urnRefusalResult` (`core/mcp/toolError.ts`), which asks the slot for this answer.
- */
-function federatedUrnResult(error: unknown) {
-  return refusalResult(`[federation_not_supported] ${refusalText(error)}`);
-}
+import { memoryLayerToolRefusal } from './memoryLayerToolRefusal.js';
 
 /** #5750: `args` nested past 32 levels, in the same shape at every run tool, whichever door raised it. */
 function templateArgsDepthResult(error: TemplateArgsTooDeepError) {
@@ -32,7 +23,9 @@ function supersededResult(error: GraphQLError) {
 /** The slot `toolRefusal` of `core`: the answer for one of the three classes above, or null for any other error. */
 export function moduleToolRefusal(error: unknown): ToolRefusalResult | null {
   if (isSessionSupersededError(error)) return supersededResult(error);
-  if (isFederationRefusal(error)) return federatedUrnResult(error);
+  // #700, the federated URN: the memory-only server's answer, the same function (`memoryLayerToolRefusal.ts`, #6899).
+  const lower = memoryLayerToolRefusal(error);
+  if (lower) return lower;
   if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   return null;
 }

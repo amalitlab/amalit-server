@@ -512,12 +512,20 @@ export async function findings(
     WHERE o.id = s.organization_id AND o.urn = $2)`,
     [input.serverUrl, input.serverOrganization],
   );
+  // Each named Agent where it went: the URN `renames` names for it (#8266), else `<serverOrganization>:<slug>`. Without
+  // the map a mapped Agent would be looked for at the URN it was kept off, which another kept Agent holds.
+  const mapped = new Map(Object.entries(input.renames ?? {}).map(([old, to]) => [old.toLowerCase(), to]));
   await count(
     'named Agents that are not owned by the server organization',
     `SELECT count(*) AS n FROM unnest($1::text[]) want(urn) WHERE NOT EXISTS (SELECT 1 FROM agents a
     JOIN organizations o ON o.id = a.organization_id
-    WHERE lower(a.urn) = lower($2 || substr(want.urn, strpos(want.urn, ':'))) AND o.urn = $2)`,
-    [input.keepAgents, input.serverOrganization],
+    WHERE lower(a.urn) = lower(want.urn) AND o.urn = $2)`,
+    [
+      input.keepAgents.map(
+        (urn) => mapped.get(urn.toLowerCase()) ?? input.serverOrganization + urn.slice(urn.indexOf(':')),
+      ),
+      input.serverOrganization,
+    ],
   );
   out.push(...(await renameFindings(c, cat, [...new Set([...renamed, ...input.keepAgents])])));
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);

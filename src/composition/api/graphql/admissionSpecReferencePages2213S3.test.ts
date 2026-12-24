@@ -22,6 +22,7 @@ import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.hel
 import { amalitListEstimator } from './admissionComplexity.js';
 import { resolvers } from './schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
+import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 let draftId: string;
 let key: string;
@@ -88,7 +89,7 @@ describe.each(FIELDS)('%s serves the cap over real HTTP (cor:api:120:04)', (fiel
 
 describe.each(FIELDS)('drift guard: admission sizes %s by the resolver\'s pageArgs', (field, args) => {
   const schema = buildSchema(typeDefs);
-  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES);
   const literalArgs = args.replace('$m', '"m"');
   const cost = (limit: string) => getComplexity({
     schema, query: parse(`{ ${field}(${literalArgs}${limit}) { items { kind } } }`), variables: {},

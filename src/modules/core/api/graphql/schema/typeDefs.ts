@@ -399,7 +399,7 @@ export const coreTypeDefs = `#graphql
     hasMore: Boolean!
   }
 
-  "Paged envelope for memoryEdges — total is the memory's full edge count."
+  "Paged envelope for memoryEdges — total is the count of the edges the caller may list."
   type GraphEdgesPage {
     edges: [GraphEdge!]!
     total: Int!
@@ -3854,7 +3854,9 @@ export const coreTypeDefs = `#graphql
     already holds the nodes by the time it draws edges, so it maps id -> node
     itself. Scoped by the edge's denormalized memoryId (edges whose SOURCE is in
     the memory); a cross-memory edge may reference a target outside this memory,
-    which the client drops as a dangling endpoint. Same access gate, paging, and
+    which the client drops as a dangling endpoint. An edge whose target is in a
+    memory the caller cannot read is left out, and total counts only the edges
+    returned. Same access gate, paging, and
     deterministic loc-ascending order as memoryNodes. Temporarily OFF by default like
     memoryNodes (#2990): the empty page (edges [], total 0) for every memory.
     """
