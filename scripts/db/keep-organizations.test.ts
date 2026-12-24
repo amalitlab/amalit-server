@@ -2401,7 +2401,9 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       for (const [v, n] of [['hrn:mem:gone.test:docs', 1], ['mail@gone.test', 1], ['https://gone.test/x', 1],
         ['visit gone.test today', 1], ['gone.test, Inc.', 1], ['gone.test', 1], ['visit gone.test.', 1],
         ['gone.test. Next', 1], ['gone.test...', 1],
-        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['gone.test.example', 0], ['x.gone.test', 0],
+        ['x.gone.test', 1], ['a.b.gone.test', 1], ['srv.gone.test', 1], ['a@mail.gone.test', 1],
+        ['https://srv.gone.test/x', 1],
+        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['notgone.test', 0], ['gone.test.example', 0],
         ['gone.test..x', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)

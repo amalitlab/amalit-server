@@ -586,11 +586,17 @@ function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
     text.push(`${root}|${quoted}|^(${alt})\\.*$`);
     json.push(`${root}|${quoted}`);
   }
-  for (let i = 0; i < dotted.length; i += 300) {
-    const alt = dotted.slice(i, i + 300).map(esc).join('|');
-    const segment = `(^|${NOT_ATOM})(${alt})${RIGHT}`;
-    text.push(segment);
-    json.push(segment);
+  // A host under a removed domain is that organization's too (`srv.gone.test`, Otto's practice round on #8342): for a
+  // URN with a `.`, a `.` on its left is a boundary as well. A colon-only former URN keeps the plain bound.
+  const domains = dotted.filter((u) => u.includes('.'));
+  const colons = dotted.filter((u) => !u.includes('.'));
+  for (const [list, left] of [[domains, `(^|${NOT_ATOM}|\\.)`], [colons, `(^|${NOT_ATOM})`]] as const) {
+    for (let i = 0; i < list.length; i += 300) {
+      const alt = list.slice(i, i + 300).map(esc).join('|');
+      const segment = `${left}(${alt})${RIGHT}`;
+      text.push(segment);
+      json.push(segment);
+    }
   }
   return { text, json };
 }
