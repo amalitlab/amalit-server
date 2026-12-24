@@ -63,8 +63,11 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
  *   first worker it did not reach (wrapping round to the front), and the held workers it did not reach go FIRST next pass, each
  *   in id order. A worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever. The
  *   unreached workers of a pass are listed in one log line (ids only).
- * - What the sweep skips for want of time it skips whole, never a worker whose lock is held: the watermark rule (#6526) is about
- *   a lock waited for, and holds end their own workers' stale episodes themselves.
+ * - Why skipping is safe (#6526): the watermark rule needs a worker's lock WAITED FOR before its hold is judged, and every hold
+ *   still does that under its own batch's locks. The sweep only closes stale episodes early; a worker it did not reach keeps its
+ *   open episode, and its next hold (or the carried sweep) closes it at that pass's time, exactly as if the sweep had not run,
+ *   because a hold already ends its own stale episode before it upserts. The carry map is per process and a concurrent pass for
+ *   the same App may overwrite it; the worst case is a repeated or reordered batch, never a skipped worker for good.
  */
 export const WAKE_CEILING_BATCH_SIZE = 25;
 export const WAKE_CEILING_PASS_DEADLINE_MS = 20_000;
@@ -94,7 +97,7 @@ const chunks = <T>(items: readonly T[], size: number): T[][] => {
 async function lockWorkers(tx: Prisma.TransactionClient, workerIds: string[]): Promise<void> {
   await tx.$executeRaw`
     SELECT pg_advisory_xact_lock(hashtext('wake-ceiling:' || s.id))
-    FROM (SELECT id FROM unnest(${workerIds}::text[]) AS id ORDER BY hashtext('wake-ceiling:' || id), id OFFSET 0) s`;
+    FROM (SELECT id FROM unnest(${workerIds}::text[]) AS id ORDER BY hashtext('wake-ceiling:' || id), id OFFSET 0) s`; // OFFSET 0: stops the planner flattening the subquery, which would lose the order the locks are taken in
 }
 
 /** Whether an episode held this long is sustained: past the App's threshold AND past one full floor window. */
@@ -108,7 +111,8 @@ const sustained = (heldMs: number, thresholdSeconds: number, floorMs: number): b
 export async function recordCeilingHolds(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number, options: CeilingPassOptions = {}): Promise<string[]> {
   const nowNaive = toNaiveUtc(now);
   const quietMs = quietWindowMs(floorMs);
-  const batchSize = Math.max(1, Math.floor(options.batchSize ?? WAKE_CEILING_BATCH_SIZE));
+  const requested = options.batchSize ?? WAKE_CEILING_BATCH_SIZE;
+  const batchSize = Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : WAKE_CEILING_BATCH_SIZE;
   const clock = options.clockMs ?? Date.now;
   const started = clock();
   const deadline = started + (options.deadlineMs ?? WAKE_CEILING_PASS_DEADLINE_MS);
@@ -129,7 +133,10 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
     // EVERY live worker of the App, not only those with an open episode: a worker whose FIRST hold is in flight has no committed
     // episode to select yet, and a sweep that did not wait for it would leave no watermark (#6526 Beckett/Dara P2).
     const live = (await db.$queryRaw<{ workerId: string }[]>`
-      SELECT id AS "workerId" FROM workers WHERE app_id = ${appId} AND retired_at IS NULL ORDER BY id`).map((r) => r.workerId);
+      SELECT id AS "workerId" FROM workers WHERE app_id = ${appId} AND retired_at IS NULL`).map((r) => r.workerId)
+      // Sorted HERE, not by the database: the rotation below compares ids with JavaScript's order, and a database collation
+      // (or mixed-case ids) may order them differently, which would break the "reached within ceil(n / batch size) passes" bound.
+      .sort();
     const from = carry?.sweepFrom ?? null;
     const order = from === null ? live : [...live.filter((id) => id >= from), ...live.filter((id) => id < from)];
     const sweepBatch = (ids: string[]) => db.$transaction(async (tx) => {
@@ -146,14 +153,14 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       try { await sweepBatch(ids); } catch (err) {
         failure ??= err;
         for (const id of ids) {
-          if (clock() >= deadline) { sweepUnreached.push(id); continue; }
+          if (clock() >= sweepDeadline) { sweepUnreached.push(id); continue; }
           try { await sweepBatch([id]); } catch (e) { failure ??= e; }
         }
       }
     }
   } catch (err) {
     // The sweep is housekeeping: the hold ends its own workers' stale episodes, so a failure here never costs a worker its pass.
-    failure = err;
+    failure ??= err;
   }
   // The held workers the last pass did not reach go first, in the order that pass would have taken them; the others after, in id
   // order. The carry is the whole tail the last pass left, so the order rotates round the workers pass by pass.
@@ -169,6 +176,8 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
     const ids = batches[i]!;
     const one = async (group: string[]) => {
       const candidates = await holdBatch(db, appId, group, now, floorMs);
+      // Not bounded by the deadline, on purpose: a hold that committed and is sustained is the very thing the pass is for, and its
+      // raise is at most one batch's worth (25) of short transactions; a raise skipped here would only wait for the next pass.
       for (const workerId of candidates) {
         try {
           const id = await raiseCeiling(db, appId, workerId, now, floorMs);
@@ -182,6 +191,8 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
     };
     try { await one(ids); } catch (err) {
       failure ??= err;
+      // A batch that failed is tried again worker by worker (bounded by the deadline), so one worker's failure costs the others
+      // nothing; a store that fails every statement gives up at the deadline rather than retrying all of them.
       for (const id of ids) {
         if (clock() >= deadline) { holdUnreached.push(id); continue; }
         try { await one([id]); } catch (e) { failure ??= e; }

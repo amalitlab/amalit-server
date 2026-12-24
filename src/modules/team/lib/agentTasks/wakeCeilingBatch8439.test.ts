@@ -31,13 +31,13 @@ let floorMs: number;
 let ceilingMs: number;
 let workers: string[] = [];
 
-const mkWorkers = async (n: number, prefix = 'W') => {
+const mkWorkers = async (n: number, prefix = 'W', idOf: (i: number) => string = () => generateId()) => {
   const org = await db.organization.findFirstOrThrow();
   const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
   const holder = await db.user.findFirstOrThrow();
   const made = await Promise.all(Array.from({ length: n }, (_, i) =>
     db.worker.create({
-      data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: agent.id, name: `${prefix}${i}`, slug: `${prefix.toLowerCase()}${i}-${generateId().slice(-6)}`, heldByUserId: holder.id, heldAt: new Date() },
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id: idOf(i), appId, agentId: agent.id, name: `${prefix}${i}`, slug: `${prefix.toLowerCase()}${i}-${generateId().slice(-6)}`, heldByUserId: holder.id, heldAt: new Date() },
       select: { id: true },
     })));
   return made.map((w) => w.id).sort();
@@ -140,11 +140,33 @@ describe('#8439 batched sweep and hold', () => {
     expect(a).toBeDefined();
   });
 
-  it('several passes over the same workers in different orders finish: the locks of a batch are taken in one fixed order (no deadlock)', async () => {
+  it('passes whose batches overlap but are composed differently (other held subsets, other batch sizes) all finish: the locks of a batch are taken in one fixed order (no deadlock)', async () => {
     workers = await mkWorkers(30);
-    const shuffled = (n: number) => [...workers].sort((x, y) => ((x + n).split('').reverse().join('') < (y + n).split('').reverse().join('') ? -1 : 1));
-    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, shuffled(i), at(0), floorMs, { batchSize: 12 })));
-    expect(await episodesOf()).toEqual(workers);
+    // Each pass holds a different, overlapping subset in a different batch size, so no two passes cut the same batches, and
+    // the lock sets of their batches cross each other in both directions.
+    const subset = (i: number) => workers.filter((_, k) => (k * 7 + i * 3) % 5 !== i % 5);
+    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, subset(i), at(0), floorMs, { batchSize: 3 + i * 2 })));
+    expect(await episodesOf()).toEqual(workers.filter((w) => Array.from({ length: 8 }, (_, i) => subset(i)).some((s) => s.includes(w))));
+  });
+
+  it('the sweep rotation uses one order for sorting and comparing: ids a database collation orders differently are all reached, each once per round', async () => {
+    const tag = generateId().slice(-8);
+    // Ids that differ in case order differently under a locale collation and in JavaScript.
+    const names = ['Bb', 'ba', 'BA', 'bB', 'aB', 'Ab', 'ab', 'AB'];
+    workers = await mkWorkers(names.length, 'C', (i) => `${tag}${names[i]}`);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const starts: string[] = [];
+    // A clock that moves 10 ms at every read, so the 1 ms deadline is passed after exactly one batch, whatever the machine's speed.
+    let t = 0;
+    const clockMs = () => (t += 10);
+    for (let pass = 0; pass < names.length; pass++) {
+      await recordCeilingHolds(db, appId, [], at(0), floorMs, { batchSize: 1, deadlineMs: 1, clockMs });
+      starts.push(passLog(warn).at(-1)?.sweepUnreached?.[0] ?? '(none)');
+    }
+    // One batch of one worker per pass: the first unreached worker moves along the sorted ring, one step per pass, back to the start.
+    const ring = [...workers].sort();
+    expect(starts.slice(0, ring.length - 1)).toEqual(ring.slice(1));
+    expect(starts[ring.length - 1]).toBe(ring[0]);
   });
 
   it('one worker whose write fails does not cost the others of its batch their observation; the failure is still thrown', async () => {
