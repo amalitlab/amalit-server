@@ -14,6 +14,7 @@ import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusalResult } from './toolError.js';
 import { OwnerKindMissingError, ownerKindByColumn } from '../lib/ownerKinds.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
+import { log } from '../../../shared/lib/log/index.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
@@ -37,6 +38,25 @@ export async function ownerUrns(db: PrismaClient, column: 'agentId' | 'appId', r
   if (!kind) throw new OwnerKindMissingError(column);
   const urns = await Promise.all(ids.map((id) => kind.urnOf({ db, id, includeRemoved: true })));
   return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
+}
+
+/**
+ * What a render failure after a committed scope write says about itself, and nothing else (#6462): the class of the error
+ * (its `name`, only when it is a plain identifier; any other name, a message-like one included, is just `Error`, and a
+ * thrown non-error is `non_error`) and, for a Prisma error, its code (`P` and four digits). Never the message, the stack,
+ * the scope's name or id, a memory's id or URN, or the caller: those can hold a tenant's text, and `requestId` (added by
+ * the logger from the request, server-minted) already ties the line to the request that failed.
+ */
+export function renderFailureFields(e: unknown): { errorClass: string; code?: string } {
+  if (!(e instanceof Error)) return { errorClass: 'non_error' };
+  const errorClass = /^[A-Za-z][A-Za-z0-9]{0,47}$/.test(e.name) ? e.name : 'Error';
+  const code = (e as { code?: unknown }).code;
+  return typeof code === 'string' && /^P\d{4}$/.test(code) ? { errorClass, code } : { errorClass };
+}
+
+/** The one signal of the #6129 fallback: the write committed, the response is the scope id only, and an operator can see it happened. */
+function noteRenderFailure(tool: 'amalit_create_scope' | 'amalit_update_scope', e: unknown): void {
+  log.warn({ event: 'scope.render_failed', tool, ...renderFailureFields(e) }, 'a committed scope could not be rendered; the call returned its id only');
 }
 
 export function registerScopeTools(
@@ -138,7 +158,8 @@ export function registerScopeTools(
         const scope = await scopeMutations.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
         try {
           return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with amalit_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
-        } catch {
+        } catch (renderError) {
+          noteRenderFailure('amalit_create_scope', renderError);
           return textResult(`Created. Scope id ${scope.id}.`);
         }
       } catch (e) {
@@ -158,7 +179,8 @@ export function registerScopeTools(
         const updated = await scopeMutations.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
         try {
           return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
-        } catch {
+        } catch (renderError) {
+          noteRenderFailure('amalit_update_scope', renderError);
           return textResult(`Updated. Scope id ${updated.id}.`);
         }
       } catch (e) {
