@@ -76,6 +76,13 @@ const MESSAGES: Record<GrantCreateCode, string> = {
  */
 export const MAX_GRANT_USES = 2_147_483_647;
 
+/**
+ * #8416: the bound as an agent reads it before it asks, the same figure and words as the refusal above, so the descriptions of
+ * `maxUses` (the MCP `amalit_create_grant` shape, the run tool's schema, the SDL doc of `CreateGrantInput.maxUses`) and the typed
+ * refusal cannot drift. The SDL is a static string; `grantMaxUsesBound8416.test.ts` pins it against this.
+ */
+export const MAX_GRANT_USES_TEXT = MAX_GRANT_USES.toLocaleString('en-US');
+
 /** A refusal of a create. The text is fixed for each refusal case: it never carries a submitted value or an id. */
 export class GrantCreateRefusal extends Error {
   constructor(readonly code: GrantCreateCode, readonly detail?: string) {

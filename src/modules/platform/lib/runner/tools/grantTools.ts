@@ -12,7 +12,7 @@
 import { GraphQLError } from 'graphql';
 import { composeGrantUrn } from '../../entityRef/grantRef.js';
 import { listGrantsForRunAgent, type GrantView } from '../../grants/read.js';
-import { GrantCreateRefusal } from '../../grants/create.js';
+import { GrantCreateRefusal, MAX_GRANT_USES_TEXT } from '../../grants/create.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { RUN_UNREACHED_ACTIONS } from '../../grants/actions.js';
 import { createGrantForRun } from '../../../api/graphql/schema/resolvers.grantCreate.js';
@@ -100,7 +100,7 @@ export const amalitCreateGrant: RunToolDef = {
     reason: { type: 'string', description: 'Why the grant is needed, shown to the person who signs.' },
     startsAt: { type: 'string', description: 'ISO date-time the grant starts.' },
     expiresAt: { type: 'string', description: 'ISO date-time the grant expires.' },
-    maxUses: { type: 'integer', minimum: 1, description: 'The most times the grant may be used.' },
+    maxUses: { type: 'integer', minimum: 1, description: `The most times the grant may be used: a positive integer, at most ${MAX_GRANT_USES_TEXT} (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE).` },
   } },
   execute: async (ctx, args) => {
     const { run, principal } = ctx;
