@@ -5,59 +5,30 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
-import { randomBytes } from 'node:crypto';
+import { describeReadMark } from '../../../lib/ownWorkerSessions.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { idleWindowMsFor } from '../../../../../shared/lib/sessionIdleWindow.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-async function code(p: Promise<unknown>): Promise<string | undefined> {
-  try {
-    await p;
-  } catch (e) {
-    expect(e).toBeInstanceOf(GraphQLError);
-    return (e as GraphQLError).extensions?.code as string;
-  }
-  return undefined;
-}
-
 let org: { id: string; urn: string };
 let app: { id: string; urn: string };
-let otherApp: { id: string };
 let agentId: string;
 let manager: { id: string };
 let kit: { id: string; name: string };
 let rook: { id: string; name: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
-let hostKey: { id: string };   // attention:deliver + host:operate(orca1)
-let otherHostKey: { id: string }; // attention:deliver + host:operate(orca2)
-let bareKey: { id: string };   // attention:deliver only
-let opOnlyKey: { id: string }; // host:operate only
-let foreignKey: { id: string };
-
-async function mkKey(appId: string, label: string) {
-  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
-  return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
-}
-const keyCtx = (k: { id: string }, appId = app.id, extra: Partial<Context> = {}): Context =>
-  ({ db, appId, appKeyId: k.id, organizationId: org.id, roles: [], ...extra }) as Context;
-const read = (k: { id: string }, extra: Record<string, unknown> = {}, appId = app.id) =>
-  Q.deliveryBatches({}, { appRef: appId, ...extra }, keyCtx(k, appId));
-
 async function say(body: string, data: Record<string, unknown> = {}) {
   const enc = await getMemoryEncryptionInfo(db, channel.memoryId);
   return appendChatMessage(db, { id: channel.chatRootNodeId, memoryId: channel.memoryId, loc: channel.loc }, enc, async ({ tx, seq, msgNum }) =>
@@ -73,30 +44,12 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(manager.id))).id;
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
-  otherApp = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` }, select: { id: true } });
   kit = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Kit', slug: 'kit' }, select: { id: true, name: true } });
   rook = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Rook', slug: 'rook' }, select: { id: true, name: true } });
   const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agentId } });
   const made = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: manager.id });
   channel = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
   for (const w of [kit, rook]) await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: w.id, role: 'BOTH' } });
-  hostKey = await mkKey(app.id, 'orca1');
-  otherHostKey = await mkKey(app.id, 'orca2');
-  bareKey = await mkKey(app.id, 'bare');
-  opOnlyKey = await mkKey(app.id, 'op-only');
-  foreignKey = await mkKey(otherApp.id, 'foreign');
-  // #5259: a host key is granted only for a host joined to the App.
-  const grant = async (k: { id: string }, scope: string, hostId?: string) => {
-    if (hostId) await joinHostForKey(db, k.id, hostId);
-    return M.grantAppKeyScope({}, { id: k.id, scope, ...(hostId ? { hostId } : {}) }, ctx(manager.id));
-  };
-  await grant(hostKey, 'attention:deliver'); await grant(hostKey, 'host:operate', 'orca1');
-  await grant(otherHostKey, 'attention:deliver'); await grant(otherHostKey, 'host:operate', 'orca2');
-  await grant(bareKey, 'attention:deliver');
-  await grant(opOnlyKey, 'host:operate', 'orca1');
-  // orca1 launches Kit only; orca2 launches Rook only.
-  await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: [] }] } }, keyCtx(hostKey));
-  await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 60, workers: [{ worker: rook.id, family: 'claude', worktrees: [] }] } }, keyCtx(otherHostKey));
 });
 
 const mentionOnly = (w: { id: string } = kit) => db.registerEntry.updateMany({ where: { attendeeWorkerId: w.id, channelId: channel.id }, data: { mentionOnly: true } });
@@ -222,5 +175,90 @@ describe('#1616 a chat read reports its own read mark', () => {
     expect(mark(page)).toMatchObject({ moved: true, reason: 'ADVANCED', readPosition: 3 });
     const other = await Q.teamChatMessages({}, { appRef: app.id, sinceSeq: 0, limit: 20 }, ctx(manager.id));
     expect(mark(other)).toMatchObject({ reason: 'NOT_APPLICABLE', readPosition: null });
+  });
+
+  it('another worker\'s session reports only its own mark', async () => {
+    const s = await ownSession();
+    await seed(3);
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20 }))).toMatchObject({ moved: true, reason: 'ADVANCED', readPosition: 3 });
+    const r = await ownSession({ workerId: rook.id });
+    // Rook has read nothing: Kit's mark at 3 is never shown to Rook.
+    expect(mark(await full(r, { sinceSeq: 2, limit: 20 }))).toMatchObject({ moved: false, reason: 'GAP', readPosition: 0, deliveredThrough: 0 });
+  });
+
+  it('a session owned by another user is NOT_APPLICABLE, with no positions', async () => {
+    const n = Math.floor(Math.random() * 1_000_000);
+    const stranger = await db.user.create({ data: { githubId: 82_000_000 + n, githubUsername: `bt-s-${n}`, roles: ['READER'] }, select: { id: true } });
+    const s = await ownSession({ userId: stranger.id });
+    await seed(2);
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20 }))).toEqual({ moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null });
+  });
+
+  it('a worker with no readable attendance: NOT_ATTENDING, with no positions', async () => {
+    const s = await ownSession();
+    await seed(2);
+    await db.registerEntry.updateMany({ where: { attendeeWorkerId: kit.id, channelId: channel.id }, data: { role: 'POST' } });
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20 }))).toEqual({ moved: false, reason: 'NOT_ATTENDING', readPosition: null, deliveredThrough: null });
+  });
+
+  it('a mentions read of someone else: FILTERED', async () => {
+    const s = await ownSession();
+    await seed(2);
+    expect(mark(await full(s, { mentionsRef: rook.id, sinceSeq: 0, limit: 20 }))).toMatchObject({ moved: false, reason: 'FILTERED' });
+  });
+
+  it('a reply window: FILTERED', async () => {
+    const s = await ownSession();
+    await seed(2);
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20, replyToSeq: 1 }))).toMatchObject({ moved: false, reason: 'FILTERED' });
+  });
+
+  describe('a read pinned to the channel incarnation (expectedIncarnation)', () => {
+    const stored = async () => (await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } }))?.lastSeenSeq ?? 0;
+    const pinned = (s: { id: string }, args: Record<string, unknown>) => full(s, { expectedIncarnation: 1, ...args });
+
+    it('ADVANCED, and the report equals the stored cursor', async () => {
+      const s = await ownSession();
+      await seed(3);
+      const m = mark(await pinned(s, { sinceSeq: 0, limit: 20 }));
+      expect(m).toMatchObject({ moved: true, reason: 'ADVANCED', readPosition: 3 });
+      expect(await stored()).toBe(3);
+    });
+
+    it('GAP moves nothing', async () => {
+      const s = await ownSession();
+      await seed(5);
+      expect(mark(await pinned(s, { sinceSeq: 3, limit: 20 }))).toMatchObject({ moved: false, reason: 'GAP', readPosition: 0 });
+      expect(await stored()).toBe(0);
+    });
+
+    it('DEFERRED moves nothing', async () => {
+      const s = await ownSession();
+      await seed(3);
+      expect(mark(await pinned(s, { sinceSeq: 0, limit: 20, advanceReadState: false }))).toMatchObject({ moved: false, reason: 'DEFERRED', readPosition: 0 });
+      expect(await stored()).toBe(0);
+    });
+
+    it('a reply window is FILTERED and moves nothing', async () => {
+      const s = await ownSession();
+      await seed(3);
+      expect(mark(await pinned(s, { sinceSeq: 0, limit: 20, replyToSeq: 1 }))).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0 });
+      expect(await stored()).toBe(0);
+    });
+
+    it('whatever the pinned path does with an untagged window, the report equals the stored cursor (#1616 changes no effect)', async () => {
+      const s = await ownSession();
+      await seed(3);
+      const m = mark(await pinned(s, { sinceSeq: 0, limit: 20, untagged: true }));
+      expect(m.readPosition).toBe(await stored());
+      expect(m.moved).toBe((await stored()) > 0);
+    });
+  });
+
+  it('describeReadMark names the sinceSeq for a gap and prints no position it does not have', () => {
+    expect(describeReadMark({ moved: false, reason: 'GAP', readPosition: 4, deliveredThrough: 6 })).toMatch(/sinceSeq.*read position #4, delivered-through #6/);
+    const na = describeReadMark({ moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null });
+    expect(na).toMatch(/^read mark NOT_APPLICABLE:/);
+    expect(na).not.toMatch(/#\d/);
   });
 });

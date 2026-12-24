@@ -465,8 +465,8 @@ async function ownLiveSessionWorker(
  * - ENCRYPTED, ALL_TICKER: a mentions read in an encrypted channel, or under an ALL-relevance ticker covering a full attendance.
  * - DEFERRED: the caller asked to acknowledge later (`advanceReadState: false`).
  * - NOT_ATTENDING: the session's worker has no readable, non-POST attendance of the channel.
- * - CHANNEL_CHANGED: the channel was recreated or removed while the read ran.
- * - NOT_APPLICABLE: no own live Worker session drove this read (none presented, not the caller's, or refused).
+ * - CHANNEL_CHANGED: the channel was recreated or removed while the read ran; no position is reported.
+ * - NOT_APPLICABLE: no own live Worker session drove this read (none presented, not the caller's, refused revive, lost authority or a failed fence check).
  * - FAILED: the cursor write failed; the page stands and nothing is known about the mark.
  */
 export type ReadMarkReason =
@@ -480,18 +480,18 @@ export type ReadMarkReport = { moved: boolean; reason: ReadMarkReason; readPosit
 const READ_MARK_ADVICE: Record<ReadMarkReason, string> = {
   ADVANCED: 'moved',
   ALREADY_CURRENT: 'not moved: this read ended at or below the mark',
-  GAP: 'not moved: this read began past the mark (a gap), so skipped messages are not counted as read; read again from the mark, or mark it explicitly',
+  GAP: 'not moved: this read began past the mark (a gap), so skipped messages are not counted as read; read again with sinceSeq set to the read position (a mentions read: the larger of the read position and delivered-through), or mark it explicitly',
   BEFORE_WINDOW: 'not moved: a beforeSeq (backward) window never moves it',
   OFFSET: 'not moved: a read with an offset never moves it',
   NO_LIMIT: 'not moved: a read with a limit of 0 or less never moves it',
-  CURSORLESS: 'not moved: a read without sinceSeq returns the newest page and never moves it',
+  CURSORLESS: 'not moved: a read without sinceSeq (and without an explicit offset of 0) returns the newest page and never moves it',
   FILTERED: 'not moved: a filtered window (reply, team tag, untagged, or not your own mentions) never moves it',
   ENCRYPTED: 'not moved: a mentions read in an encrypted channel never moves it',
   ALL_TICKER: 'not moved: an ALL-relevance ticker covers this channel, so a mentions page does not cover what is due',
   DEFERRED: 'not moved: you deferred the acknowledgement (advanceReadState false)',
   NOT_ATTENDING: 'not moved: your worker has no readable attendance of this channel',
   CHANNEL_CHANGED: 'not moved: the channel was recreated or removed during the read',
-  NOT_APPLICABLE: 'not applicable: no live session of yours drove this read, so it has no read mark',
+  NOT_APPLICABLE: 'not applicable: no live session of yours drove this read, or the session was refused (revive refused, authority lost), so no mark is reported',
   FAILED: 'unknown: the mark write failed (the page is unaffected)',
 };
 
@@ -507,7 +507,7 @@ export const READ_MARK_NOT_APPLICABLE: ReadMarkReport = { moved: false, reason: 
 export const READ_MARK_FAILED: ReadMarkReport = { moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null };
 
 /** Reasons after which no position of this worker in this channel is reported. */
-const READ_MARK_NO_STANDING: ReadonlySet<ReadMarkReason> = new Set(['NOT_APPLICABLE', 'NOT_ATTENDING', 'FAILED']);
+const READ_MARK_NO_STANDING: ReadonlySet<ReadMarkReason> = new Set(['NOT_APPLICABLE', 'NOT_ATTENDING', 'CHANNEL_CHANGED', 'FAILED']);
 
 type ReadWindow = { beforeSeq?: number | null; offset?: number | null; limit?: number | null; sinceSeq?: number | null };
 
@@ -526,15 +526,17 @@ const isFilteredWindow = (a: { replyToSeq?: number | null; teamHeadRef?: string 
   a.replyToSeq != null || a.teamHeadRef != null || (a.teamHeadRefs?.length ?? 0) > 0 || a.untagged != null;
 
 /** The caller's own marks in a channel, for the report: the read position and delivered-through of this incarnation. */
-async function standingMarks(db: Context['db'], workerId: string, channelId: string): Promise<{ readPosition: number; deliveredThrough: number }> {
+async function standingMarks(db: Context['db'], workerId: string, channelId: string): Promise<{ readPosition: number | null; deliveredThrough: number | null }> {
   // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
   const [row] = await db.$queryRaw<Array<{ read_position: number | null; delivered_through: number | null }>>`
     SELECT
       (SELECT rs.last_seen_seq FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id LIMIT 1) AS read_position,
       (SELECT d.delivered_through_seq FROM worker_delivery_channels d
          WHERE d.worker_id = ${workerId} AND d.channel_id = c.id AND d.channel_incarnation = c.incarnation) AS delivered_through
-    FROM channels c WHERE c.id = ${channelId}`;
-  return { readPosition: row?.read_position ?? 0, deliveredThrough: row?.delivered_through ?? 0 };
+    FROM channels c WHERE c.id = ${channelId} AND c.deleted_at IS NULL`;
+  // No channel row: no position is known, and none is invented.
+  if (!row) return { readPosition: null, deliveredThrough: null };
+  return { readPosition: row.read_position ?? 0, deliveredThrough: row.delivered_through ?? 0 };
 }
 
 type ReadArgs = {
@@ -589,7 +591,13 @@ export async function reportOwnChannelRead(ctx: Context, args: ReadArgs): Promis
   }
   const reason = await decideOwnChannelRead(ctx, session, args);
   if (READ_MARK_NO_STANDING.has(reason)) return { moved: false, reason, readPosition: null, deliveredThrough: null };
-  return { moved: reason === 'ADVANCED', reason, ...(await standingMarks(ctx.db, session.workerId, args.channelId)) };
+  // The decision above has already committed its effects: a failing position read must not turn into FAILED ("the write
+  // failed"), so it keeps the decided verdict and reports no positions.
+  const standing = await standingMarks(ctx.db, session.workerId, args.channelId).catch((error) => {
+    console.warn('[reportOwnChannelRead] standing marks unavailable:', error);
+    return { readPosition: null, deliveredThrough: null };
+  });
+  return { moved: reason === 'ADVANCED', reason, ...standing };
 }
 
 async function decideOwnChannelRead(
@@ -676,14 +684,15 @@ async function advanceOwnChannelReadFenced(
   args: ReadArgs,
   expected: number,
 ): Promise<ReadMarkReason> {
-  if (args.advanceReadState !== false && !isFilteredWindow(args) && args.mentionsRef) {
+  // The pinned path excludes only a reply window, as before #1616: the report must describe what it does, not change it.
+  if (args.advanceReadState !== false && args.replyToSeq == null && args.mentionsRef) {
     return advanceOwnMentionsRead(ctx, session, args, { expected });
   }
   const out = await ctx.db.$transaction(async (tx) => {
     const effects = await fencedCheckEffects(ctx, tx, session, args.channelId, expected);
     if (effects.refused) return { effects, reason: 'NOT_APPLICABLE' as ReadMarkReason };
     if (args.advanceReadState === false) return { effects, reason: 'DEFERRED' as ReadMarkReason };
-    if (isFilteredWindow(args)) return { effects, reason: 'FILTERED' as ReadMarkReason };
+    if (args.replyToSeq != null) return { effects, reason: 'FILTERED' as ReadMarkReason };
     const refused = windowRefusal(args, { needsSince: false });
     return { effects, reason: refused ?? await advanceUnfilteredRead(ctx, tx as never, session.workerId, args) };
   });
@@ -793,7 +802,8 @@ async function advanceOwnMentionsRead(
     select: { incarnation: true, memoryId: true, loc: true },
   });
   const app = await ctx.db.app.findUnique({ where: { id: appId }, select: { organizationId: true, ownerUserId: true } });
-  if (!read || !app) return bail('CHANNEL_CHANGED');
+  if (!read) return bail('CHANNEL_CHANGED');
+  if (!app) return bail('NOT_APPLICABLE');
   const exhausted = args.page.total <= args.page.items.length;
   const visible = args.page.items.reduce((max, item) => Math.max(max, item.seq), 0);
   let through = exhausted ? args.capturedHead : visible;

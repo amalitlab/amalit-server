@@ -3849,7 +3849,7 @@ const restTypeDefs = `#graphql
     moved: Boolean!
     "Why the mark moved or stayed."
     reason: ChatReadMarkReason!
-    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING or FAILED."
+    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, and when the positions could not be read."
     readPosition: Int
     "Where the caller's delivered-through stands for the channel's current incarnation. Null as readPosition."
     deliveredThrough: Int
@@ -3883,7 +3883,7 @@ const restTypeDefs = `#graphql
     NOT_ATTENDING
     "The channel was recreated or removed while the read ran."
     CHANNEL_CHANGED
-    "No own live Worker session drove this read, so there is no mark to report."
+    "No own live Worker session drove this read (none presented, not the caller's, a refused revive, lost authority or a failed fence check), so there is no mark to report."
     NOT_APPLICABLE
     "The cursor write failed; the page stands and the mark is unknown."
     FAILED
