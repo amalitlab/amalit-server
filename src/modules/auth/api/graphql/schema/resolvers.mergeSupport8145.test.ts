@@ -8,6 +8,7 @@ import { approveUserMergeConsent, beginUserMergeConsent } from '../../../lib/use
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import type { Role } from '../../../../../generated/prisma/index.js';
+import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 
 // amalit-server#8145, the rest after #8292 (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23: QYH A, QYI A):
 // (1) org support: an org ADMIN or OWNER of an org where BOTH accounts are live members may start a merge; org
@@ -183,6 +184,15 @@ describe('#8145 execution: only whoever started a merge executes it, with no pla
     await approveBoth(proof, p.source.id, p.target.id);
     for (const [s, t] of [[p.source.id, 'hrn:user:no-such-person'], [p.target.id, p.source.id], [p.source.id, p.outsider.id]])
       await expect(execute(person(p.source.id), s, t, proof)).rejects.toMatchObject(consentRequired);
+    await nothingMoved(p.source.id, proof);
+  });
+
+  it('the starter naming another source is refused before the merge reads that account (no passkey or alarm refusal)', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await insertSoftPasskey(db, p.outsider.id, softPasskey());
+    await expect(execute(person(p.source.id), p.outsider.id, p.target.id, proof)).rejects.toMatchObject(consentRequired);
     await nothingMoved(p.source.id, proof);
   });
 
