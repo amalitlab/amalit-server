@@ -77,7 +77,9 @@ describe('#8296 two holders beginning on the same ordered pair at once both succ
       const t = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(byTarget) } });
       expect(s).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.source.id, consumedAt: null });
       expect(t).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.target.id, consumedAt: null });
-      expect(await db.userMergeConsent.count({ where: { sourceUserId: p.source.id, targetUserId: p.target.id } })).toBe(2);
+      // #8312: counted per requester, never per pair: how many live proofs one pair may hold is not spec law.
+      for (const requestedBy of [p.source.id, p.target.id])
+        expect(await db.userMergeConsent.count({ where: { requestedBy, sourceUserId: p.source.id, targetUserId: p.target.id } })).toBe(1);
     }
     expect(failures).toEqual([]);
   }, 60_000);
