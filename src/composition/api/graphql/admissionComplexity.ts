@@ -117,6 +117,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'AgentTask.clones',
   // #3223 (#2212 A3): pinned in admissionMyChatsPage2212A3.test.ts.
   'Query.myChatsPage',
+  // #8376 (#2212 A4): chatHistoryPage takes pageTake (its limit + 1 read is the probe for hasMore, one row); pinned in
+  // resolvers.chatHistoryPage8376.test.ts and admissionChatHistoryPage8376.test.ts.
+  'Query.chatHistoryPage',
   // #2212 A3 remainder: agentTasksPage sizes only through pageArgs (no externalIds widening). The rows it reads are pinned in
   // resolvers.agentTasksPage2212.test.ts, and the charged cost by its admission drift guard.
   'Query.agentTasksPage',

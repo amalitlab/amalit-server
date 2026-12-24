@@ -738,7 +738,7 @@ export const appMemoryMutations = {
    * only (`ORG_ADMIN_DETACH_CLASSES`), remove every link of that memory in that App. A caller with no authority over
    * the link gets FORBIDDEN when they can read the memory and MEMORY_NOT_FOUND when they cannot (the same answer as an
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
-   * oracle). No link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
+   * oracle). The person who manages the App has a say only over a link of that memory in that App; with none they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
    * inert until the memory is restored or hard-deleted.
    *
    * #5276 (cor:dmo:060:22, QKA = B; the handle is Proposed): the App is named by `appRef` OR by `linkHandle`, the opaque handle a
@@ -802,7 +802,12 @@ export const appMemoryMutations = {
       if (isLinkMemoryOwner(memory, ctx.userId!)) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
       // The caller's own act, so it keeps a worker session's credential and its App-owner bound (hadron-internal#190).
-      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles, workerCredential: ctx.workerCredential }, currentApp, 'manage')) return 'owner';
+      // The manager's right is over the links of this memory in this App, so it needs one: with none there is nothing for it to
+      // authorize, and the caller is judged by the arms below and otherwise answered as for a memory they cannot open (#221).
+      if (
+        await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles, workerCredential: ctx.workerCredential }, currentApp, 'manage')
+        && await c.db.appMemoryLink.findFirst({ where: { appId, memoryId }, select: { appId: true } })
+      ) return 'owner';
       if (await isLinkMemoryOrgAdmin(c.db, memory, ctx.userId!)) return 'owner';
       const own = await c.db.appMemoryLink.findUnique({
         where: { appId_memoryId_attachedBy: { appId, memoryId, attachedBy: ctx.userId! } }, select: { appId: true },
