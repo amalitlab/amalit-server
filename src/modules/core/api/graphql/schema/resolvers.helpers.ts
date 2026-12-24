@@ -75,7 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialReaches, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import {
   granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
 } from '../../../lib/auth/granteeShareAccess.js';
@@ -1424,6 +1424,18 @@ export async function requireAppRead(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<AppAdmission | undefined> {
+  const admission = await holderAppRead(ctx, app);
+  // hadron-internal#202 (cor:dmo:050:12): a caller the credential rule narrows keeps only the Apps it reaches; it is
+  // refused with the denial an outsider gets, so the refusal says nothing the holder's arms would not.
+  if (!(await credentialReachesApp(ctx.db, ctx, app))) throw authorizationDenied();
+  return admission;
+}
+
+/** {@link requireAppRead}'s holder arms, before the credential rule narrows them. */
+async function holderAppRead(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
+): Promise<AppAdmission | undefined> {
   if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId && (await isUserOwnedAppMember(ctx, app))) return undefined;
   if (app.ownerUserId !== null) return requireOwnerOrOrgRole(ctx, app, 'READER').then(() => undefined);
   // #5761 (R1, cor:dmo:050:04): a member of an organization's App reads it whether or not they are in the organization.
@@ -1448,7 +1460,9 @@ export async function canReadApp(
   ctx: Context,
   app: { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null },
 ): Promise<boolean> {
-  return (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
+  const holderReads = (await isOwnerOrOrgMember(ctx, app)) || (await isUserOwnedAppMember(ctx, app)) || (await isOrgAppMember(ctx, app));
+  // hadron-internal#202: narrowed as in {@link requireAppRead}.
+  return holderReads && (await credentialReachesApp(ctx.db, ctx, app));
 }
 
 /**
