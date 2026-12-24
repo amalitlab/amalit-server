@@ -14,7 +14,7 @@
  *
  * A columns-only check would miss the second case, so the template is keyed by
  * a fingerprint of EVERYTHING that shapes it ({@link schemaFingerprint}), and is
- * built from an EMPTY database (`template0`). There is nothing left over to
+ * built from an EMPTY database (`template0`, or {@link emptyTemplate}). There is nothing left over to
  * keep, so a stale trigger has nowhere to survive.
  *
  * - **Parallel mode** (the default): `globalSetup` builds
@@ -220,7 +220,7 @@ export async function ensureSchemaTemplate(
 
   const building = `${name}_build`;
   await admin.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(building)} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${quoteDbIdent(building)} TEMPLATE template0`);
+  await admin.query(`CREATE DATABASE ${quoteDbIdent(building)} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
   try {
     await buildTestSchema(withDbName(maintenanceUrl(), building));
     await admin.query(
@@ -230,6 +230,22 @@ export async function ensureSchemaTemplate(
   } catch (e) {
     await admin.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(building)} WITH (FORCE)`).catch(() => {});
     throw e;
+  }
+  return name;
+}
+
+/**
+ * The empty database a schema template is built from: `template0`, or `AMALIT_TEST_EMPTY_TEMPLATE` (#8028). pgvector is
+ * not a trusted extension, so a role that is not a superuser cannot run post-push.sql's `CREATE EXTENSION vector` in a
+ * copy of template0; the merge train's role builds from an empty template its host created with pgvector already
+ * installed (scripts/merge-train.md, "The test database role"), and the extension statement is then a no-op. Anything
+ * but a plain lower-case name throws, rather than falling back to template0.
+ */
+export function emptyTemplate(env: NodeJS.ProcessEnv = process.env): string {
+  const name = env.AMALIT_TEST_EMPTY_TEMPLATE;
+  if (name === undefined || name === '') return 'template0';
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) {
+    throw new Error('AMALIT_TEST_EMPTY_TEMPLATE must be a plain database name (lower-case letters, digits, underscores).');
   }
   return name;
 }

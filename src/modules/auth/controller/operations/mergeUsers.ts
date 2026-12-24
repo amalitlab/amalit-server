@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
-import { consumeUserMergeConsent, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
+import { consumeUserMergeConsent, mayStartUserMerge, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
 import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChainCount, openSignInsWhere } from '../../lib/userMergeEffects.js';
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
@@ -544,9 +544,12 @@ async function runMergeTxn(
     ]);
     if (!source || source.deletedAt) throw new Error('Source user not found');
     if (!target || target.deletedAt) throw new Error('Target user not found');
-    // Execution authority is independent of whether global roles transfer.
+    // Execution authority is independent of whether global roles transfer. amalit-server#8145 (cor:api:010:02; QYI A):
+    // only whoever started the merge executes it; the proof binds its requester (consumeUserMergeConsent below), and
+    // the starter must still have the standing that let it start (a holder, a platform admin, or an org admin of an
+    // org both accounts are live members of), judged here under the account locks.
     const actorRow = actorUserId ? await tx.user.findUnique({ where: { id: actorUserId } }) : null;
-    if (!actorRow || actorRow.deletedAt || !actorRow.roles.some(r => r === 'ADMIN' || r === 'OWNER'))
+    if (!actorRow || actorRow.deletedAt || !(await mayStartUserMerge(tx, actorRow, sourceUserId, targetUserId)))
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
     // A passkey's owner never changes (cor:aut:040:05), so a merge can't carry one. While the source holds a live
     // (unrevoked) passkey the merge is refused; the user revokes them first (Holger, 2026-10-21, team chat #29507).

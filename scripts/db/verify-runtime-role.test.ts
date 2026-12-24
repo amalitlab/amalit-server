@@ -11,17 +11,24 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 import { revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { EXIT, main, redact, verifyRuntimeRole } from './verify-runtime-role.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 const GRANTS_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const suffix = randomBytes(4).toString('hex');
 const OWNER = `rr_owner_${suffix}`;
 const SERVE = `rr_serve_${suffix}`;
 const OTHER = `rr_other_${suffix}`;
-const DB = `rr_db_${suffix}`;
+const DB = scratchDbName('rrdb');
 // pg_hba on this host wants SCRAM for non-superusers over TCP, so the throwaway roles carry a throwaway password.
 const PASSWORD = randomBytes(12).toString('hex');
 
@@ -88,12 +95,16 @@ async function resetDb() {
 }
 
 beforeAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     for (const r of [OWNER, SERVE, OTHER]) await c.query(`CREATE ROLE ${r} LOGIN NOSUPERUSER NOINHERIT PASSWORD '${PASSWORD}'`);
   });
 });
 
 afterAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     await c.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
     for (const r of [OWNER, SERVE, OTHER]) await c.query(`DROP ROLE IF EXISTS ${r}`);
@@ -103,6 +114,7 @@ afterAll(async () => {
 describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 }, () => {
   describe('migrate-before-role', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       await migrate();
       applyGrants();
@@ -218,6 +230,7 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
 
   describe('fix head for the #2451 seats', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       await migrate();
       applyGrants();
@@ -321,6 +334,7 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
 
   describe('role-before-migrate', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       applyGrants(); // no tables yet: nothing to grant, default privileges armed
     });
@@ -402,6 +416,7 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
 // #3668 (S1a): `actions` is written only by the owner's deploy-time upsert; the serve role reads it and nothing more.
 describe('the serve role and the actions table (#3668)', { timeout: 60_000 }, () => {
   beforeAll(async () => {
+    if (!caps.createRole) return;
     await resetDb();
     await migrate();
     await asOwner((c) => c.query(`CREATE TABLE IF NOT EXISTS actions (name text PRIMARY KEY, enforcement text)`));
@@ -484,6 +499,7 @@ describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, ()
   const VALUE = 'a'.repeat(64);
   const createTable = () => asOwner((c) => c.query(`CREATE TABLE secret_root_check (id int PRIMARY KEY, check_value text NOT NULL)`));
   beforeAll(async () => {
+    if (!caps.createRole) return;
     await resetDb();
     await migrate();
     await createTable();
@@ -548,6 +564,7 @@ describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, ()
 describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
   const createTable = () => asOwner((c) => c.query('CREATE TABLE user_merges (source_user_id text PRIMARY KEY, target_user_id text)'));
   beforeAll(async () => {
+    if (!caps.createRole) return;
     await resetDb();
     await migrate();
     await createTable();
