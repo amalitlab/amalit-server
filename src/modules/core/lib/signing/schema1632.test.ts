@@ -85,6 +85,13 @@ describe('signing requests: one end, DB-clock times, pinned fields (#1632)', () 
     await refused(request());
   });
 
+  it('#8231: admits the amalit form of v3 and still refuses a third tag', async () => {
+    await refused(db.$executeRaw`INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
+      VALUES (${generateId()}, ${nodeId}, 1, ${HASH}, 'amalit-signature-v2', ${otherUserId}, now() + interval '1 hour')`);
+    await db.$executeRaw`INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
+      VALUES (${generateId()}, ${nodeId}, 1, ${HASH}, 'amalit-signature-v3', ${otherUserId}, now() + interval '1 hour')`;
+  });
+
   it('refuses a malformed hash, an unknown payload version, and a requester-less row', async () => {
     await refused(db.$executeRaw`INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
       VALUES (${generateId()}, ${nodeId}, 1, ${HASH.toUpperCase()}, 'hadron-signature-v1', ${otherUserId}, now() + interval '1 hour')`);
@@ -268,9 +275,11 @@ describe('content-change marker and staleness (#1632, #10015, #10017)', () => {
 describe('one source of signing SQL', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
     const source = readFileSync(new URL('../../../../../prisma/signing-invariants.sql', import.meta.url), 'utf8');
-    // The newest migration that touches the guard carries it verbatim (#2973 re-applies it;
+    // The newest migration that touches the guard carries it verbatim (#8231 re-applies it, after #2973;
     // older carriers keep the text they shipped with, as the passkey guard's migrations do).
-    expect(readFileSync(new URL('../../../../../prisma/migrations/20261109213000_signature_ceremony_stamp/migration.sql', import.meta.url), 'utf8').endsWith(source)).toBe(true);
+    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
+    // #8231 appends the grant files after it, so it is carried whole and exactly once rather than last.
+    expect(migration.includes(source) && migration.indexOf(source) === migration.lastIndexOf(source)).toBe(true);
     expect(readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8')).toContain('\\ir signing-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync(new URL('../../../../../src/shared/test/globalSetup.ts', import.meta.url), 'utf8')).not.toContain('signing-invariants.sql');

@@ -66,9 +66,9 @@ async function insertSignature(requestId: string, grantId: string, over: Record<
 }
 
 describe('prisma/grant-signing-invariants.sql parity', () => {
-  it('the newest migration to carry it (20261125130000_grant_selection_signing, #5001) holds a byte-identical copy, and post-push includes the file after the grant guard', () => {
+  it('the newest migration to carry it (20261224180000_signature_tags_amalit_8231, #8231) holds a byte-identical copy, and post-push includes the file after the grant guard', () => {
     const sql = readFileSync(new URL('../../../../../prisma/grant-signing-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261125130000_grant_selection_signing/migration.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
     expect(migration.includes(sql)).toBe(true);
     const postPush = readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8');
     expect(postPush.indexOf('\\ir grant-signing-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir grant-invariants.sql'));
@@ -82,6 +82,13 @@ describe('D2: shape CHECKs cannot pass on NULL', () => {
     await refused(insertRequest(g, { requester_user_id: '' }), /chk_grant_signing_request_shape/);
     expect(await insertRequest(g, { requester_user_id: null, requester_app_id: w.appId })).toBeTruthy();
     expect(await insertRequest(g)).toBeTruthy();
+  });
+
+  it('#8231: admits the amalit form of the one-grant version, refuses a third tag, and keeps the selection-version tie to a selection', async () => {
+    const g = await insertGrant(w);
+    await refused(insertRequest(g, { payload_version: 'amalit-grant-signature-v2' }), /chk_grant_signing_request_shape/);
+    await refused(insertRequest(g, { payload_version: 'amalit-grant-selection-signature-v1' }), /chk_grant_signing_request_shape/);
+    expect(await insertRequest(g, { payload_version: 'amalit-grant-signature-v1' })).toBeTruthy();
   });
 
   it('a request id is 22 base64url characters, the payload version is the grant one, and the terms hash is 64 lowercase hex', async () => {

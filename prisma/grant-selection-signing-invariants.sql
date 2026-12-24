@@ -15,7 +15,7 @@ ALTER TABLE grant_signing_selections DROP CONSTRAINT IF EXISTS chk_grant_signing
 ALTER TABLE grant_signing_selections ADD CONSTRAINT chk_grant_signing_selection_shape CHECK (
   id ~ '^[A-Za-z0-9_-]{22}$'
   AND state IS NOT NULL AND state IN ('open','completed','declined','expired','withdrawn')
-  AND payload_version IN ('hadron-grant-selection-signature-v1')
+  AND payload_version IN ('hadron-grant-selection-signature-v1','amalit-grant-selection-signature-v1')
   AND (requester_user_id IS NOT NULL OR requester_app_id IS NOT NULL)
   AND (requester_user_id IS NULL OR requester_user_id <> '')
   AND (requester_app_id IS NULL OR requester_app_id <> '')
@@ -26,7 +26,7 @@ ALTER TABLE grant_signing_selections ADD CONSTRAINT chk_grant_signing_selection_
 
 ALTER TABLE grant_selection_signatures DROP CONSTRAINT IF EXISTS chk_grant_selection_signature_shape;
 ALTER TABLE grant_selection_signatures ADD CONSTRAINT chk_grant_selection_signature_shape CHECK (
-  payload_version IN ('hadron-grant-selection-signature-v1')
+  payload_version IN ('hadron-grant-selection-signature-v1','amalit-grant-selection-signature-v1')
   AND signer_id <> ''
   AND jsonb_typeof(items) = 'array'
   AND jsonb_array_length(items) BETWEEN 1 AND 25

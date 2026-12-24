@@ -24,6 +24,10 @@ import { createHash } from 'node:crypto';
 import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 
 export const GRANT_TERMS_V1 = 'hadron-grant-terms-v1';
+/** #8231: the same terms document under a second prefix; hashes under it are accepted, none is made yet (QYE B). */
+export const GRANT_TERMS_V1_AMALIT = 'amalit-grant-terms-v1';
+/** The closed list of terms tags. Any other tag is refused. */
+export const ACCEPTED_GRANT_TERMS_VERSIONS: readonly string[] = [GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT];
 
 export const GRANT_HOLDER_KINDS = ['user', 'agent', 'worker', 'app'] as const;
 export type GrantHolderKind = (typeof GRANT_HOLDER_KINDS)[number];
@@ -187,12 +191,13 @@ function reasonLine(reason: unknown): string {
 }
 
 /** The exact `hadron-grant-terms-v1` bytes (cor:acl:140:09). Every line is judged before any is written. */
-export function grantTermsBytes(terms: GrantTerms): Buffer {
+export function grantTermsBytes(terms: GrantTerms, tag: string = GRANT_TERMS_V1): Buffer {
+  if (!ACCEPTED_GRANT_TERMS_VERSIONS.includes(tag)) throw new Error(`grant terms tag ${tag} is not supported by this server`);
   if (!terms.holder || !(GRANT_HOLDER_KINDS as readonly string[]).includes(terms.holder.kind)) {
     throw new GrantTermsError('BAD_HOLDER', 'grant terms: holder kind must be user, agent, worker or app');
   }
   const lines = [
-    GRANT_TERMS_V1,
+    tag,
     `app ${token('app', terms.appId)}`,
     `holder ${terms.holder.kind} ${token('holder id', terms.holder.id)}`,
     `action ${token('action', terms.action)}`,
@@ -206,6 +211,11 @@ export function grantTermsBytes(terms: GrantTerms): Buffer {
 }
 
 /** The terms hash: SHA-256 of the terms bytes, as 64 lowercase hex. */
-export function grantTermsHash(terms: GrantTerms): string {
-  return createHash('sha256').update(grantTermsBytes(terms)).digest('hex');
+export function grantTermsHash(terms: GrantTerms, tag: string = GRANT_TERMS_V1): string {
+  return createHash('sha256').update(grantTermsBytes(terms, tag)).digest('hex');
+}
+
+/** The hash of the terms under every accepted tag: a stored pin made under either tag still matches (#8231). */
+export function grantTermsHashes(terms: GrantTerms): string[] {
+  return ACCEPTED_GRANT_TERMS_VERSIONS.map((t) => grantTermsHash(terms, t));
 }

@@ -87,32 +87,19 @@ const item = (grantId: string, over: Record<string, unknown> = {}) => ({ grantId
 const stateOf = async (table: string, id: string) => (await query<{ state: string }>(`SELECT state FROM ${table} WHERE id = $1`, id))[0].state;
 
 describe('parity', () => {
-  it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the order the dependency needs', () => {
+  it('the newest migration to carry them (#8231) ends with the selection invariants file and holds the signing file whole, each exactly once and in dependency order; post-push keeps the include order', () => {
     const read = (p: string) => readFileSync(new URL(`../../../../../${p}`, import.meta.url), 'utf8');
-    const migration = read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql');
+    const migration = read('prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql');
     const signing = read('prisma/grant-signing-invariants.sql');
-    const registration = read('prisma/passkey-registration-invariants.sql');
     const selection = read('prisma/grant-selection-signing-invariants.sql');
     expect(migration.endsWith(selection)).toBe(true);
     expect(migration.includes(signing)).toBe(true);
-    expect(migration.includes(registration)).toBe(true);
-    // #5192: `includes` alone lets a copy sit anywhere, or twice. Each copy appears exactly once and comes AFTER the DDL it
-    // guards (the shape CHECKs name the columns the ALTERs add; the triggers need their tables).
+    // #5192: `includes` alone lets a copy sit anywhere, or twice. Each copy appears exactly once. (#8231 widens CHECKs on tables
+    // the 5001 migration already made, so there is no DDL anchor here; the 5001 migration keeps the text it shipped with.)
     const at = (s: string) => migration.indexOf(s);
-    for (const copy of [signing, registration, selection]) expect(migration.lastIndexOf(copy), 'exactly one copy').toBe(at(copy));
-    // #5260 F3: an anchor that is missing (indexOf -1) would make every "after it" check pass vacuously, so each must be found first.
-    // The anchor is the LAST ADD COLUMN on grant_signing_requests: the shape CHECKs depend on every column the ALTERs add.
-    const lastAlter = migration.lastIndexOf('ALTER TABLE "grant_signing_requests" ADD COLUMN');
-    const selectionTable = at('CREATE TABLE "grant_signing_selections"');
-    for (const [name, i] of [['the last grant_signing_requests ALTER', lastAlter], ['CREATE TABLE grant_signing_selections', selectionTable]] as const) {
-      expect(i, `anchor present: ${name}`).toBeGreaterThanOrEqual(0);
-    }
-    expect(at(signing)).toBeGreaterThan(lastAlter);
-    expect(at(selection)).toBeGreaterThan(selectionTable);
-    expect(at(selection)).toBeGreaterThan(lastAlter);
+    for (const copy of [signing, selection]) expect(migration.lastIndexOf(copy), 'exactly one copy').toBe(at(copy));
     // The order that MATTERS, in the migration and in post-push.sql alike: the selection invariants (which read grant_signing_requests)
-    // come after the signing ones, and last. The signing and registration files are independent (neither names the other's tables),
-    // so their relative order is free: post-push \ir's registration first, this migration holds signing first, and that is not drift.
+    // come after the signing ones, and last.
     const postPush = read('prisma/post-push.sql');
     // Anchored to a whole line (Georgia F8): a commented-out include never counts.
     const ir = (f: string) => postPush.search(new RegExp(`^\\\\ir ${f.replace(/\./g, '\\.')}$`, 'm'));
@@ -122,7 +109,6 @@ describe('parity', () => {
     expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('grant-signing-invariants.sql'));
     expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('passkey-registration-invariants.sql'));
     expect(at(selection)).toBeGreaterThan(at(signing));
-    expect(at(selection)).toBeGreaterThan(at(registration));
   });
 });
 
