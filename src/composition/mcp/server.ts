@@ -21,7 +21,8 @@ import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { currentToolName, listedTools } from '../../shared/mcp/renamedToolNames.js';
+import { log } from '../../shared/lib/log/index.js';
+import { currentToolName, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
@@ -1027,8 +1028,14 @@ export function createMcpServerInstance(
     // them can answer the two names differently.
     const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
       const params = (sent as { params?: { name?: unknown } } | null)?.params;
-      const name = currentToolName(params?.name);
+      const translated = currentToolName(params?.name);
+      // #7861 item 2: a tool this deployment does not serve (signing off) stays under the name the caller sent, so its
+      // refusal names that name, as a switched-off tool's does; the code is the SDK's -32602 for both spellings.
+      const name = typeof translated === 'string' && Object.hasOwn(registeredTools, translated) ? translated : params?.name;
       const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
+      // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
+      // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
+      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
@@ -1045,8 +1052,7 @@ export function createMcpServerInstance(
       }
     });
     const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      const answer = await handler(request, ctx) as { tools: Array<{ name: string }> };
-      return { ...answer, tools: listedTools(answer.tools) };
+      return listedAnswer(await handler(request, ctx));
     };
     mcp.server.setRequestHandler = (method, handler) =>
       setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
