@@ -109,6 +109,15 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
     if (!w) return false;
     // One pass at a time per worker: two passes cannot both find "no open episode" and then stitch their separate runs into one.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
+    // #6671 — the cutoff: an observation older than one quiet window before the DATABASE clock records nothing. An empty sweep
+    // that found no episode leaves no ordering fact, so a first observation delayed past the quiet window between its clock
+    // read and this lock could otherwise start and extend an episode dated before that sweep and raise a backdated alarm. Read
+    // HERE, after every wait above, with `clock_timestamp()` (`now()` is the transaction's start, before the waits), on the
+    // database's clock so a skewed app host cannot move it. Bounds backdating to one quiet window (Ada's ruling A, chat #204450);
+    // a dropped observation is re-observed by the next pass. No watermark: that option stays closed until the ordering is shown live.
+    const [cut] = await tx.$queryRaw<{ stale: boolean }[]>`
+      SELECT ${nowNaive}::timestamp < ((clock_timestamp() AT TIME ZONE 'UTC') - (${quietMs}::double precision * interval '1 millisecond')) AS stale`;
+    if (cut?.stale !== false) return false;
     // A durable per-worker watermark: an observation not newer than a CLOSED episode's end (its last skip plus the quiet window) is a late pass that arrived after
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
     const [closed] = await tx.$queryRaw<{ last: Date | null }[]>`

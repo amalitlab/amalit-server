@@ -76,24 +76,23 @@ describe('holdOne cutoff against the database clock (#6671)', () => {
     expect(await episodes()).toHaveLength(1);
   });
 
-  it('judges the clock AFTER the worker lock is taken, not at transaction start', async () => {
-    // A hold waits on the worker lock past its own cutoff: judged at the transaction's start it would pass; judged after
-    // the lock it is dropped.
+  it('judges the clock AFTER the waits, not at transaction start (a hold blocked on the App row past its cutoff is dropped)', async () => {
     const obs = new Date(Date.now() - quietMs + 1_500);
     let release!: () => void;
     let locked!: () => void;
     const lockTaken = new Promise<void>((r) => { locked = r; });
     const gate = new Promise<void>((r) => { release = r; });
-    const holder = db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + liamId}))`;
+    // The hold's first statement share-locks the App row; an exclusive lock on it makes the hold wait AFTER its transaction began.
+    const blocker = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${appId} FOR UPDATE`;
       locked();
       await gate;
     }, { timeout: 30_000 });
     await lockTaken;
-    const hold = recordCeilingHolds(db, appId, [], obs, floorMs).then(() => recordCeilingHolds(db, appId, [liamId], obs, floorMs));
+    const hold = recordCeilingHolds(db, appId, [liamId], obs, floorMs);
     await new Promise((r) => setTimeout(r, 3_000));
     release();
-    await holder;
+    await blocker;
     await hold;
     expect(await episodes()).toHaveLength(0);
   });
