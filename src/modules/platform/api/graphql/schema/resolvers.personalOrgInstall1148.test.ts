@@ -331,7 +331,8 @@ it('a later shared chat turn after App membership loss is refused FORBIDDEN, per
  expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
  // A chat message is a node of the chat's memory at `<chatId>:messages:<n>` (sendChatMessage's msgLoc), so the message count is the
  // real store; the control turn must grow it, or a refused turn that persisted nothing would prove nothing.
- const messages=()=>db.node.count({where:{loc:{startsWith:`${started.chatId}:messages:`}}});
+ const chatMemoryId=(await chatNodeByLocOrThrow(db,started.chatId)).memoryId;
+ const messages=()=>db.node.count({where:{memoryId:chatMemoryId,loc:{startsWith:`${started.chatId}:messages:`}}});
  const beforeControl=await messages();
  expect((await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Member control'},caller)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
  expect(await messages()).toBeGreaterThan(beforeControl);
