@@ -215,6 +215,8 @@ export interface QuestionView {
    * Set by `attachEffectiveAssignees` on the read paths; undefined on a view a write holds.
    */
   effectiveAssigneeId?: string | null;
+  /** The account `effectiveAssigneeId` was followed from (the stored assignee, else the worker's holder), before any merge. */
+  effectiveAssigneeFromId?: string | null;
 }
 
 /** The log a `QuestionLog` field resolver reads. */
@@ -1485,7 +1487,9 @@ async function attachEffectiveAssignees(db: Pick<Tx, 'worker' | '$queryRaw'>, vi
   const links = mergeIds.length > 0 ? await mergeLinksFrom(db, mergeIds) : [];
   for (const v of views) {
     const stored = v.shown?.assignee;
-    v.effectiveAssigneeId = stored ? survivorOf(links, stored) : (() => { const h = v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null; return h ? survivorOf(links, h) : null; })();
+    const from = stored ?? (v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null);
+    v.effectiveAssigneeFromId = from;
+    v.effectiveAssigneeId = from ? survivorOf(links, from) : null;
   }
   return views;
 }
@@ -2052,6 +2056,17 @@ async function identityMergesOf(ctx: Context, payload: unknown) {
   })));
 }
 
+/**
+ * The effective assignee a caller is shown. A merge is stated only to a caller who may see the personal fields of BOTH
+ * accounts (as for `identityMerges`); anyone else is shown the account the routing started from.
+ */
+async function effectiveAssigneeShownTo(ctx: Context, v: QuestionView): Promise<string | null> {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
+  const visible = await canSeeUserPersonalFieldsMany(ctx, [from, to]);
+  return visible.has(from) && visible.has(to) ? to : from;
+}
+
 const users = (ctx: Context, ids: readonly string[]) =>
   Promise.all(ids.map((id) => loadCommentActor(ctx, 'user', id))).then((refs) => refs.filter((r): r is CommentActorRef => r != null));
 
@@ -2090,8 +2105,11 @@ export const questionFieldResolvers = {
     specsMustChange: (v: QuestionView) => (v.shown?.specsMustChange ?? []).map(refOut),
     assigneeId: (v: QuestionView) => v.shown?.assignee ?? null,
     assignee: (v: QuestionView, _: unknown, ctx: Context) => (v.shown?.assignee ? loadCommentActor(ctx, 'user', v.shown.assignee) : null),
-    effectiveAssigneeId: (v: QuestionView) => v.effectiveAssigneeId ?? null,
-    effectiveAssignee: (v: QuestionView, _: unknown, ctx: Context) => (v.effectiveAssigneeId ? loadCommentActor(ctx, 'user', v.effectiveAssigneeId) : null),
+    effectiveAssigneeId: (v: QuestionView, _: unknown, ctx: Context) => effectiveAssigneeShownTo(ctx, v),
+    effectiveAssignee: async (v: QuestionView, _: unknown, ctx: Context) => {
+      const id = await effectiveAssigneeShownTo(ctx, v);
+      return id ? loadCommentActor(ctx, 'user', id) : null;
+    },
     taskId: (v: QuestionView) => v.shown?.taskId ?? null,
     deciderIds: (v: QuestionView) => v.shown?.deciders ?? [],
     deciders: (v: QuestionView, _: unknown, ctx: Context) => users(ctx, v.shown?.deciders ?? []),
