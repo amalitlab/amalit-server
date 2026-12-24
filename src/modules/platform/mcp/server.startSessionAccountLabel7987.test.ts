@@ -1,5 +1,5 @@
 /**
- * #7987 (account usage S2) — hadron_start_session takes the account label in place and hands it to the one start path
+ * #7987 (account usage S2) — amalit_start_session takes the account label in place and hands it to the one start path
  * (resolvers.Mutation.startSession), which records it once and judges it before anything is written. The rule itself is
  * pinned at the resolver (resolvers.sessionAccountLabel7987.test.ts); this pins that the MCP door passes it on.
  */

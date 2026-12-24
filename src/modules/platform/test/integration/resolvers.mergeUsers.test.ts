@@ -111,18 +111,26 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     expect(intact.email).toBe('source@example.test');
   });
 
-  it('rejects a caller without platform admin authority and a same-user merge', async () => {
+  // amalit-server#8145 (cor:api:010:02, QYI A): only whoever started a merge executes it. `merge` mints each proof
+  // as `admin`, so every other caller below did not start it and is refused MERGE_CONSENT_REQUIRED (was FORBIDDEN
+  // under #1642's platform-admin gate), before any ref resolves and with nothing changed. Starting a merge as org
+  // support is pinned in src/modules/auth/api/graphql/schema/resolvers.mergeSupport8145.test.ts.
+  it('rejects a caller who did not start the proof and a same-user merge', async () => {
     await expect(
       merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),
-    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    ).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
-    await expect(merge(target.id, 'hrn:user:merge-target')).rejects.toMatchObject({
-      extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: target.id },
-    });
+    // #8392: a pair outside the proof is refused before anything else is judged about it, so naming one account twice
+    // answers MERGE_CONSENT_REQUIRED and carries no id (was MERGE_SOURCE_EQUALS_TARGET with the account's id).
+    const consentProof = await approvedMergeProof(db, source.id, target.id, admin.id);
+    const refused = await orgMutations.mergeUsers({}, { input: { source: target.id, target: 'hrn:user:merge-target', consentProof } }, adminCtx())
+      .then(() => null, (e: { extensions?: Record<string, unknown> }) => e);
+    expect(refused?.extensions?.code).toBe('MERGE_CONSENT_REQUIRED');
+    expect(refused?.extensions).not.toHaveProperty('userId');
   });
 
   it.each(['ADMIN', 'OWNER'] as const)(
-    'refuses a live org %s merging two live members without platform authority (#1642)',
+    'refuses a live org %s executing a merge of two live members it did not start (#1642, #8145)',
     async (role) => {
       const orgAdmin = await db.user.create({
         data: { handle: `merge-org-${role.toLowerCase()}`, roles: ['READER'] },
@@ -146,7 +154,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
         db,
         userId: orgAdmin.id,
         roles: ['READER'],
-      })).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      })).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
       await expect(
         db.user.findUniqueOrThrow({ where: { id: source.id } }),
       ).resolves.toMatchObject({
@@ -156,7 +164,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     },
   );
 
-  it('refuses an org-admin merge without changing either account (#1642)', async () => {
+  it('refuses an org admin executing a merge it did not start, without changing either account (#1642, #8145)', async () => {
     // source carries platform roles: ['ADMIN'] (beforeEach); target: ['READER'].
     const orgAdmin = await db.user.create({
       data: { handle: 'merge-org-noescalate', roles: ['READER'] },
@@ -173,7 +181,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     });
 
     await expect(merge(source.id, target.id, { db, userId: orgAdmin.id, roles: ['READER'] }))
-      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
     expect(await db.user.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ roles: ['READER'] });
     expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: null, roles: ['ADMIN'] });
   });
@@ -184,11 +192,11 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     expect(new Set(out.roles)).toEqual(new Set(['READER']));
   });
 
-  it('refuses unauthenticated and ordinary-member callers before resolving account refs (#1642)', async () => {
-    for (const ctx of [{ db, roles: [] }, { db, userId: target.id, roles: ['READER'] }] as Context[]) {
-      await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', ctx))
-        .rejects.toMatchObject({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
-    }
+  it('refuses unauthenticated and ordinary-member callers before resolving account refs (#1642, #8145)', async () => {
+    await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', { db, roles: [] } as Context))
+      .rejects.toMatchObject({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
+    await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', { db, userId: target.id, roles: ['READER'] } as Context))
+      .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   });
 
   it('rejects a shared-org member below ADMIN and an admin when the users do not share that org', async () => {
@@ -211,7 +219,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     });
     const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
 
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: sharedOrg.id, userId: caller.id } },
@@ -227,7 +235,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       data: { organizationId: targetOnlyOrg.id, userId: target.id, role: 'READER' },
     });
 
-    await expect(merge(source.id, target.id, ctx)).rejects.toThrow('Forbidden');
+    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   });
 
   it('rejects revoked caller, source, and target memberships', async () => {
@@ -251,7 +259,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
     });
     const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
 
-    await expect(merge(source.id, target.id, ctx)).rejects.toThrow('Forbidden');
+    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: org.id, userId: caller.id } },
@@ -261,7 +269,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       where: { organizationId_userId: { organizationId: org.id, userId: source.id } },
       data: { deletedAt: new Date() },
     });
-    await expect(merge(source.id, target.id, ctx)).rejects.toThrow('Forbidden');
+    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: org.id, userId: source.id } },
@@ -271,7 +279,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       where: { organizationId_userId: { organizationId: org.id, userId: target.id } },
       data: { deletedAt: new Date() },
     });
-    await expect(merge(source.id, target.id, ctx)).rejects.toThrow('Forbidden');
+    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   });
 });
 

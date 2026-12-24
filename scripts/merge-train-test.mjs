@@ -28,7 +28,7 @@ const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-report
  * Before any of it runs, `establishBoundary` refuses when the boundary cannot be shown to hold: no bwrap, a bound path
  * that would expose a whole directory of the operator's HOME, user namespaces refused, the probe can still see the
  * operator's HOME, environment or a git credential setting (or cannot read the git configuration), or the test database
- * URL carries a password or points off this host. What stays reachable is the residual access, stated in
+ * URL carries a password or points off this host, or its role reaches beyond the test databases (#8028). What stays reachable is the residual access, stated in
  * scripts/merge-train.md: the network namespace (the test Postgres as its local role, the package registry, every
  * loopback service and abstract unix socket of the host), and /etc and /usr read-only.
  */
@@ -85,9 +85,24 @@ export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), 
   return args;
 }
 
-const DEFAULT_TEST_DATABASE_URL = 'postgresql://holger@localhost:5432/hadron_test';
+/**
+ * The train's own test database role on orca1 (#8028): not a superuser, no CREATEROLE, a member of none of the roles that
+ * reach the server's files or programs, and let in by pg_hba only to `postgres` and its own `hadron_train_test*`
+ * databases. Its creation is a host step (the role, the base database, the empty template and the pg_hba lines are in
+ * scripts/merge-train.md, "The test database role").
+ */
+const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
+/**
+ * The query parameters a test database URL may carry (#8028). Any other one could change who the batch connects as, or
+ * where, in one client and not the other (`user`, `options` with a `role`, `dbname`, `host`, a service file), so the role
+ * check could judge a role the batch does not use. `connection_limit` is Prisma's; the rest change neither.
+ */
+const TEST_DATABASE_URL_PARAMS = new Set(['application_name', 'connect_timeout', 'connection_limit', 'sslmode']);
 /** The test database URL handed to the batch: passwordless and on this host, or a reason that names no part of it. */
+/** A database or role name that means the same to every client: no quoting, no expansion. */
+const PLAIN_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
 export function testDatabaseUrl(from = process.env) {
   const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
   let url;
@@ -99,7 +114,170 @@ export function testDatabaseUrl(from = process.env) {
   // server settings (options) are refused too, for hygiene: none is a secret in the URL, but the batch has no use for them.
   if (['sslcert', 'sslrootcert', 'sslcrl', 'options'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a parameter that names a file or passes server settings (sslcert, sslrootcert, sslcrl, options)' };
   if (!LOOPBACK.has(url.hostname) || ['host', 'hostaddr', 'service', 'servicefile'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one, or a parameter that can (host, hostaddr, service, servicefile)' };
+  const unknown = [...new Set(url.searchParams.keys())].filter((k) => !TEST_DATABASE_URL_PARAMS.has(k));
+  if (unknown.length) return { ok: false, reason: `TEST_DATABASE_URL carries ${unknown.length} query parameter${unknown.length === 1 ? '' : 's'} outside ${[...TEST_DATABASE_URL_PARAMS].join(', ')}` };
+  // The role is checked by name (testRoleReach): a URL without one would leave it to each client's default.
+  if (!url.username) return { ok: false, reason: 'TEST_DATABASE_URL names no role' };
+  // Plain names only (BLIND F1 on #8218): psql expands a database name that holds "=" or a URI as a connection string, so
+  // the check could connect as another role than the batch does; a plain name is one database and one role everywhere.
+  let names;
+  try { names = [decodeURIComponent(url.username), decodeURIComponent(url.pathname.replace(/^\//, ''))]; } catch { names = ['', '']; }
+  if (!names.every((n) => PLAIN_NAME.test(n))) return { ok: false, reason: 'TEST_DATABASE_URL names a role or database that is not a plain name (lower-case letters, digits, underscores)' };
   return { ok: true, url: raw };
+}
+
+/**
+ * The empty database the batch's schema templates are built from (#8028), handed to the suite as
+ * AMALIT_TEST_EMPTY_TEMPLATE (src/shared/test/schemaTemplate.ts). pgvector is not a trusted extension, so a role that is
+ * not a superuser cannot create it in a template0 copy; the host step creates this template with it already installed.
+ */
+export function testEmptyTemplate(from = process.env) {
+  const name = from.TEST_EMPTY_TEMPLATE ?? 'hadron_train_empty';
+  return PLAIN_NAME.test(name) ? { ok: true, name } : { ok: false, reason: 'TEST_EMPTY_TEMPLATE is not a plain database name (lower-case letters, digits, underscores)' };
+}
+
+/**
+ * What the role can become: the attributes of every role it is a member of (itself included), since it can SET ROLE to
+ * any of them, and the names of those roles. The train's role is a member of none: any membership is refused, not only
+ * the predefined roles known to reach (BLIND F2 on #8218: pg_signal_backend, pg_maintain, pg_monitor and the rest each
+ * reach other roles' sessions or tables). pg_database_owner is left out: it is the owner of the current database, which
+ * the role is by design, and grants nothing beyond that. A superuser is a member of every role. And every grant on a
+ * server parameter to the role, a role it is in or PUBLIC, but the one the host step makes (SET session_replication_role).
+ */
+export const ROLE_REACH_SQL = `SELECT json_build_object(
+  'superuser', coalesce(bool_or(rolsuper), false),
+  'createrole', coalesce(bool_or(rolcreaterole), false),
+  'replication', coalesce(bool_or(rolreplication), false),
+  'bypassrls', coalesce(bool_or(rolbypassrls), false),
+  'memberships', coalesce(array_agg(rolname ORDER BY rolname) FILTER (WHERE rolname <> session_user AND rolname <> 'pg_database_owner'), '{}'),
+  'parameters', coalesce((SELECT array_agg(DISTINCT a.parname ORDER BY a.parname) FROM pg_parameter_acl a, aclexplode(a.paracl) x
+    WHERE (x.grantee = 0 OR pg_has_role(session_user, x.grantee, 'MEMBER'))
+      AND NOT (a.parname = 'session_replication_role' AND x.privilege_type = 'SET')), '{}'))
+FROM pg_roles WHERE pg_has_role(session_user, oid, 'MEMBER')`;
+
+/**
+ * #8028: the batch shares the host's network, so the test database role is the whole of its reach into the cluster. A
+ * superuser runs programs and reads or writes files as the cluster's OS user and reaches every database; CREATEROLE could
+ * grant itself more (before PostgreSQL 16, any role but a superuser); REPLICATION streams the whole cluster. The check
+ * connects as the URL's role, from outside the sandbox, with no PG* variable of the operator, and refuses unless it
+ * reads an answer that says none of them. Returns `{ ok: true }` or `{ ok: false, reason }`; the reason names attributes
+ * and roles of PostgreSQL, never a part of the URL.
+ */
+export function testRoleReach(databaseUrl, { run = spawnSync, from = process.env } = {}) {
+  const url = new URL(databaseUrl);
+  // Connection fields as separate arguments: libpq refuses Prisma's connection_limit in a URI, and nothing else of the
+  // URL (testDatabaseUrl allows only parameters that change neither the role nor the server) needs to reach psql.
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  // In the environment, not -U/-d: libpq never expands PGDATABASE as a connection string (BLIND F1 on #8218).
+  const env = { PATH: from.PATH ?? '/usr/bin:/bin', PGUSER: decodeURIComponent(url.username),
+    PGDATABASE: decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres', ...(host ? { PGHOST: host } : {}), ...(url.port ? { PGPORT: url.port } : {}) };
+  const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w', '-c', ROLE_REACH_SQL];
+  const r = run('psql', args, { encoding: 'utf8', env, timeout: 30_000 });
+  if (r.status !== 0) return { ok: false, reason: `cannot check the test database role (psql exit ${r.status ?? r.signal ?? 'unknown'})` };
+  let seen;
+  try { seen = JSON.parse(String(r.stdout).trim()); } catch { /* handled below */ }
+  if (seen === null || typeof seen !== 'object' || Array.isArray(seen) || !Array.isArray(seen.memberships) ||
+    !seen.memberships.every((n) => typeof n === 'string') || !Array.isArray(seen.parameters) || !seen.parameters.every((n) => typeof n === 'string') ||
+    !['superuser', 'createrole', 'replication', 'bypassrls'].every((k) => typeof seen[k] === 'boolean')) {
+    return { ok: false, reason: 'cannot check the test database role (no readable answer)' };
+  }
+  // A superuser is a member of every role: name a few, count the rest.
+  const shown = seen.memberships.slice(0, 5).map((n) => `membership of ${n}`);
+  const reach = [
+    seen.superuser && 'SUPERUSER',
+    seen.createrole && 'CREATEROLE',
+    seen.replication && 'REPLICATION',
+    seen.bypassrls && 'BYPASSRLS',
+    ...shown,
+    seen.memberships.length > shown.length && `${seen.memberships.length - shown.length} more membership(s)`,
+    // SECURITY F2 on #8218: a parameter grant beyond SET session_replication_role (the host step's one), ALTER SYSTEM on
+    // one among them, which reaches the whole cluster at its next reload.
+    ...seen.parameters.map((n) => `a grant on parameter ${n}`),
+  ].filter(Boolean);
+  return reach.length ? { ok: false, reason: `the test database role reaches beyond the test databases: ${reach.join(', ')}` } : { ok: true };
+}
+
+/**
+ * The roles the reach query would refuse, were the batch to log in as one of them (#8236): every role that can log in and
+ * has one of the attributes ROLE_REACH_SQL refuses (superuser, CREATEROLE, REPLICATION, BYPASSRLS) or is a member of any
+ * role, but the one the URL names. Read as that role from pg_roles, which lists every role. A role that cannot log in is
+ * left out: the server refuses it whatever pg_hba says. Run against a real catalog by scripts/merge-train8236.test.ts.
+ */
+export const LOGIN_ROLES_SQL = `SELECT coalesce(json_agg(r.rolname ORDER BY r.rolname), '[]'::json) FROM pg_roles r
+  WHERE r.rolname <> session_user AND r.rolcanlogin
+    AND (r.rolsuper OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid))`;
+/**
+ * What psql says when the server or the client refuses a login: a refusal, not an error. psql prints no SQLSTATE for a
+ * connection that failed (checked on PostgreSQL 17, also with PGVERBOSITY=verbose), so this is the text of the messages:
+ * the client's "no password supplied", and the server's refusals (no pg_hba entry, an explicit reject, a failed password, a
+ * role that may not log in). A server that words them in another language (lc_messages) is not recognised and refuses the
+ * train: a loud failure, never a pass.
+ */
+const LOGIN_REFUSED = /^psql: error: connection to server .* failed: (fe_sendauth: no password supplied|FATAL:  (password authentication failed for user|no pg_hba\.conf entry|pg_hba\.conf rejects connection|role ".*" is not permitted to log in|peer authentication failed for user))/;
+/** No server accepts connections at this address: the batch cannot connect there either. Not a refusal of a login. */
+const NOT_LISTENING = /Connection refused|Cannot assign requested address|Network is unreachable|Address family not supported/i;
+/** Every loopback address the batch can connect to: libpq tries the next address of a name only when a connection fails, never after a refusal, and pg_hba judges each address on its own. */
+const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1'];
+/** The whole probe's time, over every role, address and database; a probe that is not done by then refuses the train. */
+const LOOPBACK_PROBE_BUDGET_MS = 120_000;
+
+/**
+ * #8236 (step 3 of #8028): the check above bounds the role the URL names, but the batch shares the host's network and can
+ * open a connection of its own as any role pg_hba admits from loopback without a password (on orca1 it was `holger`, a
+ * superuser, by `trust`). Before the batch, try that login as each role the reach query would refuse: on both loopback
+ * addresses, `127.0.0.1` and `::1`, whatever host the URL names (a rejected `::1` must not hide a `trust` on `127.0.0.1`), `psql -w` (never a prompt),
+ * a bounded time, an environment of the connection fields only (no PG* variable of the operator, and the password, service,
+ * certificate and Kerberos sources that libpq finds through the user's home pointed at nothing), the password-less form
+ * the batch has. Refuses when any of them connects, naming up to five roles and no part of the URL. Anything but a refusal
+ * for want of a password or a rule refuses too (the role list unreadable, a timeout, the server down, a message not
+ * recognised): the train does not pass on a probe that did not answer. An address where nothing listens is skipped, but at
+ * least one address must have answered. Returns `{ ok: true }` or `{ ok: false, reason }`.
+ */
+export function testLoopbackLogins(databaseUrl, { run = spawnSync, from = process.env, now = Date.now } = {}) {
+  let url, urlRole, urlDb;
+  try {
+    url = new URL(databaseUrl);
+    urlRole = decodeURIComponent(url.username);
+    urlDb = decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres';
+  } catch { return { ok: false, reason: 'cannot check which roles log in from loopback without a password (the test database URL is not readable)' }; }
+  if (!urlRole) return { ok: false, reason: 'cannot check which roles log in from loopback without a password (the URL names no role)' };
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  // Both, whatever the URL names: pg_hba judges each separately and the batch picks its own (SECURITY F1 on #8396).
+  const addresses = LOOPBACK_ADDRESSES;
+  const started = now();
+  const envFor = (user, database, address) => ({ PATH: from.PATH ?? '/usr/bin:/bin', LC_ALL: 'C', PGUSER: user, PGDATABASE: database, PGCONNECT_TIMEOUT: '5',
+    PGPASSFILE: '/nonexistent/pgpass', PGSERVICEFILE: '/nonexistent/pg_service.conf', PGSYSCONFDIR: '/nonexistent',
+    PGSSLCERT: '/nonexistent/postgresql.crt', PGSSLKEY: '/nonexistent/postgresql.key', PGSSLROOTCERT: '/nonexistent/root.crt', PGGSSENCMODE: 'disable',
+    ...(address ? { PGHOST: address } : {}), ...(url.port ? { PGPORT: url.port } : {}) });
+  const psql = (user, database, address, sql) => run('psql', ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w', '-c', sql], { encoding: 'utf8', env: envFor(user, database, address), timeout: 15_000 });
+  const listed = psql(urlRole, urlDb, host || undefined, LOGIN_ROLES_SQL);
+  if (listed.status !== 0) return { ok: false, reason: `cannot check which roles log in from loopback without a password (psql exit ${listed.status ?? listed.signal ?? 'unknown'})` };
+  let roles;
+  try { roles = JSON.parse(String(listed.stdout).trim()); } catch { /* handled below */ }
+  if (!Array.isArray(roles) || !roles.every((n) => typeof n === 'string' && n.length > 0)) return { ok: false, reason: 'cannot check which roles log in from loopback without a password (no readable answer)' };
+  const admitted = [];
+  let answered = false;
+  for (const role of roles.filter((n) => n !== urlRole)) {
+    // `postgres` and the URL's database: pg_hba may admit a role to one and not the other.
+    probing: for (const address of addresses) {
+      for (const database of new Set(['postgres', urlDb])) {
+        if (now() - started > LOOPBACK_PROBE_BUDGET_MS) return { ok: false, reason: 'cannot check that no other role logs in from loopback without a password (the probe did not finish in time)' };
+        const r = psql(role, database, address, 'SELECT 1');
+        if (r.status === 0) { answered = true; admitted.push(role); break probing; }
+        const err = String(r.stderr);
+        if (typeof r.status === 'number' && LOGIN_REFUSED.test(err)) { answered = true; continue; }
+        if (typeof r.status === 'number' && NOT_LISTENING.test(err) ) break;
+        return { ok: false, reason: `cannot check that no other role logs in from loopback without a password (the probe for one role ended with psql exit ${r.status ?? r.signal ?? 'unknown'}, not a refusal)` };
+      }
+    }
+  }
+  if (roles.some((n) => n !== urlRole) && !answered) return { ok: false, reason: 'cannot check that no other role logs in from loopback without a password (no loopback address answered)' };
+  if (!admitted.length) return { ok: true };
+  // The names go into receipts: only a plain name is shown, any other is counted.
+  const plain = admitted.filter((n) => /^[A-Za-z0-9_.$-]{1,63}$/.test(n)).slice(0, 5);
+  const hidden = admitted.length - plain.length;
+  const named = [plain.join(', '), hidden > 0 && `${hidden}${plain.length ? ' more' : ''} with a name not shown`].filter(Boolean).join(' and ');
+  return { ok: false, reason: `the local Postgres admits ${admitted.length === 1 ? 'a role that reaches' : `${admitted.length} roles that reach`} beyond the test databases from loopback without a password: ${named}` };
 }
 
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
@@ -126,7 +304,7 @@ process.stdout.write(JSON.stringify({
  * args, worktree)` gives the [command, args] that run `command` inside the sandbox for that worktree, or `{ ok: false,
  * reason }`. The reason names files and variables by count or name only, never a value.
  */
-export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
+export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync, roleReach = testRoleReach, loopbackLogins = testLoopbackLogins }) {
   // #8127 item 9 (nod on the issue): the run directory is bound over the sandbox's /tmp, so a worktree under /tmp would be hidden
   // and the sandbox would fail with a reason that blames user namespaces; refuse it with its own reason instead.
   // Only the real bubblewrap mounts it: a stand-in a test names (any other `bwrap`) mounts nothing over /tmp.
@@ -190,7 +368,15 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   // The batch shares the host's network, so the test database URL it is handed must hold no secret and name no other host.
   const db = testDatabaseUrl(from);
   if (!db.ok) return { ok: false, reason: `no execution boundary: ${db.reason}` };
-  return { ok: true, databaseUrl: db.url, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
+  // ...and its role must reach no further than the test databases (#8028).
+  const role = roleReach(db.url, { from });
+  if (!role?.ok) return { ok: false, reason: `no execution boundary: ${typeof role?.reason === 'string' ? role.reason : 'cannot check the test database role'}` };
+  // ...and no other role that would reach further may log in from loopback without a password (#8236).
+  const logins = loopbackLogins(db.url, { from });
+  if (!logins?.ok) return { ok: false, reason: `no execution boundary: ${typeof logins?.reason === 'string' ? logins.reason : 'cannot check the roles that log in from loopback'}` };
+  const empty = testEmptyTemplate(from);
+  if (!empty.ok) return { ok: false, reason: `no execution boundary: ${empty.reason}` };
+  return { ok: true, databaseUrl: db.url, emptyTemplate: empty.name, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
 }
 
 /** The most of a batch-written file the operator reads: a whole-suite JSON report is tens of MB. */
@@ -388,7 +574,7 @@ function preparationDiagnostic(r) {
 }
 
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl, emptyTemplate }) {
   // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
   if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // The batch's DATABASE_URL is only ever the one the boundary checked (testDatabaseUrl), never read here from the
@@ -403,7 +589,12 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
   // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
+  // #8028: vitest.config.ts and the harness (dbWorkers.ts baseTestDbUrl) take the suite's database from TEST_DATABASE_URL,
+  // falling back to a developer's default, and DATABASE_URL only serves prisma generate. Both carry the checked URL, or
+  // the suite would run as whatever role that default names.
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
+    // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
+    ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}) });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);
@@ -653,7 +844,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));

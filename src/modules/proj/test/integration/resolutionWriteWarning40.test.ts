@@ -63,7 +63,7 @@ describe('#40 the oversize rule', () => {
       { code: CODE, text: 'ignored' }, { code: 'include.pin.unkept', text: 'ignored' }, { code: CODE, text: 'ignored' },
     ]);
     expect(text.match(/Warning \[/g)).toHaveLength(2);
-    expect(text).toContain(`Warning [${CODE}]: Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved may be refused; read it with raw: true to get the stored text.`);
+    expect(text).toContain(`Warning [${CODE}]: Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.`);
     expect(text).toContain('Warning [include.pin.unkept]: A pinned include revision');
     expect(text).not.toContain('ignored');
   });

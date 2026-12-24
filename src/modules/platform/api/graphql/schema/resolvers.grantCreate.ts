@@ -13,11 +13,13 @@ import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/a
 import { isMemoryReadableCached, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
-import { manageRefusal, resolveGrantManager } from './resolvers.grantManage.js';
+import { lockCallerSession } from './resolvers.instruction.js';
+import { manageRefusal, resolveGrantManager, sessionOpen } from './resolvers.grantManage.js';
 import { GrantManageRefusal } from '../../../lib/grants/manage.js';
 import { getGrantForManager } from '../../../lib/grants/read.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { createPendingGrant, GrantCreateRefusal, GrantRunGone } from '../../../lib/grants/create.js';
+import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -78,7 +80,15 @@ export const grantCreateMutations = {
     try {
       return await withAuthorizedTx(
         ctx, anchors,
-        async (txCtx) => {
+        async (txCtx, tx) => {
+          // #8379: the caller's session row is fenced through commit before the judgement, as revokeGrant and withdrawGrant do, so a session
+          // end cannot commit between it and the insert; one that has already ended is refused as every other worker-gate refusal is.
+          // The worker row is taken FIRST, shared, as the session-superseding bind and withdrawGrant order them (worker, then session): the
+          // reverse order deadlocks with that bind. A session superseded inside this window is refused as GRANT_REQUESTER_NOT_WORKER;
+          // SESSION_SUPERSEDED is the answer for one already ended when the request binds.
+          await tx.$queryRaw`SELECT id FROM workers WHERE id = ${reader.workerId} FOR SHARE`;
+          await lockCallerSession(tx, ctx.sessionId);
+          if (!(await sessionOpen(tx, ctx.sessionId))) throw notWorker();
           const again = await resolveGrantReader(txCtx);
           if (!again || again.appId !== reader.appId || again.workerId !== reader.workerId) throw notWorker();
         },
@@ -108,8 +118,8 @@ export const grantCreateMutations = {
 /**
  * #3711: a PERSON who manages the App creates a PENDING grant in it, recorded as that person (no worker, no session). Anything else
  * (not a person, no App named, an App they do not manage, an unknown App) is the one GRANT_NOT_MANAGER answer. The agent holder is
- * anchored under its own authority anchor (agent after the App, as every door orders them); an unknown agent id falls through to the
- * one GRANT_HOLDER_NOT_ALLOWED refusal inside the transaction. The manager predicate is re-judged under the locks.
+ * anchored under its own authority anchor (agent after the App, as every door orders them) only when it is installed and licensed in
+ * the App; any other id falls through to the one GRANT_HOLDER_NOT_ALLOWED refusal inside the transaction. The manager predicate is re-judged under the locks.
  */
 async function createAsManager(ctx: Context, input: CreateGrantInput) {
   // No App named: this is the worker door's caller (a person with no bound worker session, a retired worker, a bad session) and it keeps
@@ -121,8 +131,11 @@ async function createAsManager(ctx: Context, input: CreateGrantInput) {
   const kind = input.holderKind.toLowerCase() as 'user' | 'agent' | 'worker' | 'app';
   const startsAt = asDate(input.startsAt);
   const expiresAt = asDate(input.expiresAt);
-  // Anchor the named agent only if it exists and is not deleted (Beckett D2 on 294693a9): an unknown id would make the anchor's row lock refuse, and a manager must get the holder refusal.
-  const agentAnchor = kind === 'agent' && typeof input.holderRef === 'string' && (await ctx.db.agent.findFirst({ where: { id: input.holderRef, deletedAt: null }, select: { id: true } })) ? input.holderRef : null;
+  // #8380 (cor:acl:140:05, :06; cor:api:140:02): anchor the named agent only if this App may name it, installed and licensed here, by the
+  // core's own holder rule. A foreign tenant's agent is never locked, and it, a deleted agent and an unknown id all take no anchor and
+  // fall through to the one holder refusal (Beckett D2 on 294693a9: a manager must get that, not the anchor's refusal). The core judges
+  // the install again under the locks.
+  const agentAnchor = kind === 'agent' && typeof input.holderRef === 'string' && (await isAgentInstalledAndLicensed(ctx.db, app.id, input.holderRef)) ? input.holderRef : null;
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: app.id },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),

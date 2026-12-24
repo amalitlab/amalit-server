@@ -9,6 +9,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { derivedEdgeLocForUpsert } from './edgeLocLookup.js';
 import pg from 'pg';
 import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { scratchDbName } from '../../../shared/test/dbWorkers.js';
 
 const NAME = 'a😀b';
 const MIGRATED = 'root:a-b:leaf';
@@ -51,7 +52,7 @@ async function waitForRowLockWaiter() {
  * blocked until `release()`. A barrier that counts any row-lock waiter in the cluster releases on either.
  */
 async function startDecoyWaiters() {
-  const otherName = `edgelock_decoy_${generateId().replace(/\W/g, '').slice(0, 16).toLowerCase()}`;
+  const otherName = scratchDbName('edgelock');
   const url = new URL(process.env.DATABASE_URL!);
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await admin.connect();

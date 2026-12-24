@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { runBuiltSuite, execSuiteCommand, establishBoundary, testCommand, sandboxArgs, verifyBuiltHead, testDatabaseUrl } from './merge-train-test.mjs';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
-import { TCP_TEST_DB_URL, defaultTestDbUrl } from '../src/shared/test/defaultTestDbUrl.js';
+import { defaultTestDbUrl } from '../src/shared/test/defaultTestDbUrl.js';
 
 const SENTINELS = {
   store: 'SENTINEL-git-credentials-5976b',
@@ -51,6 +51,10 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"
 `;
 
 const REAL_HOME = homedir();
+/** #8028's role check, answered as passed: these pins are about the sandbox, not the database role (merge-train8028.test.ts). */
+const roleChecked = () => ({ ok: true });
+// #8236: the loopback login probe, stubbed where the pins are about something else.
+const loopbackClear = () => ({ ok: true });
 let root: string, home: string, worktree: string, runDir: string, dotGit: string, commonDir: string;
 const ran = () => existsSync(join(worktree, 'leak.txt'));
 const leak = () => readFileSync(join(worktree, 'leak.txt'), 'utf8');
@@ -114,7 +118,8 @@ describe('#5976 item 4: the execution boundary', () => {
   });
 
   it('a boundary that cannot be established refuses with a reason that names no secret; one that holds runs the batch blind to every sentinel and unable to touch .git', async (ctx) => {
-    const fence = establishBoundary({ worktree, runDir, home });
+    // The test database role's check (#8028) is not this test's subject: the batch here opens no database.
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked, loopbackLogins: loopbackClear });
     expect(leaked(JSON.stringify(fence))).toEqual([]);
     if (!fence.ok) {
       // A host without bubblewrap or user namespaces (GitHub's runners): the refusal is the contract there, and the
@@ -147,7 +152,7 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(seen).toEqual(['postgresql://t@localhost:5432/checked']);
     // and test hands it on from the boundary it established
     const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
-    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' } });
+    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' }, roleReach: roleChecked, loopbackLogins: loopbackClear });
     expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
     // That test hands it on to every command is pinned by behaviour in merge-train8083.test.ts (item 5).
   });
@@ -260,7 +265,7 @@ describe('#5976 item 4: the execution boundary', () => {
   // so /home is empty without it too); that argument is pinned by position in the layout case above.
   it('a sentinel under the operator\'s real /home is invisible from inside the sandbox, and visible outside it (does not pin --tmpfs /home itself)', (ctx) => {
     if (!REAL_HOME.startsWith('/home/')) ctx.skip();
-    const fence = establishBoundary({ worktree, runDir, home });
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked, loopbackLogins: loopbackClear });
     if (!fence.ok) { expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1'); ctx.skip(); }
     const sentinel = join(REAL_HOME, `.mt8107-sentinel-${process.pid}`);
     // A file in the real HOME, removed in the finally; a killed run leaves one `.mt8107-sentinel-<pid>` for the operator to delete.
@@ -313,14 +318,15 @@ describe('#5976 item 4: the execution boundary', () => {
   it('refuses a test database URL that carries a password or names another host, naming no part of it', () => {
     const clean = fakeBwrap('clean-bwrap', 'HOME=/home/sandbox exec "$@"');
     const emptyHome = join(root, 'empty-home-5976b');
-    expect(establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/hadron_test' } }).ok).toBe(true);
+    expect(establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/hadron_test' }, roleReach: roleChecked, loopbackLogins: loopbackClear }).ok).toBe(true);
     for (const [url, why] of [[`postgresql://t:${SENTINELS.env}@localhost:5432/x`, /carries a password/], [`postgresql://t@localhost/x?password=${SENTINELS.env}`, /carries a password/], [`postgresql://t@localhost/x?sslpassword=${SENTINELS.env}`, /carries a password/],
       [`postgresql://t@db-${SENTINELS.env}.example:5432/x`, /other than this one/], [`postgresql://t@localhost/x?host=db-${SENTINELS.env}.example`, /other than this one/]] as const) {
       const fence = establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: url } });
       expect(fence).toEqual({ ok: false, reason: expect.stringMatching(why) });
       expect(leaked(fence.reason)).toEqual([]);
     }
-    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://holger@localhost:5432/hadron_test' });
+    // #8028: the default is the train's own role, which is not a superuser (merge-train8028.test.ts).
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://hadron_train@localhost:5432/hadron_train_test' });
   });
 
   // #8236 step 2: the harness defaults to a unix-socket URL on a host that has the socket. The batch is not the harness: it keeps
@@ -329,8 +335,9 @@ describe('#5976 item 4: the execution boundary', () => {
     const socket = defaultTestDbUrl({ env: {}, socketExists: true });
     expect(socket).toContain('host=/var/run/postgresql');
     expect(testDatabaseUrl({ TEST_DATABASE_URL: socket }).ok).toBe(false);
-    // with no TEST_DATABASE_URL the batch takes its own default, never the harness's socket default
-    expect(testDatabaseUrl({})).toEqual({ ok: true, url: TCP_TEST_DB_URL });
+    // with no TEST_DATABASE_URL the batch takes its own TCP default (the train's role since #8028), never the harness's
+    // socket default
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://hadron_train@localhost:5432/hadron_train_test' });
     expect(testDatabaseUrl({})).not.toEqual({ ok: true, url: socket });
   });
 

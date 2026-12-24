@@ -164,6 +164,19 @@ function withoutTasks(wake: WorkerWake): WorkerWake | null {
   return reasons.length === 0 ? null : { ...wake, reasons };
 }
 
+/**
+ * #6571 (cor:agt:080:15 r17, S8): the daily budget alarm's own wake, alone. The alarm's task reason is the one the
+ * budget-alarm route writes (`WAKEBUDGET`, `ALARM`); `exempt` covers a whole wake, so the exemption is carried by a wake
+ * rebuilt from that reason ONLY: no channel, no tick, no other task, no stop. Whatever else the worker is due is not in it,
+ * is never delivered by it and stays due. Null when the wake holds no budget alarm.
+ */
+const WAKE_BUDGET_ALARM_HANDLE = 'WAKEBUDGET';
+function budgetAlarmOnly(wake: WorkerWake): WorkerWake | null {
+  const alarm = wake.reasons.filter((r) => r.kind === 'TASK' && r.event === 'ALARM' && r.handle === WAKE_BUDGET_ALARM_HANDLE);
+  if (alarm.length === 0) return null;
+  return { reasons: alarm, channels: [], unread: 0, unreadMentions: 0, exempt: true, anchorAtMs: null };
+}
+
 const utcDay = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 /**
@@ -1067,7 +1080,19 @@ export async function computeDueWakes(args: {
         }
         if (!i.exempt) {
           // #2022 (R89): a stop notice counts against the budget but is never withheld by it.
-          if (consumed >= budget && !hasStop(i.wake)) { withheld++; continue; }
+          if (consumed >= budget && !hasStop(i.wake)) {
+            // #6571: the budget alarm's own wake gets through the spent budget, alone and uncounted (no slot, no
+            // reservation); the rest of the bundle is withheld as ever. The cadence floor was applied above.
+            const alarmOnly = budgetAlarmOnly(i.wake);
+            if (alarmOnly) {
+              if (i.wake.reasons.length > alarmOnly.reasons.length || i.wake.channels.length > 0) withheld++;
+              i.wake = alarmOnly;
+              i.exempt = true;
+              i.proof = signFor(i.workerId, alarmOnly);
+              passes(i);
+            } else withheld++;
+            continue;
+          }
           consumed++;
           reserve.push({ workerId: i.workerId, key: wakeIdentity(identityOf(i.wake)), wake: i.wake });
         }

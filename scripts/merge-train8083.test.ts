@@ -199,7 +199,8 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
     // A passwordless URL of its own: CI's TEST_DATABASE_URL carries a password, which the boundary refuses after the probe.
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run,
+    // #8028's role check is answered as passed: this pin is about the probe's paths, not the database role.
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }),
       from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
@@ -250,7 +251,10 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
       'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
       '.gitignore': 'node_modules\n',
     });
-    const fence = establishBoundary({ worktree, runDir });
+    // #8028's role check is answered as passed here and in `test` below: this pin is about the sandboxed commands, not the
+    // database role, and the batch opens no database.
+    const roleReach = () => ({ ok: true });
+    const fence = establishBoundary({ worktree, runDir, roleReach, loopbackLogins: roleReach });
     const slot = spawnSync('sh', ['-c', 'command -v tsc-slot']).status === 0;
     if (!fence.ok || !slot) {
       // As in merge-train5976-boundary.test.ts: a host without the boundary (or the typecheck slot) skips visibly; a train
@@ -279,7 +283,8 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
     };
     const out = vi.fn(), err = vi.fn();
     const trainStub = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: train.spawnRunner, checkTmpdir: vi.fn(), list: vi.fn(), build: vi.fn() };
-    const code = await testCommand({ worktree, tmpdir: runDir, train: trainStub, workers: 1, commandRunner, out, err });
+    const boundary = (o: Record<string, unknown>) => establishBoundary({ ...o, roleReach, loopbackLogins: roleReach });
+    const code = await testCommand({ worktree, tmpdir: runDir, train: trainStub, workers: 1, commandRunner, out, err, boundary });
     const state = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
     expect({ code, suite: state.suite, reason: state.reason, err: err.mock.calls }).toEqual({ code: 0, suite: 'PASS', reason: null, err: [] });
     expect(state).toMatchObject({ batchHead: head, failures: [], flaky: [] });
@@ -296,7 +301,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     const home = join(root, 'big-home');
     mkdirSync(home);
     for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
-    const fence = establishBoundary({ worktree, runDir, home });
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
     if (!fence.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(fence.reason)) throw new Error(fence.reason);
     if (!fence.ok) {
       // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
@@ -328,7 +333,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
       input = JSON.parse(opts.input ?? 'null');
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
-    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run,
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }),
       from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
@@ -345,7 +350,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     // The bind is outside HOME and named through another link, so only its real path shows it is what `.cfg` leads to.
     const middle = join(root, 'middle');
     symlinkSync(join(root, 'elsewhere'), middle);
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle } });
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle }, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
   });
 

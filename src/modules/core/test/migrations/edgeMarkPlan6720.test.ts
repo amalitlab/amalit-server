@@ -13,10 +13,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { generateId } from '../../../../shared/lib/id.js';
-import {
-  PARALLEL_DBS, baseDbName, createDatabaseFromTemplate, maintenanceUrl, quoteDbIdent, runTemplateDbName, testRunId, withDbName,
-} from '../../../../shared/test/dbWorkers.js';
+import { PARALLEL_DBS, baseDbName, createDatabaseFromTemplate, maintenanceUrl, quoteDbIdent, runTemplateDbName, testRunId, withDbName, scratchDbName } from '../../../../shared/test/dbWorkers.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const FILE = read('node-edge-mark-invariants.sql');
@@ -29,7 +26,7 @@ const functionIn = (sql: string, name: string): string | null =>
   [...sql.matchAll(new RegExp(`CREATE OR REPLACE FUNCTION (?:public\\.)?${name}\\(\\)[\\s\\S]*?\\nEND \\$\\$;`, 'g'))].at(-1)?.[0] ?? null;
 
 async function withClone(body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `em6720_${generateId().toLowerCase()}`;
+  const name = scratchDbName('em6720'); // under the base: the merge train's role reaches only those (#8028)
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let failure: unknown;
