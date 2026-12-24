@@ -24,7 +24,8 @@ const DAY = '2026-12-01';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm}:00Z`);
 const SONNET = 'claude-sonnet-5-5';
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+// Asserted, not annotated: a Context that carries no worker credential (the field is optional now, required once #8170 lands).
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
 // A counter, not Math.random, so a failing run's names are the same on the next run.
 let seq = 0;
