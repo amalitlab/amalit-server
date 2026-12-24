@@ -3163,10 +3163,11 @@ export const memoryMutations = {
       if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
-        // The caller is judged on the memory first, before the target is resolved and before any anchor is taken.
-        if (!(await isLiveMemoryMember(ctx, resolvedMemoryId))) throw memoryMemberForbidden();
+        // A blank ref is a shape error and still surfaces as such (cor:api:140:01); every answer that depends on what exists is
+        // the one FORBIDDEN, and the caller is judged on the memory here, before any anchor is taken.
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);
         if (resolvedUserId !== ctx.userId) throw memoryMemberForbidden();
+        if (!(await isLiveMemoryMember(ctx, resolvedMemoryId))) throw memoryMemberForbidden();
       }
       await requireMemoryMemberOwnerOrSelf(ctx, resolvedMemoryId, resolvedUserId);
       try {
