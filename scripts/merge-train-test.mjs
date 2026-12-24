@@ -340,14 +340,14 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   catch { /* the listing below reports it */ }
   const atHome = (forms) => forms.some((b) => homes.some((h) => (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h)));
   const shallow = bound.filter((forms) => atHome(forms) || forms.some((b) => entryReals.has(b)));
-  // #8280 item 4: the two refusals keep their own reasons: a path that IS (or contains) HOME or a direct entry of it, and one that only
-  // LEADS to a direct entry (its real path is that entry's real path). The set of refused paths is the same as before the split.
+  // #8280 item 4: the two refusals keep their own reasons: a path that IS (or contains) HOME or a direct entry of it, and one whose
+  // real path is a direct entry's real path (a HOME entry that is a link out resolves to it). The set of refused paths is the same as before the split.
   if (shallow.length) {
-    const here = shallow.filter(atHome).length, leads = shallow.length - here;
+    const atHomeCount = shallow.filter(atHome).length, sameRealCount = shallow.length - atHomeCount;
     const plural = (n, one, many) => `${n} bound path${n === 1 ? ' ' + one : 's ' + many}`;
     const parts = [
-      here && `${plural(here, 'is', 'are')} the operator's home directory or a direct entry of it, or contain${here === 1 ? 's' : ''} it`,
-      leads && `${plural(leads, 'leads', 'lead')} to a direct entry of the operator's home directory`,
+      atHomeCount && `${plural(atHomeCount, 'is', 'are')} the operator's home directory or a direct entry of it, or contain${atHomeCount === 1 ? 's' : ''} it`,
+      sameRealCount && `${plural(sameRealCount, 'resolves', 'resolve')} to the same real path as a direct entry of the operator's home directory`,
     ].filter(Boolean);
     return { ok: false, reason: `no execution boundary: ${parts.join('; ')}` };
   }
