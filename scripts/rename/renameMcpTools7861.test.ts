@@ -54,6 +54,13 @@ describe('rename-mcp-tools.mjs (#7861 item 5)', () => {
     expect(readFileSync(join(dir, 'src/composition/mcp/deploymentInfo.ts'), 'utf8')).toBe(log.replace("const x = 'hadron_get_node'", "const x = 'amalit_get_node'"));
   });
 
+  it('leaves every line of a multi-line block comment in the version log as written', () => {
+    const log = "/*\n * 1.2: hadron_get_node\n * 1.3: hadron_get_node\n */\nconst x = 'hadron_get_node';\n/** doc: hadron_get_node */\n";
+    const dir = scratchRepo({ 'src/composition/mcp/deploymentInfo.ts': log });
+    expect(run(dir).status).toBe(0);
+    expect(readFileSync(join(dir, 'src/composition/mcp/deploymentInfo.ts'), 'utf8')).toBe(log.replace("const x = 'hadron_get_node'", "const x = 'amalit_get_node'").replace('doc: hadron_get_node', 'doc: amalit_get_node'));
+  });
+
   it('is idempotent on this repository: --check finds nothing left to change', () => {
     const got = run(resolve(__dirname, '../..'), '--check');
     expect(got.stdout + got.stderr).toMatch(/would change 0 files/);
