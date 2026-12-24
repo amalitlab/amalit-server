@@ -56,7 +56,6 @@ async function post(key: string, session: string | null, query: string, variable
   });
   return res.json();
 }
-const code = (r: any): string | undefined => r.errors?.[0]?.extensions?.code;
 
 const TERMS = { target: 'logs', 'query-shape': 'counts' };
 const NOTE = 'a use note: the App\'s content';
@@ -69,6 +68,7 @@ const INSTRUCTION = { kind: 'LIVE_CHAT', ref: 'live-chat-8381' };
 
 const grantRow = async (g: string) => (await db.$queryRawUnsafe<any[]>('SELECT * FROM grants WHERE id = $1', g))[0];
 const revokes = (g: string) => db.$queryRawUnsafe<any[]>("SELECT * FROM grant_events WHERE grant_id = $1 AND action = 'REVOKE'", g);
+const grantEvents = (g: string) => db.$queryRawUnsafe<any[]>('SELECT * FROM grant_events WHERE grant_id = $1 ORDER BY id', g);
 const credentialActs = () => db.agentTeamEvent.findMany({ where: { appId: w.appId, type: 'app.credential-act' } });
 const deleteOrg = () => db.organization.update({ where: { id: w.orgId }, data: { deletedAt: new Date() } });
 
@@ -101,6 +101,12 @@ describe('#8381 item 2: a platform admin lists a deleted organization\'s App\'s 
     const g = await activeGrant();
     const recorded = await post(holderKey, workerSession, RECORD, { g, v: TERMS, d: NOTE });
     expect(recorded.errors, JSON.stringify(recorded.errors)).toBeUndefined();
+    // The premise: the admin is in no organization, so only the platform role can admit them.
+    expect(await db.orgMember.count({ where: { userId: adminId } })).toBe(0);
+    // Baseline: while the organization is live its ADMIN lists the grant; the outsider never does.
+    const live = await post(holderKey, null, LIST, { a: w.appId });
+    expect(live.errors, JSON.stringify(live.errors)).toBeUndefined();
+    expect(live.data.appGrants.items.map((i: any) => i.id)).toEqual([g]);
     await deleteOrg();
 
     const r = await post(adminKey, null, LIST, { a: w.appId });
@@ -110,6 +116,7 @@ describe('#8381 item 2: a platform admin lists a deleted organization\'s App\'s 
     // With the notes: on an organization's App the platform role gives 'content' (#7044; A4 in resolvers.grantRevokePlatformAdmin7632.test.ts),
     // and the organization's deletion changes nothing for that role (QCI: "A platform admin still manages it"; #8381 re-gate, option A).
     expect(r.data.appGrants.items[0].uses.total).toBe(1);
+    expect(r.data.appGrants.items[0].uses.items.map((u: any) => u.detail)).toEqual([NOTE]);
 
     for (const key of [holderKey, outsiderKey]) {
       const other = await post(key, null, LIST, { a: w.appId });
@@ -132,20 +139,22 @@ describe('#8381 item 6: an instructed revoke of an already-ended grant writes no
   const ended: Array<[string, Record<string, unknown>, string]> = [
     ['SPENT (its uses reached max_uses)', { max_uses: 1, use_count: 1 }, 'SPENT'],
     ['EXPIRED (past expires_at)', { starts_at: past('2 hours'), activated_at: past('2 hours'), expires_at: past('1 minute') }, 'EXPIRED'],
-    ['holder gone (holder_departed_at set)', { holder_departed_at: raw(DB_NOW), holder_departure_reason: 'WORKER_RETIRED' }, 'HOLDER_GONE'],
+    ['holder gone (holder_departed_at set)', { holder_departed_at: raw(DB_NOW) }, 'HOLDER_GONE'],
   ];
   for (const [label, over, state] of ended) {
     it(`${label}: the revoke succeeds, changes nothing, and writes no event of either kind`, async () => {
       const g = await activeGrant(over);
       const before = await grantRow(g);
+      const eventsBefore = await grantEvents(g);
       const r = await post(holderKey, workerSession, REVOKE, { r: g, ins: INSTRUCTION });
       expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
       expect(r.data.revokeGrant).toMatchObject({ id: g, state, revokedAt: null, revokedByUserId: null });
       const after = await grantRow(g);
       expect(after.revoked_at).toBeNull();
       expect(after.revoked_by).toBeNull();
-      expect(after.updated_at).toEqual(before.updated_at);
+      expect(after).toEqual(before); // the whole row, updated_at included
       expect(await revokes(g)).toHaveLength(0);
+      expect(await grantEvents(g)).toEqual(eventsBefore); // no grant event of any kind
       expect(await credentialActs()).toHaveLength(0);
     });
   }
