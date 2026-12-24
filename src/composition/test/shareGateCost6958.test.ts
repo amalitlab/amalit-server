@@ -35,7 +35,7 @@ const counter = new QueryCount3638();
 const sqlSeen: string[] = [];
 /**
  * #8324: Prisma's connection pool checks a connection that has sat idle with a bare `SELECT 1` before it hands it out (seen
- * now and then after a 2 s pause, on most calls after 11 s, and on 12 of 300 back-to-back calls under full CPU load). The
+ * now and then after a 2 s pause, on most calls after 11 s, and on 13 of 300 back-to-back calls under full CPU load). The
  * gates never send it, so it is not counted: a pass that met one counted a statement the other did not (`{all: 21}` against
  * `{all: 20}` on the person path).
  */
