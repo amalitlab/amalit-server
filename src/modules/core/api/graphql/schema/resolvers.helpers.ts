@@ -75,7 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialReaches, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialReaches, credentialReachesAgent, credentialReachesApp, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import {
   granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
 } from '../../../lib/auth/granteeShareAccess.js';
@@ -1247,7 +1247,7 @@ export async function passesAgentManageGate(
  */
 export async function requireReadableAgent(
   ctx: ContextBase,
-  agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
+  agent: Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
 ): Promise<void> {
   if (!agent || agent.deletedAt) throw new AgentNotFoundError(ref);
@@ -1261,16 +1261,18 @@ export async function requireReadableAgent(
  */
 export async function agentRowReadable(
   ctx: ContextBase,
-  agent: Pick<Agent, 'visibility' | 'organizationId' | 'ownerUserId'>,
+  agent: Pick<Agent, 'id' | 'visibility' | 'organizationId' | 'ownerUserId'>,
 ): Promise<boolean> {
   if (agent.visibility === 'PUBLIC') return true;
   try {
     await requireAgentAccess(ctx, agent, 'READER');
-    return true;
   } catch (e) {
     if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
     return false;
   }
+  // hadron-internal#203 (cor:dmo:050:12): a worker session's credential keeps only the Agents of its own App's owner, or
+  // those installed in a live App of that owner; every other caller keeps the READER answer.
+  return credentialReachesAgent(ctx.db, ctx, agent);
 }
 
 /**

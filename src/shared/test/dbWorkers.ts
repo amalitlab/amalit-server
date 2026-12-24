@@ -97,6 +97,40 @@ export function withDbName(url: string, dbName: string): string {
   return u.toString();
 }
 
+/**
+ * A connection string with every query parameter dropped except `host` (#8334). A test that hands a URL to a bare
+ * `pg.Client`, to `psql` or to `prisma db push` clears what only the pool or Prisma reads (`connection_limit`,
+ * `application_name`, `options`); clearing the whole query string also drops `?host=`, and the socket-form URL
+ * (`postgresql://holger@localhost/hadron_test?host=/var/run/postgresql`, #8236) then connects over TCP, where the
+ * role has no trust line and the connection fails with SASL.
+ */
+export function withHostOnly(url: string): string {
+  const u = new URL(url);
+  const host = u.searchParams.get('host');
+  u.search = '';
+  if (host !== null) u.searchParams.set('host', host);
+  return u.toString();
+}
+
+/**
+ * libpq's PG* variables for a postgres URL (#4978, moved here from `mirrorObligations430.test.ts` by #8334), for a test
+ * that runs `psql`. The user, password and database come from the URL; the query string is not read, except `host`:
+ * on the socket-form URL (`?host=/var/run/postgresql`, #8236) `PGHOST` is that socket directory, not the `localhost`
+ * of the authority, which would send `psql` over TCP, where the role has no trust line.
+ */
+export function psqlEnvFromUrl(raw: string): Record<string, string> {
+  const u = new URL(raw);
+  const out: Record<string, string> = {};
+  const host = u.searchParams.get('host') || decodeURIComponent(u.hostname);
+  if (host) out.PGHOST = host;
+  if (u.port) out.PGPORT = u.port;
+  if (u.username) out.PGUSER = decodeURIComponent(u.username);
+  if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
+  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ''));
+  if (dbName) out.PGDATABASE = dbName;
+  return out;
+}
+
 export function baseDbName(url = baseTestDbUrl()): string {
   return new URL(url).pathname.replace(/^\//, '');
 }

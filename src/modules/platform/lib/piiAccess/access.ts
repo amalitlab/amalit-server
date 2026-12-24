@@ -11,7 +11,7 @@
  * could shorten the list or read the log could hide from it. Every refusal is the one "App not found." a missing App gets.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { requirePersonAsThemselves } from '../../../auth/lib/auth/personAsThemselves.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
@@ -39,7 +39,7 @@ export async function piiAppId(ctx: Context, ref: string): Promise<string> {
   }
 }
 
-export async function requireSettingsManager(ctx: Context, appId: string): Promise<{ app: PiiApp; userId: string }> {
+export async function requireSettingsManager(ctx: ContextBase, appId: string): Promise<{ app: PiiApp; userId: string }> {
   const userId = await requirePersonAsThemselves(ctx, appNotFound);
   const app = await appManager(ctx, appId);
   if (!app) throw appNotFound();
@@ -122,7 +122,7 @@ export async function requireRecordReader(ctx: Context, ref: string): Promise<st
  * bound session counts. A session must be open, the caller's, and a live worker's of this App; then the WORKER is the actor,
  * not the person holding it. With no worker session the actor is the person, as themself.
  */
-export async function requireRecorder(ctx: Context, appId: string, namedSession?: string | null): Promise<{ app: PiiApp; actor: PiiActor }> {
+export async function requireRecorder(ctx: ContextBase, appId: string, namedSession?: string | null): Promise<{ app: PiiApp; actor: PiiActor }> {
   if (ctx.impersonation || ctx.sessionBindingRefused || isRunPrincipal(ctx)) throw appNotFound();
   if (namedSession && ctx.sessionId && namedSession !== ctx.sessionId) throw appNotFound();
   const app = await loadLiveApp(ctx, appId);
@@ -140,7 +140,7 @@ export async function requireRecorder(ctx: Context, appId: string, namedSession?
 }
 
 /** The live worker of this App behind the caller's own open session, or null. */
-async function workerOfSession(ctx: Context, appId: string, sessionId: string): Promise<string | null> {
+async function workerOfSession(ctx: ContextBase, appId: string, sessionId: string): Promise<string | null> {
   const { binding } = await loadSessionBinding(ctx.db, ctx, sessionId);
   if (!binding?.actor.workerId) return null;
   const session = await ctx.db.session.findUnique({

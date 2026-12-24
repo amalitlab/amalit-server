@@ -4,7 +4,7 @@
  * credential in `platform`'s answer). `core` never decides that itself (Braxton, #1880 issuecomment-7938161400): for
  * every other caller, the person's own token included, the gate's answer stays as it is.
  */
-import type { AccessOperation, CredentialReachApp } from '../../needs.js';
+import type { AccessOperation, CredentialReachAgent, CredentialReachApp } from '../../needs.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
@@ -47,4 +47,21 @@ export async function narrowAppsToCredentialReach<A extends CredentialReachApp>(
 /** The point form: may the caller keep this one App on an App read? */
 export async function credentialReachesApp(db: DbClient, caller: AuthContext, app: CredentialReachApp): Promise<boolean> {
   return (await narrowAppsToCredentialReach(db, caller, [app])).length === 1;
+}
+
+/**
+ * hadron-internal#203: the Agents of `agents` the caller keeps on an Agent read after the rule's narrowing, in their order
+ * (the rule's `agentsReached`). Every Agent for a caller the rule does not narrow. A gate asks it only for Agents its own
+ * arms admitted that are not PUBLIC: a PUBLIC Agent is read by every caller, the credential's included.
+ */
+export async function narrowAgentsToCredentialReach<A extends CredentialReachAgent>(db: DbClient, caller: AuthContext, agents: readonly A[]): Promise<A[]> {
+  if (!credentialIsNarrowed(caller)) return [...agents];
+  if (agents.length === 0) return [];
+  const kept = await memoryAccessRules().sessionCredentialReach.agentsReached({ db, caller, agents });
+  return agents.filter((agent) => kept.has(agent.id));
+}
+
+/** The point form: may the caller keep this one Agent on an Agent read? */
+export async function credentialReachesAgent(db: DbClient, caller: AuthContext, agent: CredentialReachAgent): Promise<boolean> {
+  return (await narrowAgentsToCredentialReach(db, caller, [agent])).length === 1;
 }

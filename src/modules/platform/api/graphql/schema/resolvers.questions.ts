@@ -48,6 +48,7 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from '../../../../core/api/graphql/schema/resolvers.comments.js';
@@ -216,6 +217,8 @@ export interface QuestionView {
    * Set by `attachEffectiveAssignees` on the read paths; undefined on a view a write holds.
    */
   effectiveAssigneeId?: string | null;
+  /** The account `effectiveAssigneeId` was followed from (the stored assignee, else the worker's holder), before any merge. */
+  effectiveAssigneeFromId?: string | null;
 }
 
 /** The log a `QuestionLog` field resolver reads. */
@@ -1486,7 +1489,9 @@ async function attachEffectiveAssignees(db: Pick<Tx, 'worker' | '$queryRaw'>, vi
   const links = mergeIds.length > 0 ? await mergeLinksFrom(db, mergeIds) : [];
   for (const v of views) {
     const stored = v.shown?.assignee;
-    v.effectiveAssigneeId = stored ? survivorOf(links, stored) : (() => { const h = v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null; return h ? survivorOf(links, h) : null; })();
+    const from = stored ?? (v.shown?.askedBy.workerId ? holders.get(v.shown.askedBy.workerId) ?? null : null);
+    v.effectiveAssigneeFromId = from;
+    v.effectiveAssigneeId = from ? survivorOf(links, from) : null;
   }
   return views;
 }
@@ -1775,6 +1780,9 @@ export const questionQueries = {
     // #4428 §3 — every filter reads the EVALUATED view, never `properties`.
     const assigneeIds = assigneeUserId === undefined ? null : assigneeUserId === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeUserId);
     const byMe = args.askedByMe ? true : null;
+    // The assignee filters match on the routing the caller is shown (a merge is stated only to a reader who may see both ends).
+    const mergedEnds = views.flatMap((v) => (v.effectiveAssigneeFromId && v.effectiveAssigneeId && v.effectiveAssigneeFromId !== v.effectiveAssigneeId ? [v.effectiveAssigneeFromId, v.effectiveAssigneeId] : []));
+    const visibleEnds = mergedEnds.length > 0 ? await canSeeUserPersonalFieldsMany(ctx, mergedEnds) : new Set<string>();
     views = views.filter((v) => {
       if (args.state && !args.state.includes(v.evaluation.state)) return false;
       if (tier && v.shown?.tier !== tier) return false;
@@ -1785,8 +1793,10 @@ export const questionQueries = {
         const isAnswered = st === 'ANSWERED_UNCONFIRMED' || st === 'DECIDED' || st === 'STALE';
         if (args.answered ? !isAnswered : st !== 'OPEN') return false;
       }
-      const eff = v.effectiveAssigneeId ?? null;
-      const mine = !!assigneeIds && eff !== null && assigneeIds.has(eff);
+      const eff = shownEffective(v, visibleEnds);
+      // A merge hidden from this caller is not matched through the survivor's identities: only the account named as the routing matches.
+      const hiddenMerge = eff !== null && eff === v.effectiveAssigneeFromId && eff !== v.effectiveAssigneeId;
+      const mine = !!assigneeIds && eff !== null && (hiddenMerge ? assigneeUserId === eff : assigneeIds.has(eff));
       if (assigneeIds && args.unassigned) { if (!mine && eff !== null) return false; }
       else if (assigneeIds) { if (!mine) return false; }
       else if (args.unassigned != null) { if (args.unassigned ? eff !== null : eff === null) return false; }
@@ -2049,11 +2059,31 @@ function userIdsNamedIn(value: unknown, out = new Set<string>()): Set<string> {
  */
 async function identityMergesOf(ctx: Context, payload: unknown) {
   const links = await mergeLinksFrom(ctx.db, [...userIdsNamedIn(payload)]);
-  return Promise.all(links.map(async (l) => ({
+  // A link states that two accounts are one person: it goes only to a caller who may see the personal fields of BOTH ends
+  // (the shared predicate, batched over every end); otherwise the link is left out.
+  const visible = await canSeeUserPersonalFieldsMany(ctx, links.flatMap((l) => [l.sourceUserId, l.targetUserId]));
+  return Promise.all(links.filter((l) => visible.has(l.sourceUserId) && visible.has(l.targetUserId)).map(async (l) => ({
     fromUserId: l.sourceUserId, from: await loadCommentActor(ctx, 'user', l.sourceUserId),
     toUserId: l.targetUserId, to: await loadCommentActor(ctx, 'user', l.targetUserId),
     mergedAt: l.mergedAt,
   })));
+}
+
+/**
+ * The effective assignee a caller is shown. A merge is stated only to a caller who may see the personal fields of BOTH
+ * accounts (as for `identityMerges`); anyone else is shown the account the routing started from.
+ */
+async function effectiveAssigneeShownTo(ctx: Context, v: QuestionView): Promise<string | null> {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
+  return shownEffective(v, await canSeeUserPersonalFieldsMany(ctx, [from, to]));
+}
+
+/** The same rule over a visibility set already read for a batch of views (the list filter matches on what the caller is shown). */
+function shownEffective(v: QuestionView, visible: ReadonlySet<string>): string | null {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
+  return visible.has(from) && visible.has(to) ? to : from;
 }
 
 const users = (ctx: Context, ids: readonly string[]) =>
@@ -2094,8 +2124,11 @@ export const questionFieldResolvers = {
     specsMustChange: (v: QuestionView) => (v.shown?.specsMustChange ?? []).map(refOut),
     assigneeId: (v: QuestionView) => v.shown?.assignee ?? null,
     assignee: (v: QuestionView, _: unknown, ctx: Context) => (v.shown?.assignee ? loadCommentActor(ctx, 'user', v.shown.assignee) : null),
-    effectiveAssigneeId: (v: QuestionView) => v.effectiveAssigneeId ?? null,
-    effectiveAssignee: (v: QuestionView, _: unknown, ctx: Context) => (v.effectiveAssigneeId ? loadCommentActor(ctx, 'user', v.effectiveAssigneeId) : null),
+    effectiveAssigneeId: (v: QuestionView, _: unknown, ctx: Context) => effectiveAssigneeShownTo(ctx, v),
+    effectiveAssignee: async (v: QuestionView, _: unknown, ctx: Context) => {
+      const id = await effectiveAssigneeShownTo(ctx, v);
+      return id ? loadCommentActor(ctx, 'user', id) : null;
+    },
     taskId: (v: QuestionView) => v.shown?.taskId ?? null,
     deciderIds: (v: QuestionView) => v.shown?.deciders ?? [],
     deciders: (v: QuestionView, _: unknown, ctx: Context) => users(ctx, v.shown?.deciders ?? []),
