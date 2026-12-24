@@ -62,7 +62,9 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
  * - CARRY (per App, in this process's memory; a restart resets it, and nothing here is a durable queue; the bound below assumes the
  *   one long-lived poller process the wake poll runs in: with several processes or constant restarts each pass starts from the front): the sweep goes on next pass from the
  *   first worker it did not reach (wrapping round to the front), and the held workers it did not reach go FIRST next pass, each
- *   in id order. A worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever. The
+ *   in id order. A healthy worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever.
+ *   A worker whose batch failed runs ALONE from then on (kept in the carry until it succeeds), in its place in the same rotation:
+ *   a persistent failure costs one transaction per pass for that worker and nothing for the others. The
  *   unreached workers of a pass are listed in one log line (ids only).
  * - Continuity: an episode ends when a worker goes unobserved for the quiet window (2 x the cadence floor), so a worker reached only
  *   every ceil(n / batch size) passes must still be reached inside it. `consecutiveDeadlinePasses` in the log line is the carry's

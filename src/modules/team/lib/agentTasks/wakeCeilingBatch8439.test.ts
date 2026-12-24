@@ -137,7 +137,6 @@ describe('#8439 batched sweep and hold', () => {
     release();
     await inflight; await pass;
     expect(await episodesOf()).toEqual(workers);
-    expect(a).toBeDefined();
   });
 
   it('passes whose batches overlap but are composed differently (other held subsets, other batch sizes) all finish: the locks of a batch are taken in one fixed order (no deadlock)', async () => {
@@ -293,7 +292,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     // Batches of 3, one batch per pass (deadline passed after the first). Pass 1 fails on the first batch: its other two workers are
     // retried singly only until the deadline, which has passed, so they are carried; the failed batch's workers then run alone, each in its place in the rotation.
     await expect(recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs })).rejects.toThrow();
-    expect(passLog(warn).at(-1).holdUnreachedCount).toBe(12 - 0); // the failed batch's three and the nine never started: all listed
+    expect(passLog(warn).at(-1).holdUnreachedCount).toBe(12); // the failed batch's three and the nine never started: all listed
     // Over enough passes every healthy worker is reached although the refused worker fails each time it is tried; it then runs alone.
     for (let i = 0; i < 12; i++) await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs }).catch(() => undefined);
     expect(await episodesOf()).toEqual(workers.filter((w) => w !== bad));
@@ -310,7 +309,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
         return (v as (...x: unknown[]) => unknown).apply(target, a);
       };
     } }) as typeof db;
-    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4 })).resolves.toBeDefined();
+    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4 })).resolves.toEqual([]);
     expect(await episodesOf()).toEqual(workers);
   });
 
