@@ -1010,7 +1010,19 @@ async function openOrRejectMcpSession(
     return;
   }
 
-  await bindPresentedSession(req, db, auth);
+  // The reads below the credential lookup (the session the request names, the principal's App and stored selections) answer the
+  // same 503 when the store fails: a typed refusal of the binding is answered as it always was, anything else is the fixed body.
+  const answerOpenFault = (error: unknown): void => {
+    if (respondSessionRefused(res, error)) return;
+    mcpLog('error', 'mcp_open_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
+    res.status(503).json({ error: 'Authentication temporarily unavailable' });
+  };
+  try {
+    await bindPresentedSession(req, db, auth);
+  } catch (error) {
+    answerOpenFault(error);
+    return;
+  }
   noteMcpCaller(auth);
 
   // #2261: reserve capacity NOW, before the first await below, so concurrent initializes cannot jointly exceed
@@ -1031,7 +1043,14 @@ async function openOrRejectMcpSession(
   // client that will not mention it, so the tools need to be able to say so.
   const isReconnect = isLikelyReconnect(sessionId);
 
-  const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, { isReconnect });
+  let prepared: Awaited<ReturnType<typeof prepareMcpPrincipal>>;
+  try {
+    prepared = await prepareMcpPrincipal(req, auth, { isReconnect });
+  } catch (error) {
+    answerOpenFault(error);
+    return;
+  }
+  const { cachedAppResolution, clientKey, restored } = prepared;
 
   // Session not found or no session — create a new one.
   // This handles both first-time connections and reconnections after server restart.
@@ -1246,9 +1265,9 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
 
   // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession), with one difference:
   // a database failure answers 503 here for the credential lookup, and below it for the session binding and the principal's
-  // App and stored selections. A connection being opened answers the same 503 for its credential lookup (hadron-internal#83)
-  // and on an open one (authenticateBoundMcpSession); this path meets it on every request, and Express 4 never answers a
-  // rejected async handler.
+  // App and stored selections. A connection being opened answers the same 503 for those reads (hadron-internal#83), as does a
+  // request on an open one (authenticateBoundMcpSession); this path meets the failure on every request, and Express 4 never
+  // answers a rejected async handler.
   let auth: AuthContext;
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;

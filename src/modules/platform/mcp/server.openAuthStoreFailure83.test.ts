@@ -20,6 +20,7 @@ import { signJwt } from '../../auth/auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { mcpTransportStateForTests } from '../../../composition/mcp/server.js';
 import { Prisma } from '../../../generated/prisma/index.js';
+import { CredentialBindingRefusal } from '../lib/sessionSuperseded.js';
 
 let server: Server;
 let baseUrl: string;
@@ -56,10 +57,10 @@ const initializeBody = {
 };
 
 /** The request is answered within the deadline, or the test says it was left open. */
-async function open(key: string, body: unknown = initializeBody) {
+async function open(key: string, body: unknown = initializeBody, headers: Record<string, string> = {}) {
   const res = await fetch(`${baseUrl}/mcp`, {
     method: 'POST',
-    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(4000),
   }).catch((e: unknown) => { throw new Error(`the open was left unanswered: ${(e as Error).name}`); });
@@ -156,5 +157,48 @@ describe('hadron-internal#83: a new connection while the credential store fails'
     const result = await open(`hdr_user_${'0'.repeat(64)}`);
     expect(result.status).toBe(401);
     expect(result.status).not.toBe(503);
+  }, 15_000);
+  it('a worker session credential: the same fixed 503 for a store fault of its lookup', async () => {
+    // The credential kind is off unless its switch is on; with it off the answer would be the plain refusal and say nothing here.
+    vi.stubEnv('WORKER_SESSION_CREDENTIAL_ENABLED', 'true');
+    const failing = vi.spyOn(db.workerSessionCredential, 'findUnique').mockRejectedValue(poolTimeout());
+    try {
+      const result = await open(`hdr_wsc_${'0'.repeat(64)}`);
+      expect(result.status).toBe(503);
+      expect(result.json).toEqual({ error: 'Authentication temporarily unavailable' });
+      expect(result.text).not.toMatch(new RegExp(`${SENTINEL}|P2024|AUTH_STORE_BUSY`, 'i'));
+    } finally { failing.mockRestore(); vi.unstubAllEnvs(); }
+  }, 15_000);
+
+  it('the reads below the credential: a fault of the session the request names, or of the principal\'s App and stored selections, answers the same 503 and holds no capacity', async () => {
+    const { rawKey } = await mintUserApiKey(db, { userId, label: 'open', createdBy: userId, issuedVia: 'portal' });
+    const sessionsBefore = mcpTransportStateForTests().sessionIds.length;
+    for (const [what, make] of [
+      ['a named session', () => vi.spyOn(db.session, 'findUnique').mockRejectedValue(unreachable())],
+      ['the principal\'s App and selections', () => vi.spyOn(db.appMember, 'findMany').mockRejectedValue(unreachable())],
+    ] as const) {
+      const failing = make();
+      try {
+        const { result, payloads } = await logged(() => open(rawKey, initializeBody, what === 'a named session' ? { 'x-amalit-session': 'some-session' } : {}));
+        expect(result.status, what).toBe(503);
+        expect(result.json, what).toEqual({ error: 'Authentication temporarily unavailable' });
+        expect(result.text).not.toMatch(new RegExp(`${SENTINEL}|P1001`, 'i'));
+        expect(payloads.some((p) => p.event === 'mcp_open_auth_failed' && p.kind === 'outage'), what).toBe(true);
+      } finally { failing.mockRestore(); }
+    }
+    expect(mcpTransportStateForTests().sessionIds).toHaveLength(sessionsBefore);
+    // The capacity a refused open reserved is given back: opens keep working past the per-principal cap's worth of faults.
+    const failing = vi.spyOn(db.appMember, 'findMany').mockRejectedValue(unreachable());
+    try { for (let i = 0; i < 12; i += 1) expect((await open(rawKey)).status).toBe(503); } finally { failing.mockRestore(); }
+    expect((await open(rawKey)).status).toBe(200);
+  }, 60_000);
+  it('a typed refusal of the session binding keeps its own answer; it is not turned into the 503', async () => {
+    const { rawKey } = await mintUserApiKey(db, { userId, label: 'open', createdBy: userId, issuedVia: 'portal' });
+    const failing = vi.spyOn(db.session, 'findUnique').mockRejectedValue(new CredentialBindingRefusal('This credential is bound elsewhere.', 'BOUND_ELSEWHERE_83', 403));
+    try {
+      const result = await open(rawKey, initializeBody, { 'x-amalit-session': 'some-session' });
+      expect(result.status).toBe(403);
+      expect(result.text).toContain('BOUND_ELSEWHERE_83');
+    } finally { failing.mockRestore(); }
   }, 15_000);
 });
