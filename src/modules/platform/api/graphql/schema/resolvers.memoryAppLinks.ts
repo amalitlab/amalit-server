@@ -74,6 +74,7 @@ export async function memoryAppLinksPage(
   const where = { memoryId, app: DETACHABLE_APP_WHERE } satisfies Prisma.AppMemoryLinkWhereInput;
   const take = clampListTake(limit);
   // #6959: order, count and page in the database; only the page's rows are read and minted. Never a ceiling: `total` is exact.
+  // `total` and the page are two reads with no shared snapshot: a link attached between them can make them differ by one.
   const [total, rows] = await Promise.all([
     ctx.db.appMemoryLink.count({ where }),
     take === 0 ? Promise.resolve([]) : ctx.db.appMemoryLink.findMany({

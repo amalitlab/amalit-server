@@ -141,6 +141,29 @@ describe('#6959 2: the order is createdAt, appId, attachedBy, in the database', 
     expect(items.map((i) => i.linkHandle)).toEqual(handles);
   });
 
+  it('two attachers of one App at one instant come in attachedBy order, the larger inserted first (LOCAL F1)', async () => {
+    const [lo, hi] = [await person('lo'), await person('hi')].sort(cmp) as [string, string];
+    for (const u of [lo, hi]) { await member(acme, u, 'READER'); await db.appMember.create({ data: { appId: tutor.id, userId: u, role: 'member' } }); }
+    const at = new Date('2026-12-05T00:00:00Z');
+    await link(tutor.id, guide.id, hi, at);
+    await link(tutor.id, guide.id, lo, at);
+    const items = (await list(dana, guide.id)).body.data.memory.appLinksPage.items as Array<{ attachedById: string | null }>;
+    expect(items.map((i) => i.attachedById)).toEqual([lo, hi]);
+  });
+
+  it('the database is asked for the total order createdAt, appId, attachedBy (the primary-key index returns attachedBy order by itself, so only the query can pin it)', async () => {
+    await link(tutor.id, guide.id, ann, new Date('2026-12-05T00:00:00Z'));
+    const seen: unknown[] = [];
+    const spy = new Proxy(db, {
+      get: (t, k) => k === 'appMemoryLink'
+        ? new Proxy(t.appMemoryLink, { get: (m, f) => f === 'findMany' ? (a: any) => { if (a.orderBy) seen.push(a.orderBy); return m.findMany(a); } : (m as any)[f].bind(m) })
+        : (t as any)[k],
+    });
+    const { memoryAppLinksPage } = await import('./resolvers.memoryAppLinks.js');
+    await memoryAppLinksPage({ db: spy, userId: dana, roles: [] } as never, guide.id, { limit: 5 }, async () => true);
+    expect(seen).toEqual([[{ createdAt: 'asc' }, { appId: 'asc' }, { attachedBy: 'asc' }]]);
+  });
+
   it('a walk over all pages with several rows sharing one createdAt returns each row once, and their number is total', async () => {
     await manyLinks(23, (i) => (i < 15 ? new Date('2026-12-05T00:00:00Z') : new Date(Date.UTC(2026, 11, 6, 0, i))));
     await link(tutor.id, guide.id, ann, new Date('2026-12-01T00:00:00Z'));
