@@ -13,7 +13,8 @@ import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/a
 import { isMemoryReadableCached, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
-import { manageRefusal, resolveGrantManager } from './resolvers.grantManage.js';
+import { lockCallerSession } from './resolvers.instruction.js';
+import { manageRefusal, resolveGrantManager, sessionOpen } from './resolvers.grantManage.js';
 import { GrantManageRefusal } from '../../../lib/grants/manage.js';
 import { getGrantForManager } from '../../../lib/grants/read.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
@@ -78,7 +79,11 @@ export const grantCreateMutations = {
     try {
       return await withAuthorizedTx(
         ctx, anchors,
-        async (txCtx) => {
+        async (txCtx, tx) => {
+          // #8379: the caller's session row is fenced through commit before the judgement, as revokeGrant and withdrawGrant do, so a session
+          // end cannot commit between it and the insert; one that has already ended is refused as every other worker-gate refusal is.
+          await lockCallerSession(tx, ctx.sessionId);
+          if (!(await sessionOpen(tx, ctx.sessionId))) throw notWorker();
           const again = await resolveGrantReader(txCtx);
           if (!again || again.appId !== reader.appId || again.workerId !== reader.workerId) throw notWorker();
         },
