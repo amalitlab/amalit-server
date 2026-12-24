@@ -14,6 +14,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { computeDueWakes } from '../tickers/dueWakes.js';
 import { raiseWakeBudgetAlarm } from './wakeLimitAlarms.js';
+import { SATURATION_EVENT_TYPE } from '../../../proj/lib/agentTasks/saturation.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
@@ -136,6 +137,22 @@ describe('the budget alarm wake under a spent budget (cor:agt:080:15 r17, S8)', 
     const held = await dueFor(at(0));
     expect(liamWake(held), 'a minute after the last wake: inside the floor').toBeUndefined();
     expect(liamWake(await dueFor(at(floorMs / MIN + 1)))).toBeDefined();
+  });
+
+  it('only the BUDGET alarm is exempt: another alarm for the same listed worker is withheld by the spent budget (the handle filter)', async () => {
+    // A saturation alarm names Liam through its own chain; it is an ordinary alarm and gets no exemption.
+    const eventId = generateId();
+    const created = at(-3);
+    await db.agentTeamEvent.create({ data: { id: eventId, appId: app.id, type: SATURATION_EVENT_TYPE, severity: 'alarm', chain: [{ workerId: liam.id }], createdAt: created, payload: { family: 'claude', tier: 'mid', role: 'server-engineer' } } });
+    await db.agentTeamAlarmSchedule.create({ data: { eventId, chainIndex: 0, dueAt: created, wokenAt: created } });
+    await db.saturationEpisode.create({ data: { appId: app.id, family: 'claude', tier: 'mid', role: 'server-engineer', eventId, openedAt: created } });
+    const page = await dueFor(at(0));
+    expect(liamWake(page), 'a saturation alarm does not pass a spent budget').toBeUndefined();
+    expect(page.status).toBe('WAKE_BUDGET_EXHAUSTED');
+    // With the budget alarm raised too, the wake carries the budget alarm alone, never the saturation one.
+    expect(await raise()).not.toBeNull();
+    const wake = liamWake(await dueFor(at(0)))!;
+    expect(kinds(wake)).toEqual(['TASK:WAKEBUDGET']);
   });
 
   it('a worker the alarm does not list gets nothing through the spent budget', async () => {
