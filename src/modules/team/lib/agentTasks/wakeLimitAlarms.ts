@@ -63,6 +63,9 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
  *   first worker it did not reach (wrapping round to the front), and the held workers it did not reach go FIRST next pass, each
  *   in id order. A worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever. The
  *   unreached workers of a pass are listed in one log line (ids only).
+ * - Continuity: an episode ends when a worker goes unobserved for the quiet window (2 x the cadence floor), so a worker reached only
+ *   every ceil(n / batch size) passes must still be reached inside it. `consecutiveDeadlinePasses` in the log line is the carry's
+ *   age: when it nears the quiet window divided by the poll interval, raise the batch size or the deadline (both are options).
  * - Why skipping is safe (#6526): the watermark rule needs a worker's lock WAITED FOR before its hold is judged, and every hold
  *   still does that under its own batch's locks. The sweep only closes stale episodes early; a worker it did not reach keeps its
  *   open episode, and its next hold (or the carried sweep) closes it at that pass's time, exactly as if the sweep had not run,
@@ -84,7 +87,7 @@ export interface CeilingPassOptions {
 }
 
 /** What one App's next pass starts with: the first sweep worker not reached, and the held workers not reached, in order. */
-interface PassCarry { sweepFrom: string | null; holdFirst: string[] }
+interface PassCarry { sweepFrom: string | null; holdFirst: string[]; holdLast: string[]; passes: number }
 const carryByApp = new Map<string, PassCarry>();
 
 const chunks = <T>(items: readonly T[], size: number): T[][] => {
@@ -115,7 +118,8 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   const batchSize = Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : WAKE_CEILING_BATCH_SIZE;
   const clock = options.clockMs ?? Date.now;
   const started = clock();
-  const deadline = started + (options.deadlineMs ?? WAKE_CEILING_PASS_DEADLINE_MS);
+  const wanted = options.deadlineMs ?? WAKE_CEILING_PASS_DEADLINE_MS;
+  const deadline = started + (Number.isFinite(wanted) && wanted > 0 ? wanted : WAKE_CEILING_PASS_DEADLINE_MS);
   const held = [...new Set(workerIds)].sort();
   // The sweep is housekeeping: with workers to hold it may use only the first half of the time.
   const sweepDeadline = held.length ? started + Math.floor((deadline - started) / 2) : deadline;
@@ -151,9 +155,9 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       if (i > 0 && clock() >= sweepDeadline) { sweepUnreached.push(...batches.slice(i).flat()); break; }
       const ids = batches[i]!;
       try { await sweepBatch(ids); } catch (err) {
-        failure ??= err;
+        // The batch's failure is thrown only if a worker's own retry fails too (or the time ran out): a transient failure the retry recovered costs nothing.
         for (const id of ids) {
-          if (clock() >= sweepDeadline) { sweepUnreached.push(id); continue; }
+          if (clock() >= sweepDeadline) { sweepUnreached.push(id); failure ??= err; continue; }
           try { await sweepBatch([id]); } catch (e) { failure ??= e; }
         }
       }
@@ -165,9 +169,12 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   // The held workers the last pass did not reach go first, in the order that pass would have taken them; the others after, in id
   // order. The carry is the whole tail the last pass left, so the order rotates round the workers pass by pass.
   const heldSet = new Set(held);
+  // A worker whose batch failed (a stuck lock, a refused write) goes LAST next pass, so one stalled batch cannot take the front of every pass and starve the workers behind it.
   const first = (carry?.holdFirst ?? []).filter((id) => heldSet.has(id));
-  const firstSet = new Set(first);
-  const ordered = [...first, ...held.filter((id) => !firstSet.has(id))];
+  const last = (carry?.holdLast ?? []).filter((id) => heldSet.has(id));
+  const placed = new Set([...first, ...last]);
+  const ordered = [...first, ...held.filter((id) => !placed.has(id)), ...last];
+  const holdFailed: string[] = [];
   const raised: string[] = [];
   const holdUnreached: string[] = [];
   const batches = chunks(ordered, batchSize);
@@ -190,20 +197,21 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       }
     };
     try { await one(ids); } catch (err) {
-      failure ??= err;
       // A batch that failed is tried again worker by worker (bounded by the deadline), so one worker's failure costs the others
       // nothing; a store that fails every statement gives up at the deadline rather than retrying all of them.
       for (const id of ids) {
-        if (clock() >= deadline) { holdUnreached.push(id); continue; }
-        try { await one([id]); } catch (e) { failure ??= e; }
+        if (clock() >= deadline) { holdUnreached.push(id); holdFailed.push(id); failure ??= err; continue; }
+        try { await one([id]); } catch (e) { holdFailed.push(id); failure ??= e; }
       }
     }
   }
   if (sweepUnreached.length || holdUnreached.length) {
-    carryByApp.set(appId, { sweepFrom: sweepUnreached[0] ?? null, holdFirst: holdUnreached });
+    const passes = (carry?.passes ?? 0) + 1;
+    const failedSet = new Set(holdFailed);
+    carryByApp.set(appId, { sweepFrom: sweepUnreached[0] ?? null, holdFirst: holdUnreached.filter((id) => !failedSet.has(id)), holdLast: holdFailed, passes });
     // Ids and counts only: the workers this pass did not reach before its deadline, which the next pass starts with.
     console.warn(JSON.stringify({
-      event: 'wake_ceiling_pass.deadline', appId, deadlineMs: deadline - started,
+      event: 'wake_ceiling_pass.deadline', appId, deadlineMs: deadline - started, consecutiveDeadlinePasses: passes,
       sweepUnreachedCount: sweepUnreached.length, sweepUnreached: sweepUnreached.slice(0, LOGGED_IDS),
       holdUnreachedCount: holdUnreached.length, holdUnreached: holdUnreached.slice(0, LOGGED_IDS),
     }));

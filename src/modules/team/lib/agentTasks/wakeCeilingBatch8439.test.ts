@@ -273,6 +273,39 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(locks.every((q) => !q.includes('pg_try_advisory'))).toBe(true);
   });
 
+  it('a worker whose batch fails goes last next pass: a stuck batch does not take the front of every pass', async () => {
+    workers = await mkWorkers(12);
+    const bad = workers[0]!;
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION refuse_episode_8439() RETURNS trigger AS $$ BEGIN
+      IF NEW.worker_id = '${bad}' THEN RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe('CREATE TRIGGER refuse_episode_8439 BEFORE INSERT ON wake_ceiling_episodes FOR EACH ROW EXECUTE FUNCTION refuse_episode_8439()');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let t = 0;
+    const clockMs = () => (t += 10);
+    // Batches of 3, one batch per pass (deadline passed after the first). Pass 1 fails on the first batch: its other two workers are
+    // retried singly only until the deadline, which has passed, so they are carried; the refused worker is carried LAST.
+    await expect(recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs })).rejects.toThrow();
+    expect(passLog(warn).at(-1).holdUnreachedCount).toBe(12 - 0); // the failed batch's three and the nine never started: all listed
+    // Next pass: the failed batch's workers go last, so the batch at the front is the first one that never ran.
+    await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs });
+    expect(await episodesOf()).toEqual(workers.slice(3, 6));
+  });
+
+  it('a batch failure that its worker-by-worker retry recovers does not make the pass throw', async () => {
+    workers = await mkWorkers(4);
+    let failedOnce = false;
+    const flaky = new Proxy(db, { get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (prop !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+      return (...a: unknown[]) => {
+        if (!failedOnce && a.length && typeof a[0] === 'function') { failedOnce = true; return Promise.reject(new Error('transient')); }
+        return (v as (...x: unknown[]) => unknown).apply(target, a);
+      };
+    } }) as typeof db;
+    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4 })).resolves.toBeDefined();
+    expect(await episodesOf()).toEqual(workers);
+  });
+
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
     workers = await mkWorkers(12);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
