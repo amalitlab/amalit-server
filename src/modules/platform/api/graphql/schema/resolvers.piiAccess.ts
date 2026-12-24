@@ -4,7 +4,7 @@
  * judges its caller again inside its own transaction, under the App's authority locks.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -42,7 +42,7 @@ function cursorOf(after?: string | null): bigint | null {
   return BigInt(after);
 }
 
-async function reviewersOf(ctx: Context, app: PiiApp) {
+async function reviewersOf(ctx: ContextBase, app: PiiApp) {
   const named = await ctx.db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true, handle: true } } }, orderBy: { userId: 'asc' } });
   const live = await eligibleReviewers(ctx.db, app, named.map((n) => n.user.id));
   const people = named.map((n) => n.user).filter((u) => live.has(u.id));
@@ -89,7 +89,7 @@ export const piiAccessMutations = {
     const entries = checkedList(args.entries);
     await admitOperationRate(ctx, ctx.db, 'WRITES', appRateIdentity(ctx));
     return concealed(withAuthorizedTx(ctx, appAnchors(app),
-      async (txCtx) => { await requireSettingsManager(txCtx as Context, app.id); },
+      async (txCtx) => { await requireSettingsManager(txCtx, app.id); },
       (tx) => replaceList(tx, app.id, entries, userId),
       { afterAnchors: (tx) => lockPiiSettings(tx, app.id) }));
   },
@@ -108,11 +108,11 @@ export const piiAccessMutations = {
     }
     const userIds = [...named].sort();
     return concealed(withAuthorizedTx(ctx, appAnchors(app),
-      async (txCtx) => { await requireSettingsManager(txCtx as Context, app.id); },
+      async (txCtx) => { await requireSettingsManager(txCtx, app.id); },
       async (tx, txCtx) => {
         if ((await eligibleReviewers(tx, app, userIds)).size !== userIds.length) throw notEligible();
         await replaceReviewers(tx, app.id, userIds, userId);
-        return reviewersOf(txCtx as Context, app);
+        return reviewersOf(txCtx, app);
       },
       { afterAnchors: (tx) => lockPiiSettings(tx, app.id) }));
   },
@@ -124,7 +124,7 @@ export const piiAccessMutations = {
     // The actor stored is the one judged under the locks.
     let stored = actor;
     return concealed(withAuthorizedTx(ctx, appAnchors(app),
-      async (txCtx) => { stored = (await requireRecorder(txCtx as Context, app.id, args.entry.sessionId)).actor; },
+      async (txCtx) => { stored = (await requireRecorder(txCtx, app.id, args.entry.sessionId)).actor; },
       (tx) => appendEntry(tx, app.id, entry, stored)));
   },
 };

@@ -32,6 +32,7 @@ import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 
 /**
  * A Channel row as a field resolver may receive it: the `channels` page
@@ -147,7 +148,7 @@ export const channelMutations = {
       description: input.description ?? null,
       createdBy: ctx.userId,
       authorizeLockedHost: (tx) => {
-        const txCtx = { ...ctx, db: tx } as Context;
+        const txCtx = withoutRequestCaches(ctx, tx);
         return concealUnreadableDenial(txCtx, memoryId, memoryRef, () => requireMemoryWriteAccess(txCtx, memoryId));
       },
     });
