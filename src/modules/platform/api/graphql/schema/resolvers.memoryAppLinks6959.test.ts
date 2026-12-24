@@ -49,8 +49,8 @@ let guide: { id: string; urn: string };
 const tokens = new Map<string, string>();
 
 const sfx = () => generateId().slice(-8);
-async function person(name: string): Promise<string> {
-  const u = await db.user.create({ data: { id: generateId(), handle: `${name}-${sfx()}`, roles: ['READER'] } });
+async function person(name: string, id: string = generateId()): Promise<string> {
+  const u = await db.user.create({ data: { id, handle: `${name}-${sfx()}`, roles: ['READER'] } });
   tokens.set(u.id, await signJwt({ sub: u.id, roles: ['READER'] }));
   return u.id;
 }
@@ -111,7 +111,8 @@ beforeEach(async () => {
 
 /** `n` more Apps in Acme, each linked to `guide` by Ann, all at one instant unless `at` says otherwise. */
 async function manyLinks(n: number, at: (i: number) => Date = () => new Date('2026-12-05T00:00:00Z')) {
-  const rows = Array.from({ length: n }, (_, i) => ({ id: generateId(), organizationId: acme.id, name: `m${i}-${sfx()}`, urn: `${acme.urn}:m${i}-${sfx()}` }));
+  // Fixed ids of one shape (digits after a common prefix), so the expected order is the same under any database collation.
+  const rows = Array.from({ length: n }, (_, i) => ({ id: `lnkapp${String(i).padStart(4, '0')}`, organizationId: acme.id, name: `m${i}-${sfx()}`, urn: `${acme.urn}:m${i}-${sfx()}` }));
   await db.app.createMany({ data: rows as never });
   await db.appMemoryLink.createMany({ data: rows.map((r, i) => ({ appId: r.id, memoryId: guide.id, attachedBy: ann, createdAt: at(i) })) });
   return rows.map((r) => r.id);
@@ -144,7 +145,7 @@ describe('#6959 2: the order is createdAt, appId, attachedBy, in the database', 
   });
 
   it('two attachers of one App at one instant come in attachedBy order, the larger inserted first (LOCAL F1)', async () => {
-    const [lo, hi] = [await person('lo'), await person('hi')].sort(cmp) as [string, string];
+    const [lo, hi] = [await person('lo', 'lnkusr0001'), await person('hi', 'lnkusr0002')];
     for (const u of [lo, hi]) { await member(acme, u, 'READER'); await db.appMember.create({ data: { appId: tutor.id, userId: u, role: 'member' } }); }
     const at = new Date('2026-12-05T00:00:00Z');
     await link(tutor.id, guide.id, hi, at);
