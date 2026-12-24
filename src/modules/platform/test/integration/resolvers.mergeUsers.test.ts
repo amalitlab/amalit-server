@@ -115,18 +115,12 @@ describe('Mutation.mergeUsers — identity and guards', () => {
   // as `admin`, so every other caller below did not start it and is refused MERGE_CONSENT_REQUIRED (was FORBIDDEN
   // under #1642's platform-admin gate), before any ref resolves and with nothing changed. Starting a merge as org
   // support is pinned in src/modules/auth/api/graphql/schema/resolvers.mergeSupport8145.test.ts.
-  it('rejects a caller who did not start the proof and a same-user merge', async () => {
+  it('rejects a caller who did not start the proof', async () => {
     await expect(
       merge(source.id, target.id, { workerCredential: null, db, userId: target.id, roles: ['READER'] }),
     ).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-
-    // #8392: a pair outside the proof is refused before anything else is judged about it, so naming one account twice
-    // answers MERGE_CONSENT_REQUIRED and carries no id (was MERGE_SOURCE_EQUALS_TARGET with the account's id).
-    const consentProof = await approvedMergeProof(db, source.id, target.id, admin.id);
-    const refused = await orgMutations.mergeUsers({}, { input: { source: target.id, target: 'hrn:user:merge-target', consentProof } }, adminCtx())
-      .then(() => null, (e: { extensions?: Record<string, unknown> }) => e);
-    expect(refused?.extensions?.code).toBe('MERGE_CONSENT_REQUIRED');
-    expect(refused?.extensions).not.toHaveProperty('userId');
+    // A pair outside the proof, including one account named twice, is pinned in
+    // src/modules/auth/api/graphql/schema/resolvers.mergePairFirst8392.test.ts (#8392, #8414).
   });
 
   it.each(['ADMIN', 'OWNER'] as const)(

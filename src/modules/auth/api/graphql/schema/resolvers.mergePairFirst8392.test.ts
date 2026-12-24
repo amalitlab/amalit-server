@@ -44,6 +44,10 @@ async function refusal(call: Promise<unknown>): Promise<{ code: unknown; text: s
   return { code: e.extensions?.code, text: JSON.stringify({ message: e.message, extensions: e.extensions ?? {} }) };
 }
 
+/** What a pair of refs that name no account answers: the refusal every other pair outside the proof must equal. */
+const unknownRefRefusal = (f: Awaited<ReturnType<typeof fixture>>) =>
+  refusal(execute(person(f.a.id), 'hrn:user:m8392-nobody', 'hrn:user:m8392-nobody-either', f.proof));
+
 async function nothingMoved(f: Awaited<ReturnType<typeof fixture>>) {
   for (const u of [f.a, f.b, f.c, f.d]) expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).deletedAt).toBeNull();
   expect(await db.userMerge.count()).toBe(0);
@@ -53,9 +57,11 @@ async function nothingMoved(f: Awaited<ReturnType<typeof fixture>>) {
 describe('#8392 the proof\'s pair is judged before anything else about the refs', () => {
   it('acceptance 1: two refs to one account outside the proof answer MERGE_CONSENT_REQUIRED, with no id, and nothing moves', async () => {
     const f = await fixture();
+    const unknown = await unknownRefRefusal(f);
     for (const [source, target] of [[f.c.id, 'hrn:user:m8392-c'], ['hrn:user:m8392-c', f.c.id], [f.c.id, f.c.id]]) {
       const r = await refusal(execute(person(f.a.id), source, target, f.proof));
       expect(r.code).toBe('MERGE_CONSENT_REQUIRED');
+      expect(r.text).toBe(unknown.text); // the same code, message and extensions as a pair of unknown refs
       expect(r.text).not.toContain(f.c.id);
     }
     await nothingMoved(f);
@@ -69,9 +75,11 @@ describe('#8392 the proof\'s pair is judged before anything else about the refs'
 
   it('a proof-named account paired with itself answers MERGE_CONSENT_REQUIRED too, not a same-account refusal', async () => {
     const f = await fixture();
+    const unknown = await unknownRefRefusal(f);
     for (const [source, target] of [[f.a.id, 'hrn:user:m8392-a'], [f.b.id, f.b.id]]) {
       const r = await refusal(execute(person(f.a.id), source, target, f.proof));
       expect(r.code).toBe('MERGE_CONSENT_REQUIRED');
+      expect(r.text).toBe(unknown.text);
       expect(r.text).not.toMatch(/"userId"/);
     }
     await nothingMoved(f);
@@ -90,22 +98,43 @@ describe('#8392 the proof\'s pair is judged before anything else about the refs'
   it('acceptance 4: no refusal of mergeUsers carries the id of an account the caller\'s proof does not name', async () => {
     const f = await fixture();
     const outsider = person(f.d.id);
-    const calls: Array<[string, () => Promise<unknown>]> = [
-      ['no proof', () => execute(person(f.a.id), f.c.id, f.c.id)],
-      ['an unknown proof', () => execute(person(f.a.id), f.c.id, f.c.id, 'no-such-proof')],
-      ['another requester\'s proof', () => execute(outsider, f.c.id, 'hrn:user:m8392-c', f.proof)],
-      ['C and a second ref to C', () => execute(person(f.a.id), f.c.id, 'hrn:user:m8392-c', f.proof)],
-      ['C and D', () => execute(person(f.a.id), f.c.id, f.d.id, f.proof)],
-      ['the proof\'s source and C', () => execute(person(f.a.id), f.a.id, f.c.id, f.proof)],
-      ['C and the proof\'s target', () => execute(person(f.a.id), f.c.id, f.b.id, f.proof)],
-      ['the pair swapped', () => execute(person(f.a.id), f.b.id, f.a.id, f.proof)],
-      ['a ref that names no account and C', () => execute(person(f.a.id), 'hrn:user:m8392-nobody', f.c.id, f.proof)],
+    // [label, call, refs]: a call whose refusal turns on the refs (the proof is the caller's own) must equal the
+    // unknown-ref refusal; a call refused for its proof (none, unknown, another requester's) is refused before any
+    // ref is read, with its own message, and is held to the code and the no-id rule only.
+    const calls: Array<[string, () => Promise<unknown>, boolean]> = [
+      ['no proof', () => execute(person(f.a.id), f.c.id, f.c.id), false],
+      ['an unknown proof', () => execute(person(f.a.id), f.c.id, f.c.id, 'no-such-proof'), false],
+      ['another requester\'s proof', () => execute(outsider, f.c.id, 'hrn:user:m8392-c', f.proof), false],
+      ['C and a second ref to C', () => execute(person(f.a.id), f.c.id, 'hrn:user:m8392-c', f.proof), true],
+      ['C and D', () => execute(person(f.a.id), f.c.id, f.d.id, f.proof), true],
+      ['the proof\'s source and C', () => execute(person(f.a.id), f.a.id, f.c.id, f.proof), true],
+      ['C and the proof\'s target', () => execute(person(f.a.id), f.c.id, f.b.id, f.proof), true],
+      ['the pair swapped', () => execute(person(f.a.id), f.b.id, f.a.id, f.proof), true],
+      ['a ref that names no account and C', () => execute(person(f.a.id), 'hrn:user:m8392-nobody', f.c.id, f.proof), true],
     ];
-    for (const [label, call] of calls) {
+    const unknown = await unknownRefRefusal(f);
+    for (const [label, call, byRefs] of calls) {
       const r = await refusal(call());
       expect({ label, code: r.code }).toEqual({ label, code: 'MERGE_CONSENT_REQUIRED' });
+      if (byRefs) expect({ label, refusal: r.text }).toEqual({ label, refusal: unknown.text }); // code, message and extensions, not only the absence of an id
       for (const id of [f.c.id, f.d.id]) expect({ label, leaks: r.text.includes(id) }).toEqual({ label, leaks: false });
     }
     await nothingMoved(f);
+  });
+
+  // #8414 item 4: the resolver no longer checks same-user, because no proof can name such a pair, and that holds only
+  // while beginUserMergeConsent refuses one. Pinned through the begin resolver, as a holder of the account.
+  it('begin refuses a same-account pair the same way however it is named, with no id, and writes no proof', async () => {
+    const f = await fixture();
+    const before = await db.userMergeConsent.count();
+    const holder = person(f.c.id);
+    const begin = (source: string, target: string) => refusal(orgMutations.beginMergeUsersConsent({}, { source, target }, holder));
+    const same = await begin(f.c.id, f.c.id);
+    expect(same.code).toBe('MERGE_CONSENT_REQUIRED');
+    expect(same.text).not.toContain(f.c.id);
+    for (const [source, target] of [[f.c.id, 'hrn:user:m8392-c'], ['hrn:user:m8392-c', f.c.id]]) {
+      expect(await begin(source, target)).toEqual(same);
+    }
+    expect(await db.userMergeConsent.count()).toBe(before);
   });
 });

@@ -20,8 +20,8 @@ import { fillCore } from '../../modules/core/fill.js';
 import { urnKindsByWord } from '../../modules/core/lib/urnKinds.js';
 import { ownerKindsByWord } from '../../modules/core/lib/ownerKinds.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
-import { MEMORY_LAYER_CLIENT_ERROR_MAPPINGS } from '../api/graphql/memoryLayerErrorMappings.js';
-import { memoryLayerToolRefusal } from '../mcp/memoryLayerToolRefusal.js';
+import { MEMORY_ONLY_CLIENT_ERROR_MAPPINGS } from '../api/graphql/memoryOnlyErrorMappings.js';
+import { memoryOnlyToolRefusal } from '../mcp/memoryOnlyToolRefusal.js';
 import { provideMemoryOnlyAnswers } from './answers.js';
 import {
   collectPersonMemoryAssetKeys,
@@ -36,8 +36,8 @@ registerUsersMergedHandler('core', coreUsersMerged);
 
 fillCore();
 provideMemoryOnlyAnswers({
-  clientErrorMappings: () => MEMORY_LAYER_CLIENT_ERROR_MAPPINGS,
-  toolRefusal: memoryLayerToolRefusal,
+  clientErrorMappings: () => MEMORY_ONLY_CLIENT_ERROR_MAPPINGS,
+  toolRefusal: memoryOnlyToolRefusal,
   erasure: { collectPersonMemoryAssetKeys, erasePersonMemories, erasePersonMemoryLinks, erasePersonConfigTemplates, purgeCollectedAssetObjects },
 });
 

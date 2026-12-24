@@ -21,7 +21,7 @@ import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import {
-  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair,
+  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair, requireMergePerson,
 } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
@@ -294,10 +294,8 @@ export const orgMutations = {
      * that budget (and only while the class is ENFORCING), the same bound the sign-in paths carry.
      */
     beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      // #8292 BLIND F5: account merge is a person-only act (cor:api:010:02): the shared person gate also refuses a
-      // refused session binding, a worker credential, a bound or ambiguous MCP worker and a run principal.
-      await requirePersonAsThemselves(ctx, forbiddenError);
+      // #8394: the one gate of the three merge doors (person-only, cor:api:010:02; #8292 BLIND F5).
+      const userId = await requireMergePerson(ctx);
       const callerIsPlatformAdmin = isPlatformAdmin(ctx);
       const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
       if (!callerIsPlatformAdmin) await admitRate(ctx.db, 'CREDENTIALS', rateIdentity);
@@ -309,9 +307,9 @@ export const orgMutations = {
           e instanceof AmbiguousUserRefError)) throw e;
         throw forbiddenError();
       }
-      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id && !(await isMergeOrgSupport(ctx.db, ctx.userId, s.id, t.id)))
+      if (!callerIsPlatformAdmin && userId !== s.id && userId !== t.id && !(await isMergeOrgSupport(ctx.db, userId, s.id, t.id)))
         throw forbiddenError();
-      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, rateIdentity, { charged: !callerIsPlatformAdmin });
+      return beginUserMergeConsent(ctx.db, s.id, t.id, userId, rateIdentity, { charged: !callerIsPlatformAdmin });
     },
 
     approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
@@ -334,10 +332,9 @@ export const orgMutations = {
       { input }: { input: { source: string; target: string; consentProof?: string } },
       ctx: AuthRequest,
     ) => {
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      await requirePersonAsThemselves(ctx, forbiddenError);
+      const userId = await requireMergePerson(ctx); // #8394: the one gate of the three merge doors
       if (!input.consentProof) throw new GraphQLError('Both accounts must consent before merging.', { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, ctx.userId);
+      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, userId);
       if (!pair) throw mergeConsentRequired();
       let sourceUserId: string, targetUserId: string;
       try {
@@ -357,7 +354,7 @@ export const orgMutations = {
       return mergeUsers(ctx.db, {
         sourceUserId,
         targetUserId,
-        actorUserId: ctx.userId ?? null,
+        actorUserId: userId,
         consentProof: input.consentProof,
       });
     },
