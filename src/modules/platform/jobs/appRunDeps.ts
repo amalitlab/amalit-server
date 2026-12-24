@@ -54,6 +54,22 @@ import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';
 import { dispatchRunCallback } from '../api/webhooks.js';
 import { currentRunToolName } from '../lib/runner/runToolNames.js';
 
+
+/** #8160 F4: each translated run-tool name, with the name the node declared for it (the first, when it declared both). */
+function declaredToolNames(declared: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const name of declared) {
+    const current = currentRunToolName(name);
+    if (!out.has(current)) out.set(current, name);
+  }
+  return out;
+}
+
+/** An unknown tool as the error names it: the declared name, then the current one when they differ (`hadron_x (amalit_x)`). */
+function unknownToolLabel(current: string, declaredAs: ReadonlyMap<string, string>): string {
+  const declared = declaredAs.get(current);
+  return declared && declared !== current ? `${declared} (${current})` : current;
+}
 export function runContext(db: PrismaClient, run: AppRun): Context {
   return { db, ...runAuthContext(run) };
 }
@@ -120,9 +136,12 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       }
       let tools: string[] | null = null;
       if (Array.isArray(data.tools)) {
-        // #4534: a former run-tool name (`amalit_*`) becomes the current one here, ONCE, before anything judges it;
+        // #4534: a former `hadron_` run-tool name becomes the current one here, ONCE, before anything judges it;
         // a node that declares both names gets the tool once (runToolNames.ts).
-        const names = [...new Set((data.tools as unknown[]).filter((t): t is string => typeof t === 'string').map(currentRunToolName))];
+        const declared = (data.tools as unknown[]).filter((t): t is string => typeof t === 'string');
+        const names = [...new Set(declared.map(currentRunToolName))];
+        // #8160 F4: the error below names what the author wrote; this map goes back from the translated name to it.
+        const declaredAs = declaredToolNames(declared);
         if (names.length > 0) {
           // #5077: a run of an App a person owns refuses the organization-only tools here, before any model call.
           const refused = orgOnlyToolsRefused(requireOwnerRefOf(run), names);
@@ -145,7 +164,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           );
           const allUnknown = [...unknown, ...unknownMcp, ...unknownHa];
           if (allUnknown.length > 0) {
-            throw new Error(`Unknown tool(s) on "${nodeUrn}": ${allUnknown.join(', ')}.`);
+            throw new Error(`Unknown tool(s) on "${nodeUrn}": ${allUnknown.map((n) => unknownToolLabel(n, declaredAs)).join(', ')}.`);
           }
           tools = names;
         }
@@ -178,7 +197,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
             ? await unknownHaToolNames(db, requireOwnerRefOf(run), [name])
             : (await platformNeeds.use('runTools')([name])).unknown;
         if (unknown.length > 0) {
-          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.join(', ')}.`);
+          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.map((n) => unknownToolLabel(n, declaredToolNames([call.tool as string]))).join(', ')}.`);
         }
         script = { tool: name, args: (call.args ?? {}) as Record<string, unknown> };
       }
