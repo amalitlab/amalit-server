@@ -116,8 +116,10 @@ describe('#7093 a nested memory record: the shared batch answers what the point 
         }
       }
     }
-    // A node whose memory record the caller may not open is still served, with a null memory: both occur.
-    expect(nulls).toBeGreaterThan(0);
+    // A node whose memory record the caller may not open would be served with a null memory. hadron-internal#32 closed the
+    // one way this world reached that (a platform admin's node reach of a system memory no live Agent names, which the
+    // record gate refuses), so no caller of this world meets a null now: every served node has its record.
+    expect(nulls).toBe(0);
     expect(records).toBeGreaterThan(100);
   }, SLOW_MS);
 });

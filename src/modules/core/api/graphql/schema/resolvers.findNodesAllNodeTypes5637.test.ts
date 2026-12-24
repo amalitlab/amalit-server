@@ -107,9 +107,14 @@ describe('lifts only the node-type default', () => {
     const sys = await db.memory.create({ data: { class: 'system', organizationId: orgId, name: 'at system', urn: `${orgId}:at-system` } });
     await mk('s.info', 'info', {}, sys.id);
     await mk('s.sys', 'system', {}, sys.id);
-    const all = await findNodes({ filter: { allNodeTypes: true } });
+    // hadron-internal#32: a system memory is read through its Agent, so the caller manages one that points at it.
+    const manager = await db.user.create({ data: { githubId: 563799, githubUsername: 'at-manager', handle: 'at-manager', roles: ['ADMIN'] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: manager.id, role: 'ADMIN' } });
+    await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'at agent', urn: `${orgId}:at-agent-${generateId().toLowerCase()}`, visibility: 'ORGANIZATION', systemMemoryId: sys.id } });
+    const asManager = { db, roles: ['ADMIN'], userId: manager.id } as Context;
+    const all = await findNodes({ filter: { allNodeTypes: true } }, asManager);
     expect(locs(all).filter((l: string) => l.startsWith('s.'))).toEqual([]);
-    const named = await findNodes({ filter: { memoryRefs: [sys.id], allNodeTypes: true } });
+    const named = await findNodes({ filter: { memoryRefs: [sys.id], allNodeTypes: true } }, asManager);
     expect(locs(named)).toEqual(['s.info', 's.sys']);
   });
 
@@ -209,7 +214,7 @@ describe('null names and the comment scope', () => {
 describe('appNodes: accepted, changes nothing, the refusal applies', () => {
   let appId: string;
   beforeEach(async () => {
-    const agent = await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: `${orgId}:at-agent`, name: 'at-agent' } });
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: `${orgId}:at-agent-${generateId().toLowerCase()}`, name: 'at-agent' } });
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId, role: 'read-write' } });
     const { app } = await createDbAppWithKey(db, 'at-app', orgId);
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
