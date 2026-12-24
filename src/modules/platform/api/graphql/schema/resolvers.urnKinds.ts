@@ -19,6 +19,7 @@ import {
   loadMemoryUrn,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { credentialReachesAgent } from '../../../../core/lib/auth/credentialReach.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { parseUrnV2, composeUrnV2 } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -52,13 +53,14 @@ export const agentKind: UrnKind = {
     }
     const agent = await ctx.db.agent.findUnique({
       where: { id },
-      select: { organizationId: true, visibility: true, ownerUserId: true },
+      select: { id: true, organizationId: true, visibility: true, ownerUserId: true },
     });
     if (!agent) return null;
     // #551: a PUBLIC agent resolves for any caller (marketplace share
     // links), mirroring the agent(ref:) gate; otherwise fall back to the
-    // owner-or-org-membership check.
-    if (agent.visibility !== 'PUBLIC' && !(await isOwnerOrOrgMember(ctx, agent))) {
+    // owner-or-org-membership check. hadron-internal#203: a worker session's credential, as on agent(ref:), resolves
+    // only an Agent of its own App's owner or installed in a live App of that owner.
+    if (agent.visibility !== 'PUBLIC' && !((await isOwnerOrOrgMember(ctx, agent)) && (await credentialReachesAgent(ctx.db, ctx, agent)))) {
       return null;
     }
     return { kind: 'agent', id };

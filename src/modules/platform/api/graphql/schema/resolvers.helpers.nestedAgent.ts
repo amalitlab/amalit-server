@@ -13,25 +13,25 @@ import { GraphQLError } from 'graphql';
 import { requireAgentAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
+import { credentialIsNarrowed, credentialReachesAgent } from '../../../../core/lib/auth/credentialReach.js';
+import { sessionCredentialAgentWhere } from '../../../lib/auth/sessionCredentialReach.js';
 
 export async function directReadableAgentFilter(ctx: Context): Promise<Record<string, unknown>> {
   const live = { deletedAt: null };
+  const or: Record<string, unknown>[] = [{ visibility: 'PUBLIC' }];
   // Query.agent applies strict user ownership before its org/admin branch.
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
-    return {
-      ...live,
-      OR: [
-        { visibility: 'PUBLIC' },
-        { ownerUserId: null },
-        ...(!ctx.impersonation && ctx.userId ? [{ ownerUserId: ctx.userId }] : []),
-      ],
-    };
-  }
-  const or: Record<string, unknown>[] = [{ visibility: 'PUBLIC' }];
-  if (ctx.userId) {
+    or.push({ ownerUserId: null }, ...(!ctx.impersonation && ctx.userId ? [{ ownerUserId: ctx.userId }] : []));
+  } else if (ctx.userId) {
     const orgIds = await getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
     if (orgIds.length > 0) or.push({ organizationId: { in: orgIds } });
     if (!ctx.impersonation) or.push({ ownerUserId: ctx.userId });
+  }
+  // hadron-internal#203 (cor:dmo:050:12): a worker session's credential keeps, of those, the PUBLIC Agents and the ones of
+  // its own App's owner or installed in a live App of that owner (`agentRowReadable`'s narrowing, as a filter).
+  if (credentialIsNarrowed(ctx)) {
+    const reach = ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ctx.db, ctx.workerCredential.id) : null;
+    return { ...live, AND: [{ OR: or }, { OR: [{ visibility: 'PUBLIC' }, ...(reach ? [reach] : [])] }] };
   }
   return { ...live, OR: or };
 }
@@ -55,9 +55,11 @@ export async function readableNestedAgent<T extends NestedAgentRow>(ctx: Context
   }
   try {
     await requireAgentAccess(ctx, agent, 'READER');
-    return agent;
   } catch (error) {
     if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
     throw error;
   }
+  // hadron-internal#203 (cor:dmo:050:12): as `agentRowReadable`, a worker session's credential keeps only the Agents of
+  // its own App's owner or installed in a live App of that owner.
+  return (await credentialReachesAgent(ctx.db, ctx, agent)) ? agent : null;
 }

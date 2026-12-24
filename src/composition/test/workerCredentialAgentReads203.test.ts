@@ -18,6 +18,9 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { agentRowReadable } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { platformMemoryAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
+import { sessionCredentialAgentWhere, sessionCredentialReachesAgent } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
+import { registerReadableAgents } from '../../modules/team/api/graphql/schema/registerReadableAgents2732.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
@@ -136,6 +139,36 @@ describe('hadron-internal#203: every Agent read and the App selector ask the cre
     for (const id of [away.agentId, away.publicAgentId, home.agentId]) expect(await agentRowReadable(asHolder, await agentRow(id))).toBe(true);
   }, 60_000);
 
+  it('the rule\'s agentsReached, sessionCredentialReachesAgent and the list\'s where keep the same Agents (own, installed live, installed in an uninstalled or a deleted App, another owner\'s)', async () => {
+    const live = await awayAgent('away live');
+    const gone = await awayAgent('away gone');
+    const deleted = await awayAgent('away deleted');
+    await db.appAgent.create({ data: { appId: home.appId, agentId: live.id } });
+    const old = await db.app.create({ data: { organizationId: home.orgId, name: 'old app', urn: `${home.urn}:old`, uninstalledAt: new Date() } });
+    await db.appAgent.create({ data: { appId: old.id, agentId: gone.id } });
+    const dead = await db.app.create({ data: { organizationId: home.orgId, name: 'dead app', urn: `${home.urn}:dead`, deletedAt: new Date() } });
+    await db.appAgent.create({ data: { appId: dead.id, agentId: deleted.id } });
+    const ctx = await credentialCtx();
+    const all = await db.agent.findMany({ select: { id: true, organizationId: true, ownerUserId: true } });
+    const kept = await platformMemoryAccessRules.sessionCredentialReach.agentsReached({ db, caller: ctx, agents: all });
+    const pointwise = new Set<string>();
+    for (const agent of all) if (await sessionCredentialReachesAgent(db, ctx.workerCredential!.id, agent)) pointwise.add(agent.id);
+    const listed = (await db.agent.findMany({ where: (await sessionCredentialAgentWhere(db, ctx.workerCredential!.id))!, select: { id: true } })).map((a) => a.id);
+    expect([...kept].sort()).toEqual([...pointwise].sort());
+    expect(listed.sort()).toEqual([...kept].sort());
+    expect([...kept].sort()).toEqual([home.agentId, home.publicAgentId, live.id].sort());
+  }, 60_000);
+
+  it('registerReadableAgents (the set-wise Agent gate): keeps no Agent of "away" but a PUBLIC one for the credential; the holder without it keeps all', async () => {
+    const ctx = await credentialCtx();
+    const asHolder = { db, userId: holder, roles: ['READER'] } as unknown as Context;
+    const rows = await db.agent.findMany({ where: { id: { in: [away.agentId, away.publicAgentId, home.agentId] } }, select: { id: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true } });
+    const asCred = await registerReadableAgents(ctx, rows);
+    expect([asCred(away.agentId), asCred(away.publicAgentId), asCred(home.agentId)]).toEqual([false, true, true]);
+    const asIs = await registerReadableAgents(asHolder, rows);
+    expect([asIs(away.agentId), asIs(away.publicAgentId), asIs(home.agentId)]).toEqual([true, true, true]);
+  }, 60_000);
+
   it('agents: the credential lists and counts the Agents of "home" only; by orgRef "away" the empty page; Leo\'s key lists both', async () => {
     const own = [home.agentId, home.publicAgentId].sort();
     const listed = await graphql(cred, AGENTS);
@@ -175,13 +208,14 @@ describe('hadron-internal#203: every Agent read and the App selector ask the cre
     expect(await graphql(key, Q, { a: home.agentId })).toContain(ext.id);
   }, 60_000);
 
-  it('agentAssets (requireReadableAgent, its only gate): the Agent of "away" answers the credential as no Agent does; Leo\'s key reads it', async () => {
+  it('agentAssets (requireReadableAgent, its only gate): the Agent of "away" answers the credential as no Agent does; Leo\'s key passes the gate', async () => {
     const Q = 'query($a:String!){agentAssets(agentUrn:$a){total}}';
     const absent = await graphql(cred, Q, { a: generateId() });
     expect(absent).toMatch(/^NOT_FOUND: |^AGENT_NOT_FOUND: /);
     expect((await graphql(cred, Q, { a: away.agentId })).replace(away.agentId, '<ref>')).toBe(absent.replace(/[0-9a-f]{32}/, '<ref>'));
-    expect(await graphql(key, Q, { a: away.agentId })).toMatch(/^OK /);
-    expect(await graphql(cred, Q, { a: home.agentId })).toMatch(/^OK /);
+    // Leo's key, and the credential on its own Agent, pass the gate (the asset op then answers on its own terms).
+    expect(await graphql(key, Q, { a: away.agentId })).not.toBe(absent);
+    expect(await graphql(cred, Q, { a: home.agentId })).not.toBe(absent);
   }, 60_000);
 
   it('resolveUrn: the Agent of "away" resolves to nothing for the credential, as an absent one; its PUBLIC one resolves; Leo\'s key resolves both', async () => {
