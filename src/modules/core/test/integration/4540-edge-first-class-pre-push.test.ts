@@ -8,7 +8,7 @@ import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { isLocalDbHost, quoteDbIdent } from '../../../../shared/test/dbWorkers.js';
+import { isLocalDbHost, quoteDbIdent, withHostOnly } from '../../../../shared/test/dbWorkers.js';
 import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
 
 const prisma = fileURLToPath(new URL('../../../../../prisma/', import.meta.url));
@@ -58,12 +58,10 @@ async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): 
   }
   const name = `edge4590_${generateId().replaceAll('-', '')}`;
   if (!/^edge4590_[a-z0-9]+$/.test(name) || name.length > 63) throw new Error('Invalid private database name');
-  const maintenance = new URL(source);
+  const maintenance = new URL(withHostOnly(source));
   maintenance.pathname = '/postgres';
-  maintenance.search = '';
-  const url = new URL(source);
+  const url = new URL(withHostOnly(source));
   url.pathname = `/${name}`;
-  url.search = '';
   const admin = new pg.Client({ connectionString: maintenance.toString() });
   let c: pg.Client | undefined;
   let created = false;

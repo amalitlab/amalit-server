@@ -97,6 +97,21 @@ export function withDbName(url: string, dbName: string): string {
   return u.toString();
 }
 
+/**
+ * A connection string with every query parameter dropped except `host` (#8334). A test that hands a URL to a bare
+ * `pg.Client`, to `psql` or to `prisma db push` clears what only the pool or Prisma reads (`connection_limit`,
+ * `application_name`, `options`); clearing the whole query string also drops `?host=`, and the socket-form URL
+ * (`postgresql://holger@localhost/hadron_test?host=/var/run/postgresql`, #8236) then connects over TCP, where the
+ * role has no trust line and the connection fails with SASL.
+ */
+export function withHostOnly(url: string): string {
+  const u = new URL(url);
+  const host = u.searchParams.get('host');
+  u.search = '';
+  if (host !== null) u.searchParams.set('host', host);
+  return u.toString();
+}
+
 export function baseDbName(url = baseTestDbUrl()): string {
   return new URL(url).pathname.replace(/^\//, '');
 }
