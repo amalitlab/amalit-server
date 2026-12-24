@@ -7,6 +7,8 @@ import { resolveUserRef } from './entityRef/userRef.js';
 import type { AuthRequest } from './auth/authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from './auth/orgRole.js';
+import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
+import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
 /** Live (unexpired, unconsumed) proofs one requester may hold (cor:api:010:02, #1770 ruling). */
@@ -94,11 +96,21 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
   });
 }
 
-/** A signed login callback claim, not JWT issuance/refresh, proves re-authentication. */
+/**
+ * A signed login callback claim, not JWT issuance/refresh, proves re-authentication.
+ *
+ * amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
+ * impersonated session, or a session bound to a worker"): only a person acting as themselves approves, judged by the
+ * shared person gate as begin is since #8292. Every other principal (an API key, an App, an impersonation, a
+ * session-bound caller, a refused session binding, a worker credential, a bound or ambiguous MCP worker, a run
+ * principal) is refused FORBIDDEN, the spec's code for a caller who may not approve, before the proof is read.
+ * MERGE_CONSENT_REQUIRED stays the answer for a problem with the proof or the fresh login.
+ */
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
+  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId) throw forbiddenError();
+  await requirePersonAsThemselves(ctx, forbiddenError);
   const login = ctx.login;
-  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId ||
-    !login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
+  if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
   if (!hint || (ctx.userId !== hint.sourceUserId && ctx.userId !== hint.targetUserId)) throw denied();

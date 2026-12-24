@@ -295,7 +295,7 @@ export const orgMutations = {
      */
     beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
       if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      // #8292 BLIND F5: account merge is a person-only act (cor:dmo:050:12): the shared person gate also refuses a
+      // #8292 BLIND F5: account merge is a person-only act (cor:api:010:02): the shared person gate also refuses a
       // refused session binding, a worker credential, a bound or ambiguous MCP worker and a run principal.
       await requirePersonAsThemselves(ctx, forbiddenError);
       const callerIsPlatformAdmin = isPlatformAdmin(ctx);

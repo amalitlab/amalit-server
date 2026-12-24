@@ -2110,6 +2110,12 @@ model Session {
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
+  /// #7987 (account usage S2; the draft account-use attribution rule, Holger's QWL answer A): the subscription account this
+  /// session runs on, as the label the host's collector uses (hrn:node:hadronmemory.com:specs:cor:agt:140:01: at most 64 bytes, no @, no control character).
+  /// Written once, by the start that creates the session, and never changed after: a resume neither overwrites nor fills it, so
+  /// every use of the session is attributed to its start account. Null when the start named none, and on every session from
+  /// before the column (no backfill).
+  accountLabel      String?           @map("account_label") @db.VarChar(64)
   /// #1709 (hrn:node:hadronmemory.com:specs:cor:agt:070:08; Holger via Vera #10773) — a host-launched session:
   /// the host that started it, the `worker.start` operation, the task it was
   /// launched for (none for a manager's start without one), and who issued the
@@ -10487,9 +10493,8 @@ model AgentTaskStopHold {
 /// Behaviour:
 /// - `name` comes from a closed list (CHECK `chk_app_grants_shape`, prisma/ticker-invariants.sql):
 ///   `ticker.subscribe-workers` lets the worker subscribe other workers to tickers, and lets its `@all` and
-///   `@team` mentions wake everyone at once when a person is behind its session; `workers.staff` lets the
-///   worker's session use the staffing calls, and `app.members` the member calls, without a per-call
-///   instruction from its holder. In each case the holder must still have the right.
+///   `@team` mentions wake everyone at once when a person is behind its session; the holder must still have the
+///   right. (`workers.staff` and `app.members` were names here until #6242; they are signed Grant actions only.)
 /// - There is at most one live row per App, worker and name (partial index `app_grants_live_uniq`). A row is
 ///   live while `revokedAt` is null; revoking keeps the row.
 /// - Only whoever manages the App gives or revokes a grant, and giving is done by a person as themselves. A

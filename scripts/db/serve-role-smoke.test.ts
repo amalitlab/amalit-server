@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 import { buildChecks, EXIT, main, newFixture } from './serve-role-smoke.js';
 import { cleanupOwnedSmokeFixture } from './smokeTeardown.js';
 
@@ -25,7 +26,10 @@ const PASSWORD = randomBytes(12).toString('hex');
 // (or the reverse), and it must be run as the owner, not `postgres`. So the owner here is a real non-superuser
 // role that owns a database built from scratch (db push + post-push.sql), the way the CI lane builds its own.
 function urlFor(user: string, db: string): string {
-  const u = new URL(maintenanceUrl());
+  const base = new URL(maintenanceUrl());
+  // The admin keeps whatever transport the harness uses; a throwaway role with a password logs in over TCP, because the socket's
+  // peer authentication admits only the operating-system user (#8236).
+  const u = user === base.username ? base : new URL(tcpFormOf(base.toString()));
   if (user !== u.username) {
     u.username = user;
     u.password = PASSWORD;

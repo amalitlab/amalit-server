@@ -13,10 +13,8 @@ import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { resolvers } from './schema/resolvers.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { readGraphqlAdmissionConfig, GRAPHQL_ADMISSION_DEFAULTS, type GraphqlAdmissionConfig } from './admission.js';
-import {
-  DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryTooComplexError, complexityAdmissionPlugin,
-  amalitListEstimator, selectedOperationDepth,
-} from './admissionComplexity.js';
+import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryTooComplexError, complexityAdmissionPlugin, amalitListEstimator, selectedOperationDepth } from './admissionComplexity.js';
+import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const REVIEWED_PAGED_FIELDS = [
   "Agent.extendedBy",
@@ -40,6 +38,7 @@ const REVIEWED_PAGED_FIELDS = [
   "PublicOrganization.publicAgentsPage", // #3873: pageArgs, default 20, cap 200.
   "PublicOrganization.publicMemoriesPage", // #3873: pageArgs, default 20, cap 200.
   "Query.accountLogins", // #6688: pageTake, default 20, cap 200; the common omitted bound 100 is conservative.
+  "Query.accountUseByWorker", // #7987: first defaults to 50, refused above 200; the common omitted bound 100 is conservative.
   "Query.actionRegisterIndex", // #3287: pageArgs, default 20, cap 200; below the common 100, so omission overestimates.
   "Query.actionTickets",
   "Query.agentAssets",
@@ -281,7 +280,7 @@ describe('depth (hand-written), enforce', () => {
 
 describe('cost (graphql-query-complexity), enforce', () => {
   const schema = buildSchema(typeDefs);
-  const est = amalitListEstimator({ maxCost: 25_000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 25_000, listFactor: 10 }, FULL_ADMISSION_TABLES);
   const cost = (query: string, variables: Record<string, unknown> = {}, e = est) =>
     getComplexity({ schema, query: parse(query), variables, estimators: [e, simpleEstimator({ defaultComplexity: 1 })] });
 
@@ -541,11 +540,11 @@ describe('plugin branches the stack cannot reach', () => {
   it('fail closed: a throwing estimator refuses in enforce and is logged as error in observe, which admits', async () => {
     const boom = [() => { throw new Error('estimator exploded'); }];
     const lines: string[] = [];
-    await expect(run(complexityAdmissionPlugin(cfg('enforce'), { log: (l) => lines.push(l), estimators: boom as never }), small))
+    await expect(run(complexityAdmissionPlugin(cfg('enforce'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), estimators: boom as never }), small))
       .rejects.toBeInstanceOf(QueryTooComplexError);
     expect(JSON.parse(lines[0]!)).toMatchObject({ outcome: 'error', mode: 'enforce' });
     const lines2: string[] = [];
-    await expect(run(complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines2.push(l), estimators: boom as never }), small)).resolves.toBeUndefined();
+    await expect(run(complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines2.push(l), estimators: boom as never }), small)).resolves.toBeUndefined();
     expect(JSON.parse(lines2[0]!)).toMatchObject({ outcome: 'error', mode: 'observe' });
     expect(lines.join('') + lines2.join('')).not.toContain('estimator exploded');
   });
@@ -554,7 +553,7 @@ describe('plugin branches the stack cannot reach', () => {
     const other = (await import('graphql/index.mjs' as string)) as typeof import('graphql');
     const foreign = other.buildSchema(typeDefs);
     const lines: string[] = [];
-    await expect(run(complexityAdmissionPlugin(cfg('enforce'), { log: (l) => lines.push(l) }), small, { schema: foreign })).rejects.toBeInstanceOf(QueryTooComplexError);
+    await expect(run(complexityAdmissionPlugin(cfg('enforce'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l) }), small, { schema: foreign })).rejects.toBeInstanceOf(QueryTooComplexError);
     expect(JSON.parse(lines[0]!).outcome).toBe('error');
   });
 
@@ -562,6 +561,7 @@ describe('plugin branches the stack cannot reach', () => {
     const script = `
       import { createRequire } from 'node:module';
       import { complexityAdmissionPlugin } from './src/composition/api/graphql/admissionComplexity.ts';
+      import { FULL_ADMISSION_TABLES } from './src/composition/api/graphql/fullAdmissionTables.ts';
       import { typeDefs } from './src/composition/api/graphql/schema/typeDefs.ts';
       const require = createRequire(import.meta.url);
       const esm = await import('graphql/index.mjs');
@@ -569,7 +569,7 @@ describe('plugin branches the stack cannot reach', () => {
       const cjs = require('graphql');
       const document = cjs.parse('{ sessions(limit: 2147483647) { id } }');
       const lines = [];
-      const plugin = complexityAdmissionPlugin({ maxDepth: 12, maxCost: 25000, listFactor: 10, complexityMode: 'observe' }, { log: (l) => lines.push(l) });
+      const plugin = complexityAdmissionPlugin({ maxDepth: 12, maxCost: 25000, listFactor: 10, complexityMode: 'observe' }, FULL_ADMISSION_TABLES, { log: (l) => lines.push(l) });
       const hooks = await plugin.requestDidStart({});
       await hooks.didResolveOperation({ schema: foreign, document, operation: document.definitions[0], request: { variables: {} }, queryHash: 'h', contextValue: {} });
       console.log('RESULT ' + JSON.stringify(lines.map((l) => JSON.parse(l).outcome)));
@@ -583,7 +583,7 @@ describe('plugin branches the stack cannot reach', () => {
 
   it('operation names are untrusted labels: only a plain identifier is logged, cut to 100 characters', async () => {
     const lines: string[] = [];
-    const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l) });
+    const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l) });
     await run(p, 'query Ok { sessions(limit: 2147483647) { id } }', { request: { variables: {}, operationName: 'x"; DROP' } });
     await run(p, 'query Ok { sessions(limit: 2147483646) { id } }', { queryHash: 'h2', request: { variables: {}, operationName: 'A'.repeat(300) } });
     expect(JSON.parse(lines[0]!).operationName).toBeNull();
@@ -595,7 +595,7 @@ describe('plugin branches the stack cannot reach', () => {
     it('100 identical over-limit requests log one line; the count rides on the next permitted line, never as an extra line', async () => {
       let t = 1_000_000;
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l), now: () => t });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), now: () => t });
       for (let i = 0; i < 100; i++) await run(p, overQuery);
       expect(lines).toHaveLength(1);
       expect(JSON.parse(lines[0]!).suppressed).toBeUndefined();
@@ -608,7 +608,7 @@ describe('plugin branches the stack cannot reach', () => {
     it('a caller that varies the query is bounded by the global per-window budget, and the remainder is counted', async () => {
       let t = 5_000_000;
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l), now: () => t });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), now: () => t });
       for (let i = 0; i < 200; i++) await run(p, overQuery, { queryHash: `h${i}` });
       expect(lines.length).toBeLessThanOrEqual(30);
       t += 60_001;
@@ -619,7 +619,7 @@ describe('plugin branches the stack cannot reach', () => {
     it('the per-key map is bounded: far more distinct hashes than its capacity never grow it without limit', async () => {
       let t = 9_000_000;
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l), now: () => t });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), now: () => t });
       for (let w = 0; w < 50; w++) {
         for (let i = 0; i < 30; i++) await run(p, overQuery, { queryHash: `w${w}-${i}` });
         t += 60_001;
@@ -632,7 +632,7 @@ describe('plugin branches the stack cannot reach', () => {
     it('the per-key map is capped: past its capacity the oldest key is forgotten (and logs again), a recent one is still deduped', async () => {
       const t = 3_000_000;
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l), now: () => t, maxKeys: 5, decisionBudget: 1000 });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), now: () => t, maxKeys: 5, decisionBudget: 1000 });
       for (let i = 0; i < 10; i++) await run(p, overQuery, { queryHash: `k${i}` });
       expect(lines).toHaveLength(10);
       await run(p, overQuery, { queryHash: 'k9' }); // still remembered: deduped
@@ -644,7 +644,7 @@ describe('plugin branches the stack cannot reach', () => {
     it('margin readings cannot starve decisions: near_limit has its own budget', async () => {
       const t = 4_000_000;
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l), now: () => t, marginBudget: 3 });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l), now: () => t, marginBudget: 3 });
       const near = 'query { node(ref: "x") { outgoingEdges { target { outgoingEdges { target { outgoingEdges { target { outgoingEdges { target { id } } } } } } } } } }';
       for (let i = 0; i < 20; i++) await run(p, near, { queryHash: `n${i}` });
       const margin = lines.map((l) => JSON.parse(l).outcome);
@@ -655,7 +655,7 @@ describe('plugin branches the stack cannot reach', () => {
 
     it('the printed query never reaches the log', async () => {
       const lines: string[] = [];
-      const p = complexityAdmissionPlugin(cfg('observe'), { log: (l) => lines.push(l) });
+      const p = complexityAdmissionPlugin(cfg('observe'), FULL_ADMISSION_TABLES, { log: (l) => lines.push(l) });
       await run(p, 'query Probe { sessions(limit: 2147483647, repo: "SECRET_LITERAL") { id } }');
       expect(lines.join('')).not.toContain('SECRET_LITERAL');
       expect(print(parse(small))).toBeTruthy();

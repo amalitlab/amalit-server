@@ -46,21 +46,9 @@ vi.mock('./execGit.js', () => ({
 }));
 
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
+import { psqlEnvFromUrl } from '../../../../shared/test/dbWorkers.js';
 import { writeNodeToGit } from './writeNodeToGit.js';
 import { settleMirrorObligations, takeAttemptSeq, type MirrorObligationRef } from './mirrorObligations.js';
-
-/** libpq's PG* variables for a postgres URL (#4978). Only the authority, user, password and database are read: the query string never is. */
-function psqlEnvFromUrl(raw: string): Record<string, string> {
-  const u = new URL(raw);
-  const out: Record<string, string> = {};
-  if (u.hostname) out.PGHOST = decodeURIComponent(u.hostname);
-  if (u.port) out.PGPORT = u.port;
-  if (u.username) out.PGUSER = decodeURIComponent(u.username);
-  if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
-  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ''));
-  if (dbName) out.PGDATABASE = dbName;
-  return out;
-}
 
 describe('psqlEnvFromUrl (#4978)', () => {
   it('moves the credentials into PG* variables and ignores every query parameter', () => {
@@ -70,6 +58,11 @@ describe('psqlEnvFromUrl (#4978)', () => {
   });
   it('omits what the URL does not carry', () => {
     expect(psqlEnvFromUrl('postgresql://holger@localhost:5432/hadron')).toEqual({ PGHOST: 'localhost', PGPORT: '5432', PGUSER: 'holger', PGDATABASE: 'hadron' });
+  });
+  // #8334: the one query parameter it reads. On the socket-form URL the host is the socket directory, not `localhost`.
+  it('takes PGHOST from ?host=, the socket directory, and still reads nothing else from the query', () => {
+    expect(psqlEnvFromUrl('postgresql://holger@localhost/hadron_test?host=/var/run/postgresql&connection_limit=5&application_name=t&options=-c%20x%3Dy'))
+      .toEqual({ PGHOST: '/var/run/postgresql', PGUSER: 'holger', PGDATABASE: 'hadron_test' });
   });
 });
 

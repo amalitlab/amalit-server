@@ -1,4 +1,5 @@
 import { moduleManifests } from '../../../modules.js';
+import { narrowAppsToCredentialReach } from '../../../../modules/core/lib/auth/credentialReach.js';
 import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
 import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
@@ -435,7 +436,7 @@ export async function filterReadableAppRows<T extends {
           select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
         })).map((m) => [m.appId, m.role] as [string, string]),
   );
-  return apps.filter((app) => {
+  const readable = apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
@@ -449,6 +450,8 @@ export async function filterReadableAppRows<T extends {
     recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
     return true;
   });
+  // hadron-internal#202: the list form of `canReadApp` narrows as it does, for a caller the credential rule narrows.
+  return narrowAppsToCredentialReach(ctx.db, ctx, readable);
 }
 
 /** One verdict per organization (or user-owned App) per request, keyed on the request context: a role changed between requests is judged on the next. */

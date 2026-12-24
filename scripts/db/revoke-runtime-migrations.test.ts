@@ -4,6 +4,7 @@ import { createServer, type Socket } from 'node:net';
 import { Client, escapeIdentifier } from 'pg';
 import { beforeAll, beforeEach, afterAll, it, expect, vi } from 'vitest';
 import { CONNECT_TIMEOUT_MS, main, revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 
 // Observe actual fixture SQL, including teardown, so database cloning cannot return.
 const fixtureSql: string[] = [];
@@ -31,7 +32,8 @@ const password = randomBytes(16).toString('hex');
 const q = escapeIdentifier;
 const createdRoles: string[] = [];
 function url(user: string) {
-  const value = new URL(workerUrl);
+  // a throwaway role with a password logs in over TCP: the socket's peer authentication admits only the operating-system user (#8236)
+  const value = new URL(tcpFormOf(workerUrl));
   value.username = user;
   value.password = password;
   return value.toString();

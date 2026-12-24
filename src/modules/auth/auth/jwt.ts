@@ -27,9 +27,11 @@ export interface AmalitJwtPayload extends JWTPayload {
 /**
  * The issuer (cor:aut:010:01). amalit-server#8230 renamed it from `hadron-server` to `amalit-server`: verification accepts
  * BOTH for the 6-month window, so a token signed before the deploy keeps its session, and refuses any other issuer.
- * Signing kept the former name until every rollback target verified both (Holger's QXV, answer B); amalit-server#8240
- * flips signing to the new name, the production rollback floor (us.amalit.ai image 3e27d1d878) carrying #8233.
- * amalit-server#8241 drops the former name when the window ends. The audience stays `hadron` (spec FIT on #8230).
+ * Signing writes the new name (since amalit-server#8240; under Holger's QXV, answer B, it kept the former name until
+ * every rollback target verified both). Verification accepts both until amalit-server#8241 drops the former name when the
+ * window ends. Do not roll back below the rollback floor recorded on amalit-server#8240 while tokens signed
+ * `amalit-server` are live: an older image accepts only `hadron-server` and refuses them, so every such session is
+ * signed out. The audience stays `hadron` (spec FIT on #8230).
  */
 const JWT_NEW_ISSUER = 'amalit-server';
 const JWT_FORMER_ISSUER = 'hadron-server';

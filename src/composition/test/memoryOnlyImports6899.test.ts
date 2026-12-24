@@ -1,0 +1,91 @@
+/**
+ * hadron-server#6899, pull request 4: the memory-only server loads no code of a module above `core`.
+ *
+ * Pinned:
+ * 1. the walk of every file its entry point (`src/composition/memoryOnly/index.ts`) loads reaches only `shared`, `auth`,
+ *    `core`, the generated client and the composition's own files, never `hooks.ts`, `server.ts` or `modules.ts`; a planted
+ *    import is found (the walk from the full entry point reaches `platform`);
+ * 2. the entry point fills the registers (`./fill.js`) before it loads the server;
+ * 3. the memory-only answers to `core`'s two error slots are the full server's, less the entries of the modules above: the
+ *    full mapping list is the memory-only one, in its order, with the four upper entries where they were; and the federated
+ *    URN's tool refusal is the same answer on both;
+ * 4. `fed` re-exports the federation recogniser it moved to `shared`, so both servers judge the same way.
+ */
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseUrn, UrnParseError } from '../../shared/lib/urn.js';
+import * as shared from '../../shared/lib/urnFederation.js';
+import * as fed from '../../modules/fed/lib/federationRefusal.js';
+import { CLIENT_ERROR_MAPPINGS } from '../api/graphql/clientErrorMappings.js';
+import { MEMORY_LAYER_CLIENT_ERROR_MAPPINGS } from '../api/graphql/memoryLayerErrorMappings.js';
+import { moduleToolRefusal } from '../mcp/toolRefusals.js';
+import { memoryLayerToolRefusal } from '../mcp/memoryLayerToolRefusal.js';
+import { reach } from './importWalk.js';
+
+const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REPO = resolve(COMPOSITION, '../..');
+const ENTRY = join(COMPOSITION, 'memoryOnly/index.ts');
+
+/** A file the memory-only server may load. */
+function allowed(file: string): boolean {
+  const path = relative(REPO, file);
+  if (['src/composition/hooks.ts', 'src/composition/server.ts', 'src/composition/modules.ts'].includes(path)) return false;
+  return ['src/shared/', 'src/modules/auth/', 'src/modules/core/', 'src/generated/', 'src/composition/'].some((p) => path.startsWith(p));
+}
+
+describe('#6899 PR 4: the memory-only server loads nothing of a module above core', () => {
+  it('reaches only shared, auth, core, the generated client and the composition\'s own files from its entry point', () => {
+    const reached = reach([ENTRY]);
+    const outside = [...reached].filter(([file]) => !allowed(file)).map(([, path]) => path.map((f) => relative(REPO, f)).join(' -> '));
+    expect(outside).toEqual([]);
+    const files = [...reached.keys()].map((f) => relative(REPO, f));
+    // The walk is real: it reaches the server, its fills and answers, and into auth and core.
+    for (const file of ['src/composition/memoryOnly/fill.ts', 'src/composition/memoryOnly/server.ts', 'src/composition/memoryOnly/answers.ts', 'src/composition/lib/serve.ts']) {
+      expect(files, file).toContain(file);
+    }
+    expect(files.some((f) => f.startsWith('src/modules/core/'))).toBe(true);
+    expect(files.some((f) => f.startsWith('src/modules/auth/'))).toBe(true);
+  });
+
+  it('a planted import of a module above core is found (the walk from the full entry point reaches platform)', () => {
+    const files = [...reach([join(COMPOSITION, 'index.ts')]).keys()].map((f) => relative(REPO, f));
+    expect(files).toContain('src/composition/hooks.ts');
+    expect(files.some((f) => f.startsWith('src/modules/platform/'))).toBe(true);
+  });
+
+  it('fills the registers before it loads the server', () => {
+    const entry = readFileSync(ENTRY, 'utf8');
+    const fill = entry.indexOf("import './fill.js';");
+    expect(fill).toBeGreaterThan(-1);
+    expect(fill).toBeLessThan(entry.indexOf("from './server.js';"));
+    expect(entry.indexOf("import '../instrument.js';")).toBeLessThan(fill);
+  });
+});
+
+describe('#6899 PR 4: the memory-only refusals are the full server\'s, less the modules above', () => {
+  it('the full mapping list is the memory-only list in its order, with four upper entries added', () => {
+    const lower = new Set(MEMORY_LAYER_CLIENT_ERROR_MAPPINGS);
+    expect(CLIENT_ERROR_MAPPINGS.filter((m) => lower.has(m))).toEqual([...MEMORY_LAYER_CLIENT_ERROR_MAPPINGS]);
+    expect(CLIENT_ERROR_MAPPINGS.filter((m) => !lower.has(m))).toHaveLength(4);
+    expect(MEMORY_LAYER_CLIENT_ERROR_MAPPINGS).toHaveLength(14);
+  });
+
+  it('answers a federated URN with the same tool refusal as the full server', () => {
+    let error: unknown;
+    try { parseUrn('hrn:node:example.com:mem:loc@elsewhere.example'); } catch (e) { error = e; }
+    expect(error).toBeInstanceOf(UrnParseError);
+    expect(shared.isFederationRefusal(error)).toBe(true);
+    const lower = memoryLayerToolRefusal(error);
+    expect(lower).not.toBeNull();
+    expect(lower).toEqual(moduleToolRefusal(error));
+    expect(memoryLayerToolRefusal(new Error('something else'))).toBeNull();
+  });
+
+  it('fed judges with the recogniser it moved to shared', () => {
+    expect(fed.isFederationRefusal).toBe(shared.isFederationRefusal);
+    expect(fed.FEDERATION_CODE).toBe(shared.FEDERATION_CODE);
+    expect(fed.FEDERATION_REASON).toBe(shared.FEDERATION_REASON);
+  });
+});

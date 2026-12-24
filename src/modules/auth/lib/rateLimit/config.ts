@@ -32,6 +32,22 @@ export function readRateKeys(env = process.env): { current: string; keys: Map<st
     return { current: value.current, keys };
   } catch { throw new RateConfigurationError(RATE_KEYRING_REFUSAL); }
 }
+/** Fixed text: names the variable and the values it takes, never the value given (#8333, as #4527). */
+export const RATE_CREDENTIALS_MODE_REFUSAL =
+  'Rate limiter configuration is invalid; serving readiness refused. RATE_LIMIT_CREDENTIALS_MODE must be LOG_ONLY or ENFORCING.';
+/**
+ * #8333 (gate: option 1, an env-selected seed mode; QYM A / QYR A, a per-deployment choice): the mode the CREDENTIALS
+ * policy row is created with. Unset is LOG_ONLY, the column default, so no database that does not set it changes.
+ * Exactly `LOG_ONLY` or `ENFORCING`; anything else, empty included, refuses readiness. The caller reads it on every seed,
+ * so a bad value is loud even where the row exists, but applies it only when it creates the row: an existing row, and
+ * any `setRateLimitPolicy` change to it, is never overwritten. Only the mode: the limits stay `seedLimits`'.
+ */
+export function readCredentialsSeedMode(env = process.env): EnforcementMode {
+  const raw = env.RATE_LIMIT_CREDENTIALS_MODE;
+  if (raw === undefined) return 'LOG_ONLY';
+  if (raw === 'LOG_ONLY' || raw === 'ENFORCING') return raw;
+  throw new RateConfigurationError(RATE_CREDENTIALS_MODE_REFUSAL);
+}
 export function keyFingerprint(key: Buffer): string { return createHash('sha256').update(key).digest('hex'); }
 export function seedLimits(fieldClass: FieldClass) {
   const defaults = DEFAULTS[fieldClass];

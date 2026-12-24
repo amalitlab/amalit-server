@@ -144,6 +144,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     effect: 'narrows',
     appliesTo: () => false,
     allows: async () => new Set(),
+    appsReached: async () => new Set(),
   },
   readGrantReach: {
     kind: 'any-row',

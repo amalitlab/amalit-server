@@ -29,7 +29,7 @@ import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
-import { staleSessionHeaderPlugin } from '../modules/platform/api/graphql/staleSessionHeaderPlugin.js';
+import { staleSessionHeaderPlugin } from '../modules/auth/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/auth/api/graphql/billingOnlyPlugin.js';
 import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
@@ -40,6 +40,7 @@ import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
+import { FULL_ADMISSION_TABLES } from './api/graphql/fullAdmissionTables.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
 import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
 import { startModuleJobs } from './lib/startModuleJobs.js';
@@ -242,7 +243,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // is bound, or refused (#3818).
   const graphqlFrame: GraphqlFrame = {
     admission,
-    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: { bind: bindPresentedSession, isRefusal: isSessionSupersededError },
   };
   await mountGraphqlEndpoint(app, '/graphql', deploymentSchema(), graphqlFrame);

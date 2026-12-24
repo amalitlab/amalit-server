@@ -121,6 +121,8 @@ describe('the test setup hooks import small graphs (#8004)', () => {
     // Guards the walker itself: a re-export is an edge, so the old homes still reach the light files.
     expect(graph('src/composition/api/graphql/admissionComplexity.ts').has('src/composition/api/graphql/queryTooComplexError.ts')).toBe(true);
     expect(graph('src/modules/core/lib/taskUsed.ts').has('src/modules/core/lib/attestationRefusal.ts')).toBe(true);
-    expect(graph('src/composition/api/graphql/admissionComplexity.ts').has('src/composition/modules.ts')).toBe(true);
+    // #6899 PR 4: `admissionComplexity.ts` no longer loads the manifests (a memory-only server builds its own tables); the full
+    // server's tables do.
+    expect(graph('src/composition/api/graphql/fullAdmissionTables.ts').has('src/composition/modules.ts')).toBe(true);
   });
 });
