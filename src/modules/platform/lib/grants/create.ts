@@ -77,11 +77,12 @@ const MESSAGES: Record<GrantCreateCode, string> = {
 export const MAX_GRANT_USES = 2_147_483_647;
 
 /**
- * #8416: the bound as an agent reads it before it asks, the same figure and words as the refusal above, so the descriptions of
- * `maxUses` (the MCP `amalit_create_grant` shape, the run tool's schema, the SDL doc of `CreateGrantInput.maxUses`) and the typed
- * refusal cannot drift. The SDL is a static string; `grantMaxUsesBound8416.test.ts` pins it against this.
+ * #8416: the bound as an agent reads it before it asks, with no dependence on the runtime's ICU data (`toLocaleString` changes with it),
+ * and the figure of the refusal below. The two TypeScript descriptions of `maxUses` (the MCP `amalit_create_grant` shape, the run tool's
+ * schema) interpolate it; the SDL doc of `CreateGrantInput.maxUses` is a static string, so it is PINNED, not generated:
+ * `grantMaxUsesBound8416.test.ts` holds it, and the refusal's code, to what this file emits.
  */
-export const MAX_GRANT_USES_TEXT = MAX_GRANT_USES.toLocaleString('en-US');
+export const MAX_GRANT_USES_TEXT = String(MAX_GRANT_USES).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /** A refusal of a create. The text is fixed for each refusal case: it never carries a submitted value or an id. */
 export class GrantCreateRefusal extends Error {
@@ -94,7 +95,7 @@ export class GrantCreateRefusal extends Error {
         : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_OUTSIDE_ACTION_LIMIT'
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
           : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_TOO_LARGE'
-            ? `A grant's number of uses must be at most ${MAX_GRANT_USES.toLocaleString('en-US')}.`
+            ? `A grant's number of uses must be at most ${MAX_GRANT_USES_TEXT}.`
             : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
               ? 'A grant for a described act must state an end date or a number of uses.'
               : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'

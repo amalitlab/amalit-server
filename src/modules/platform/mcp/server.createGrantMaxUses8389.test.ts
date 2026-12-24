@@ -23,7 +23,9 @@ import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
-import { createPendingGrant, GrantCreateRefusal } from '../lib/grants/create.js';
+import { createPendingGrant, GrantCreateRefusal, MAX_GRANT_USES_TEXT } from '../lib/grants/create.js';
+import { SHAPE_CREATE_GRANT } from './grantTools.js';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
 import { runContext } from '../jobs/appRunDeps.js';
 import { amalitCreateGrant } from '../../../composition/lib/runner/tools/index.js';
@@ -113,6 +115,13 @@ describe('the shared writer', () => {
     expect(err).toBeInstanceOf(GrantCreateRefusal);
     expect(err).toMatchObject({ code: 'GRANT_TERMS_INVALID', detail: 'MAX_USES_TOO_LARGE' });
     expect((err as Error).message.replace('2,147,483,647', '')).not.toMatch(/\d/);
+    // #8416: the three descriptions of `maxUses` state this refusal's bound and its code, as the writer emits them.
+    const refusal = err as GrantCreateRefusal;
+    expect(refusal.message).toContain(MAX_GRANT_USES_TEXT);
+    for (const text of [SHAPE_CREATE_GRANT.maxUses.description!, amalitCreateGrant.description + JSON.stringify(amalitCreateGrant.inputSchema), typeDefs]) {
+      expect(text).toContain(MAX_GRANT_USES_TEXT);
+      expect(text).toContain(`${refusal.code} / ${refusal.detail}`);
+    }
     expect(await rows()).toHaveLength(0);
   });
 });
