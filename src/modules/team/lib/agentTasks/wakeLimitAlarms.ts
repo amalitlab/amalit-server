@@ -49,94 +49,206 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
 }
 
 /**
+ * #8439 (slice B of #6572): the pass writes in bounded batches and ends at an overall deadline.
+ *
+ * - BATCH: at most `WAKE_CEILING_BATCH_SIZE` (25) workers per transaction, in the sweep and in the hold. A batch's advisory
+ *   locks are taken BLOCKING and in one fixed order (the lock key's order, then the id), so two passes whose batches overlap
+ *   wait for each other and never deadlock; a worker whose hold is in flight is waited for, never skipped. 25 keeps the locks one
+ *   transaction holds few and bounds how long a held worker waits behind a sweep batch to a few statements.
+ * - DEADLINE: `WAKE_CEILING_PASS_DEADLINE_MS` (20 s) for the pass. A phase starts no new batch once past it, but ALWAYS starts
+ *   one, so a store slower than the deadline still advances. A batch in flight completes (its own transaction timeout bounds it).
+ *   When workers are held, the sweep (housekeeping) may use only the first half of the deadline, so the holds, which raise
+ *   the alarms, are never starved by it.
+ * - CARRY (per App, in memory; a restart resets it, and nothing here is a durable queue): the sweep goes on next pass from the
+ *   first worker it did not reach (wrapping round to the front), and the held workers it did not reach go FIRST next pass, each
+ *   in id order. A worker still held is therefore reached within ceil(n / batch size) passes: none is skipped forever. The
+ *   unreached workers of a pass are listed in one log line (ids only).
+ * - What the sweep skips for want of time it skips whole, never a worker whose lock is held: the watermark rule (#6526) is about
+ *   a lock waited for, and holds end their own workers' stale episodes themselves.
+ */
+export const WAKE_CEILING_BATCH_SIZE = 25;
+export const WAKE_CEILING_PASS_DEADLINE_MS = 20_000;
+/** The most ids one log line lists; the line also carries the counts. */
+const LOGGED_IDS = 200;
+
+export interface CeilingPassOptions {
+  /** Workers per transaction (default {@link WAKE_CEILING_BATCH_SIZE}). */
+  readonly batchSize?: number;
+  /** The pass's overall deadline in milliseconds (default {@link WAKE_CEILING_PASS_DEADLINE_MS}). */
+  readonly deadlineMs?: number;
+  /** The clock, in milliseconds (tests). */
+  readonly clockMs?: () => number;
+}
+
+/** What one App's next pass starts with: the first sweep worker not reached, and the held workers not reached, in order. */
+interface PassCarry { sweepFrom: string | null; holdFirst: string[] }
+const carryByApp = new Map<string, PassCarry>();
+
+const chunks = <T>(items: readonly T[], size: number): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+};
+
+/** Take the advisory locks of `workerIds` blocking, in the one order every batch uses: by lock key, then id. */
+async function lockWorkers(tx: Prisma.TransactionClient, workerIds: string[]): Promise<void> {
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(hashtext('wake-ceiling:' || s.id))
+    FROM (SELECT id FROM unnest(${workerIds}::text[]) AS id ORDER BY hashtext('wake-ceiling:' || id), id OFFSET 0) s`;
+}
+
+/** Whether an episode held this long is sustained: past the App's threshold AND past one full floor window. */
+const sustained = (heldMs: number, thresholdSeconds: number, floorMs: number): boolean => !(heldMs < thresholdSeconds * 1000 || heldMs <= floorMs);
+
+/**
  * Record that `workerIds` each had a due, non-stop wake held by the cadence floor at `now`, and raise the ceiling alarm for
  * every worker whose episode has now been sustained for the App's `wakeCeilingAlarmSeconds`. Returns the ids of the alarms
  * this call raised. A worker's failure is thrown after the others are tried, so the caller sees it.
  */
-export async function recordCeilingHolds(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number): Promise<string[]> {
+export async function recordCeilingHolds(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number, options: CeilingPassOptions = {}): Promise<string[]> {
   const nowNaive = toNaiveUtc(now);
   const quietMs = quietWindowMs(floorMs);
+  const batchSize = Math.max(1, Math.floor(options.batchSize ?? WAKE_CEILING_BATCH_SIZE));
+  const clock = options.clockMs ?? Date.now;
+  const started = clock();
+  const deadline = started + (options.deadlineMs ?? WAKE_CEILING_PASS_DEADLINE_MS);
+  const held = [...new Set(workerIds)].sort();
+  // The sweep is housekeeping: with workers to hold it may use only the first half of the time.
+  const sweepDeadline = held.length ? started + Math.floor((deadline - started) / 2) : deadline;
+  const carry = carryByApp.get(appId);
+  let failure: unknown = null;
+  let sweepUnreached: string[] = [];
   // An open episode with two full floor-length windows since its last skip is over, ended at THIS pass's time (the durable
   // ordering fact: no observation older than it can later start or extend anything). Judged for every worker of the App, so a
-  // worker no longer held is closed by the next pass for anyone (restart recovery too). Each worker is closed in its own short
-  // transaction under its advisory lock, in id order, taking the lock BLOCKING: a worker whose hold is in flight is waited for,
-  // never skipped, because a skipped worker would leave no watermark and its delayed holds could later backdate an alarm
-  // (#6526 Beckett P2), and that includes a worker whose first episode is not yet committed. One lock at a time, in a fixed order, so concurrent sweeps and holds cannot deadlock.
-  let failure: unknown = null;
+  // worker no longer held is closed by the next pass for anyone (restart recovery too). Each batch of workers is closed in
+  // one short transaction under their advisory locks, taken BLOCKING in a fixed order: a worker whose hold is in flight is
+  // waited for, never skipped, because a skipped worker would leave no watermark and its delayed holds could later backdate
+  // an alarm (#6526 Beckett P2), and that includes a worker whose first episode is not yet committed. A batch that fails is
+  // tried again worker by worker, so one worker's failure costs the others nothing.
   try {
     // EVERY live worker of the App, not only those with an open episode: a worker whose FIRST hold is in flight has no committed
     // episode to select yet, and a sweep that did not wait for it would leave no watermark (#6526 Beckett/Dara P2).
-    const stale = await db.$queryRaw<{ workerId: string }[]>`
-      SELECT id AS "workerId" FROM workers WHERE app_id = ${appId} AND retired_at IS NULL ORDER BY id`;
-    for (const { workerId } of stale) {
-      try {
-        await db.$transaction(async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
-          await tx.$executeRaw`
-            UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
-            WHERE worker_id = ${workerId} AND ended_at IS NULL
-              AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
-        }, { timeout: 30_000, maxWait: 10_000 });
-      } catch (err) {
+    const live = (await db.$queryRaw<{ workerId: string }[]>`
+      SELECT id AS "workerId" FROM workers WHERE app_id = ${appId} AND retired_at IS NULL ORDER BY id`).map((r) => r.workerId);
+    const from = carry?.sweepFrom ?? null;
+    const order = from === null ? live : [...live.filter((id) => id >= from), ...live.filter((id) => id < from)];
+    const sweepBatch = (ids: string[]) => db.$transaction(async (tx) => {
+      await lockWorkers(tx, ids);
+      await tx.$executeRaw`
+        UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
+        WHERE worker_id = ANY (${ids}::text[]) AND ended_at IS NULL
+          AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
+    }, { timeout: 30_000, maxWait: 10_000 });
+    const batches = chunks(order, batchSize);
+    for (let i = 0; i < batches.length; i++) {
+      if (i > 0 && clock() >= sweepDeadline) { sweepUnreached.push(...batches.slice(i).flat()); break; }
+      const ids = batches[i]!;
+      try { await sweepBatch(ids); } catch (err) {
         failure ??= err;
+        for (const id of ids) {
+          if (clock() >= deadline) { sweepUnreached.push(id); continue; }
+          try { await sweepBatch([id]); } catch (e) { failure ??= e; }
+        }
       }
     }
   } catch (err) {
-    // The sweep is housekeeping: holdOne ends its own worker's stale episode, so a failure here never costs a worker its pass.
+    // The sweep is housekeeping: the hold ends its own workers' stale episodes, so a failure here never costs a worker its pass.
     failure = err;
   }
+  // The held workers the last pass did not reach go first, in the order that pass would have taken them; the others after, in id
+  // order. The carry is the whole tail the last pass left, so the order rotates round the workers pass by pass.
+  const heldSet = new Set(held);
+  const first = (carry?.holdFirst ?? []).filter((id) => heldSet.has(id));
+  const firstSet = new Set(first);
+  const ordered = [...first, ...held.filter((id) => !firstSet.has(id))];
   const raised: string[] = [];
-  for (const workerId of [...new Set(workerIds)].sort()) {
-    try {
-      const id = await holdOne(db, appId, workerId, now, floorMs);
-      if (id) raised.push(id);
-    } catch (err) {
+  const holdUnreached: string[] = [];
+  const batches = chunks(ordered, batchSize);
+  for (let i = 0; i < batches.length; i++) {
+    if (i > 0 && clock() >= deadline) { holdUnreached.push(...batches.slice(i).flat()); break; }
+    const ids = batches[i]!;
+    const one = async (group: string[]) => {
+      const candidates = await holdBatch(db, appId, group, now, floorMs);
+      for (const workerId of candidates) {
+        try {
+          const id = await raiseCeiling(db, appId, workerId, now, floorMs);
+          if (id) raised.push(id);
+        } catch (err) {
+          // A raise that lost a race (another pass, or an account merge naming a chain member) aborts as a serialization failure:
+          // the hold is already committed, so the next pass judges the episode again.
+          if (!isSerializationFailure(err)) failure ??= err;
+        }
+      }
+    };
+    try { await one(ids); } catch (err) {
       failure ??= err;
+      for (const id of ids) {
+        if (clock() >= deadline) { holdUnreached.push(id); continue; }
+        try { await one([id]); } catch (e) { failure ??= e; }
+      }
     }
   }
+  if (sweepUnreached.length || holdUnreached.length) {
+    carryByApp.set(appId, { sweepFrom: sweepUnreached[0] ?? null, holdFirst: holdUnreached });
+    // Ids and counts only: the workers this pass did not reach before its deadline, which the next pass starts with.
+    console.warn(JSON.stringify({
+      event: 'wake_ceiling_pass.deadline', appId, deadlineMs: deadline - started,
+      sweepUnreachedCount: sweepUnreached.length, sweepUnreached: sweepUnreached.slice(0, LOGGED_IDS),
+      holdUnreachedCount: holdUnreached.length, holdUnreached: holdUnreached.slice(0, LOGGED_IDS),
+    }));
+  } else carryByApp.delete(appId);
   if (failure) throw failure;
   return raised;
 }
 
-async function holdOne(db: PrismaClient, appId: string, workerId: string, now: Date, floorMs: number): Promise<string | null> {
+/**
+ * One batch of holds in ONE transaction: the App's liveness, the live workers among `workerIds`, their advisory locks (blocking,
+ * in the one fixed order), the watermark of each, the end of each one's stale episode, and the upsert of every observation.
+ * Returns the workers whose episode is now sustained and not yet alarmed, in id order: the only ones a raise can concern, so the
+ * others cost no second transaction (the raise judges again, under the episode's row lock, with the same rule).
+ * The observation is committed on its own, so a failed alarm write after it never rolls the hold back: the next pass sees the
+ * same continuous run and retries the raise (an episode is never lost to a failed event insert).
+ */
+async function holdBatch(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number): Promise<string[]> {
   const nowNaive = toNaiveUtc(now);
   const quietMs = quietWindowMs(floorMs);
-  // The observation is committed on its own, so a failed alarm write below never rolls the hold back: the next pass sees the
-  // same continuous run and retries the raise (an episode is never lost to a failed event insert).
-  const held = await db.$transaction(async (tx): Promise<boolean> => {
-    if (!(await liveApp(tx, appId))) return false;
-    const w = await tx.worker.findFirst({ where: { id: workerId, appId, retiredAt: null }, select: { id: true } });
-    if (!w) return false;
+  return db.$transaction(async (tx): Promise<string[]> => {
+    if (!(await liveApp(tx, appId))) return [];
+    const liveRows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM workers WHERE app_id = ${appId} AND retired_at IS NULL AND id = ANY (${workerIds}::text[]) ORDER BY id`;
+    const live = liveRows.map((r) => r.id);
+    if (!live.length) return [];
     // One pass at a time per worker: two passes cannot both find "no open episode" and then stitch their separate runs into one.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
+    await lockWorkers(tx, live);
     // A durable per-worker watermark: an observation not newer than a CLOSED episode's end (its last skip plus the quiet window) is a late pass that arrived after
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
-    const [closed] = await tx.$queryRaw<{ last: Date | null }[]>`
-      SELECT max(ended_at) AS last FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
-    if (closed?.last && closed.last.getTime() > now.getTime()) return false;
-    // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
+    const closed = await tx.$queryRaw<{ workerId: string; last: Date }[]>`
+      SELECT worker_id AS "workerId", max(ended_at) AS last FROM wake_ceiling_episodes
+      WHERE worker_id = ANY (${live}::text[]) AND ended_at IS NOT NULL GROUP BY worker_id`;
+    const tooLate = new Set(closed.filter((c) => c.last.getTime() > now.getTime()).map((c) => c.workerId));
+    const ids = live.filter((id) => !tooLate.has(id));
+    if (!ids.length) return [];
+    // Ended here too, under each worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`
       UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
-      WHERE worker_id = ${workerId} AND ended_at IS NULL
+      WHERE worker_id = ANY (${ids}::text[]) AND ended_at IS NULL
         AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
     // The partial unique index decides a race between two passes: the loser's insert becomes the update. A late pass (its
     // `now` older than the episode) never moves `held_since` back: only `last_held_at` moves, and only forward.
-    await tx.$executeRaw`
+    const episodeIds = ids.map(() => generateId());
+    const rows = await tx.$queryRaw<{ workerId: string; heldSince: Date; lastHeldAt: Date; alarmedAt: Date | null }[]>`
       INSERT INTO wake_ceiling_episodes (id, app_id, worker_id, held_since, last_held_at)
-      VALUES (${generateId()}, ${appId}, ${workerId}, ${nowNaive}::timestamp, ${nowNaive}::timestamp)
+      SELECT e.id, ${appId}, e.worker_id, ${nowNaive}::timestamp, ${nowNaive}::timestamp
+      FROM unnest(${episodeIds}::text[], ${ids}::text[]) AS e(id, worker_id)
       ON CONFLICT (worker_id) WHERE ended_at IS NULL
-      DO UPDATE SET last_held_at = GREATEST(wake_ceiling_episodes.last_held_at, EXCLUDED.last_held_at)`;
-    return true;
+      DO UPDATE SET last_held_at = GREATEST(wake_ceiling_episodes.last_held_at, EXCLUDED.last_held_at)
+      RETURNING worker_id AS "workerId", held_since AS "heldSince", last_held_at AS "lastHeldAt", alarmed_at AS "alarmedAt"`;
+    const app = await tx.app.findUniqueOrThrow({ where: { id: appId }, select: { wakeCeilingAlarmSeconds: true } });
+    return rows
+      .filter((r) => !r.alarmedAt && now.getTime() >= r.lastHeldAt.getTime() && sustained(r.lastHeldAt.getTime() - r.heldSince.getTime(), app.wakeCeilingAlarmSeconds, floorMs))
+      .map((r) => r.workerId)
+      .sort();
   }, { timeout: 30_000, maxWait: 10_000 });
-  if (!held) return null;
-  try {
-    return await raiseCeiling(db, appId, workerId, now, floorMs);
-  } catch (err) {
-    // A raise that lost a race (another pass, or an account merge naming a chain member) aborts as a serialization failure:
-    // the hold is already committed, so the next pass judges the episode again.
-    if (isSerializationFailure(err)) return null;
-    throw err;
-  }
 }
 
 async function raiseCeiling(db: PrismaClient, appId: string, workerId: string, now: Date, floorMs: number): Promise<string | null> {
@@ -156,7 +268,7 @@ async function raiseCeiling(db: PrismaClient, appId: string, workerId: string, n
     const heldMs = ep.lastHeldAt.getTime() - ep.heldSince.getTime();
     // SUSTAINED: past the App's threshold AND past one full floor window, so the polls of one ordinary batched wait (at most
     // one floor long, whatever the threshold) never raise it; only holds window after window do.
-    if (heldMs < app.wakeCeilingAlarmSeconds * 1000 || heldMs <= floorMs) return null;
+    if (!sustained(heldMs, app.wakeCeilingAlarmSeconds, floorMs)) return null;
     const chain = await darkAlarmChain(tx, app, workerId);
     const eventId = generateId();
     // Numbers only: never a worker's channel, ticker or message.

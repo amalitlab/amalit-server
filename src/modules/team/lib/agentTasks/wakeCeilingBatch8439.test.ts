@@ -68,11 +68,11 @@ afterEach(async () => {
 });
 
 /** A store that answers each statement after a fixed delay (the #8439 fixture): every raw statement, model call and transaction start. */
-function slowStore(real: typeof db, ms: number, counter = { statements: 0 }) {
+function slowStore(real: typeof db, ms: number, counter: { statements: number; sql: string[] } = { statements: 0, sql: [] }) {
   const delayed = <T extends object>(target: T): T => new Proxy(target, {
     get(t, p, r) {
       const v = Reflect.get(t, p, r);
-      if (typeof v === 'function') return (...a: unknown[]) => { counter.statements++; return sleep(ms).then(() => (v as (...x: unknown[]) => unknown).apply(t, a)); };
+      if (typeof v === 'function') return (...a: unknown[]) => { counter.statements++; if (Array.isArray(a[0]) && 'raw' in a[0]) counter.sql.push((a[0] as string[]).join('?')); return sleep(ms).then(() => (v as (...x: unknown[]) => unknown).apply(t, a)); };
       if (v && typeof v === 'object') return delayed(v as object);
       return v;
     },
@@ -143,7 +143,7 @@ describe('#8439 batched sweep and hold', () => {
   it('several passes over the same workers in different orders finish: the locks of a batch are taken in one fixed order (no deadlock)', async () => {
     workers = await mkWorkers(30);
     const shuffled = (n: number) => [...workers].sort((x, y) => ((x + n).split('').reverse().join('') < (y + n).split('').reverse().join('') ? -1 : 1));
-    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, shuffled(i), at(i), floorMs, { batchSize: 12 })));
+    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, shuffled(i), at(0), floorMs, { batchSize: 12 })));
     expect(await episodesOf()).toEqual(workers);
   });
 
@@ -181,7 +181,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
 
   it('the next pass picks up the unreached held workers first, in order: every worker is reached, none skipped forever', async () => {
     workers = await mkWorkers(40);
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { store } = slowStore(db, 15);
     let previous: string[] = [];
     let passes = 0;
@@ -190,6 +190,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
       const now = await episodesOf();
       // Each pass reaches a contiguous run of the sorted list right after what the previous passes reached: in the same order.
       expect(now).toEqual(workers.slice(0, now.length));
+
       if (passes === 0) expect(now.length, 'the first pass ends at its deadline').toBeLessThan(40);
       if (passes > 0 && now.length < 40) expect(now.length, 'every pass advances').toBeGreaterThan(previous.length);
       previous = now;
@@ -208,20 +209,46 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     await recordCeilingHolds(store, appId, [], at(1), floorMs, { batchSize: 5, deadlineMs: 250 });
     const [first, second] = passLog(warn);
     expect(first.sweepUnreached.length).toBeGreaterThan(0);
-    // A suffix of the sorted live workers, and the second pass left a strictly shorter one: it started where the first stopped.
-    expect(first.sweepUnreached).toEqual(live.slice(live.length - first.sweepUnreached.length));
-    expect(second.sweepUnreached.length).toBeLessThan(first.sweepUnreached.length);
-    expect(second.sweepUnreached.every((id: string) => first.sweepUnreached.includes(id))).toBe(true);
+    // The first pass left a suffix of the sorted live workers. The second started where the first stopped, so the first worker it
+    // did not reach is further on by exactly what it reached (it then wraps round to the front, so the count is the same).
+    const reachedFirst = live.length - first.sweepUnreached.length;
+    expect(first.sweepUnreached).toEqual(live.slice(reachedFirst));
+    const reachedSecond = live.length - second.sweepUnreached.length;
+    expect(reachedSecond).toBeGreaterThan(0);
+    expect(second.sweepUnreached[0]).toBe(live[(reachedFirst + reachedSecond) % live.length]);
   });
 
   it('a store slower than the whole deadline still advances: each phase starts one batch per pass', async () => {
     workers = await mkWorkers(12);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { store } = slowStore(db, 40);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await recordCeilingHolds(store, appId, workers, at(0), floorMs, { batchSize: 4, deadlineMs: 1 });
     expect(await episodesOf()).toEqual(workers.slice(0, 4));
+    // The sweep, too, did its one batch of 4 and left the other 8 live workers.
+    expect(passLog(warn)[0].sweepUnreachedCount).toBe(8);
     await recordCeilingHolds(store, appId, workers, at(1), floorMs, { batchSize: 4, deadlineMs: 1 });
     expect(await episodesOf()).toEqual(workers.slice(0, 8));
+  });
+
+  it('with workers to hold, the sweep uses at most the first half of the deadline: the holds, which raise the alarms, are not starved by it', async () => {
+    workers = await mkWorkers(80);
+    const held = workers.slice(0, 40);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = slowStore(db, 20);
+    await recordCeilingHolds(store, appId, held, at(0), floorMs, { batchSize: 5, deadlineMs: 700 });
+    // The sweep of 80 live workers would run past the whole deadline (16 batches of about 3 statements); its half leaves the holds time for more than their one guaranteed batch.
+    expect((await episodesOf()).length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('a batch takes its workers\' advisory locks in one fixed order, blocking: by lock key, then id', async () => {
+    workers = await mkWorkers(6);
+    const { store, counter } = slowStore(db, 0);
+    await recordCeilingHolds(store, appId, workers, at(0), floorMs, { batchSize: 3 });
+    const locks = counter.sql.filter((q) => q.includes('pg_advisory_xact_lock'));
+    expect(locks.length).toBeGreaterThanOrEqual(4); // two sweep batches and two hold batches
+    for (const q of locks) expect(q).toMatch(/ORDER BY hashtext\('wake-ceiling:' \|\| id\), id OFFSET 0/);
+    expect(locks.every((q) => !q.includes('pg_try_advisory'))).toBe(true);
   });
 
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
