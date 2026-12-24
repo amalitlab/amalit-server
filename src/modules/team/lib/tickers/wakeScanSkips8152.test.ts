@@ -26,6 +26,11 @@ import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { computeDueWakes, readsMessages, workerStanding, type WorkerStanding } from './dueWakes.js';
 
+// #8382: the rows test below seeds 20,000 messages and leaves them; the next test's beforeEach cleanDb then has to cascade
+// them away, which took more than the default 10s hook timeout on a loaded CI shard (PR #8371, shard 7/12). The test has
+// its own 300s limit for the same seed; the hooks that clear it get a bound of the same kind.
+vi.setConfig({ hookTimeout: 60_000 });
+
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
