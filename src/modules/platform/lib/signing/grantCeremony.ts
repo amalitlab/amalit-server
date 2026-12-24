@@ -485,9 +485,10 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (!cer) throw new CeremonyRefused();
   // The signer's memberships, held so a demotion or removal that commits first is seen and one that comes later waits for this
   // commit. #8365: the App row as well as the org row, as the GraphQL manage doors hold them (#3307), because an owner-role App
-  // member is a manager (cor:acl:140:04). Today every writer that removes either row first takes an exclusive anchor this
-  // transaction holds shared (leaveApp and removeAppMember the App, an org departure the org, a merge or an erasure the signer),
-  // so no lock cycle can form; the row lock holds the decision on the rows themselves, not on that convention.
+  // member is a manager (cor:acl:140:04). A role change (ensureAppMember's GraphQL door) holds the anchors SHARED, as this
+  // transaction does, so only this row lock orders it against the decision. Every door that DELETES the row takes an anchor this
+  // transaction holds shared, exclusive, before any row (leaveApp and removeAppMember the App, an org departure the org, a merge or
+  // an erasure the signer), so those serialize on the anchor. Pins, including the real leaveApp: grantSigningCompletion8365.test.ts.
   await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
   // Through the module export: the reverse-order race pins pause a real completion right after this lock.
   if (!(await grantLocks.lockGrantForSigning(tx, loc.request.grantId, loc.appId))) throw new CeremonyRefused();

@@ -21,6 +21,8 @@ import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { lockAppManagerMemberships } from '../lib/auth/appManagement.js';
+import { leaveApp } from '../controller/operations/leaveApp.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -162,6 +164,22 @@ function pauseAfterGrantLock() {
 
 const REMOVE_OWNER = 'DELETE FROM app_members WHERE app_id = $1 AND user_id = $2';
 
+/** The paused completion's backend pid; a completion that ends before the grant lock fails here with its status, not at the
+ * suite timeout. The pause is released in each test's `finally` and the spy restored in `afterEach`. */
+async function heldOrEnded(pause: { held: Promise<number> }, done: Promise<Response>): Promise<number> {
+  const endedEarly = done.then((r): never => { throw new Error(`the completion ended (${r.status}) before it locked the grant`); });
+  endedEarly.catch(() => undefined); // once the pause holds, the completion's later end is not a failure
+  return Promise.race([pause.held, endedEarly]);
+}
+
+async function waitingBehind(holderPid: number, query: RegExp): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    await new Promise((res) => setTimeout(res, 25));
+    if ([...(await lockWaitersBehind(db, holderPid)).values()].some((w) => query.test(w.query))) return true;
+  }
+  return false;
+}
+
 describe('#8365 item 3: completion holds the signer\'s app_members row (cor:acl:140:04)', () => {
   it('removed first: the completion waits on the owner-member row, then is refused SIGNER_NOT_ELIGIBLE', async () => {
     const g = await insertGrant();
@@ -186,12 +204,9 @@ describe('#8365 item 3: completion holds the signer\'s app_members row (cor:acl:
     const p = await prove(req.id, owner);
     const pause = pauseAfterGrantLock();
     const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
-    // A completion that ends before it reaches the grant lock fails here with its status, not at the suite timeout.
-    const endedEarly = done.then((r): never => { throw new Error(`the completion ended (${r.status}) before it locked the grant`); });
-    endedEarly.catch(() => undefined); // once the pause holds, the completion's later end is not a failure
-    const completionPid = await Promise.race([pause.held, endedEarly]);
     const b = await blocker();
     try {
+      const completionPid = await heldOrEnded(pause, done);
       const removed = b.c.query(REMOVE_OWNER, [appId, owner.id]);
       removed.catch(() => undefined);
       expect(await waitingOnAppMembers(completionPid), 'the removal must wait for the completion holding the row').toBe(true);
@@ -201,5 +216,88 @@ describe('#8365 item 3: completion holds the signer\'s app_members row (cor:acl:
       await b.c.query('COMMIT');
     } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
     expect(await activatedAt(g)).not.toBeNull();
+  });
+
+  // A role change (the GraphQL ensureAppMember door) holds the authority anchors SHARED, as completion does, so nothing but this
+  // row lock orders the two: the demotion's upsert waits on the row completion holds.
+  it('completion first: a role demotion of the owner-member row waits until the activation commits', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    const pause = pauseAfterGrantLock();
+    const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    const b = await blocker();
+    try {
+      const completionPid = await heldOrEnded(pause, done);
+      const demoted = b.c.query(`UPDATE app_members SET role = 'member' WHERE app_id = $1 AND user_id = $2`, [appId, owner.id]);
+      demoted.catch(() => undefined);
+      expect(await waitingOnAppMembers(completionPid), 'the demotion must wait for the completion holding the row').toBe(true);
+      pause.release();
+      expect((await done).status).toBe(200);
+      await demoted;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect(await activatedAt(g)).not.toBeNull();
+  });
+});
+
+// The real self-leave door, not a raw DELETE: leaveApp takes the App authority anchor EXCLUSIVE before it touches the row, and
+// completion holds that anchor SHARED from its start, so the two serialize on the anchor and no row-lock cycle can form.
+describe('#8365 item 3: the real leaveApp against a completion', () => {
+  it('completion first: leaveApp waits on the App anchor, the grant activates, then the leave commits (no deadlock)', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    const pause = pauseAfterGrantLock();
+    const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    try {
+      const completionPid = await heldOrEnded(pause, done);
+      const left = leaveApp(db, { appId, userId: owner.id });
+      left.catch(() => undefined);
+      expect(await waitingBehind(completionPid, /pg_advisory_xact_lock/), 'leaveApp must wait on the App anchor the completion holds').toBe(true);
+      pause.release();
+      expect((await done).status).toBe(200);
+      await left;
+    } finally { pause.release(); }
+    expect(await activatedAt(g)).not.toBeNull();
+    expect(await db.appMember.count({ where: { appId, userId: owner.id } })).toBe(0);
+  });
+
+  it('left first: the completion that follows is refused SIGNER_NOT_ELIGIBLE', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    await leaveApp(db, { appId, userId: owner.id });
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect([r.status, await r.json()]).toEqual([403, { error: 'SIGNER_NOT_ELIGIBLE' }]);
+    expect(await activatedAt(g)).toBeNull();
+  });
+});
+
+// The helper the completions now call without the old `organizationId` guard: it guards a null organization itself, holding the
+// app_members row alone.
+describe('#8365 item 3: lockAppManagerMemberships on an App with no organization', () => {
+  it('holds the app_members row and takes no org_members lock', async () => {
+    const b = await blocker();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let pid!: (n: number) => void;
+    const pidP = new Promise<number>((r) => { pid = r; });
+    const tx = db.$transaction(async (t) => {
+      await lockAppManagerMemberships(t, owner.id, { id: appId, organizationId: null, ownerUserId: null });
+      pid((await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
+      await gate;
+    });
+    try {
+      const holder = await pidP;
+      // The org row is free: an update of it from another connection does not wait.
+      await b.c.query(`UPDATE org_members SET role = 'CONTRIBUTOR' WHERE organization_id = $1 AND user_id = $2`, [orgId, owner.id]);
+      const removed = b.c.query(REMOVE_OWNER, [appId, owner.id]);
+      removed.catch(() => undefined);
+      expect(await waitingOnAppMembers(holder), 'the app_members row must be held').toBe(true);
+      release();
+      await tx;
+      await removed;
+    } finally { release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
   });
 });

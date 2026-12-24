@@ -369,9 +369,10 @@ export async function appManagerUserIds(
   return [...new Set(out)];
 }
 
-/** Hold deciding manager memberships (#3307); worker writes call after assignment locks, before worker rows. Today every
- * writer that removes either row takes an exclusive authority anchor first (leaveApp and removeAppMember the App, an org
- * departure the org, a merge or an erasure the person); this row lock holds the decision on the rows themselves (#8365). */
+/** Hold deciding manager memberships (#3307); worker writes call after assignment locks, before worker rows. A role change
+ * (ensureAppMember's GraphQL door) holds the authority anchors shared, so this row lock is what orders it against the caller's
+ * decision; the doors that delete the row (leaveApp, removeAppMember, an org departure, a merge, an erasure) take an exclusive
+ * anchor first (#8365). Guards a null `userId` and a null organization itself. */
 export async function lockAppManagerMemberships(tx: Prisma.TransactionClient, userId: string | undefined, app: ManagedApp): Promise<void> {
   if (!userId) return;
   await tx.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${userId} FOR SHARE`;
