@@ -54,6 +54,7 @@ function breakDatabase() {
   vi.spyOn(db, '$transaction').mockImplementation(boom as never);
   vi.spyOn(db, '$executeRaw').mockImplementation(boom as never);
   vi.spyOn(db, '$queryRaw').mockImplementation(boom as never);
+  vi.spyOn(db.grantSigningRequest, 'findUnique').mockImplementation(boom as never);
 }
 
 function consoleSpies() {
@@ -92,6 +93,14 @@ describe('#8368: ceremony-route failures are logged by class and answered unchan
     expect(await res.text()).toBe(FORBIDDEN);
     expect(lines(spies)).toEqual([[LINE, { route: 'challenge', errorClass: 'error:LeakyDriverError' }]]);
     for (const s of [SECRET, REQUEST_ID, 'NONCE_SECRET_8368']) expect(everything(spies)).not.toContain(s);
+  });
+
+  it('a typed refusal (unknown request) is routine, answered 403 and logs nothing', async () => {
+    const spies = consoleSpies();
+    const res = await post('/challenge', {}, 'amalit_grant_signing=NONCE_SECRET_8368_aaaaaaaaaaaa');
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe(FORBIDDEN);
+    expect(lines(spies)).toEqual([]);
   });
 
   it('a plain refusal before any work (bad origin) is not an internal error and logs nothing', async () => {
