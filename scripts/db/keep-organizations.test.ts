@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import ts from 'typescript';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withHostOnly } from '../../src/shared/test/dbWorkers.js';
 import {
   apply,
   beginLocked,
@@ -65,7 +66,9 @@ const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
 const TEMPLATE = `keep_orgs_${run}_tpl`;
 const NAME = `keep_orgs_${run}`;
-const at = (db: string) => Object.assign(new URL(admin), { pathname: `/${db}`, search: '' }).toString();
+// `withHostOnly` keeps `?host=`: on the socket-form test URL (#8236) a bare `localhost` goes over TCP, where the role has
+// no trust line (#8334, train 257).
+const at = (db: string) => withHostOnly(Object.assign(new URL(admin), { pathname: `/${db}` }).toString());
 const url = at(NAME);
 
 async function sql<T = Record<string, unknown>>(to: string, text: string, params: unknown[] = []): Promise<T[]> {
