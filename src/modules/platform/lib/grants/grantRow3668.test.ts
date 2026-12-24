@@ -154,7 +154,7 @@ describe('UPDATE guard: a row ends once, loses an erased issuer, follows a merge
   ];
   for (const [name, set] of EDITS) {
     it(`editing ${name} is refused`, async () => {
-      const id = await insertGrant(w, { issuer_user_id: w.userId });
+      const id = await insertGrantUnguarded(w, { issuer_user_id: w.userId });
       const sql = set.replace('__APP2__', w.app2Id).replace('__AGENT__', w.agentId);
       await refused(exec(`UPDATE grants SET ${sql} WHERE id = $1`, id), /grants are append-only/);
     });
@@ -170,7 +170,7 @@ describe('UPDATE guard: a row ends once, loses an erased issuer, follows a merge
     await refused(exec(`UPDATE grants SET revoked_by = 'other' WHERE id = $1`, id), /grants are append-only/);
   });
   it('erasing the issuer nulls the link and keeps the reason (cor:acl:140:08)', async () => {
-    const id = await insertGrant(w, { issuer_user_id: w.userId, reason: 'kept words' });
+    const id = await insertGrantUnguarded(w, { issuer_user_id: w.userId, reason: 'kept words' });
     // #3690: the link goes only for an ERASED person (the users row soft-deleted or gone); a live person's is refused.
     await refused(exec(`UPDATE grants SET issuer_user_id = NULL WHERE id = $1`, id), /grants are append-only/);
     await db.user.update({ where: { id: w.userId }, data: { deletedAt: new Date() } });
@@ -180,7 +180,7 @@ describe('UPDATE guard: a row ends once, loses an erased issuer, follows a merge
   });
   const recordMerge = (from: string, to: string) => exec(`INSERT INTO user_merges (source_user_id, target_user_id, merged_at) VALUES ($1, $2, ${DB_NOW})`, from, to);
   it('a person link moves ONLY from a merged-away user to its recorded survivor', async () => {
-    const id = await insertGrant(w, { issuer_user_id: w.userId, requested_by_user_id: w.userId });
+    const id = await insertGrantUnguarded(w, { issuer_user_id: w.userId, requested_by_user_id: w.userId });
     const move = `UPDATE grants SET issuer_user_id = $2, requested_by_user_id = $2, user_id = $2 WHERE id = $1`;
     await refused(exec(move, id, w.user2Id), /grants are append-only/); // no merge recorded
     await recordMerge(w.user2Id, w.userId); // the WRONG direction proves nothing
@@ -195,7 +195,7 @@ describe('UPDATE guard: a row ends once, loses an erased issuer, follows a merge
   ];
   for (const [col, extra] of LINKS) {
     it(`${col} alone: refused without a recorded merge, refused to a different user, allowed to the recorded survivor`, async () => {
-      const id = await insertGrant(w, Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, v === 'U' ? w.userId : v])) as never);
+      const id = await insertGrantUnguarded(w, Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, v === 'U' ? w.userId : v])) as never);
       const set = `UPDATE grants SET ${col} = $2 WHERE id = $1`;
       await refused(exec(set, id, w.user2Id), /grants are append-only/);
       const third = await db.user.create({ data: { handle: `g3-${col}` } });
@@ -212,7 +212,7 @@ describe('UPDATE guard: a row ends once, loses an erased issuer, follows a merge
     await exec(`UPDATE grants SET verified_by = $2 WHERE id = $1`, id, w.user2Id);
   });
   it('a recorded merge moves person links only: no other column, no App, no change of holder kind, nothing to a different user', async () => {
-    const id = await insertGrant(w, { issuer_user_id: w.userId });
+    const id = await insertGrantUnguarded(w, { issuer_user_id: w.userId });
     await recordMerge(w.userId, w.user2Id);
     await refused(exec(`UPDATE grants SET reason = 'x' WHERE id = $1`, id), /grants are append-only/);
     await refused(exec(`UPDATE grants SET app_id = $2 WHERE id = $1`, id, w.app2Id), /grants are append-only/);

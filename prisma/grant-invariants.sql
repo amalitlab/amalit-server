@@ -161,6 +161,9 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.activated_at IS NOT NULL OR NEW.verification_kind IS NOT NULL OR NEW.verified_by IS NOT NULL
        OR NEW.signature_id IS NOT NULL OR NEW.revoked_by IS NOT NULL
+       -- #8366 (cor:acl:140:04): the issuer is the signer whose signature activates the grant, set by the activation below and never
+       -- named at insert; revoke and the boot-prompt spend read it as authority.
+       OR NEW.issuer_user_id IS NOT NULL
        -- (a personless revoked_at is refused by chk_grants_shape's end pairing)
        OR NEW.use_count <> 0 OR NEW.version <> 1 OR NEW.holder_departed_at IS NOT NULL OR NEW.withdrawn_at IS NOT NULL THEN
       -- (#4180: a departure cause cannot arrive either: chk_grants_shape admits one only beside the departure stamp refused here)

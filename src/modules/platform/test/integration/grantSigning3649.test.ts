@@ -286,7 +286,7 @@ describe('D3: an open request ends stale when its grant is revoked, its holder g
   });
 
   it('a write that moves none of those leaves it open, and an already-ended request is not touched', async () => {
-    const g = await insertGrant(w, { issuer_user_id: w.user2Id });
+    const g = await insertGrantUnguarded(w, { issuer_user_id: w.user2Id });
     const open = await insertRequest(g);
     const ended = await insertRequest(g);
     await exec(`UPDATE grant_signing_requests SET state = 'withdrawn' WHERE id = $1`, ended);
