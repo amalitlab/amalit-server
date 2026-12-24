@@ -236,6 +236,8 @@ describe('#8145 execution: only whoever started a merge executes it, with no pla
 });
 
 describe('#8393 execution refusals: a starter who lost standing or an account, a spent or expired proof, a race', () => {
+  // Unlike `nothingMoved`, this does not assert the proof is still unspent: it serves the cases where the proof is already spent
+  // or expired (or the merge committed), and only checks that both accounts are live and no merge row exists.
   const refusedAndUntouched = async (sourceId: string, targetId: string) => {
     expect((await db.user.findUniqueOrThrow({ where: { id: sourceId } })).deletedAt).toBeNull();
     expect((await db.user.findUniqueOrThrow({ where: { id: targetId } })).deletedAt).toBeNull();
@@ -259,8 +261,8 @@ describe('#8393 execution refusals: a starter who lost standing or an account, a
     await approveBoth(proof, p.source.id, p.target.id);
     await db.user.update({ where: { id: p.admin.id }, data: { deletedAt: new Date() } });
     await expect(mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, consentProof: proof }))
-      .rejects.toThrow();
-    await expect(execute(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, p.target.id, proof)).rejects.toThrow();
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(execute(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, p.target.id, proof)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     await nothingMoved(p.source.id, proof);
   });
 
@@ -295,7 +297,7 @@ describe('#8393 execution refusals: a starter who lost standing or an account, a
     await nothingMoved(p.source.id, proof);
   });
 
-  it('two executions of one proof at once: exactly one merge commits, the other answers MERGE_ALREADY_APPLIED', async () => {
+  it('two executions of one proof at once: exactly one merge commits, the other answers MERGE_ALREADY_APPLIED or MERGE_CONSENT_REQUIRED', async () => {
     for (let round = 0; round < 3; round++) {
       await cleanDb(db);
       const p = await people();
@@ -310,7 +312,9 @@ describe('#8393 execution refusals: a starter who lost standing or an account, a
     }
   });
 
-  it('a begin on the pair racing its execution leaves one merge and no half-merged account', async () => {
+  it('a begin on the pair racing its execution leaves one merge and no half-merged account; one after it is refused', async () => {
+    // cleanDb also clears the rate-limit buckets, so no round starts charged: the only refusals a racing begin can meet are
+    // the merge's own (a deleted source answers MERGE_CONSENT_REQUIRED or FORBIDDEN), never the #8292 rate limit.
     for (let round = 0; round < 3; round++) {
       await cleanDb(db);
       const p = await people();
@@ -323,10 +327,16 @@ describe('#8393 execution refusals: a starter who lost standing or an account, a
       expect(executed.status).toBe('fulfilled');
       expect(await db.userMerge.count()).toBe(1);
       expect((await db.user.findUniqueOrThrow({ where: { id: p.source.id } })).deletedAt).not.toBeNull();
-      // The racing begin either wrote one more request that no approval ever reached, or was refused and wrote none.
+      // The racing begin either won the race and wrote one more request that no approval ever reached, or was refused by the
+      // merge's own refusal and wrote none.
+      if (began.status === 'rejected') expect(['FORBIDDEN', 'MERGE_CONSENT_REQUIRED']).toContain(began.reason?.extensions?.code);
       const extra = await db.userMergeConsent.findMany({ where: { proofHash: { not: hash(proof) } } });
       expect(extra).toHaveLength(began.status === 'fulfilled' ? 1 : 0);
       for (const c of extra) expect([c.sourceLoginAt, c.targetLoginAt, c.consumedAt]).toEqual([null, null, null]);
+      // Once the merge has committed, a begin naming the merged-away source is refused and writes nothing.
+      const before = await db.userMergeConsent.count();
+      await expect(begin(person(p.target.id), p.source.id, p.target.id)).rejects.toMatchObject({ extensions: { code: expect.stringMatching(/^(FORBIDDEN|MERGE_CONSENT_REQUIRED)$/) } });
+      expect(await db.userMergeConsent.count()).toBe(before);
     }
   });
 });

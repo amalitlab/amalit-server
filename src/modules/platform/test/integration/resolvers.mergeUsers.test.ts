@@ -115,7 +115,9 @@ describe('Mutation.mergeUsers — identity and guards', () => {
   // as `admin`, so every other caller below did not start it and is refused MERGE_CONSENT_REQUIRED, before any ref
   // resolves and with nothing changed. Which org standings may start a merge (a member below ADMIN, an admin of an org
   // only one account belongs to, a revoked membership) is pinned in resolvers.mergeSupport8145.test.ts, where each
-  // proof is minted as the caller under test.
+  // proof is minted as the caller under test: "an org admin of an org where only one account is a member", "an org
+  // CONTRIBUTOR/READER of an org both accounts belong to" and "a revoked membership never authorizes" (the admin's own,
+  // the source's, the target's, and a deleted org).
   it('rejects a caller who did not start the proof and a same-user merge', async () => {
     await expect(
       merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),

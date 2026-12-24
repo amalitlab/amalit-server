@@ -18,7 +18,7 @@ vi.mock('../../../lib/userMergeConsent.js', async (original) => ({
 
 const lookup = vi.mocked(resolveUserRef);
 const consolidate = vi.mocked(mergeUsers);
-const ownPair = vi.mocked(requestedMergePair);
+const requestedPair = vi.mocked(requestedMergePair);
 const request = (roles: AuthRequest['roles'], userId?: string) => orgMutations.mergeUsers(
   {}, { input: { source: 'source-ref', target: 'target-ref', consentProof: 'mock-proof' } },
   { db: {} as AuthRequest['db'], roles, userId },
@@ -28,27 +28,27 @@ beforeEach(() => {
   vi.clearAllMocks();
   lookup.mockImplementation(async (_db, ref) => ({ id: ref === 'source-ref' ? 'source-id' : 'target-id' } as Awaited<ReturnType<typeof resolveUserRef>>));
   consolidate.mockResolvedValue({ id: 'target-id' } as Awaited<ReturnType<typeof mergeUsers>>);
-  ownPair.mockResolvedValue(null);
+  requestedPair.mockResolvedValue(null);
 });
 
 describe('#1642 mergeUsers containment (#8145: the starter, not a platform role)', () => {
   it.each([{ roles: ['READER'] }, { roles: [] }, { roles: ['ADMIN'] }, { roles: ['OWNER'] }] as { roles: AuthRequest['roles'] }[])(
     'refuses a caller with platform roles $roles who did not start the proof, before either lookup', async ({ roles }) => {
       await expect(request(roles, 'caller-id')).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      expect(ownPair).toHaveBeenCalledWith(expect.anything(), 'mock-proof', 'caller-id');
+      expect(requestedPair).toHaveBeenCalledWith(expect.anything(), 'mock-proof', 'caller-id');
       expect(lookup).not.toHaveBeenCalled();
       expect(consolidate).not.toHaveBeenCalled();
     });
 
   it('refuses unauthenticated callers FORBIDDEN before the proof is read', async () => {
     await expect(request(undefined)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    expect(ownPair).not.toHaveBeenCalled();
+    expect(requestedPair).not.toHaveBeenCalled();
     expect(lookup).not.toHaveBeenCalled();
     expect(consolidate).not.toHaveBeenCalled();
   });
 
   it.each([['READER'], ['ADMIN'], ['OWNER']] as const)('the starter with platform role %s executes', async (role) => {
-    ownPair.mockResolvedValue({ sourceUserId: 'source-id', targetUserId: 'target-id' });
+    requestedPair.mockResolvedValue({ sourceUserId: 'source-id', targetUserId: 'target-id' });
     await expect(request([role], 'starter-id')).resolves.toMatchObject({ id: 'target-id' });
     expect(lookup).toHaveBeenCalledTimes(2);
     expect(consolidate).toHaveBeenCalledWith(expect.anything(), {

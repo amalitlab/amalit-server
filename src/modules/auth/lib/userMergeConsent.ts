@@ -245,7 +245,7 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
 
 /**
  * amalit-server#8145 (QYI A: only whoever started a merge executes it): the ordered pair of the consent `proof` names,
- * if `requestedBy` started it, in any state; else null. Execution asks this before it resolves any account reference,
+ * scoped to the caller: only if `requestedBy` is the one who started it, in any state; else null. Execution asks this before it resolves any account reference,
  * so a caller holding no proof of its own learns nothing about the refs it names. Spending the proof still judges
  * the approvals, the expiry and single use ({@link consumeUserMergeConsent}).
  */
