@@ -3854,7 +3854,7 @@ export const coreTypeDefs = `#graphql
     memory; a malformed, modified or mismatched one is refused BAD_USER_INPUT, the same whatever it points at.
     after together with any offset (0 included), or with a limit of 0 or less, is BAD_USER_INPUT before
     anything is read. A cursor carries no authority: the read gate runs on every page. nextCursor is null exactly
-    when no row remains; total is exact on every page.
+    when no row remains on a page that asked for rows (a count-only page, limit 0, is refused with after and has none); total is exact on every page.
 
     Temporarily OFF by default (#2990, server env GRAPH_VIEW_DISABLED): every memory,
     readable or not, answers the empty page (nodes [], total 0) without a read, with or without a cursor.
