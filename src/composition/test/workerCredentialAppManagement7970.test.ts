@@ -169,7 +169,7 @@ const KEYS_AND_GRANTS: Field[] = [
   f('revokeAppKeyScope', 'mutation($id:ID!,$i:ActInstructionInput){revokeAppKeyScope(id:$id,scope:"grant:read",instruction:$i){id}}', (t) => ({ id: t.keyId })),
   f('revokeAppKey', 'mutation($id:ID!,$i:ActInstructionInput){revokeAppKey(id:$id,instruction:$i)}', (t) => ({ id: t.keyId })),
   f('revokeGrant', 'mutation($id:ID!,$i:ActInstructionInput){revokeGrant(ref:$id,instruction:$i){id}}', (t) => ({ id: t.grantId })),
-  f('revokeAppGrant', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){revokeAppGrant(appRef:$a,workerRef:$w,name:WORKERS_STAFF,instruction:$i){name}}', async (t) => ({ a: t.appId, w: await t.worker() })),
+  f('revokeAppGrant', 'mutation($a:String!,$w:String!,$i:ActInstructionInput){revokeAppGrant(appRef:$a,workerRef:$w,name:TICKER_SUBSCRIBE_WORKERS,instruction:$i){name}}', async (t) => ({ a: t.appId, w: await t.worker() })),
   f('revokeAutomationTeamSnapshotGrant', 'mutation($id:ID!,$i:ActInstructionInput){revokeAutomationTeamSnapshotGrant(id:$id,instruction:$i){id}}', (t) => ({ id: t.snapshotId })),
 ];
 const SETTINGS: Field[] = [
