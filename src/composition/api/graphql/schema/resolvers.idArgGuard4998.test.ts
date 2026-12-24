@@ -54,6 +54,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.chatEffectiveToolChoice.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
   'Query.chatServedPrompts.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
   'Query.chatHistory.chatId': 'a chat id; chats have no ref resolver (#775 N/A)',
+  'Query.chatHistoryPage.chatId': 'a chat id, as chatHistory (#8376); chats have no ref resolver (#775 N/A)',
   'Query.assetDownloadUrl.assetId': 'Asset: no ref resolver (#775 N/A)',
   'Mutation.setAutomationTeamSnapshotGrant.triggerId': 'a schedule or webhook id (by triggerKind); neither has a ref resolver',
   'Mutation.revokeAutomationTeamSnapshotGrant.id': 'an automation team-snapshot grant row; no URN or resolver (not the grants table resolveGrantRef reads)',
