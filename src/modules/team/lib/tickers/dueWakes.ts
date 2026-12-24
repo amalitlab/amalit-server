@@ -80,17 +80,22 @@ type WakeScan = { pageRows: number; maxRows: number; mentionSearch?: 'index' | '
  * applied, and a read that was only waiting for a lock failed (alpha, 2026-12-14: 7015 ms, `internal_fault`). Every worker host
  * polls this read and the reservation takes the App's `wakebudget:` lock, so a wait is expected under load.
  *
- *   - `lockWaitMs`: `lock_timeout`, set first in the transaction, so ONE wait on ANY lock it takes (an authority anchor, the
- *     budget lock or a row) ends after this long with Postgres' 55P03. Prisma's timeout does not interrupt a statement that is
- *     waiting on a lock (hrn:node:hadronmemory.com:hadron-server:findings:prisma-tx-timeout-does-not-bound-a-lock-wait), so this
- *     bound has to be the lower one: the lock wait ends first, and the answer does not depend on which lock was waited on.
- *   - `timeoutMs`: Prisma's own bound on the whole transaction, above `lockWaitMs`.
+ *   - `lockWaitMs`: `lock_timeout`, set first in the transaction. It bounds EACH wait on a lock the transaction takes (an
+ *     authority anchor, the budget lock or a row), not their sum: a wait that reaches it ends with Postgres' 55P03, whichever
+ *     lock it was. Prisma's timeout does not interrupt a statement that is waiting on a lock
+ *     (hrn:node:hadronmemory.com:hadron-server:findings:prisma-tx-timeout-does-not-bound-a-lock-wait), so this has to be the
+ *     lower of the two.
+ *   - `timeoutMs`: Prisma's bound on the whole transaction, above `lockWaitMs`. Two waits just under `lockWaitMs` can still
+ *     pass the first bound and expire this one.
  *
  * Either expiry is an unexpected error: the caller reads INTERNAL_SERVER_ERROR and a request id (cor:api:260:01), not a typed
- * code. The transaction rolls back, so no reservation is written, and `computeDueWakes` returns nothing, so the caller writes no
+ * code. The transaction rolls back, so no reservation is written, and `computeDueWakes` throws, so `resolvers.wake.ts` writes no
  * budget notice, alarm, lane declaration or key audit row either; the wakes stay due for the next read (cor:agt:080:15).
+ * A read that waited long and then committed hands its wake to a poller that may have given up: the reservation holds it, and the
+ * next read hands the same wake out again until it is acknowledged or its proof lapses (below), so it is not lost.
+ * Mutable only so a test can shorten the bounds; nothing else writes it.
  */
-export const WAKE_RESERVATION_BOUNDS = { lockWaitMs: 10_000, timeoutMs: 15_000 } as const;
+export const WAKE_RESERVATION_BOUNDS: { lockWaitMs: number; timeoutMs: number } = { lockWaitMs: 10_000, timeoutMs: 15_000 };
 export const DUE_WAKES_PAGE_DEFAULT = 20;
 export const DUE_WAKES_PAGE_MAX = 200;
 /**
@@ -499,8 +504,6 @@ export async function computeDueWakes(args: {
   now?: Date;
   /** Page size and per-channel ceiling of the message scan (tests lower them). */
   scan?: WakeScan;
-  /** #6472: the bounds of the reservation transaction (tests shorten them); see {@link WAKE_RESERVATION_BOUNDS}. */
-  reservationBounds?: { lockWaitMs: number; timeoutMs: number };
   /**
    * Re-decides the caller's right to be handed wakes at all, first in the transaction that issues them (before the
    * budget lock). An App key's scope is checked here, under the App's authority anchor, so a revocation either
@@ -911,7 +914,7 @@ export async function computeDueWakes(args: {
     settings.tickerSelfSubscribeCadenceSeconds,
   );
   if (issued.length > 0) {
-    const bounds = args.reservationBounds ?? WAKE_RESERVATION_BOUNDS;
+    const bounds = { ...WAKE_RESERVATION_BOUNDS };
     await db.$transaction(async (tx) => {
       // #6472: first, so every lock wait below is bounded (WAKE_RESERVATION_BOUNDS).
       await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${bounds.lockWaitMs}ms`}, true)`;
