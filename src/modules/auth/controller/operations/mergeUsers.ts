@@ -401,11 +401,12 @@ export async function mergeUsers(
   db: PrismaClient,
   { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
 ): Promise<User> {
-  // Defense-in-depth: the sole production caller (the mergeUsers resolver)
-  // already rejects source === target with MERGE_SOURCE_EQUALS_TARGET, but this
-  // operation is exported — guard here too so a direct or future caller can't
-  // clear every unique field and then tombstone a single account by merging it
-  // into itself.
+  // The sole production caller (the mergeUsers resolver) never reaches here with
+  // source === target: it refuses any pair outside the consent proof with
+  // MERGE_CONSENT_REQUIRED (#8392), and no proof names one account twice
+  // (beginUserMergeConsent refuses that). This operation is exported, so this is
+  // the same-user guard of its own: a direct or future caller can't clear every
+  // unique field and then tombstone a single account by merging it into itself.
   if (sourceUserId === targetUserId) {
     throw new Error('mergeUsers: source and target must be different users');
   }
