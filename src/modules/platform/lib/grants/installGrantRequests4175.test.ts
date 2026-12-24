@@ -388,6 +388,18 @@ describe('#4175 a request\'s terms: written as asked, or skipped without abortin
     expect(app.id).toBeTruthy();
     expect(await db.grant.count({ where: { appId: app.id } })).toBe(0);
   });
+
+  it('(23) #8389: a request whose maxUses is above 2147483647 is skipped TERMS_INVALID by the writer\'s typed refusal; a sibling at 2147483647 is written', async () => {
+    const a = await agent('toolarge');
+    const entry = await node(a.mem, 'processes:daily');
+    const entry2 = await node(a.mem, 'processes:weekly');
+    const big = await request(a, 'big', entry, { properties: { action: 'schedule.create', values: { entryNode: entry }, maxUses: 2147483648 } });
+    const edge = await request(a, 'edge', entry2, { properties: { action: 'schedule.create', values: { entryNode: entry2 }, maxUses: 2147483647 } });
+    const res = await install(a);
+    expect(res.grantRequests.skipped).toEqual([expect.objectContaining({ requestNodeId: big, reason: 'TERMS_INVALID' })]);
+    expect(res.grantRequests.written).toEqual([expect.objectContaining({ requestNodeId: edge })]);
+    expect(await grantsOf(a.id)).toHaveLength(1);
+  });
 });
 
 describe('#4175 the backstop: a grants shape CHECK the writer did not pre-judge skips only that request', () => {

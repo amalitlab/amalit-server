@@ -88,11 +88,11 @@ export class GrantCreateRefusal extends Error {
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
           : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_TOO_LARGE'
             ? `A grant's number of uses must be at most ${MAX_GRANT_USES.toLocaleString('en-US')}.`
-          : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
-            ? 'A grant for a described act must state an end date or a number of uses.'
-            : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'
-              ? 'Only a person who manages the App, or a worker, may ask for a grant for a described act.'
-              : MESSAGES[code]);
+            : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
+              ? 'A grant for a described act must state an end date or a number of uses.'
+              : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'
+                ? 'Only a person who manages the App, or a worker, may ask for a grant for a described act.'
+                : MESSAGES[code]);
     this.name = 'GrantCreateRefusal';
   }
 }

@@ -8,7 +8,8 @@
  *  - MCP `amalit_create_grant` (the tool shape, then the shared writer);
  *  - GraphQL `createGrant` (unchanged: its `Int` scalar refuses the value earlier, as a validation error);
  *  - the run tool `amalit_create_grant` (its own SafeInteger check let 2147483648 through to the writer);
- *  - the install-request door (`withInstallGrantRequests`, reaches the same writer, so the request is skipped as TERMS_INVALID);
+ *  - the install-request door (reaches the same writer, so the request is skipped as TERMS_INVALID): pinned as (23) in
+ *    lib/grants/installGrantRequests4175.test.ts, where the install fixtures live;
  *  - the platform-action seeds (`actions.ts`, constants, not caller input: not an input door).
  */
 import { randomBytes } from 'node:crypto';
