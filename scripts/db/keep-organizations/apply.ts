@@ -17,7 +17,7 @@ import {
   refuseInput,
   removeTheRest,
 } from './engine.js';
-import { applyRename, renameFindings } from './rename.js';
+import { applyRename, newUrnOf, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -522,7 +522,7 @@ export async function findings(
     WHERE lower(a.urn) = lower(want.urn) AND o.urn = $2)`,
     [
       input.keepAgents.map(
-        (urn) => mapped.get(urn.toLowerCase()) ?? input.serverOrganization + urn.slice(urn.indexOf(':')),
+        (urn) => mapped.get(urn.toLowerCase()) ?? newUrnOf(urn, input.serverOrganization),
       ),
       input.serverOrganization,
     ],

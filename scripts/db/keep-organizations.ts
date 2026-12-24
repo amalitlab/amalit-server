@@ -27,6 +27,7 @@
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
  * URN. A moved Agent or memory becomes `<serverOrganization>:<slug>`; where that URN is taken, `renames` in input.json
  * names its new one, old URN -> new URN (#8266), and the plan lists it under `renamedByMap`.
+ * A key named twice in input.json is not an error (JSON.parse keeps the last one); `renamedByMap` shows what won (#8302).
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
  * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and
