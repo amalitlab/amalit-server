@@ -35,6 +35,14 @@ let other: { id: string };
 let worker: { id: string };
 let session: { id: string };
 
+/**
+ * #8323: every github_id this file draws goes through here. `users.github_id` is unique and one test makes up to two
+ * users besides the shared one, so the draws for the three kinds must not be able to meet whatever the random source
+ * returns.
+ */
+const GITHUB_ID_BASE = { user: 822_100, admin: 822_800, stranger: 822_900 } as const;
+const githubId = (who: keyof typeof GITHUB_ID_BASE) => GITHUB_ID_BASE[who] + Math.floor(Math.random() * 1000);
+
 const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: user.id, roles: ['READER'], ...extra }) as Context;
 const answer = async (p: Promise<unknown>) => {
   try { await p; return { code: 'RESOLVED' }; } catch (e: any) { return { code: e.extensions?.code as string, message: e.message as string }; }
@@ -44,7 +52,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   org = await db.organization.create({ data: { id: generateId(), name: 'o8221', urn: `o8221-${suffix}.com` } });
-  user = await db.user.create({ data: { id: generateId(), githubId: 822_100 + Math.floor(Math.random() * 1000), githubUsername: `u8221-${suffix}`, roles: ['READER'] } });
+  user = await db.user.create({ data: { id: generateId(), githubId: githubId('user'), githubUsername: `u8221-${suffix}`, roles: ['READER'] } });
   agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Eng', urn: `${org.urn}:eng`, visibility: 'ORGANIZATION' } });
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
@@ -82,6 +90,28 @@ const alarms = () => db.agentTeamEvent.findMany({ where: { subjectWorkerId: work
 const readState = () => db.$queryRaw<unknown[]>`SELECT * FROM channel_read_states WHERE worker_id = ${worker.id} ORDER BY channel_id`;
 const postTeam = (sessionRef: string | null, c: Context = ctx()) => M.createTeamChatMessage({}, { appRef: app.id, body: `hello ${generateId().slice(-6)}`, sessionRef }, c);
 const postChannel = (channelId: string, sessionRef: string | null, c: Context = ctx()) => M.createChannelMessage({}, { channelRef: channelId, body: `hello ${generateId().slice(-6)}`, sessionRef }, c);
+
+describe('#8323: the three github_id draws cannot collide', () => {
+  it('distinct ids for the shared user, the admin and the stranger, even when the draws land on the same value', async () => {
+    // On the old overlapping ranges these three draws all give 823_000 (CI run 51483057997 hit P2002 the same way).
+    const draws = [0.9, 0.2, 0.1];
+    const random = vi.spyOn(Math, 'random').mockImplementation(() => draws.shift() ?? 0.5);
+    let ids: number[];
+    try {
+      ids = [githubId('user'), githubId('admin'), githubId('stranger')];
+    } finally {
+      random.mockRestore();
+    }
+    expect(new Set(ids).size).toBe(3);
+    const created = await answer((async () => {
+      await db.user.update({ where: { id: user.id }, data: { githubId: ids[0] } });
+      for (const [i, id] of [ids[1], ids[2]].entries()) {
+        await db.user.create({ data: { id: generateId(), githubId: id, githubUsername: `c8323-${i}-${generateId().slice(-6)}`, roles: ['READER'] } });
+      }
+    })());
+    expect(created.code).toBe('RESOLVED');
+  });
+});
 
 describe('#8221 acceptance 1: the worker\'s own post fills responded_at', () => {
   it('createTeamChatMessage through the worker\'s own live session', async () => {
@@ -124,7 +154,7 @@ describe('#8221 acceptance 2: nothing else records a response', () => {
   it('a post through a session that is not the worker\'s own live one is refused and records nothing', async () => {
     const t = await ticker(30);
     await delivered(t.id, -10);
-    const stranger = await db.user.create({ data: { id: generateId(), githubId: 822_900 + Math.floor(Math.random() * 1000), githubUsername: `s8221-${generateId().slice(-6)}`, roles: ['READER'] } });
+    const stranger = await db.user.create({ data: { id: generateId(), githubId: githubId('stranger'), githubUsername: `s8221-${generateId().slice(-6)}`, roles: ['READER'] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: stranger.id, role: 'ADMIN' } });
     await db.appMember.create({ data: { appId: app.id, userId: stranger.id, role: 'member' } });
     expect((await answer(postTeam(session.id, ctx({ userId: stranger.id })))).code).not.toBe('RESOLVED');
@@ -135,7 +165,7 @@ describe('#8221 acceptance 2: nothing else records a response', () => {
   it('a platform admin posting through the worker\'s session does not answer the worker\'s wake', async () => {
     const t = await ticker(30);
     await delivered(t.id, -10);
-    const admin = await db.user.create({ data: { id: generateId(), githubId: 822_800 + Math.floor(Math.random() * 1000), githubUsername: `a8221-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
+    const admin = await db.user.create({ data: { id: generateId(), githubId: githubId('admin'), githubUsername: `a8221-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
     expect((await answer(postTeam(session.id, ctx({ userId: admin.id, roles: ['ADMIN'] })))).code).toBe('RESOLVED');
     expect(await responded(t.id)).toBeNull();
   });
