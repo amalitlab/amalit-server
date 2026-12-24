@@ -43,6 +43,16 @@ const POOL_CHECK = /^\s*SELECT 1\s*$/i;
 /** #8324: each measured call's statements, by pass and measure, so a mismatch names the statement that differs. */
 const passSql: Record<string, string[]> = {};
 /**
+ * #8324: Prisma's library engine hands each query event to JavaScript through its own queue, apart from the call's result,
+ * so a call's last event can arrive after the call has resolved: counted in no window, or in the next one. A pass whose last
+ * statement (the `loadKnownShares` membership read) arrived late counted `{all: 20}` against the other pass's `{all: 21}`.
+ * So each counted window is closed by a fence: one marked statement on the logged client, waited for until its own event
+ * arrives. The events come through that one queue in the order they were logged, so every earlier statement's event is in
+ * by then. The fence itself is not counted.
+ */
+const FENCE = 'query_log_fence_8324';
+let fenceSeen: (() => void) | undefined;
+/**
  * #8324: when set, the query events from the first statement it matches on are held and delivered 50 ms later, in order, as
  * the engine's queue sometimes delivers a call's last event after the call has resolved.
  */
@@ -56,7 +66,21 @@ function deliver(query: string): void {
 
 function onQuery(query: string): void {
   if (POOL_CHECK.test(query)) return;
+  if (query.includes(FENCE)) { fenceSeen?.(); return; }
   counter.record(query); sqlSeen.push(query);
+}
+
+/** Wait until every statement sent so far on the logged client has had its query event delivered. */
+async function settle(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const seen = new Promise<void>((resolve, reject) => {
+    fenceSeen = resolve;
+    timer = setTimeout(() => reject(new Error(`#8324: the fence's query event did not arrive within 10 s`)), 10_000);
+  });
+  try {
+    await logged.$queryRawUnsafe(`SELECT 1 AS ${FENCE}`);
+    await seen;
+  } finally { clearTimeout(timer); fenceSeen = undefined; }
 }
 
 let orgId: string;
@@ -90,12 +114,15 @@ async function grow(): Promise<void> {
 
 /**
  * The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares.
+ * #8324: each call is settled, so the window holds the measured call's statements, all of them and no others.
  */
 async function sent(label: string, f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
   await f();
+  await settle();
   sqlSeen.length = 0;
   counter.begin();
   await f();
+  await settle();
   const all = counter.end().sqlCount;
   passSql[label] = [...sqlSeen];
   return { all, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
