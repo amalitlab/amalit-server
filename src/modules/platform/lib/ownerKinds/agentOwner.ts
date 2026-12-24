@@ -4,6 +4,7 @@
  * `core/api/graphql/schema/resolvers.scope.ts`), moved with its reads, their order and their client. Loaded on the
  * call by `../ownerKinds.ts`. An Agent owns no template (`chk_memory_config_template_owner`).
  */
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { OwnerKind } from '../../../core/needs.js';
 import {
   isOwnerOrOrgMember,
@@ -12,6 +13,28 @@ import {
 import { resolveReadableAgentRef } from '../auth/readableAgentRef.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { allowed } from '../../../core/lib/auth/allowed.js';
+import { credentialIsNarrowed, credentialReachesAgent } from '../../../core/lib/auth/credentialReach.js';
+import { sessionCredentialAgentWhere } from '../auth/sessionCredentialReach.js';
+
+type ReadableAsk = Parameters<NonNullable<OwnerKind['scope']>['readableWhere']>[0];
+
+/** The holder's own answer: what the Agent kind lists for a caller before a worker session's credential narrows it. */
+async function holderReadableWhere({ ctx, memberOrgIds, platformAdmin }: ReadableAsk): Promise<Prisma.ScopeWhereInput | null> {
+  // Platform admin: every LIVE Agent's scope (#6373: `canReadScope` hides a soft-deleted one) but a user-owned Agent's that is not theirs (spec 047 strict ownership).
+  if (platformAdmin) return { agentId: { not: null }, agent: { deletedAt: null }, NOT: { agent: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
+  const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
+  return {
+    agent: {
+      deletedAt: null,
+      OR: [
+        // PUBLIC admits anyone — except a support view, bounded to its org.
+        ...(ctx.impersonation ? [] : [{ visibility: 'PUBLIC' as const }]),
+        ...identityArms,
+        { organizationId: { in: [...memberOrgIds] } },
+      ],
+    },
+  };
+}
 
 export const agentOwnerKind: OwnerKind = {
   word: 'AGENT',
@@ -41,30 +64,24 @@ export const agentOwnerKind: OwnerKind = {
     async reads({ ctx, id }) {
       const agent = await ctx.db.agent.findFirst({
         where: { id, deletedAt: null },
-        select: { organizationId: true, ownerUserId: true, visibility: true },
+        select: { id: true, organizationId: true, ownerUserId: true, visibility: true },
       });
       if (!agent) return false;
       // Impersonation is bounded to the ONE shared org (#876 / #1094): a PUBLIC
       // Agent elsewhere is outside the support view, whatever its visibility
       // (Copilot on PR #1160).
       if (ctx.impersonation && agent.organizationId !== ctx.impersonation.orgId) return false;
-      return agent.visibility === 'PUBLIC' || isOwnerOrOrgMember(ctx, agent);
+      if (agent.visibility === 'PUBLIC') return true;
+      // hadron-internal#210 (cor:dmo:050:12): as `agentRowReadable`, a worker session's credential keeps, of the rest, only the Agents
+      // of its own App's owner or installed in a live App of that owner; every other caller keeps the holder's answer.
+      return (await isOwnerOrOrgMember(ctx, agent)) && (await credentialReachesAgent(ctx.db, ctx, agent));
     },
-    async readableWhere({ ctx, memberOrgIds, platformAdmin }) {
-      // Platform admin: every LIVE Agent's scope (#6373: `canReadScope` hides a soft-deleted one) but a user-owned Agent's that is not theirs (spec 047 strict ownership).
-      if (platformAdmin) return { agentId: { not: null }, agent: { deletedAt: null }, NOT: { agent: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
-      const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
-      return {
-        agent: {
-          deletedAt: null,
-          OR: [
-            // PUBLIC admits anyone — except a support view, bounded to its org.
-            ...(ctx.impersonation ? [] : [{ visibility: 'PUBLIC' as const }]),
-            ...identityArms,
-            { organizationId: { in: [...memberOrgIds] } },
-          ],
-        },
-      };
+    async readableWhere(ask) {
+      const where = await holderReadableWhere(ask);
+      // The same narrowing as a filter, on every arm (the platform administrator's too): PUBLIC, or the credential's reach.
+      if (!where || !credentialIsNarrowed(ask.ctx)) return where;
+      const reach = ask.ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ask.ctx.db, ask.ctx.workerCredential.id) : null;
+      return { ...where, AND: [{ agent: { OR: [{ visibility: 'PUBLIC' }, ...(reach ? [reach] : [])] } }] };
     },
     inOrganizationWhere: async ({ organizationId }) => ({ agent: { organizationId } }),
   },
