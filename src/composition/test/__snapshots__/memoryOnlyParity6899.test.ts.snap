@@ -1,0 +1,90 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`#6899 PR 4: an edit names its editor the same way on both servers > the node and its revision, after an edit by a user API key, by a sign-in, and by a person in no organization 1`] = `
+{
+  "full jwt": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-member",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-member",
+        },
+      },
+    ],
+  },
+  "full key": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-member",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-member",
+        },
+      },
+    ],
+  },
+  "full loner": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-loner",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-loner",
+        },
+      },
+    ],
+  },
+  "memoryOnly jwt": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-member",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-member",
+        },
+      },
+    ],
+  },
+  "memoryOnly key": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-member",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-member",
+        },
+      },
+    ],
+  },
+  "memoryOnly loner": {
+    "node": {
+      "updatedByUser": {
+        "handle": "p6899-loner",
+      },
+    },
+    "nodeRevisions": [
+      {
+        "editedByUser": {
+          "handle": "p6899-loner",
+        },
+      },
+    ],
+  },
+}
+`;

@@ -110,7 +110,8 @@ describe('#4758: the facts loader never runs without a user', () => {
 
 describe('#4758 item 5: the cost of selfJoin selected on a list', () => {
   it('the admission cost carries an entry for the field, added to its children', async () => {
-    const { FIXED_FIELD_COST, APP_SELF_JOIN_COST } = await import('../../../../../composition/api/graphql/admissionComplexity.js');
+    const { APP_SELF_JOIN_COST } = await import('../../../../../composition/api/graphql/admissionComplexity.js');
+    const { FIXED_FIELD_COST } = await import('../../../../../composition/api/graphql/fullAdmissionTables.js');
     expect(FIXED_FIELD_COST['App.selfJoin']).toBe(APP_SELF_JOIN_COST);
   });
 

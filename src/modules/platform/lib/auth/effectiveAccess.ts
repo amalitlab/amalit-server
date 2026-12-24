@@ -1,6 +1,7 @@
 import { platformAdminManagesPersonalApp } from './appManagement.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../../core/lib/auth/platformAdminMemoryActs.js';
 import { systemMemoryReadGrants } from './systemMemoryRead.js';
+import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionCredentialReach.js';
 /**
  * effectiveAccess — the authoritative "what access does user X have to
  * resource Y?" composition (issue #323).
@@ -946,6 +947,43 @@ export async function computeEffectiveAccess(
 }
 
 /**
+ * hadron-internal#191 (cor:dmo:050:12): may a worker session's credential audit this resource at all? Only one of
+ * its own App's owner (the organization, or the person): a memory or a node by the memory rule `sessionCredentialAllows`
+ * (read), anything else by the owner of the resource (an App's, an Agent's or an AI service configuration's owner, the
+ * organization itself). A user is the person, owned by no one, and is left to the gates that follow. It only takes away:
+ * the callers ask it for a credential, before their own gates.
+ */
+export async function credentialReachesAuditedResource(
+  db: PrismaClient,
+  credentialId: string,
+  resolved: ResolvedResource,
+): Promise<boolean> {
+  const reaches = async (owner: { organizationId: string | null; ownerUserId: string | null } | null): Promise<boolean> =>
+    !!owner && sessionCredentialReachesApp(db, credentialId, owner);
+  switch (resolved.kind) {
+    case 'memory':
+    case 'node':
+      return (await sessionCredentialAllows(db, credentialId, [resolved.memory.id], 'read')).has(resolved.memory.id);
+    case 'app':
+      return reaches(resolved.app);
+    case 'agent':
+      return reaches(resolved.agent);
+    case 'organization':
+      return reaches({ organizationId: resolved.org.id, ownerUserId: null });
+    case 'user':
+      return true;
+    case 'aiServiceConfig': {
+      const c = resolved.config;
+      if (c.organizationId) return reaches({ organizationId: c.organizationId, ownerUserId: null });
+      if (c.appId) return reaches(await db.app.findUnique({ where: { id: c.appId }, select: { organizationId: true, ownerUserId: true } }));
+      if (c.agentId) return reaches(await db.agent.findUnique({ where: { id: c.agentId }, select: { organizationId: true, ownerUserId: true } }));
+      // A platform-level configuration belongs to no App's owner.
+      return false;
+    }
+  }
+}
+
+/**
  * Authorize WHO may audit a resource's access. The same visibility bar already
  * enforced on the underlying grant tables: a platform admin, an ADMIN/OWNER of
  * the resource's owning org, or — for a strict-owner memory — the memory's
@@ -954,9 +992,11 @@ export async function computeEffectiveAccess(
  */
 export async function callerCanAudit(
   db: PrismaClient,
-  caller: { userId?: string; roles?: Subject['roles'] },
+  caller: { userId?: string; roles?: Subject['roles']; workerCredentialId: string | undefined },
   resolved: ResolvedResource,
 ): Promise<boolean> {
+  // hadron-internal#191: a worker session's credential audits only what its own App's owner holds, whatever its holder may.
+  if (caller.workerCredentialId && !(await credentialReachesAuditedResource(db, caller.workerCredentialId, resolved))) return false;
   if (caller.roles && isPlatformAdmin(caller.roles)) return true;
   if (!caller.userId) return false;
 
