@@ -88,7 +88,7 @@ export interface CeilingPassOptions {
 }
 
 /** What one App's next pass starts with: the first sweep worker not reached, and the held workers not reached, in order. */
-interface PassCarry { sweepFrom: string | null; holdFirst: string[]; holdLast: string[]; passes: number }
+interface PassCarry { sweepFrom: string | null; holdFirst: string[]; solo: string[]; passes: number }
 const carryByApp = new Map<string, PassCarry>();
 
 const chunks = <T>(items: readonly T[], size: number): T[][] => {
@@ -166,7 +166,9 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       try { await sweepBatch(ids); } catch (err) {
         // The batch's failure is thrown only if a worker's own retry fails too (or the time ran out): a transient failure the retry recovered costs nothing.
         for (const id of ids) {
-          if (clock() >= sweepDeadline) { sweepUnreached.push(id); failure ??= err; continue; }
+          // Out of time: this batch's workers are NOT carried (the carry would start the next sweep at the batch that just failed and
+          // fail again, forever); the ring moves on past it, and each of its workers' own hold closes its stale episode.
+          if (clock() >= sweepDeadline) { failure ??= err; continue; }
           try { await sweepBatch([id]); } catch (e) { failure ??= e; }
         }
       }
@@ -178,15 +180,24 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   // The held workers the last pass did not reach go first, in the order that pass would have taken them; the others after, in id
   // order. The carry is the whole tail the last pass left, so the order rotates round the workers pass by pass.
   const heldSet = new Set(held);
-  // A worker whose batch failed (a stuck lock, a refused write) goes LAST next pass, so one stalled batch cannot take the front of every pass and starve the workers behind it.
   const first = (carry?.holdFirst ?? []).filter((id) => heldSet.has(id));
-  const last = (carry?.holdLast ?? []).filter((id) => heldSet.has(id));
-  const placed = new Set([...first, ...last]);
-  const ordered = [...first, ...held.filter((id) => !placed.has(id)), ...last];
+  const placed = new Set(first);
+  const ordered = [...first, ...held.filter((id) => !placed.has(id))];
+  // A worker whose batch failed (a stuck lock, a refused write) runs ALONE from then on, until a pass reaches it and it succeeds, so
+  // a persistent failure costs only its own worker and never the healthy workers it used to share a batch with. It keeps its place in
+  // the one rotation, so it neither takes the front of every pass nor waits behind the others for ever.
+  const solo = new Set((carry?.solo ?? []).filter((id) => heldSet.has(id)));
   const holdFailed: string[] = [];
   const raised: string[] = [];
   const holdUnreached: string[] = [];
-  const batches = chunks(ordered, batchSize);
+  const batches: string[][] = [];
+  let open: string[] = [];
+  for (const id of ordered) {
+    if (solo.has(id)) { if (open.length) batches.push(open); open = []; batches.push([id]); continue; }
+    open.push(id);
+    if (open.length >= batchSize) { batches.push(open); open = []; }
+  }
+  if (open.length) batches.push(open);
   for (let i = 0; i < batches.length; i++) {
     if (i > 0 && clock() >= deadline) { for (const b of batches.slice(i)) for (const id of b) holdUnreached.push(id); break; }
     const ids = batches[i]!;
@@ -206,6 +217,7 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       }
     };
     try { await one(ids); } catch (err) {
+      if (ids.length === 1) { holdFailed.push(ids[0]!); failure ??= err; continue; }
       // A batch that failed is tried again worker by worker (bounded by the deadline), so one worker's failure costs the others
       // nothing; a store that fails every statement gives up at the deadline rather than retrying all of them.
       for (const id of ids) {
@@ -214,12 +226,13 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
       }
     }
   }
-  if (sweepUnreached.length || holdUnreached.length) {
+  if (sweepUnreached.length || holdUnreached.length || holdFailed.length) {
     const passes = (carry?.passes ?? 0) + 1;
-    const failedSet = new Set(holdFailed);
-    carryByApp.set(appId, { sweepFrom: sweepUnreached[0] ?? null, holdFirst: holdUnreached.filter((id) => !failedSet.has(id)), holdLast: holdFailed, passes });
+    // A solo worker stays solo until a pass reaches it and it succeeds; the ones this pass never reached stay on the list.
+    const nextSolo = [...new Set([...[...solo].filter((id) => holdUnreached.includes(id)), ...holdFailed])];
+    carryByApp.set(appId, { sweepFrom: sweepUnreached[0] ?? null, holdFirst: holdUnreached, solo: nextSolo, passes });
     // Ids and counts only: the workers this pass did not reach before its deadline, which the next pass starts with.
-    console.warn(JSON.stringify({
+    if (sweepUnreached.length || holdUnreached.length) console.warn(JSON.stringify({
       event: 'wake_ceiling_pass.deadline', appId, deadlineMs: deadline - started, consecutiveDeadlinePasses: passes,
       sweepUnreachedCount: sweepUnreached.length, sweepUnreached: sweepUnreached.slice(0, LOGGED_IDS),
       holdUnreachedCount: holdUnreached.length, holdUnreached: holdUnreached.slice(0, LOGGED_IDS),

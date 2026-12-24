@@ -145,7 +145,15 @@ describe('#8439 batched sweep and hold', () => {
     // Each pass holds a different, overlapping subset in a different batch size, so no two passes cut the same batches, and
     // the lock sets of their batches cross each other in both directions.
     const subset = (i: number) => workers.filter((_, k) => (k * 7 + i * 3) % 5 !== i % 5);
-    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, subset(i), at(0), floorMs, { batchSize: 3 + i * 2 })));
+    // A deadlock rolls a batch back and the worker-by-worker retry would hide it: so no transaction may have rejected at all.
+    const rejected: unknown[] = [];
+    const watched = new Proxy(db, { get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (prop !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+      return (...a: unknown[]) => (v as (...x: unknown[]) => Promise<unknown>).apply(target, a).catch((e: unknown) => { rejected.push(e); throw e; });
+    } }) as typeof db;
+    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(watched, appId, subset(i), at(0), floorMs, { batchSize: 3 + i * 2 })));
+    expect(rejected).toEqual([]);
     expect(await episodesOf()).toEqual(workers.filter((w) => Array.from({ length: 8 }, (_, i) => subset(i)).some((s) => s.includes(w))));
   });
 
@@ -273,7 +281,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(locks.every((q) => !q.includes('pg_try_advisory'))).toBe(true);
   });
 
-  it('a worker whose batch fails goes last next pass: a stuck batch does not take the front of every pass', async () => {
+  it('a worker whose batch fails runs alone from then on: a stuck one does not starve the healthy workers it shared a batch with', async () => {
     workers = await mkWorkers(12);
     const bad = workers[0]!;
     await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION refuse_episode_8439() RETURNS trigger AS $$ BEGIN
@@ -283,12 +291,12 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     let t = 0;
     const clockMs = () => (t += 10);
     // Batches of 3, one batch per pass (deadline passed after the first). Pass 1 fails on the first batch: its other two workers are
-    // retried singly only until the deadline, which has passed, so they are carried; the refused worker is carried LAST.
+    // retried singly only until the deadline, which has passed, so they are carried; the failed batch's workers then run alone, each in its place in the rotation.
     await expect(recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs })).rejects.toThrow();
     expect(passLog(warn).at(-1).holdUnreachedCount).toBe(12 - 0); // the failed batch's three and the nine never started: all listed
-    // Next pass: the failed batch's workers go last, so the batch at the front is the first one that never ran.
-    await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs });
-    expect(await episodesOf()).toEqual(workers.slice(3, 6));
+    // Over enough passes every healthy worker is reached although the refused worker fails each time it is tried; it then runs alone.
+    for (let i = 0; i < 12; i++) await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs }).catch(() => undefined);
+    expect(await episodesOf()).toEqual(workers.filter((w) => w !== bad));
   });
 
   it('a batch failure that its worker-by-worker retry recovers does not make the pass throw', async () => {
@@ -321,8 +329,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     let reads = 0;
     // The pass starts at 0; every later read is 60: past the sweep's half (50) of the 100 ms deadline, before the whole of it.
     const clockMs = () => (reads++ === 0 ? 0 : 60);
-    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4, deadlineMs: 100, clockMs })).rejects.toThrow('transient');
-    expect(passLog(warn)[0].sweepUnreachedCount).toBe(4);
+    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4, deadlineMs: 100, clockMs })).rejects.toThrow('transient'); // the retry did not run (a retry that recovered would not throw)
     expect(await episodesOf()).toEqual(workers); // the holds still ran
   });
 
