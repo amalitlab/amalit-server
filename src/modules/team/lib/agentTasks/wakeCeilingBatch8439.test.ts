@@ -332,7 +332,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(await episodesOf()).toEqual(workers); // the holds still ran
   });
 
-  it('the deadline is capped at half the quiet window (it bounds one pass; the revisit time is in the log's consecutiveDeadlinePasses)', async () => {
+  it('the deadline is capped at half the quiet window (it bounds one pass; the revisit time is in consecutiveDeadlinePasses of the log line)', async () => {
     workers = await mkWorkers(40);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let t = 0;
