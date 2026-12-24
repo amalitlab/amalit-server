@@ -2338,4 +2338,59 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     );
     expect(await fingerprint()).toBe(before);
   });
+
+  // #8342 item 1: a removed organization's URN counts only as a URN or address puts a root (Xan's CHECKED gate): a
+  // segment (no atom character of cor:urn:010:01 on either side) that is followed by ':', or follows ':', '/' or '@', or
+  // is the whole value. A bare root like `company` is too often an ordinary word to count anywhere else.
+  describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
+    const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
+      'company', 'hrn:org:company', 'x/company'];
+    const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
+      'Company:mem', 'a_company:mem'];
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    const q = (v: string) => v.replace(/'/g, "''");
+    // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.
+    const seed = (v: string) =>
+      sql(
+        url,
+        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}';
+        UPDATE agents SET surfaces = ARRAY['web', '${q(v)}'], chat_turn_limits = jsonb_build_object('v', '${q(v)}')
+          WHERE id = 'child'`,
+      );
+    const COLUMNS = ['agent_schedules.entry_node_urn', 'agents.chat_turn_limits', 'agents.surfaces'];
+    const hits = (found: string[]) =>
+      found.map((f) => f.match(/^(\S+) holds a removed organization's value: (\d+)/)).filter(Boolean)
+        .map((m) => `${m![1]}:${m![2]}`).sort();
+
+    it('each hit form is found in text, text[] and jsonb; each other form in none', async () => {
+      const p = await cut();
+      const removed = { ...p.removed, urns: [...p.removed.urns, 'company'] };
+      const seen: Record<string, string[]> = {};
+      for (const v of [...HITS, ...MISSES]) {
+        await seed(v);
+        seen[v] = hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
+      }
+      for (const v of HITS) expect(seen[v], v).toEqual(COLUMNS.map((c) => `${c}:1`));
+      for (const v of MISSES) expect(seen[v], v).toEqual([]);
+    });
+
+    it('a dotted root takes the same bounds, and a URN with colons is bound as a whole segment', async () => {
+      const p = await cut();
+      // p.removed.urns is ['gone.test']: dotted, as a real root such as baragaun.com.
+      for (const [v, n] of [['hrn:mem:gone.test:docs', 1], ['mail@gone.test', 1], ['https://gone.test/x', 1],
+        ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['a gone.test b', 0]] as const) {
+        await seed(v);
+        expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)
+          .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+      // A removed URN that holds colons itself (a former form): any segment bound counts, prose included.
+      const removed = { ...p.removed, urns: ['hrn:org:company'] };
+      for (const [v, n] of [['see hrn:org:company now', 1], ['hrn:org:company:mem', 1], ['hrn:org:companyx', 0],
+        ['xhrn:org:company', 0]] as const) {
+        await seed(v);
+        expect(hits(await checked(url, INPUT, SAFE, broken, undefined, removed, [])), v)
+          .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+    });
+  });
 });
