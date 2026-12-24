@@ -117,7 +117,7 @@ describe('#5976 item 4: the execution boundary', () => {
 
   it('a boundary that cannot be established refuses with a reason that names no secret; one that holds runs the batch blind to every sentinel and unable to touch .git', async (ctx) => {
     // The test database role's check (#8028) is not this test's subject: the batch here opens no database.
-    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked });
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked, loopbackLogins: roleChecked });
     expect(leaked(JSON.stringify(fence))).toEqual([]);
     if (!fence.ok) {
       // A host without bubblewrap or user namespaces (GitHub's runners): the refusal is the contract there, and the
@@ -150,7 +150,7 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(seen).toEqual(['postgresql://t@localhost:5432/checked']);
     // and test hands it on from the boundary it established
     const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
-    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' }, roleReach: roleChecked });
+    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' }, roleReach: roleChecked, loopbackLogins: roleChecked });
     expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
     // That test hands it on to every command is pinned by behaviour in merge-train8083.test.ts (item 5).
   });
@@ -263,7 +263,7 @@ describe('#5976 item 4: the execution boundary', () => {
   // so /home is empty without it too); that argument is pinned by position in the layout case above.
   it('a sentinel under the operator\'s real /home is invisible from inside the sandbox, and visible outside it (does not pin --tmpfs /home itself)', (ctx) => {
     if (!REAL_HOME.startsWith('/home/')) ctx.skip();
-    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked });
+    const fence = establishBoundary({ worktree, runDir, home, roleReach: roleChecked, loopbackLogins: roleChecked });
     if (!fence.ok) { expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1'); ctx.skip(); }
     const sentinel = join(REAL_HOME, `.mt8107-sentinel-${process.pid}`);
     // A file in the real HOME, removed in the finally; a killed run leaves one `.mt8107-sentinel-<pid>` for the operator to delete.
@@ -316,7 +316,7 @@ describe('#5976 item 4: the execution boundary', () => {
   it('refuses a test database URL that carries a password or names another host, naming no part of it', () => {
     const clean = fakeBwrap('clean-bwrap', 'HOME=/home/sandbox exec "$@"');
     const emptyHome = join(root, 'empty-home-5976b');
-    expect(establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/hadron_test' }, roleReach: roleChecked }).ok).toBe(true);
+    expect(establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/hadron_test' }, roleReach: roleChecked, loopbackLogins: roleChecked }).ok).toBe(true);
     for (const [url, why] of [[`postgresql://t:${SENTINELS.env}@localhost:5432/x`, /carries a password/], [`postgresql://t@localhost/x?password=${SENTINELS.env}`, /carries a password/], [`postgresql://t@localhost/x?sslpassword=${SENTINELS.env}`, /carries a password/],
       [`postgresql://t@db-${SENTINELS.env}.example:5432/x`, /other than this one/], [`postgresql://t@localhost/x?host=db-${SENTINELS.env}.example`, /other than this one/]] as const) {
       const fence = establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: url } });

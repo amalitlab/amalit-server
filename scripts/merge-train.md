@@ -275,7 +275,7 @@ string, and connect as another role); or that role reaches beyond the test datab
 connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
 any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
 any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
-read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+read the answer; or another role that reaches as far logs in from loopback without a password, or the probe for one could not tell (hadron-server#8236, below); or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
 directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
 URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
 value. A host without a working bubblewrap therefore stops testing until it has one.
@@ -295,13 +295,19 @@ value. A host without a working bubblewrap therefore stops testing until it has 
   as a template (`template0`, `template1`, `hadron_train_empty`, and a template another tool left). It can still read
   what any role may read in `postgres` (the catalog: other databases' and roles' names), take connections and memory
   from the cluster, and hold a transaction open long enough to time out another suite on it.
-- **The local Postgres, as any other role pg_hba admits from loopback without a password.** The check bounds the role
-  the URL names; the batch can open a connection of its own, as any role, and it carries no password (no `PG*`
-  variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
-  loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
-  cluster's OS user through it. Closing that is a host change (`holger` moves to `peer` on the unix socket, which the
-  sandbox cannot reach, and the workspaces' URLs to socket URLs: Holger, QYB) followed by a check that refuses while any
-  role but the train's is admitted from loopback without a password: hadron-server#8236. Until then #8028 stays open.
+- **The local Postgres, as any other role pg_hba admits from loopback without a password** (hadron-server#8236).
+  Before the batch, `test` reads from `pg_roles`, as the train's role, every role that can log in and is a superuser,
+  has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member of any role (the train's own role left out), and tries
+  to log in as each one on the URL's loopback host and port, to `postgres` and to the URL's database: no password, no
+  prompt (`-w`), five seconds to connect, and an environment with no `PG*` variable, `.pgpass` or service file. It
+  refuses when one connects, and names that role (never a part of the URL). A role that cannot log in is not probed:
+  the server refuses it whatever pg_hba says. Only a refusal for want of a password or a pg_hba rule passes a role (a
+  password prompt, `password authentication failed`, `no pg_hba.conf entry`, an explicit `reject`); the role list
+  unreadable, a timeout, the server down, or any other answer refuses the train too. The probe is as wide as pg_hba:
+  it sees what loopback TCP admits at the time of the run, not a rule added later, a role created after it, or a
+  login that works only from another address. The batch's own login as the train's role is the one left open (it is
+  bounded by the entry above). On orca1 the `holger` trust lines were removed (hadron-server#8236 step 1), so
+  the probe passes there while only `hadron_train` is admitted without a password.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.

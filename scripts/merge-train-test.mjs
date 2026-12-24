@@ -197,6 +197,61 @@ export function testRoleReach(databaseUrl, { run = spawnSync, from = process.env
   return reach.length ? { ok: false, reason: `the test database role reaches beyond the test databases: ${reach.join(', ')}` } : { ok: true };
 }
 
+/**
+ * The roles the reach query would refuse, were the batch to log in as one of them (#8236): every role that can log in and is
+ * a superuser, has CREATEROLE, REPLICATION or BYPASSRLS, or is a member of any role, but the one the URL names. Read as that
+ * role from pg_roles, so a role it cannot see is one pg_roles does not hide (pg_roles lists every role). A role that cannot
+ * log in is left out: the server refuses it whatever pg_hba says.
+ */
+export const LOGIN_ROLES_SQL = `SELECT coalesce(json_agg(r.rolname ORDER BY r.rolname), '[]'::json) FROM pg_roles r
+  WHERE r.rolname <> session_user AND r.rolcanlogin
+    AND (r.rolsuper OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid))`;
+/** What psql says when the server or the client refuses a login for want of a password or a pg_hba rule: a refusal, not an error. */
+const LOGIN_REFUSED = /no password supplied|password authentication failed|no pg_hba\.conf entry|pg_hba\.conf rejects connection|is not permitted to log in|peer authentication failed|authentication failed for user/i;
+
+/**
+ * #8236 (step 3 of #8028): the check above bounds the role the URL names, but the batch shares the host's network and can
+ * open a connection of its own as any role pg_hba admits from loopback without a password (on orca1 it was `holger`, a
+ * superuser, by `trust`). Before the batch, try that login as each role the reach query would refuse: the same loopback
+ * host and port as the URL, `-w` (never a prompt), a bounded time, an empty environment (no PG* variable, no .pgpass or
+ * service file of the operator, which the sandbox does not see either), the password-less form the batch has. Refuses when
+ * any of them connects, naming the role and no part of the URL. Anything but a refusal for want of a password or a rule
+ * (the role list unreadable, a timeout, the server down, a message in another language) refuses too: the train does not
+ * pass on a probe that did not answer. Returns `{ ok: true }` or `{ ok: false, reason }`.
+ */
+export function testLoopbackLogins(databaseUrl, { run = spawnSync, from = process.env } = {}) {
+  const url = new URL(databaseUrl);
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
+  const envFor = (user, database) => ({ PATH: from.PATH ?? '/usr/bin:/bin', LC_ALL: 'C', PGUSER: user, PGDATABASE: database, PGCONNECT_TIMEOUT: '5',
+    PGPASSFILE: '/nonexistent/pgpass', PGSERVICEFILE: '/nonexistent/pg_service.conf', PGSYSCONFDIR: '/nonexistent',
+    ...(host ? { PGHOST: host } : {}), ...(url.port ? { PGPORT: url.port } : {}) });
+  const psql = (user, database, sql) => run('psql', ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w', '-c', sql], { encoding: 'utf8', env: envFor(user, database), timeout: 15_000 });
+  const urlRole = decodeURIComponent(url.username);
+  const urlDb = decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres';
+  const listed = psql(urlRole, urlDb, LOGIN_ROLES_SQL);
+  if (listed.status !== 0) return { ok: false, reason: `cannot check which roles log in from loopback without a password (psql exit ${listed.status ?? listed.signal ?? 'unknown'})` };
+  let roles;
+  try { roles = JSON.parse(String(listed.stdout).trim()); } catch { /* handled below */ }
+  if (!Array.isArray(roles) || !roles.every((n) => typeof n === 'string' && n.length > 0)) return { ok: false, reason: 'cannot check which roles log in from loopback without a password (no readable answer)' };
+  const admitted = [];
+  for (const role of roles.filter((n) => n !== urlRole)) {
+    // `postgres` and the URL's database: pg_hba may admit a role to one and not the other.
+    for (const database of new Set(['postgres', urlDb])) {
+      const r = psql(role, database, 'SELECT 1');
+      if (r.status === 0) { admitted.push(role); break; }
+      if (typeof r.status !== 'number' || !LOGIN_REFUSED.test(String(r.stderr))) {
+        return { ok: false, reason: `cannot check that no other role logs in from loopback without a password (the probe for one role ended with psql exit ${r.status ?? r.signal ?? 'unknown'}, not a refusal)` };
+      }
+    }
+  }
+  if (!admitted.length) return { ok: true };
+  // The names go into receipts: only a plain name is shown, any other is counted.
+  const plain = admitted.filter((n) => /^[A-Za-z0-9_.$-]{1,63}$/.test(n));
+  const shown = plain.slice(0, 5).join(', ');
+  const rest = admitted.length - Math.min(plain.length, 5);
+  return { ok: false, reason: `the local Postgres admits ${admitted.length === 1 ? 'a role that reaches' : `${admitted.length} roles that reach`} beyond the test databases from loopback without a password: ${[shown, rest > 0 && `${rest} more or with unusual names`].filter(Boolean).join(', ')}` };
+}
+
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
 export const PROBE = `
 const fs = require('node:fs'), cp = require('node:child_process');
@@ -221,7 +276,7 @@ process.stdout.write(JSON.stringify({
  * args, worktree)` gives the [command, args] that run `command` inside the sandbox for that worktree, or `{ ok: false,
  * reason }`. The reason names files and variables by count or name only, never a value.
  */
-export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync, roleReach = testRoleReach }) {
+export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync, roleReach = testRoleReach, loopbackLogins = testLoopbackLogins }) {
   // #8127 item 9 (nod on the issue): the run directory is bound over the sandbox's /tmp, so a worktree under /tmp would be hidden
   // and the sandbox would fail with a reason that blames user namespaces; refuse it with its own reason instead.
   // Only the real bubblewrap mounts it: a stand-in a test names (any other `bwrap`) mounts nothing over /tmp.
@@ -288,6 +343,9 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   // ...and its role must reach no further than the test databases (#8028).
   const role = roleReach(db.url, { from });
   if (!role?.ok) return { ok: false, reason: `no execution boundary: ${typeof role?.reason === 'string' ? role.reason : 'cannot check the test database role'}` };
+  // ...and no other role that would reach further may log in from loopback without a password (#8236).
+  const logins = loopbackLogins(db.url, { from });
+  if (!logins?.ok) return { ok: false, reason: `no execution boundary: ${typeof logins?.reason === 'string' ? logins.reason : 'cannot check the roles that log in from loopback'}` };
   const empty = testEmptyTemplate(from);
   if (!empty.ok) return { ok: false, reason: `no execution boundary: ${empty.reason}` };
   return { ok: true, databaseUrl: db.url, emptyTemplate: empty.name, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
