@@ -16,8 +16,8 @@
  * | `core.beforeMemoryRemoved`, `core.beforeMemoryReconfigured` | nothing | nothing holds a memory: the question logs are `platform`'s |
  * | `core.ownedNodeFamilies` | the empty list | the node families above `core` (boot prompts, questions, messages, chat roots) are `platform`'s, and their nodes are not in a database this server may serve (the start check) |
  * | `core.agentListsTask` | `false` | there is no Agent |
- * | `core.clientErrorMappings` | `../api/graphql/memoryLayerErrorMappings.ts`: the entries of `shared`, `auth`, `core` and the composition, in the full list's order; the full list is built from the same entries | the classes of a module above `core` are never thrown here |
- * | `core.toolRefusal` | the federated URN's refusal (`../mcp/memoryLayerToolRefusal.ts`), else `null` | the URN library in `shared` raises it, so it can occur here; the superseded session and the `args` nesting are `platform`'s |
+ * | `core.clientErrorMappings` | `../api/graphql/memoryOnlyErrorMappings.ts`: the entries of `shared`, `auth`, `core` and the composition, in the full list's order; the full list is built from the same entries | the classes of a module above `core` are never thrown here |
+ * | `core.toolRefusal` | the federated URN's refusal (`../mcp/memoryOnlyToolRefusal.ts`), else `null` | the URN library in `shared` raises it, so it can occur here; the superseded session and the `args` nesting are `platform`'s |
  * | `shared/db.refusalOfDatabaseError` | `null` | the one error it recognises names a worker, and there are none |
  *
  * The test setup fills these slots too, at the `core` level (`test/fillMemoryOnly.ts`), and a module a setup file imports is
@@ -66,7 +66,12 @@ export function memoryOnlyErasePersonOwnedData(core: PersonMemoryErasure) {
   return async (tx: Prisma.TransactionClient, userId: string): Promise<AfterCommit> => {
     const assetKeys = await core.collectPersonMemoryAssetKeys(tx, userId);
     await core.erasePersonMemories(tx, userId);
-    return () => { void core.purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`); };
+    // Never an unhandled rejection: the erasure is committed, and a purge that rejects (it catches every object delete
+    // itself, so only its own audit line could) is logged, never rethrown.
+    return () => {
+      core.purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`)
+        .catch((err: unknown) => { console.error(`[after-commit] purge of the erased person's file objects failed (user ${userId}): ${err instanceof Error ? err.name : typeof err}`); });
+    };
   };
 }
 
@@ -82,8 +87,8 @@ const nothingToDo = async (): Promise<void> => {};
 const nothingAfterCommit = async (): Promise<AfterCommit> => () => {};
 
 /**
- * What is handed in: the two answers that name every error class (`../api/graphql/memoryLayerErrorMappings.ts`,
- * `../mcp/memoryLayerToolRefusal.ts`), and `core`'s erasure of a person's memories.
+ * What is handed in: the two answers that name every error class (`../api/graphql/memoryOnlyErrorMappings.ts`,
+ * `../mcp/memoryOnlyToolRefusal.ts`), and `core`'s erasure of a person's memories.
  */
 export interface MemoryOnlyParts {
   readonly clientErrorMappings: SlotFunction<CoreNeeds['clientErrorMappings']>;

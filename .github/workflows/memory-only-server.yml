@@ -127,7 +127,7 @@ jobs:
           cat "$RUNNER_TEMP/refused.log"
           echo "exit: $code"
           test "$code" != 0 && test "$code" != 124
-          grep -q platform "$RUNNER_TEMP/refused.log"
+          grep -qF "This database records installed modules that this server does not have: platform." "$RUNNER_TEMP/refused.log"
 
       - name: The memory-only tests
         run: pnpm vitest run src/composition/test/memoryOnly src/composition/test/fillerLevel6897.test.ts scripts/modules/check-slot-readers.test.ts
