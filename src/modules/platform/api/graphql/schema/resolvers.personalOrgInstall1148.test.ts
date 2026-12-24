@@ -316,3 +316,36 @@ it('fresh chat serving preserves PUBLIC and own-Agent controls outside the perso
  await serveAgentBootPrompt(db,own.id,'OWN CONTROL');
  expect((await serveChatPrompt(db,own,null,null,context())).text).toContain('OWN CONTROL');
 });
+// #8319 (N2, from #3631/#3626): a later turn of a SHARED chat of an ORGANIZATION App, after the participant loses App membership
+// (the Agent's organisation membership stays). Today's outcome is the typed FORBIDDEN from the chat's host write check
+// (`requireChatHostWrite`), before anything is written: no user message, no node, and no organization text in the error.
+// Pin only; whether this should be the concealed AGENT_NOT_FOUND is the refusal policy of #8321, not decided here.
+it('a later shared chat turn after App membership loss is refused FORBIDDEN, persists nothing and returns no org text (#8319)',async()=>{
+ await seedChatConversation();
+ const orgApp=await db.app.create({data:{id:generateId(),organizationId:orgId,name:'Org App',urn:'publisher1148.test:orgapp'}});
+ await db.appAgent.create({data:{appId:orgApp.id,agentId}});
+ await db.orgMember.create({data:{organizationId:orgId,userId:outsiderId,role:'READER'}});
+ await db.appMember.create({data:{appId:orgApp.id,userId:outsiderId,role:'member'}});
+ const caller={...context(outsiderId),appId:orgApp.id};
+ const started=await mutation.startChat({}, {agentRef: agentId,scope:'shared'},caller);
+ expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ // A chat message is a node of the chat's memory at `<chatId>:messages:<n>` (sendChatMessage's msgLoc), so the message count is the
+ // real store; the control turn must grow it, or a refused turn that persisted nothing would prove nothing.
+ const chatMemoryId=(await chatNodeByLocOrThrow(db,started.chatId)).memoryId;
+ const messages=()=>db.node.count({where:{memoryId:chatMemoryId,loc:{startsWith:`${started.chatId}:messages:`}}});
+ const beforeControl=await messages();
+ expect((await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Member control'},caller)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBeGreaterThan(beforeControl);
+ await db.appMember.deleteMany({where:{appId:orgApp.id,userId:outsiderId}});
+ expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:outsiderId,deletedAt:null}})).not.toBeNull();
+ const nodes=await db.node.count();
+ const kept=await messages();
+ const refused=await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Continue'},caller).then(()=>null,(error:unknown)=>error);
+ expect(refused).toMatchObject({extensions:{code:'FORBIDDEN'}});
+ // Three views of the error: its enumerable tree (extensions included), its own (non-enumerable) fields, and its message. A replacer
+ // array alone would filter every nested key, extensions' content among them, so it is never the only check.
+ for(const seen of [JSON.stringify(refused),JSON.stringify(refused,Object.getOwnPropertyNames(refused)),String((refused as Error).message)]) expect(seen).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBe(kept);
+ expect(await db.node.count()).toBe(nodes);
+ expect(await db.node.count({where:{content:'Continue'}})).toBe(0);
+});

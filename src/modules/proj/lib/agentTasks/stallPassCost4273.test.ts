@@ -23,6 +23,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { Client as PgClient } from 'pg';
+import { withHostOnly } from '../../../../shared/test/dbWorkers.js';
 import { evaluateStalls, loadStallInputs, raiseStallAlarm, stallCandidates, STALL_EVENT_TYPE, STALL_WINDOW_DEFAULTS } from './stall.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 
@@ -63,6 +64,24 @@ async function decisions(now: Date): Promise<{ raised: number; transactions: num
     spy.mockRestore();
   }
 }
+
+/** The raw poller's URL: what the pool and the tick read (`connection_limit`, `application_name`, `options`) is dropped. */
+const pollerUrlOf = (source: string): string => withHostOnly(source);
+
+// #8334: clearing the whole query string dropped `?host=`, so on the socket-form URL (#8236) the poller connected over
+// TCP, where the test role has no trust line, and the measurement failed with SASL.
+describe('#8334 — the poller keeps the socket host of DATABASE_URL', () => {
+  it('drops the pool and tick parameters and keeps host', () => {
+    const url = new URL(pollerUrlOf('postgresql://holger@localhost/hadron_test_s1_w2?host=/var/run/postgresql&connection_limit=5&application_name=x&options=-c%20enable_seqscan%3Doff'));
+    expect(url.searchParams.get('host')).toBe('/var/run/postgresql');
+    expect([...url.searchParams.keys()]).toEqual(['host']);
+    expect(url.pathname).toBe('/hadron_test_s1_w2');
+  });
+
+  it('adds no host to a TCP URL', () => {
+    expect(pollerUrlOf('postgresql://holger@localhost:5432/hadron_test?connection_limit=5')).toBe('postgresql://holger@localhost:5432/hadron_test');
+  });
+});
 
 describe('#4273 — an already-raised episode is not decided again', () => {
   it('the first pass decides and raises the candidate; the next passes open no raising transaction and raise nothing', async () => {
@@ -287,9 +306,7 @@ describe('#4273 — acceptance 4(c) on the WHOLE tick: session rows read do not 
     const url = new URL(process.env.DATABASE_URL!);
     url.searchParams.set('options', '-c enable_indexonlyscan=off -c enable_seqscan=off'); // every row an index path visits is a counted fetch; a test table is too small for the planner to prefer an index
     url.searchParams.set('application_name', tag);
-    const pollerUrl = new URL(process.env.DATABASE_URL!);
-    pollerUrl.search = '';
-    const poller = new PgClient({ connectionString: pollerUrl.toString(), application_name: 'stall-measure-poller' });
+    const poller = new PgClient({ connectionString: pollerUrlOf(process.env.DATABASE_URL!), application_name: 'stall-measure-poller' });
     await poller.connect();
     try {
       const others = async () => (await poller.query<{ who: string }>(
