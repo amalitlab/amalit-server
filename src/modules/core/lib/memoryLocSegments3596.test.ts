@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../shared/test/teamEventHorizon.js';
-import { readLocSegments, decodeLocSegmentsCursor, locSegmentsWalkSql } from './memoryLocSegments.js';
+import { readLocSegments, decodeLocSegmentsCursor } from './memoryLocSegments.js';
 
 let memoryId: string;
 const plans: any[] = [];
@@ -436,17 +436,17 @@ describe('#3596 sibling-bounded hybrid', () => {
     }
   });
 
-  // #3636: the chooser's `OFFSET 0` fence. On the PostgreSQL this suite runs on, removing it changes no plan: a subquery with an
-  // ORDER BY is not pulled up, so the chooser keeps its ordered probe (a Subquery Scan `ordered_nodes` over the index scan)
-  // with or without the fence, and no plan or work witness can tell the two apart. The fence is a guard against a planner
-  // that would flatten it, so what can be pinned deterministically is the statement: the ordered probe ends in the fence,
-  // directly under the descendant test, and the flat block keeps its own LIMIT (pinned in `observe`).
-  it.each(['', 'deep'])('the chooser keeps its ordered probe behind an OFFSET 0 fence (parent %j)', parent => {
-    const text = locSegmentsWalkSql({ memoryIds: [memoryId ?? 'm'], excludeNodeIds: [], parent, limit: 20, after: null }).text;
-    const probe = /FROM nodes probe_node[\s\S]*?\) ordered_nodes\s+WHERE strpos\(/.exec(text)?.[0];
-    expect(probe).toBeDefined();
-    expect(probe).toMatch(/ORDER BY \(replace\(probe_node\.loc, ':', chr\(1\)\)\) COLLATE "C" ASC\s+OFFSET 0\s+\) ordered_nodes/);
-  });
+  // #3636: the chooser's `OFFSET 0` fence. Removing it does not change the node types, the index or the tuples visited, but the planner then
+  // pushes the outer `strpos(...) > 0` descendant test down into the ordered probe (`probe_node`) instead of leaving it on the subquery's
+  // output (`ordered_nodes`). With the fence the probe returns rows in key order and the descendant test runs above it, which is what
+  // bounds the chooser by siblings. This pins where the filter sits, not which index or scan the planner picks.
+  const hasStrpos = (n: any) => ['Filter', 'Index Cond', 'Recheck Cond'].some(key => /strpos/.test(n[key] ?? ''));
+  it.each(['deep', 'wide'])('the descendant test stays above the chooser\'s ordered probe, behind the OFFSET 0 fence (parent %s)', async parent => {
+    await read(parent);
+    const all = nodes(plans.at(-1).Plan);
+    expect(all.filter(n => /^ordered_nodes(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(true);
+    expect(all.filter(n => /^probe_node(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(false);
+  }, 120_000);
 
   it('the database refuses a second node at the same memory and loc', async () => {
     await expect(db.node.create({ data: { id: 'duplicate3596', memoryId, loc: 'filtered:live', name: 'duplicate' } }))
