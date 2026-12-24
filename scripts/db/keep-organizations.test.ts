@@ -687,10 +687,6 @@ describe('keep-organizations: the wipe', () => {
   });
 });
 
-/**
- * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
- * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
- */
 /** A scratch directory with the command, a file writer, and the INPUT and SAFE files (hoisted: two describes use it, #8302). */
 function cli() {
   const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
@@ -718,9 +714,14 @@ describe('newUrnOf', () => {
     expect(newUrnOf('gone.test:top:sub', 'client.test')).toBe('client.test:top:sub');
     for (const bad of ['nocolon', ':x', ''])
       expect(() => newUrnOf(bad, 'client.test')).toThrow('the URN has no owner part to rename');
+    expect(() => newUrnOf('gone.test:', 'client.test')).toThrow('the URN has nothing after its owner part to rename');
   });
 });
 
+/**
+ * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
+ * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
+ */
 describe('keep-organizations: shared Agents of an organization that goes (#7862)', () => {
   const SHARED: KeepInput = { ...INPUT, keepAgents: ['gone.test:top'] };
   /** Seeds with triggers and foreign keys off, as rows the server would have written another way. */
@@ -945,7 +946,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       await seed(`${TOP}; ${CHILD}`);
       await expect(
         plan(url, { ...SHARED, renames: { 'gone.test:top': 'client.test:Top-Base', 'gone.test:agent-sys': 'client.test:top-base' } }, SAFE),
-      ).rejects.toThrow(/would both become client\.test:(Top-Base|top-base)/i);
+      ).rejects.toThrow(/agent gone\.test:top and memory gone\.test:agent-sys would both become client\.test:(Top-Base|top-base)|memory gone\.test:agent-sys and agent gone\.test:top would both become client\.test:(Top-Base|top-base)/i);
       // gone.test:agent moves to client.test:agent unless named; naming gone.test:top there makes the two clash.
       await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:agent' } }, SAFE)).rejects.toThrow(
         'agent gone.test:agent and agent gone.test:top would both become client.test:agent',
@@ -958,11 +959,11 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         INSERT INTO memories (id, name, urn, class, organization_id, updated_at) VALUES ('s-dup', 'd', 'GONE.TEST:top', 'system', 'gone', now());
         UPDATE agents SET system_memory_id = 's-dup' WHERE id = 'gone-top'`);
       await expect(plan(url, MAPPED, SAFE)).rejects.toThrow(
-        /moves rows the renames map could not tell apart:\n.*(agent gone\.test:top and memory GONE\.TEST:top|memory GONE\.TEST:top and agent gone\.test:top) share one old URN/,
+        /moves rows the renames map could not tell apart[^\n]*:\n.*(agent gone\.test:top and memory GONE\.TEST:top|memory GONE\.TEST:top and agent gone\.test:top) share one old URN/,
       );
     });
 
-    it('check refuses a plan file whose mapped new URN was edited, and one that renamedByMap hides nothing of (#8302 item 1)', async () => {
+    it('check refuses a plan file whose mapped new URN was edited; an edit to renamedByMap alone changes nothing (#8302 item 1)', async () => {
       await seed(`${TOP}; ${CHILD}`);
       const { command, file, safe, done } = cli();
       try {
@@ -973,9 +974,11 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         const refused = command(url, 'check', input, safe, file('edited.json', editedNew));
         expect(refused.status).toBe(1);
         expect(refused.stderr).toContain('moved was edited: make the plan again');
-        // renamedByMap is information only: what check trusts is `moved` and its hash, so an edit to the list alone is no refusal.
+        // renamedByMap is information only: check answers an edit to that list alone exactly as it answers the plan as written.
+        const asWritten = command(url, 'check', input, safe, file('written.json', p));
         const listOnly = command(url, 'check', input, safe, file('listonly.json', { ...p, renamedByMap: ['agent gone.test:top -> client.test:other'] }));
         expect(listOnly.stderr).not.toContain('was edited');
+        expect([listOnly.status, listOnly.stderr]).toEqual([asWritten.status, asWritten.stderr]);
       } finally {
         done();
       }
@@ -983,7 +986,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
 
     it('a key named twice in input.json is not an error: the last one wins, and renamedByMap shows the result (#8302 item 5)', async () => {
       await seed(`${TOP}; ${CHILD}`);
-      const { command, file, dir, safe, done } = cli();
+      const { command, dir, safe, done } = cli();
       try {
         const doubled = join(dir, 'doubled.json');
         const text = JSON.stringify(MAPPED).replace(
@@ -996,7 +999,6 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         const run = command(url, 'plan', doubled, safe, out);
         expect(run.status).toBe(0);
         expect(JSON.parse(readFileSync(out, 'utf8')).renamedByMap).toContain('agent gone.test:top -> client.test:top-base');
-        void file;
       } finally {
         done();
       }
@@ -1172,8 +1174,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       ),
     ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
     // #8302 item 6: after the run no vector names a moved URN, and check says so; a passage that does again is reported.
-    const [clean] = [await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)];
-    expect(clean).toEqual([]);
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
     await sql(
       url,
       `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text)

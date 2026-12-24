@@ -89,6 +89,7 @@ const APPROVED_FIELDS = ['name', 'abstract', 'content'];
 export function newUrnOf(urn: string, serverOrganization: string): string {
   const cut = urn.indexOf(':');
   if (cut < 1) throw new KeepRefusal(`${urn}: the URN has no owner part to rename`);
+  if (cut === urn.length - 1) throw new KeepRefusal(`${urn}: the URN has nothing after its owner part to rename`);
   return serverOrganization + urn.slice(cut);
 }
 
@@ -133,7 +134,7 @@ export async function movedUrns(
     if (earlier) shared.push(`${earlier.kind} ${earlier.old} and ${m.kind} ${m.old} share one old URN`);
     else byOld.set(key, m);
   }
-  if (shared.length) throw new KeepRefusal(`keepAgents moves rows the renames map could not tell apart:\n${shared.join('\n')}`);
+  if (shared.length) throw new KeepRefusal(`keepAgents moves rows the renames map could not tell apart (a key names an old URN in any letter case, so it cannot pick one); give the rows different URNs before the move or drop one from keepAgents:\n${shared.join('\n')}`);
   const wrong: string[] = [];
   const named = new Set<string>();
   for (const [old, to] of Object.entries(renames)) {
