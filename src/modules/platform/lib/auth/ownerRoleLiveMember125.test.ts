@@ -5,8 +5,11 @@
  * pinned here once more; the read-time half is what these pins are red for: an owner row whose holder is no longer a
  * live member (a row older than the write-time check, or one a departure did not reach) must not authorize.
  *
- * Readers pinned: `managesApp`, `managesAppBatch`, `appManagerUserIds`, `listableInstallMemoryIds`, and the question-log
- * gate (`createQuestionLog`). A USER-owned App has no organization to be a member of and is unchanged (control rows).
+ * Readers pinned: `managesApp`, `managesAppBatch`, `appManagerUserIds` and the question-log gate (`createQuestionLog`). The
+ * owner arm of `listableInstallMemoryIds` and the login candidates go through the same two predicates but have no pin of
+ * their own: a legacy owner is still an App participant, so the install-memory listing reaches them by that arm (a pin
+ * written against the owner arm passed with the old predicate restored), and the login candidates are not reachable from
+ * a test without the host. Only the owner ROLE is in scope: a non-owner role of someone outside the organization is not. A USER-owned App has no organization to be a member of and is unchanged (control rows).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -16,7 +19,6 @@ import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { appManagerUserIds, managesApp, managesAppBatch } from './appManagement.js';
-import { listableInstallMemoryIds } from './installMemory.js';
 import type { AuthRequest } from '../../../auth/lib/auth/authRequest.js';
 
 const uid = () => generateId().slice(-10);
@@ -134,16 +136,6 @@ describe('the other readers of the owner role', () => {
 
   it('control: appManagerUserIds of a user-owned App lists its owner-role member', async () => {
     expect(await appManagerUserIds(db, await appRow(userAppId))).toEqual(expect.arrayContaining([userOwner, stranger]));
-  });
-
-  it('listableInstallMemoryIds: a legacy non-member owner does not list the App\'s install memory', async () => {
-    const agent = await db.agent.create({ data: { name: 'ag', urn: `${orgUrn}:ag`, organizationId: orgId } });
-    const install = await db.memory.create({
-      data: { id: generateId(), class: 'system', name: 'inst', urn: `${orgUrn}:inst`, organizationId: orgId, appId, installOfAgentId: agent.id, isInstallMemory: true },
-    });
-    const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [] } as never);
-    expect(await listed(member)).toContain(install.id);
-    expect(await listed(legacy)).not.toContain(install.id);
   });
 
   it('the question-log gate: a legacy non-member owner is refused, a live member owner may create a log', async () => {

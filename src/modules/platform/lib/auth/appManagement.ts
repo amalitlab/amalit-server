@@ -115,18 +115,47 @@ const holdsPlatformRole = (caller: Pick<AppManagerCaller, 'roles'>): boolean =>
 type ManagedApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
 /**
- * #5978 — the owner-role AppMember arm counts only while the App's owner is live: a USER-owned App has no organization
- * to delete, and an ORGANIZATION-owned App needs its organization not soft-deleted, the condition the org-admin arm
- * already carries through `LIVE_ORG_MEMBERSHIP`. Read from the App row in the same query, never from the caller's
- * projection. Without it, a deleted organization's own admins lost management of its App while an owner-role member
- * outside the organization kept it (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; neighbours cor:api:290:01,
- * cor:dmo:010:04). Reversible: restoring the organization restores the member's management. Spread into the `where`
- * of both member-arm reads so {@link managesApp} and {@link managesAppBatch} cannot drift.
+ * The owner-role AppMember arm, in one place (#5978, #6007; hadron-internal#125, QABF = C; cor:dmo:050:12). On an
+ * ORGANIZATION's App the role counts only while the App's owner is live AND its holder is a live member of that
+ * organization ({@link LIVE_ORG_MEMBERSHIP}, the meaning the org-admin arm already carries): the organization not
+ * soft-deleted (#5978), the person's own `OrgMember` row not deleted. A USER-owned App has no organization, so its
+ * owner-role members count as before. The AppMember row is never read alone: a row whose holder is not a member (older
+ * than the write-time check in `ensureAppMember`, or one a departure did not reach) authorizes nothing, and a rejoin
+ * brings back no role the departure delete (`endDepartedMemberGrants`) removed. Read from the App row in the same
+ * query, never from the caller's projection. Reversible: restoring the organization, or joining it, restores the
+ * management of a row that is still there. Every reader of the role goes through one of the two forms below, so
+ * {@link managesApp}, {@link managesAppBatch}, the manager list, the install-memory listing, the question-log gate and
+ * the account-login candidates cannot drift.
  */
-export const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
+const liveAppOwnerOf = (holder: Prisma.OrgMemberWhereInput): Prisma.AppWhereInput => ({
+  OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null, members: { some: { ...holder, ...LIVE_ORG_MEMBERSHIP } } } }],
+});
+
+/**
+ * The owner-role rows OF ONE PERSON that count (for `managesApp`, the batch, a listing of one caller's Apps). Spread
+ * into an `appMember` `where`, or into `members: { some: … }` of an App. Its conditions sit in `AND`, so a caller's own
+ * `app` filter never replaces them.
+ */
+export const ownerRoleOfPerson = (userId: string): Prisma.AppMemberWhereInput => ({
   role: 'owner',
-  app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
-};
+  userId,
+  AND: [{ app: liveAppOwnerOf({ userId }) }],
+});
+
+/**
+ * The owner-role rows OF ONE APP that count (the manager list, the login candidates): the holder must be a live member
+ * of the App's own organization. `app` is the row the caller already has.
+ */
+export const ownerRolesOfApp = (app: { id: string; organizationId: string | null; ownerUserId: string | null }): Prisma.AppMemberWhereInput => ({
+  appId: app.id,
+  role: 'owner',
+  AND: [
+    { app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] } },
+    ...(app.ownerUserId === null && app.organizationId !== null
+      ? [{ user: { memberships: { some: { organizationId: app.organizationId, ...LIVE_ORG_MEMBERSHIP } } } }]
+      : []),
+  ],
+});
 
 /**
  * #1734: does the platform role alone give this caller this act on a USER-owned App? Acting as themselves only: never
@@ -220,7 +249,7 @@ export async function managesApp(ctx: AppManagerCaller, app: ManagedApp, act?: A
     if (admin) return true;
   }
   const owner = await ctx.db.appMember.findFirst({
-    where: { appId: app.id, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+    where: { appId: app.id, ...ownerRoleOfPerson(ctx.userId!) },
     select: { userId: true },
   });
   return owner !== null;
@@ -256,7 +285,7 @@ export async function managesAppBatch(ctx: AppManagerCaller, apps: readonly Mana
           select: { organizationId: true },
         }),
     ctx.db.appMember.findMany({
-      where: { appId: { in: pending.map((p) => p.app.id) }, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+      where: { appId: { in: pending.map((p) => p.app.id) }, ...ownerRoleOfPerson(ctx.userId!) },
       select: { appId: true },
     }),
   ]);
@@ -331,7 +360,8 @@ export async function managesAgentDefinition(
  * chain and the acknowledgement gate cannot drift apart:
  *
  *   1. the App's user-owner;
- *   2. every `owner`-role AppMember, by user id, while the App's owner is live (#6007, OWNER_MEMBER_OF_LIVE_APP_OWNER);
+ *   2. every `owner`-role AppMember, by user id, while the App's owner is live and, on an org App, the holder is a live
+ *      member of the organization (#6007, hadron-internal#125, ownerRolesOfApp);
  *   3. for an org-owned App, every live ADMIN / OWNER of its org, by user id.
  *
  * Deliberately NOT the platform-admin arm: `managesApp` admits a platform ADMIN
@@ -347,8 +377,8 @@ export async function appManagerUserIds(
   const out: string[] = [];
   if (app.ownerUserId) out.push(app.ownerUserId);
   const owners = await db.appMember.findMany({
-    // #6007: the same live-owner condition as managesApp, so the alarm chain and the acknowledgement gate cannot drift.
-    where: { appId: app.id, ...OWNER_MEMBER_OF_LIVE_APP_OWNER, user: { deletedAt: null } },
+    // #6007: the same live-owner condition as managesApp (hadron-internal#125: and a live member), so the alarm chain and the acknowledgement gate cannot drift.
+    where: { ...ownerRolesOfApp(app), user: { deletedAt: null } },
     select: { userId: true },
     orderBy: { userId: 'asc' },
   });

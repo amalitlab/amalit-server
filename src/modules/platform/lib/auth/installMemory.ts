@@ -31,7 +31,7 @@ import { resolveAppInstallation } from '../appInstallations.js';
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { managesApp, platformAdminManagesPersonalApp, OWNER_MEMBER_OF_LIVE_APP_OWNER } from './appManagement.js';
+import { managesApp, platformAdminManagesPersonalApp, ownerRoleOfPerson } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
@@ -219,8 +219,9 @@ export async function listableInstallMemoryIds(
           is: {
             OR: [
               { ownerUserId: principal.userId },
-              // #6007: an owner-role member counts only while the App's owner is live (a deleted organization's App lists nothing).
-              { members: { some: { userId: principal.userId, ...OWNER_MEMBER_OF_LIVE_APP_OWNER } } },
+              // #6007: an owner-role member counts only while the App's owner is live (a deleted organization's App lists nothing);
+              // hadron-internal#125: on an organization's App, only a live member of that organization.
+              { members: { some: ownerRoleOfPerson(principal.userId) } },
               ...(admins.length ? [{ ownerUserId: null, organizationId: { in: admins.map((a) => a.organizationId) } }] : []),
               ...(platform ? [{ ownerUserId: null }] : []),
             ],
