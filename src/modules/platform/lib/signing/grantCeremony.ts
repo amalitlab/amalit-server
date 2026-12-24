@@ -17,8 +17,8 @@ import { lockSecretRow } from '../secrets/appSecrets.js';
  *     the issuer). Every refusal rolls the whole transaction back, so nothing is half-written.
  *
  * LOCK ORDER at completion (the refold's C row): the authority anchors (App, its org, its owner, the signer; shared), the
- * App and org rows (`withAuthorizedTx`), then the GRANT_SIGN ceremony, the signer's org membership (FOR SHARE), the grant
- * (FOR UPDATE, `lockGrantForSigning`), the request, the signer's credential. The decision is taken on ONE database clock
+ * App and org rows (`withAuthorizedTx`), then the GRANT_SIGN ceremony, the signer's App and org memberships (FOR SHARE,
+ * `lockAppManagerMemberships`, #8365), the grant (FOR UPDATE, `lockGrantForSigning`), the request, the signer's credential. The decision is taken on ONE database clock
  * read after the last lock. Every other writer that ends a request (revocation, a holder's departure, withdrawal) takes
  * the grant row before the request, so the two orders cannot cycle.
  */
@@ -49,6 +49,7 @@ import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import * as grantLocks from './grantActivationLocks.js';
 import { CeremonyRefused } from '../../../auth/lib/signing/signingCeremony.js';
 import { recordGrantRefusalObservation, type GrantRefusalObservation } from './grantRefusalObservation.js';
+import { lockAppManagerMemberships } from '../auth/appManagement.js';
 
 export { CeremonyRefused };
 
@@ -482,10 +483,13 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
     SELECT user_id, challenge_hash, browser_nonce_hash, consumed_at, expires_at FROM passkey_ceremonies
      WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SIGN' AND user_id = ${loc.signerId} FOR UPDATE`;
   if (!cer) throw new CeremonyRefused();
-  // The signer's membership, held so a demotion that commits first is seen and one that comes later waits for this commit.
-  if (loc.app.organizationId) {
-    await tx.$queryRaw`SELECT 1 FROM org_members WHERE organization_id = ${loc.app.organizationId} AND user_id = ${loc.signerId} FOR SHARE`;
-  }
+  // The signer's memberships, held so a demotion or removal that commits first is seen and one that comes later waits for this
+  // commit. #8365: the App row as well as the org row, as the GraphQL manage doors hold them (#3307), because an owner-role App
+  // member is a manager (cor:acl:140:04). A role change (ensureAppMember's GraphQL door) holds the anchors SHARED, as this
+  // transaction does, so only this row lock orders it against the decision. Every door that DELETES the row takes an anchor this
+  // transaction holds shared, exclusive, before any row (leaveApp and removeAppMember the App, an org departure the org, a merge or
+  // an erasure the signer), so those serialize on the anchor. Pins, including the real leaveApp: grantSigningCompletion8365.test.ts.
+  await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
   // Through the module export: the reverse-order race pins pause a real completion right after this lock.
   if (!(await grantLocks.lockGrantForSigning(tx, loc.request.grantId, loc.appId))) throw new CeremonyRefused();
   const g = await readGrant(tx, loc.request.grantId, loc.appId);

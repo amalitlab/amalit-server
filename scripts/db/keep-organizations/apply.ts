@@ -550,14 +550,66 @@ function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
 }
 
 /**
+ * The characters a URN atom may hold (cor:urn:010:01: letters, digits, `.`, `_` and `-`). Any other character, or the
+ * start or end of the value, bounds a segment (#8342).
+ */
+const NOT_ATOM = '[^A-Za-z0-9._-]';
+/**
+ * The right-hand bound of a segment: as {@link NOT_ATOM}, or a run of `.` that ends the value or is followed by a
+ * non-atom character. A full stop that ends a sentence (`see hrn:org:company.`) ends the URN; `company.example` does
+ * not.
+ */
+const RIGHT = `($|${NOT_ATOM}|\\.+($|${NOT_ATOM}))`;
+/**
+ * Regular expressions that match a removed organization's URN, current or former, as a URN or an address names it
+ * (#8342), in chunks of 300 like {@link handlePatterns}. A bare root, with neither `.` nor `:` (`company`), counts only
+ * as a segment in a root's place: followed by `:` (`company:mem`, `hrn:node:company:x`), after `:`, `/` or `@`
+ * (`hrn:org:company`, `https://company/`, `a@company`), or as the whole value (a text value or a list element, trailing
+ * full stops aside) or a whole JSON string, also inside JSON kept as text (`{"org":"company"}`). In prose (`the company
+ * is`), inside a longer atom (`accompany`, `company-x`) or next to an atom character (`company.example`) it is a word,
+ * not a reference. A URN with a `.` (a dotted root such as `baragaun.com`) or a `:` (a former form) counts wherever it
+ * stands as a segment, prose included: a domain written without a scheme is a reference a reader follows, and no
+ * English word looks like one (Xan's gate amendment on #8342). The second list reads them in a JSON document, where a
+ * whole string is quoted.
+ */
+function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
+  const esc = (h: string) => h.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
+  const text: string[] = [];
+  const json: string[] = [];
+  const bare = urns.filter((u) => !/[.:]/.test(u));
+  const dotted = urns.filter((u) => /[.:]/.test(u));
+  for (let i = 0; i < bare.length; i += 300) {
+    const alt = bare.slice(i, i + 300).map(esc).join('|');
+    const root = `(^|${NOT_ATOM})(${alt}):|[:/@](${alt})${RIGHT}`;
+    // A whole JSON string, in a jsonb document or in JSON kept in a text column, its quotes escaped or not (#8358).
+    const quoted = `"(${alt})\\.*\\\\?"`;
+    text.push(`${root}|${quoted}|^(${alt})\\.*$`);
+    json.push(`${root}|${quoted}`);
+  }
+  // A host under a removed domain is that organization's too (`srv.gone.test`, Otto's practice round on #8342): for a
+  // URN with a `.`, a `.` on its left is a boundary as well. A colon-only former URN keeps the plain bound.
+  const domains = dotted.filter((u) => u.includes('.'));
+  const colons = dotted.filter((u) => !u.includes('.'));
+  for (const [list, left] of [[domains, `(^|${NOT_ATOM}|\\.)`], [colons, `(^|${NOT_ATOM})`]] as const) {
+    for (let i = 0; i < list.length; i += 300) {
+      const alt = list.slice(i, i + 300).map(esc).join('|');
+      const segment = `${left}(${alt})${RIGHT}`;
+      text.push(segment);
+      json.push(segment);
+    }
+  }
+  return { text, json };
+}
+
+/**
  * A kept row that still holds a removed organization's id, URN or former URN (#7929). Every text, text[] and jsonb
  * column of
  * every table that is not emptied is read, whatever its name, so a URN column, a list, a document and a column the
  * reference rules call NOT_A_REFERENCE are all seen. One line per `table.column` with a count, never a value. A column
  * the
  * operator has read goes in `allowReferences` as `table.column:count`: up to that many rows pass, one more fails. A
- * value that merely contains a term (a kept URN that extends a
- * removed one) is a hit too: the operator reads the count and decides.
+ * URN is a hit where it stands as a URN segment ({@link orgUrnPatterns}, #8342), so a kept URN that extends a removed
+ * one is a hit too: the operator reads the count and decides.
  */
 export async function removedValues(
   c: Client,
@@ -605,6 +657,7 @@ export async function removedValues(
     );
   const out: Finding[] = [];
   const handles = handlePatterns(removed.handles);
+  const urns = orgUrnPatterns(removed.urns);
   const read = rows.filter((x) => RULES[x.t] !== 'none' && cat.tables.includes(x.t));
   const unknown = [...allowed.keys()].filter((k) => !read.some((x) => `${x.t}.${x.col}` === k));
   if (unknown.length)
@@ -613,20 +666,21 @@ export async function removedValues(
     const col = `t.${quoteIdent(r.col)}`;
     // An id is a whole value (a list element, or a JSON string): a short id inside a longer value is not the
     // organization's.
-    // A URN is read anywhere in the value: a node URN of a removed memory starts with it.
+    // A URN is read as a URN segment in a root's place (#8342): a node URN of a removed memory starts with it, a word
+    // that merely spells it does not.
     // A handle is the first part of a URN: in a list element or a text value, and inside a JSON string.
     const holds = r.ty.endsWith('[]')
       ? `EXISTS (SELECT 1 FROM unnest(${col}) e(v) WHERE e.v = ANY ($1::text[])
-        OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn) WHERE strpos(e.v, w.urn) > 0)
+        OR e.v ~ ANY ($2::text[])
         OR e.v ~ ANY ($3::text[]))`
       : r.ty.startsWith('json')
         ? `EXISTS (SELECT 1 FROM unnest($1::text[]) w(id) WHERE strpos(${col}::text, '"' || w.id || '"') > 0)
-          OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn) WHERE strpos(${col}::text, w.urn) > 0)
+          OR ${col}::text ~ ANY ($2::text[])
           OR ${col}::text ~ ANY ($3::text[])`
         : `${col}::text = ANY ($1::text[])
-          OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn)
-            WHERE strpos(${col}::text, w.urn) > 0) OR ${col}::text ~ ANY ($3::text[])`;
-    const params = [removed.ids, removed.urns, r.ty.startsWith('json') ? handles.json : handles.text];
+          OR ${col}::text ~ ANY ($2::text[]) OR ${col}::text ~ ANY ($3::text[])`;
+    const json = r.ty.startsWith('json');
+    const params = [removed.ids, json ? urns.json : urns.text, json ? handles.json : handles.text];
     const n = Number(
       (await c.query(`SELECT count(*) AS n FROM ${quoteIdent(r.t)} t WHERE ${holds}`, params)).rows[0].n,
     );
