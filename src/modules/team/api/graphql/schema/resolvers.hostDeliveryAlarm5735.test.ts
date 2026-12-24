@@ -76,7 +76,7 @@ let key2: Id; // orca2: Rook
 let foreignKey: Id;
 let foreignApp: Id;
 
-const keyCtx = (k: Id, appId = app.id): Context => ({ db, appId, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: Id, appId = app.id): Context => ({ workerCredential: null, db, appId, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 
 async function mkKey(appId: string, hostId: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;

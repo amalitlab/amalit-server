@@ -41,7 +41,7 @@ async function makeUser(roles: ('ADMIN' | 'OWNER' | 'READER')[] = ['READER']) {
 }
 
 function userCtx(user: { id: string; roles: string[] }): Context {
-  return { db, userId: user.id, roles: user.roles as Context['roles'] };
+  return { workerCredential: null, db, userId: user.id, roles: user.roles as Context['roles'] };
 }
 
 type DeleteArgs = { userRef?: string | null; reason?: string | null };

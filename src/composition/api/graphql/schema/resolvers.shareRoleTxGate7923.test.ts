@@ -29,7 +29,7 @@ let ben: { id: string };
 let cleo: { id: string };
 let memory: { id: string; urn: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const shareRow = () => db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: memory.id, granteeId: ben.id } } });
 
 /**

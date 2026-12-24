@@ -482,8 +482,8 @@ describe('#3426 atomicity (C8)', () => {
     await db.node.update({ where: { id: taskA.id }, data: { deletedAt: new Date() } });
     const m = await newMemory('direct1');
     const fieldResolvers = (resolvers as unknown as { MemoryConfig: { defaultSkips: (c: unknown, a: unknown, ctx: Context) => Promise<unknown[]> } }).MemoryConfig;
-    await expect(fieldResolvers.defaultSkips({ memoryId: m.id }, {}, { db, roles: [], userId: granted } as Context)).rejects.toBeTruthy();
-    await expect(fieldResolvers.defaultSkips({ memoryId: m.id }, {}, { db, roles: [], userId: admin } as Context)).resolves.toHaveLength(1);
+    await expect(fieldResolvers.defaultSkips({ memoryId: m.id }, {}, { workerCredential: null, db, roles: [], userId: granted } as Context)).rejects.toBeTruthy();
+    await expect(fieldResolvers.defaultSkips({ memoryId: m.id }, {}, { workerCredential: null, db, roles: [], userId: admin } as Context)).resolves.toHaveLength(1);
   });
 
   it('an application failure rolls back the memory, its root node, rules and skip records', async () => {
@@ -508,11 +508,11 @@ describe('#3426 Q1 (ruling 0200): a broken REQUIRED default is planted fail-clos
     expect(rules).toMatchObject([{ role: 'guide', locked: true, authorTaskId: null, authorTaskRequired: true }]);
     expect(await skipsOf(m.id)).toEqual([]);
     const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
-    await expect(M.createNode!({}, { input: { memoryRef: m.id, loc: 'n1', name: 'n1', content: 'x', role: 'guide' } }, { db, roles: [], userId: admin } as Context))
+    await expect(M.createNode!({}, { input: { memoryRef: m.id, loc: 'n1', name: 'n1', content: 'x', role: 'guide' } }, { workerCredential: null, db, roles: [], userId: admin } as Context))
       .rejects.toMatchObject({ extensions: { code: 'AUTHOR_TASK_BROKEN' } });
     // An admin repointing the rule clears the refusal.
     await db.nodeRoleRule.update({ where: { id: rules[0]!.id }, data: { authorTaskId: taskB.id } });
-    await expect(M.createNode!({}, { input: { memoryRef: m.id, loc: 'n1', name: 'n1', content: 'x', role: 'guide' } }, { db, roles: [], userId: admin } as Context))
+    await expect(M.createNode!({}, { input: { memoryRef: m.id, loc: 'n1', name: 'n1', content: 'x', role: 'guide' } }, { workerCredential: null, db, roles: [], userId: admin } as Context))
       .rejects.toMatchObject({ extensions: { code: 'AUTHORING_ATTESTATION_MISSING' } });
   });
 

@@ -37,7 +37,7 @@ const authOf = (userId: string, extra: Partial<AuthContext> = {}) =>
   ({ userId, roles: ['READER'], clientId: `user:${userId}`, organizationId: org.id, ...extra }) as AuthContext;
 const mcp = (userId: string, extra: Partial<AuthContext> = {}) =>
   createTestableMcpServer(authOf(userId, extra), { sessionId: `q-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: [] });
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 /** The holder's worker session, as the MCP request handler publishes it from a validated binding. */
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: WORKER, agentId: null, userId: holder.id }, fn);
 const code = (text: string) => /^\[([a-z_]+)\]/.exec(text)?.[1] ?? 'NO_ERROR';

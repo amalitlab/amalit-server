@@ -33,7 +33,7 @@ async function ask(c: Context, query: string, variables: Record<string, unknown>
 }
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-4142a' }) as Context;
-const stranger = (): Context => ({ db, roles: [], userId: 'stranger-4142a' }) as Context;
+const stranger = (): Context => ({ workerCredential: null, db, roles: [], userId: 'stranger-4142a' }) as Context;
 
 const schema = buildSchema(typeDefs);
 const argsOf = (field: string): Map<string, string> =>

@@ -50,7 +50,7 @@ let kit: string;
 let third: string;
 let orca1: { id: string };
 
-const keyCtx = (k: { id: string }): Context => ({ db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
 const lifecycle = <T>(fn: () => Promise<T>, workerId = w.workerId): Promise<T> => runAsActor({ workerId, agentId: w.agentId }, fn);
 
 beforeEach(async () => {
@@ -468,7 +468,7 @@ describe('#4855 two workers restarting each other at once (blind F1): the id-ord
     }, keyCtx(orca1));
     await grant(kit, {}, { holder: { kind: 'worker', id: w.workerId } });
     await grant(w.workerId, {}, { holder: { kind: 'worker', id: kit } });
-    const kitCtx = { db, userId: w.userId, roles: [], sessionId: kitSessionOwn.id } as Context;
+    const kitCtx = { workerCredential: null, db, userId: w.userId, roles: [], sessionId: kitSessionOwn.id } as Context;
     const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e: GraphQLError) => e.extensions?.code as string);
     const both = await Promise.race([
       Promise.all([outcome(restart(kit)), outcome(lifecycle(() => M.restartWorkerSession({}, { input: { appRef: w.appId, worker: w.workerId, reason: 'r' } }, kitCtx), kit))]),

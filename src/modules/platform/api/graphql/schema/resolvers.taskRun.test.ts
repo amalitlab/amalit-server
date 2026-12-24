@@ -37,7 +37,7 @@ async function installServedAgent(agentId?: string): Promise<string> {
 }
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}`, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}`, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

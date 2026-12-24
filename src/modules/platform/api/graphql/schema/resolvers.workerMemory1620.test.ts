@@ -17,7 +17,7 @@ import { castNameCaseWarning } from '../../../lib/workerName.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let userId: string;
 let appId: string;

@@ -248,7 +248,8 @@ async function readableWorkers(
 async function holderParticipates(ctx: ContextBase, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (!holder) return null;
-  const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
+  // The grant's HOLDER is judged, another person than the caller: no worker credential (#8140).
+  const actor: ContextBase = { workerCredential: null, db: ctx.db, userId: holder.id, roles: holder.roles };
   return (await isAppParticipant(actor, app)) ? holder : null;
 }
 
@@ -262,7 +263,8 @@ export async function holderAccess(
   let result: Set<string> | 'all' | null = null;
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (holder) {
-    const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
+    // The HOLDER is judged, another person than the caller: no worker credential (#8140).
+    const actor: ContextBase = { workerCredential: null, db: ctx.db, userId: holder.id, roles: holder.roles };
     // The holder must still be an eligible driver of this App's workers (the register's attendee rule).
     if (await isAppParticipant(actor, app)) {
       const ids = await getAccessibleMemoryIds(actor);

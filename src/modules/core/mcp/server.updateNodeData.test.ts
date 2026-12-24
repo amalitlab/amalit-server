@@ -18,12 +18,14 @@ let admin: { id: string };
 let viewer: { id: string };
 
 const adminAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: admin.id,
   roles: ['ADMIN'],
   clientId: `user:${admin.id}`,
 });
 // Non-admin with no memory access — the write-auth gate must fire.
 const viewerAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: viewer.id,
   roles: [],
   clientId: `user:${viewer.id}`,
@@ -49,7 +51,7 @@ beforeEach(async () => {
   viewer = await db.user.create({
     data: { githubId: 9702, githubUsername: 'und-mcp-viewer', roles: [] },
   });
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   memory = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'und-mcp-mem' }, ctx);
 });
 

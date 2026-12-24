@@ -42,7 +42,7 @@ let platform: U;
 
 const REFUSED = 'ROLE_WRITER_LEVEL_REQUIRED';
 
-const as = (u: U, roles: Context['roles'] = []): Context => ({ db, userId: u.id, roles, clientId: `user:${u.id}` });
+const as = (u: U, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId: u.id, roles, clientId: `user:${u.id}` });
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -68,7 +68,7 @@ const del = async (u: U, loc: string, opts: DeleteOpts = {}, roles: Context['rol
   const n = await at(loc);
   return code(M.deleteNode({}, { nodeRef: n!.id, ...opts }, as(u, roles)));
 };
-const mcp = (u: U, roles: string[] = []) => createTestableMcpServer({ userId: u.id, roles: roles as never, clientId: `user:${u.id}` });
+const mcp = (u: U, roles: string[] = []) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: roles as never, clientId: `user:${u.id}` });
 const mcpDel = (u: U, loc: string, opts: DeleteOpts = {}, roles: string[] = []) =>
   mcp(u, roles).callToolText('amalit_delete_node', { urn: `hrn:node:${memoryUrn}:${loc}`, ...opts });
 
@@ -248,7 +248,7 @@ describe('an hdr_user_ API key carries its user and nothing more', () => {
   it('MCP: a contributor key is refused on an ADMIN role; an admin key removes it', async () => {
     await node('t', { role: 'policy' });
     const before = await snapshot();
-    const keyDel = async (u: U) => createTestableMcpServer({ userId: u.id, apiKeyId: await keyFor(u), clientId: `user:${u.id}` })
+    const keyDel = async (u: U) => createTestableMcpServer({ workerCredential: null, userId: u.id, apiKeyId: await keyFor(u), clientId: `user:${u.id}` })
       .callToolText('amalit_delete_node', { urn: `hrn:node:${memoryUrn}:t` });
     expect(await keyDel(contrib)).toContain('[role_writer_level_required]');
     expect(await snapshot()).toEqual(before);

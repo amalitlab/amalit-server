@@ -92,7 +92,7 @@ async function detached(path: Path) {
   return { owner, other, orgOwner, orgAdmin, platformAdmin, org, juno, holdings, second, unrelated, replacement, appsOfJuno, sessionOf };
 }
 
-const user = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: [], clientId: `user:${userId}`, ...extra });
+const user = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: [], clientId: `user:${userId}`, workerCredential: null, ...extra });
 
 async function reach(auth: AuthContext, memoryId: string, name: string) {
   const listing = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {}).catch((e: Error) => e.message);
@@ -132,10 +132,10 @@ describe.each(['reclaim', 'account deletion'] as const)('a holding detached by %
     ];
     for (const appId of f.appsOfJuno) {
       refused.push(
-        [`a pure App key of ${appId}`, { appId, roles: [] }],
-        [`an App-key-bound session of ${appId}`, { appId, sessionId: await f.sessionOf(appId, null), roles: [] }],
-        [`a run of ${appId} with no on-behalf user`, { appId, clientId: `run:${generateId()}`, roles: [] }],
-        [`a run of ${appId} acting for another user`, { appId, userId: f.other.id, clientId: `run:${generateId()}`, roles: [] }],
+        [`a pure App key of ${appId}`, { workerCredential: null, appId, roles: [] }],
+        [`an App-key-bound session of ${appId}`, { workerCredential: null, appId, sessionId: await f.sessionOf(appId, null), roles: [] }],
+        [`a run of ${appId} with no on-behalf user`, { workerCredential: null, appId, clientId: `run:${generateId()}`, roles: [] }],
+        [`a run of ${appId} acting for another user`, { workerCredential: null, appId, userId: f.other.id, clientId: `run:${generateId()}`, roles: [] }],
       );
     }
     for (const m of f.holdings) {
@@ -149,7 +149,7 @@ describe.each(['reclaim', 'account deletion'] as const)('a holding detached by %
     const f = await detached(path);
     for (const m of f.holdings) {
       for (const appId of f.appsOfJuno) {
-        const run: AuthContext = { appId, userId: f.owner.id, clientId: `run:${generateId()}`, roles: [] };
+        const run: AuthContext = { workerCredential: null, appId, userId: f.owner.id, clientId: `run:${generateId()}`, roles: [] };
         const session: AuthContext = user(f.owner.id, { appId, sessionId: await f.sessionOf(appId, f.owner.id) });
         expect(await canReadMemory(db, run, m.id)).toBe(m.class === 'personal');
         expect(await canWriteToMemory(db, run, m.id)).toBe(m.class === 'personal');
@@ -180,7 +180,7 @@ describe('MemoryShare on a detached personal holding (kept by design)', () => {
       name: 'shared', urn: 'share.test:shared', organizationId: org.id, appId: doomed.id, userId: owner.id, userMemoryOfAgentId: juno.id, class: 'personal',
     } });
     await db.memoryShare.create({ data: { memoryId: m.id, granteeId: grantee.id, grantorId: owner.id, role: 'reader' } });
-    const asGrantee = { db, userId: grantee.id, roles: ['READER' as const] };
+    const asGrantee = { workerCredential: null, db, userId: grantee.id, roles: ['READER' as const] };
     // #5389: the share alone admits (no AgentSubscription licence), so the grantee reads it before and after.
     expect((await resolvers.Query.memory({}, { ref: m.id }, asGrantee))?.id).toBe(m.id);
 

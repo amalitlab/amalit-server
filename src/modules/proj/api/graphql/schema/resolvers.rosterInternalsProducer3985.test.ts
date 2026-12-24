@@ -25,7 +25,7 @@ import * as workerGate from '../../../../platform/api/graphql/schema/resolvers.w
 
 const M = resolvers.Mutation as any;
 const MIN = 60_000;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let mia: { id: string };

@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId };
 }
 
 const edit = (ref: string, content: string) =>

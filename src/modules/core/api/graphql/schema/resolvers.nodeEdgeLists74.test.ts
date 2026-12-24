@@ -300,7 +300,7 @@ describe('#5292 bounded edge discovery', () => {
     await edge('public-bound', shared, near, p);
     await edge('private-bound', shared, near, x);
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'bound-app', urn: 'el74:bound-app' } });
-    const ctx = { db, roles: [], appId: app.id } as Context;
+    const ctx = { workerCredential: null, db, roles: [], appId: app.id } as Context;
     const raw = await db.node.findUniqueOrThrow({ where: { id: near }, include: { outgoingEdges: { include: { target: true }, orderBy: [{loc: 'asc'}, {id: 'asc'}] } } });
     const expected = (await batchReadEdges(raw, ctx, 'out') as Array<{name: string}>).map(e => e.name);
     expect(expected).toEqual(['public-bound', 'same-out']);

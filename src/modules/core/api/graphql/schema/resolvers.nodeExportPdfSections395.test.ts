@@ -24,7 +24,7 @@ let readerId: string;
 let strangerId: string;
 let nodeId: string;
 let emptyId: string;
-const ctx = (userId = readerId): Context => ({ db, userId, roles: [] });
+const ctx = (userId = readerId): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 /** The Markdown the resolver handed the PDF service on its last call. */
 const printed = () => {

@@ -103,7 +103,7 @@ describe('#2206 case 1: an org-owned Agent\'s system memory is written by its or
     }
     // A run acting for the org admin, a session-bound App key, and an impersonated admin are not managers.
     expect(await canWriteToMemory(db, runOf(u.orgAdmin), m)).toBe(false);
-    expect(await canWriteToMemory(db, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, m)).toBe(false);
+    expect(await canWriteToMemory(db, { workerCredential: null, appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, m)).toBe(false);
     expect(await canWriteToMemory(db, authOf(u.orgAdmin, { impersonation: { orgId: org.id } } as Partial<AuthContext>), m)).toBe(false);
   });
 

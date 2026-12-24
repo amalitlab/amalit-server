@@ -25,7 +25,7 @@ import { teamChatMutations } from './resolvers.teamChat.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let n: number;
 let org: { id: string; urn: string };

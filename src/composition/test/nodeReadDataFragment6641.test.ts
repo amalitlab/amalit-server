@@ -52,7 +52,7 @@ const refusal = (e: Error & { extensions?: { code?: unknown } }) => ({ code: e.e
 const WRITE_REFUSAL = { code: 'NODE_NOT_FOUND', message: 'Node not found' };
 
 // #8235: typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
-const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` });
+const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ workerCredential: null, userId, roles, clientId: `user:${userId}` });
 const mcpGet = (ref: string, userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_node', { urn: ref });
 const mcpGetMany = (refs: string[], userId = admin, roles: Role[] = ['ADMIN']) =>

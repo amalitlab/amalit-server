@@ -12,8 +12,8 @@ import { observeClient } from '../../../test/chatReadObserver.js';
 
 const M = resolvers.Mutation as any;
 let managerId: string, consumerId: string, appId: string, agentId: string, systemId: string, licOrgId: string;
-const managerCtx = (): Context => ({ db, userId: managerId, roles: ['READER'] });
-const consumerCtx = (): Context => ({ db, userId: consumerId, roles: ['READER'] });
+const managerCtx = (): Context => ({ workerCredential: null, db, userId: managerId, roles: ['READER'] });
+const consumerCtx = (): Context => ({ workerCredential: null, db, userId: consumerId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -172,7 +172,7 @@ describe('#4105 the knowledge-home shape', () => {
     const loneId = (await db.user.create({ data: { handle: 'reach4105-lone-admin' } })).id;
     const agentOrgId = (await db.agent.findUniqueOrThrow({ where: { id: agentId } })).organizationId!;
     await db.orgMember.create({ data: { organizationId: agentOrgId, userId: loneId, role: 'ADMIN' } });
-    const loneCtx = (): Context => ({ db, userId: loneId, roles: ['READER'] });
+    const loneCtx = (): Context => ({ workerCredential: null, db, userId: loneId, roles: ['READER'] });
     // #5394: before, startChat provisioned this home through the Agent manager's no-App route. That route is retired (a
     // start with no App identified is CHAT_APP_NOT_IDENTIFIED, pinned here), so the home is now the retained pre-#5394 row:
     // started under App L, then given the knowledge-home shape that route wrote (App-less, class knowledge, ORGANIZATION).

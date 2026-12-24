@@ -19,7 +19,7 @@ let admin: { id: string };
 let memory: { id: string; urn: string };
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 async function makeNode(loc: string, fields: Record<string, unknown>) {

@@ -85,8 +85,8 @@ describe('#7856 the guards that tell a request from a transaction', () => {
     expect(isClient(fake(true))).toBe(true);
     expect(isClient(fake(false))).toBe(false);
     expect(isClient({ $transaction: 1 } as never)).toBe(false);
-    expect(isRequestContext({ db: fake(true) } as ContextBase)).toBe(true);
-    expect(isRequestContext({ db: fake(false) } as ContextBase)).toBe(false);
+    expect(isRequestContext({ db: fake(true), workerCredential: null } as ContextBase)).toBe(true);
+    expect(isRequestContext({ db: fake(false), workerCredential: null } as ContextBase)).toBe(false);
   });
 
   it('requireRequestContext throws for a transaction context and returns a request context as it is', async () => {

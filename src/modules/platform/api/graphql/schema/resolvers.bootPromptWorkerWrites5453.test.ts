@@ -51,7 +51,7 @@ let plain: { id: string; urn: string };
 let agentSys: { id: string; urn: string };
 let install: { id: string; urn: string };
 
-const ctxOf = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` }) as Context;
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [], clientId: `user:${userId}` }) as Context;
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId, agentId: null }, fn);
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn}:${loc}`;
 const put = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
@@ -183,7 +183,7 @@ describe('#5453 Ask 5: the other generic doors, under a worker session, on a sou
   });
 
   it('over MCP: create, update and delete of a source and a rule (an ordinary memory and the Agent\'s system memory)', async () => {
-    const mcp = createTestableMcpServer({ userId: manager.id, roles: [], clientId: `user:${manager.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: manager.id, roles: [], clientId: `user:${manager.id}` });
     const call = (tool: string, args: Record<string, unknown>) => asWorker(() => mcp.callToolText(tool, args).then((t) => String(t), (e: Error) => `ERROR ${e.message}`));
     // #6153: in an ordinary memory the create is refused; a row already there is updated and deleted.
     for (const [loc, role] of [['boot:mcp-source', SOURCE], ['boot:rules:mcp', RULE]] as const) {
@@ -317,7 +317,7 @@ describe('#5453 Ask 5: a worker session whose holder may NOT write the memory is
       ['amalit_delete_node', { urn: nodeUrn(plain, 'boot:there') }],
     ];
     for (const holder of [reader, stranger]) {
-      const mcp = createTestableMcpServer({ userId: holder.id, roles: [], clientId: `user:${holder.id}` });
+      const mcp = createTestableMcpServer({ workerCredential: null, userId: holder.id, roles: [], clientId: `user:${holder.id}` });
       const call = (tool: string, args: Record<string, unknown>) => mcp.callToolText(tool, args).then((t) => String(t), (e: Error) => `ERROR ${e.message}`);
       for (const [tool, args] of calls) {
         const asPerson = await call(tool, args);
@@ -366,7 +366,7 @@ describe('#5453 Ask 5 leaves the compile-only guard alone: a worker session and 
     const c = await compiled(plain.id);
     await asWorker(() => M.searchReplaceInNodes(null, { input: { nodeRefs: [c.id], fields: ['content'], oldText: 'Basil', newText: 'Eve', dryRun: false } }, me()));
     await unchanged(c.id);
-    const mcp = createTestableMcpServer({ userId: manager.id, roles: [], clientId: `user:${manager.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: manager.id, roles: [], clientId: `user:${manager.id}` });
     const call = (tool: string, args: Record<string, unknown>) => asWorker(() => mcp.callToolText(tool, args).then((t) => String(t), (e: Error) => e.message));
     expect(await call('amalit_update_node', { urn: nodeUrn(plain, 'boot:compiled'), content: 'edited' })).toContain('BOOT_PROMPT_COMPILED_WRITE');
     expect(await call('amalit_delete_node', { urn: nodeUrn(plain, 'boot:compiled') })).toContain('BOOT_PROMPT_COMPILED_WRITE');

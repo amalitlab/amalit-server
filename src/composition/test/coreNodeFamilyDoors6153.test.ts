@@ -64,7 +64,7 @@ let decider: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 const refusalOf = async (p: Promise<unknown>): Promise<GraphQLError> => {

@@ -51,9 +51,9 @@ let reader: string;
 let engineer: { mem: string; memUrn: string };
 let backend: { mem: string; memUrn: string };
 const ids: Record<string, string> = {};
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 const mcp = (tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
 
 async function agent(slug: string, baseId?: string) {
   const memUrn = `${org.urn}:${slug}-system`;

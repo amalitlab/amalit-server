@@ -144,7 +144,7 @@ async function setupFixture(): Promise<Fixture> {
 }
 
 function userCtx(userId: string): Context {
-  return { db, userId };
+  return { workerCredential: null, db, userId };
 }
 
 // Helper: run the auth predicate against a memory by id.

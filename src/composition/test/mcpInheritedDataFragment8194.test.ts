@@ -58,7 +58,7 @@ async function agent(slug: string, extendsId?: string) {
 }
 
 // Typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
-const mcpAuth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcpAuth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const getNode = (ref: string, userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_node', { urn: ref });
 const getNodes = (refs: string[], userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_nodes', { refs });
 

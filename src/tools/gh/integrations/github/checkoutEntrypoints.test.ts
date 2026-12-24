@@ -171,7 +171,7 @@ it.each([false,true])('API update reaches actual incremental adapter (link=%s)',
   try{await handleNodeWrittenForGit(db,event);complete();}catch(err){fail(err);throw err;}
  });
  const M=resolvers.Mutation as unknown as Record<string,(...args:unknown[])=>Promise<unknown>>;
- await M.updateNode(null,{input:{id:a.id,content:'API authored'}},{db,userId:user.id,roles:['READER']} satisfies Context);
+ await M.updateNode(null,{input:{id:a.id,content:'API authored'}},{workerCredential:null,db,userId:user.id,roles:['READER']} satisfies Context);
  await done;
  expect((await db.node.findUniqueOrThrow({where:{id:a.id}})).content).toBe('API authored');
  expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');

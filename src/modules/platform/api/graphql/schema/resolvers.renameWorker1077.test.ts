@@ -14,7 +14,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, jonas: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const rename = (w: { id: string }, name: string, c = ctx()) => M.renameWorker({}, { workerRef: w.id, name }, c);
 const cast = (name: string, c = ctx()) => M.castWorker({}, { appRef: app.id, agentRef: agent.id, name }, c);
 const row = (w: { id: string } = jonas) => db.worker.findUniqueOrThrow({ where: { id: w.id } });
@@ -166,7 +166,7 @@ describe('#1077 renameWorker: refusals change nothing', () => {
   it.each(['staff', 'member', 'outsider', 'key', 'impersonation', 'run', 'session'])('A9: refuses %s', async (kind) => {
     await cast('Sam');
     const c = kind === 'staff' ? ctx(staff) : kind === 'member' ? ctx(member) : kind === 'outsider' ? ctx(outsider)
-      : kind === 'key' ? { db, appId: app.id, roles: [] } as Context
+      : kind === 'key' ? { workerCredential: null, db, appId: app.id, roles: [] } as Context
       : kind === 'impersonation' ? ctx(admin, { roles: [], impersonation: { sessionId: generateId(), actorUserId: outsider.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) } })
       : ctx();
     // 'Sam' is taken, 'All' is reserved: a refused caller learns neither.

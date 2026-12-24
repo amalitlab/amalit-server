@@ -31,7 +31,7 @@ afterEach(async () => { vi.restoreAllMocks(); await stopFailing(); });
 afterAll(async () => { await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS fail_insert_3952() CASCADE'); });
 const M = resolvers.Mutation as any;
 let org: any, admin: any, app: any, agent: any;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 const nodesOf = (memoryId: string) => db.node.findMany({ where: { memoryId } });
 
 beforeEach(async () => {

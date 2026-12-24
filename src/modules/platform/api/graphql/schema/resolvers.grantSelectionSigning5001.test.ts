@@ -145,7 +145,7 @@ describe('P15: every ref is judged by the one-grant read gate', () => {
     const direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
     await direct.start();
     try {
-      const a = await direct.executeOperation({ query: REQUEST, variables: { g: [g] } }, { contextValue: { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
+      const a = await direct.executeOperation({ query: REQUEST, variables: { g: [g] } }, { contextValue: { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
       if (a.body.kind !== 'single') throw new Error('incremental');
       expect(a.body.singleResult.errors?.[0]?.extensions?.code).toBe('GRANT_NOT_FOUND');
     } finally { await direct.stop(); }
@@ -158,7 +158,7 @@ describe('P15: every ref is judged by the one-grant read gate', () => {
     const direct = new ApolloServer<Context>({ typeDefs: schema.typeDefs, resolvers: schema.resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
     await direct.start();
     try {
-      const ctx = { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
+      const ctx = { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
       for (const [query, variables] of [[REQUEST, { g: [g] }], [WITHDRAW, { id: 'AAAAAAAAAAAAAAAAAAAAAA' }]] as const) {
         const a = await runAsActor({ workerId: w.workerId, agentId: w.agentId, userId: w.userId }, () => direct.executeOperation({ query, variables }, { contextValue: ctx }));
         if (a.body.kind !== 'single') throw new Error('incremental');

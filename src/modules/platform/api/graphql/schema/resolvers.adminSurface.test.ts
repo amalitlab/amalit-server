@@ -29,7 +29,7 @@ let app: { id: string };
 let admin: { id: string };
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['READER'], userId: admin.id, ...overrides };
+  return { db, roles: ['READER'], userId: admin.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

@@ -10,7 +10,7 @@ const M = resolvers.Mutation as any;
 let userId: string;
 let alpha: { id: string };
 let beta: { id: string };
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 const makeAgent = (name: string, org = beta) => M.createAgent(null, {
   orgRef: org.id, name, visibility: 'PUBLIC',
 }, ctx());
@@ -53,7 +53,7 @@ function demotedAdminContext(demote: () => Promise<unknown> = () => db.user.upda
       return target.$transaction(callback, options);
     };
   } });
-  return { db: wrapped, userId, roles: ['ADMIN'] };
+  return { workerCredential: null, db: wrapped, userId, roles: ['ADMIN'] };
 }
 
 describe('#1890 P3 fresh-role authorization pins', () => {

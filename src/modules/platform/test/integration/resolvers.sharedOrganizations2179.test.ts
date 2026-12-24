@@ -11,7 +11,7 @@ const F = resolvers as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());
 afterAll(() => server.stop());
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 let viewer: { id: string }; let target: { id: string }; let other: { id: string };
 let shared: { id: string; name: string; urn: string }; let hidden: { id: string; name: string; urn: string };
 const user = () => db.user.create({ data: { githubId: Math.floor(Math.random() * 1e9), githubUsername: `shared-${generateId()}` } });

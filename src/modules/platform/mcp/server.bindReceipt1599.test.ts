@@ -30,7 +30,7 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const server = () => createTestableMcpServer({ userId, appId, roles: ['READER'], clientId: `user:${userId}` }, { sessionId: generateId() });
+const server = () => createTestableMcpServer({ workerCredential: null, userId, appId, roles: ['READER'], clientId: `user:${userId}` }, { sessionId: generateId() });
 
 /** Read the committed identity independently of the receipt being checked. */
 async function boundSessionId() {

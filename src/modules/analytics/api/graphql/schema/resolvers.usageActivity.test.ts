@@ -33,7 +33,7 @@ let outsider: { id: string };
 
 const asMember = (): Context => ({ db, userId: member.id, roles: ['READER'] }) as Context;
 const asOutsider = (): Context => ({ db, userId: outsider.id, roles: ['READER'] }) as Context;
-const asAppKey = (): Context => ({ db, appId: 'app-1', roles: [] }) as Context;
+const asAppKey = (): Context => ({ workerCredential: null, db, appId: 'app-1', roles: [] }) as Context;
 
 /** ISO string `days` before now. */
 const daysAgo = (days: number): Date => new Date(Date.now() - days * 86_400_000);
