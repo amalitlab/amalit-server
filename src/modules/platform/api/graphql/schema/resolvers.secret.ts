@@ -600,11 +600,12 @@ function asTime(v: Date | string | null | undefined): Date | null {
  * The agent holder to anchor under its own authority anchor, after the App's (every door orders them so), or null. Only for a caller
  * the issuer rule admits, naming a live agent installed and licensed in the secret's App; anything else is not anchored and falls
  * through to the in-transaction gates, which give every refusal (same code, text and order). This judgement throws nothing: an issuer
- * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock.
+ * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock. Judged on
+ * the pooled connection without the request's caches, as judgeBeforeAnchoring does (hadron-internal#216): reads only, no lock.
  */
 async function anchorableHolderAgent(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
   try {
-    await requireSecretReadClientIssuer(ctx, secretId, autoDelete);
+    await requireSecretReadClientIssuer(withoutRequestCaches(ctx), secretId, autoDelete);
   } catch (error) {
     if (error instanceof GraphQLError) return null;
     throw error;
