@@ -306,6 +306,26 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(await episodesOf()).toEqual(workers);
   });
 
+  it('a failing sweep batch is retried worker by worker only until the sweep\'s half of the deadline, not the whole deadline', async () => {
+    workers = await mkWorkers(4);
+    let failedOnce = false;
+    const flaky = new Proxy(db, { get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (prop !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+      return (...a: unknown[]) => {
+        if (!failedOnce) { failedOnce = true; return Promise.reject(new Error('transient')); }
+        return (v as (...x: unknown[]) => unknown).apply(target, a);
+      };
+    } }) as typeof db;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let reads = 0;
+    // The pass starts at 0; every later read is 60: past the sweep's half (50) of the 100 ms deadline, before the whole of it.
+    const clockMs = () => (reads++ === 0 ? 0 : 60);
+    await expect(recordCeilingHolds(flaky, appId, workers, at(0), floorMs, { batchSize: 4, deadlineMs: 100, clockMs })).rejects.toThrow('transient');
+    expect(passLog(warn)[0].sweepUnreachedCount).toBe(4);
+    expect(await episodesOf()).toEqual(workers); // the holds still ran
+  });
+
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
     workers = await mkWorkers(12);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
