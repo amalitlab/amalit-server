@@ -78,13 +78,19 @@ async function whileAgentLocked<T>(agentId: string, call: () => Promise<T>): Pro
     await released;
   }, { timeout: 30_000 });
   await isLocked;
-  const pending = call();
-  const blocked = await Promise.race([
-    pending.then(() => false, () => false),
-    new Promise<boolean>((r) => setTimeout(() => r(true), 4_000)),
-  ]);
-  release();
-  await holder;
+  let pending: Promise<T>;
+  let blocked: boolean;
+  try {
+    pending = call();
+    blocked = await Promise.race([
+      pending.then(() => false, () => false),
+      new Promise<boolean>((r) => setTimeout(() => r(true), 4_000)),
+    ]);
+  } finally {
+    // A call that throws must not leave the holder's transaction open into the next test's cleanup.
+    release();
+    await holder;
+  }
   return { blocked, result: await pending };
 }
 
@@ -125,6 +131,18 @@ describe('#8380: the manager arm takes no lock on an agent the App may not name'
     expect(await grantCount()).toBe(0);
   });
 
+  it('an agent of the organization whose licence was revoked is not locked, though it is still imported into the App', async () => {
+    const importedId = await newAgent(w.orgId);
+    await db.agentOrgGrant.create({ data: { orgId: w.orgId, agentId: importedId, activatedAt: new Date(), revokedAt: new Date() } });
+    await db.agentImport.create({
+      data: { parentAgentId: w.agentId, importedAgentId: importedId, position: 100, required: true, agentOrgGrantOrgId: w.orgId, agentOrgGrantAgentId: importedId },
+    });
+    const { blocked, result } = await whileAgentLocked(importedId, () => create(importedId));
+    expect(blocked, 'createGrant waited for a lock on the revoked-licence agent').toBe(false);
+    expect(result.errors?.[0]?.extensions?.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
+    expect(await grantCount()).toBe(0);
+  });
+
   it('foreign, deleted and unknown ids answer the identical error, on GraphQL and over MCP', async () => {
     const [foreign, deleted, unknown] = [await create(foreignId), await create(deletedId), await create(unknownId)];
     expect(unknown.errors[0].extensions.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
@@ -135,6 +153,7 @@ describe('#8380: the manager arm takes no lock on an agent the App may not name'
     expect(u).toMatch(/^\[grant_holder_not_allowed\]/);
     expect(f).toBe(u);
     expect(d).toBe(u);
+    for (const id of [foreignId, deletedId, unknownId]) expect(u).not.toContain(id);
     expect(await grantCount()).toBe(0);
   });
 
