@@ -49,6 +49,8 @@ export async function globalSearch(
   const degraded: string[] = [];
   const q = (params.query ?? '').trim().slice(0, MAX_QUERY_LEN);
   if (q === '') return { hits: [], total: 0, degraded };
+  // hadron-internal#207: a worker session's credential that reaches no owner finds nothing (fail closed).
+  if (principal.credentialOwner === null) return { hits: [], total: 0, degraded };
 
   const { fields } = classifyQuery(q, params.fields);
   const fieldSet = new Set(fields);
