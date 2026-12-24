@@ -1,4 +1,4 @@
-// memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
+// memoryQueries — extracted from resolvers.ts Query (split step 3).
 import { GraphQLError } from 'graphql';
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -18,6 +18,8 @@ import {
   shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
+  resolveMemoryIdOrNull,
+  readableMemoryIdOrNull,
   resolveNodeReadableMemoryRef,
   isMemoryReadableCached,
   MEMORY_INCLUDE,
@@ -105,12 +107,7 @@ async function graphCursorWindow(
 ): Promise<{ window: ListWindow; memoryId: string | null } | null> {
   if (after == null) return null;
   if (offset != null || clampGraphTake(limit) < 1) throw graphCursorRefusal();
-  let memoryId: string | null = null;
-  try {
-    ({ id: memoryId } = await resolveMemoryRef(ctx.db, memoryRef));
-  } catch (e) {
-    if (!(e instanceof MemoryNotFoundError)) throw e;
-  }
+  const memoryId = await resolveMemoryIdOrNull(ctx, memoryRef); // exactly the offset path's resolution, errors included
   const window = listPageArgs({ first: clampGraphTake(limit), after }, `${list}:${memoryId ?? '-'}`, 'loc-asc-id-asc', GRAPH_PAGE_MAX);
   return { window, memoryId };
 }
@@ -118,12 +115,6 @@ async function graphCursorWindow(
 /** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
 const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string, take: number, offset: number): ListWindow =>
   ({ take, offset, after: null, scope: `${list}:${memoryId}`, order: 'loc-asc-id-asc' });
-
-/** The cursor path's read gate: the node-content gate `resolveReadableMemoryId` applies, for an id already resolved. */
-async function readableGraphMemoryId(ctx: Context, memoryId: string | null): Promise<string | null> {
-  if (!memoryId) return null;
-  return (await getAccessibleMemoryIds(ctx, memoryId)).includes(memoryId) ? memoryId : null;
-}
 
 /** The `loc, id` boundary after a cursor's last row; `loc` is unique per memory, the id makes the order total. */
 const afterGraphRow = (w: ListWindow | undefined) =>
@@ -736,7 +727,7 @@ export const memoryQueries = {
       // memories answer the same page: the flag creates no existence oracle. A cursor is not looked at either (#471).
       if (graphViewDisabled()) return { nodes: [], total: 0 };
       const cursor = await graphCursorWindow(ctx, 'memoryNodes', memoryRef, { limit, offset, after });
-      const resolvedId = cursor ? await readableGraphMemoryId(ctx, cursor.memoryId) : await resolveReadableMemoryId(ctx, memoryRef);
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { nodes: [], total: 0 };
 
       const take = clampGraphTake(limit);
@@ -859,7 +850,7 @@ export const memoryQueries = {
       // #2990: graph view off (default); see memoryNodes.
       if (graphViewDisabled()) return { edges: [], total: 0 };
       const cursor = await graphCursorWindow(ctx, 'memoryEdges', memoryRef, { limit, offset, after });
-      const resolvedId = cursor ? await readableGraphMemoryId(ctx, cursor.memoryId) : await resolveReadableMemoryId(ctx, memoryRef);
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { edges: [], total: 0 };
 
       const take = clampGraphTake(limit);

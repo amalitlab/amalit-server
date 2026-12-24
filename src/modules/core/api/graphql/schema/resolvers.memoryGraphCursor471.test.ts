@@ -75,7 +75,7 @@ async function walk(k: (typeof KINDS)[number], limit: number, between?: (pageNo:
     const page = await k.call({ memoryRef: mem.id, limit, ...(after ? { after } : {}) });
     const rows = k.rows(page);
     seen.push(...rows.map((r: any) => r.loc));
-    expect(page.total).toBeGreaterThanOrEqual(0);
+    expect(page.total).toBeGreaterThan(0); // exact totals are pinned where no row changes between pages
     if (page.nextCursor == null) return seen;
     expect(typeof page.nextCursor).toBe('string');
     after = page.nextCursor;
@@ -258,5 +258,26 @@ describe('the SDL names the contract', () => {
     expect(field('Query', query)?.arguments?.map((a) => a.name.value)).toEqual(['memoryRef', 'limit', 'offset', 'after']);
     const next = field(page, 'nextCursor');
     expect((next!.type as any).kind).toBe('NamedType');
+  });
+});
+
+describe('resolution errors and an empty cursor (blind review of #8361)', () => {
+  it.each(KINDS)('$kind: a malformed memory ref fails the same with and without a cursor, as the offset path does', async (k) => {
+    const withoutCursor = await refusal(k.call({ memoryRef: 'not-a-urn', limit: 2 }));
+    const withBadCursor = await refusal(k.call({ memoryRef: 'not-a-urn', limit: 2, after: 'garbage' }));
+    expect(withBadCursor).toEqual(withoutCursor);
+  });
+
+  it.each(KINDS)('$kind: after: "" is a malformed cursor, refused, never read as no cursor', async (k) => {
+    expect((await refusal(k.call({ memoryRef: mem.id, limit: 2, after: '' }))).code).toBe('BAD_USER_INPUT');
+  });
+
+  it('edges: an edge whose endpoint was soft-deleted between pages is neither skipped nor repeated among the live ones', async () => {
+    const first = await edgesOf({ memoryRef: mem.id, limit: 3 });
+    await db.node.updateMany({ where: { id: nodeRows[5].id }, data: { deletedAt: new Date() } }); // kills e.05 and e.06
+    const rest: string[] = [];
+    let after: string | null = first.nextCursor;
+    for (let i = 0; after && i < 20; i++) { const p = await edgesOf({ memoryRef: mem.id, limit: 3, after }); rest.push(...p.edges.map((e: any) => e.loc)); after = p.nextCursor; }
+    expect([...first.edges.map((e: any) => e.loc), ...rest]).toEqual(['e.01', 'e.02', 'e.03', 'e.04', 'e.07', 'e.08', 'e.09', 'e.10']);
   });
 });
