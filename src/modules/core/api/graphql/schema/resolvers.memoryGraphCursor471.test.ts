@@ -16,14 +16,14 @@ import { parse, type ObjectTypeDefinitionNode } from 'graphql';
 
 // The core module's own resolvers, not the assembled server: a core test must not import the composition (#6867).
 const Q = memoryQueries as any;
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-gc' });
 const nodesOf = (args: any, c: Context = admin()) => Q.memoryNodes(null, args, c);
 const edgesOf = (args: any, c: Context = admin()) => Q.memoryEdges(null, args, c);
 /** A db that fails the test on ANY use: a refusal judged "before any read" must not touch it. */
 const untouchable = (): Context => ({
   db: new Proxy({}, { get: (_t, prop) => { throw new Error(`db.${String(prop)} touched`); } }) as never,
-  userId: 'someone', roles: ['ADMIN'],
+  userId: 'someone', roles: ['ADMIN'], workerCredential: null,
 });
 
 let mem: { id: string; urn: string };
