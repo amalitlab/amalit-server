@@ -142,7 +142,9 @@ describe('who is told that one account became another', () => {
       const { id, from } = await assigned();
       const seen = await effectiveFor(id, who === 'an anonymous' ? as(undefined) : as(otherOrgUser.id));
       expect(seen.id).toBe(from.id);
-      expect(seen.actor).toMatchObject({ id: from.id });
+      // An anonymous caller is named no user at all (the actor gate); a signed-in reader gets the stored account.
+      if (who === 'an anonymous') expect(seen.actor).toBeNull();
+      else expect(seen.actor).toMatchObject({ id: from.id });
     });
 
     it.each(['retired', 'surviving'] as const)('a reader of only the %s account is shown the stored routing, on the fields and in the list filter', async end => {
