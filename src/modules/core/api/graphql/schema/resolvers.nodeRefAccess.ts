@@ -1,8 +1,24 @@
 import type { Context, ContextBase } from './resolvers.helpers.js';
-import { isMemoryReadableCached, nodeBranchScopes } from './resolvers.helpers.js';
+import { isMemoryReadableCached, nodeBranchScopes, requireMemoryWriteAccess } from './resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type ContextMemoryFacts } from '../../../lib/entityRef/nodeRef.js';
 import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
+
+/**
+ * #48: a caller the memory's WRITE gate admits for this node already holds the node's address (a metadata-only write into an
+ * install memory, an App run's prefix-scoped write grant #2484), so it is not an existence oracle and its write must still
+ * resolve; the write door then decides the rest. Only an ordinary denial counts as "no"; any other error propagates.
+ */
+async function maySeeThroughWrite(ctx: ContextBase, memoryId: string, loc: string): Promise<boolean> {
+  try {
+    await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, memoryId, { loc, verb: 'update' });
+    return true;
+  } catch (error) {
+    if (isAuthorizationDenial(error)) return false;
+    throw error;
+  }
+}
 
 /**
  * Apply the node-content gate before exposing an ambiguous historical URN.
@@ -19,18 +35,23 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
  * is the node-content gate the point read uses (`isMemoryReadableCached`, which includes a gate that admits only a NAMED memory,
  * such as an App key's PUBLIC knowledge read #3306, plus a `branch` grant containing the loc), so nothing a caller can read
  * today stops resolving. A caller that then runs a stricter gate of its own keeps it.
+ *
+ * `concealUnreadable: false` is the ONE opt-out, for the two run doors whose refusal order is ruled (runTask, importNode(taskRef:):
+ * #5077 acceptance 2 and 3, #7701): they keep answering FORBIDDEN / ENTRY_NOT_IN_ORG for an entry node the caller cannot read. That
+ * is a known residual oracle, filed as a follow-up with a ruling request; do not copy the opt-out to a new caller.
  */
 export async function resolveNodeRefForCaller(
   ctx: ContextBase,
   ref: string,
   contextMemoryId?: string,
-  options?: { includeDeleted?: boolean; contextFacts?: ContextMemoryFacts },
+  options?: { includeDeleted?: boolean; contextFacts?: ContextMemoryFacts; concealUnreadable?: boolean },
 ): Promise<{ id: string }> {
   try {
     const resolved = await resolveNodeRef(ctx.db, ref, contextMemoryId, options);
     const at = await ctx.db.node.findUnique({ where: { id: resolved.id }, select: { memoryId: true, loc: true } });
-    if (at && !(await isMemoryReadableCached(ctx, at.memoryId)
-      || branchAdmitsLoc((await nodeBranchScopes(ctx)).get(at.memoryId), at.loc))) {
+    if (at && options?.concealUnreadable !== false && !(await isMemoryReadableCached(ctx, at.memoryId)
+      || branchAdmitsLoc((await nodeBranchScopes(ctx)).get(at.memoryId), at.loc)
+      || await maySeeThroughWrite(ctx, at.memoryId, at.loc))) {
       throw new NodeNotFoundError(ref);
     }
     return resolved;
