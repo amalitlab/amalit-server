@@ -14,7 +14,7 @@ const row = () => db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'C
 const line = (configured: string, stored: string) =>
   `rate_limit_credentials_mode_differs: RATE_LIMIT_CREDENTIALS_MODE is ${configured} but the stored CREDENTIALS policy row is ${stored}; `
   + 'the row is unchanged (the variable applies only when the row is created; change the row with setRateLimitPolicy)';
-let warn: ReturnType<typeof vi.spyOn>;
+let warn: { mock: { calls: unknown[][] }; mockClear(): void; mockRestore(): void };
 /** Every console.warn line about this variable: the pins count them, so an unrelated warn cannot pass or fail one. */
 const modeLines = () => warn.mock.calls.map(c => c.map(String).join(' ')).filter(s => s.includes('RATE_LIMIT_CREDENTIALS_MODE'));
 
