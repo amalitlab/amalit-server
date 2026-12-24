@@ -342,6 +342,25 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
     expect(passLog(warn)[0].deadlineMs).toBe(1000);
   });
 
+  it('a sweep batch that failed and ran out of time is not carried: the next sweep starts after it, not at it', async () => {
+    workers = await mkWorkers(6);
+    let failedOnce = false;
+    const flaky = new Proxy(db, { get(target, prop, recv) {
+      const v = Reflect.get(target, prop, recv);
+      if (prop !== '$transaction') return typeof v === 'function' ? v.bind(target) : v;
+      return (...a: unknown[]) => {
+        if (!failedOnce) { failedOnce = true; return Promise.reject(new Error('transient')); }
+        return (v as (...x: unknown[]) => unknown).apply(target, a);
+      };
+    } }) as typeof db;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let t = 0;
+    const clockMs = () => (t += 10);
+    await expect(recordCeilingHolds(flaky, appId, [], at(0), floorMs, { batchSize: 3, deadlineMs: 1, clockMs })).rejects.toThrow('transient');
+    // The failed batch is workers[0..2]; the sweep carries on from the batch after it. Carried at it, the same batch would fail again for ever.
+    expect(passLog(warn)[0].sweepUnreached).toEqual(workers.slice(3));
+  });
+
   it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
     workers = await mkWorkers(12);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
