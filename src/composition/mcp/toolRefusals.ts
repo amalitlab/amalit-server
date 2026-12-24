@@ -9,7 +9,7 @@ import type { GraphQLError } from 'graphql';
 import { refusalResult, type ToolRefusalResult } from '../../modules/core/mcp/toolError.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../../modules/platform/lib/sessionSuperseded.js';
 import { TemplateArgsTooDeepError } from '../../modules/platform/lib/templateArgs.js';
-import { memoryLayerToolRefusal } from './memoryLayerToolRefusal.js';
+import { memoryOnlyToolRefusal } from './memoryOnlyToolRefusal.js';
 
 /** #5750: `args` nested past 32 levels, in the same shape at every run tool, whichever door raised it. */
 function templateArgsDepthResult(error: TemplateArgsTooDeepError) {
@@ -23,8 +23,8 @@ function supersededResult(error: GraphQLError) {
 /** The slot `toolRefusal` of `core`: the answer for one of the three classes above, or null for any other error. */
 export function moduleToolRefusal(error: unknown): ToolRefusalResult | null {
   if (isSessionSupersededError(error)) return supersededResult(error);
-  // #700, the federated URN: the memory-only server's answer, the same function (`memoryLayerToolRefusal.ts`, #6899).
-  const lower = memoryLayerToolRefusal(error);
+  // #700, the federated URN: the memory-only server's answer, the same function (`memoryOnlyToolRefusal.ts`, #6899).
+  const lower = memoryOnlyToolRefusal(error);
   if (lower) return lower;
   if (error instanceof TemplateArgsTooDeepError) return templateArgsDepthResult(error);
   return null;

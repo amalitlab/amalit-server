@@ -759,7 +759,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // acknowledging the sidecar's at-least-once delivery.
   mountWebFetchEventRoutes(app);
 
-
   // ---------------------------------------------------------------------------
   // MCP endpoint (Streamable HTTP transport)
   // ---------------------------------------------------------------------------

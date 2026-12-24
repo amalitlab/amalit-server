@@ -1,10 +1,10 @@
 /**
  * The entries of the client-error register (#6871, cor:api:260:01) whose classes belong to `shared`, `auth`, `core` and the
  * composition: the errors a server of `auth` and `core` alone can meet. hadron-server#6899 (pull request 4): the memory-only
- * server fills `core`'s slot `clientErrorMappings` with {@link MEMORY_LAYER_CLIENT_ERROR_MAPPINGS}; the full server's list
+ * server fills `core`'s slot `clientErrorMappings` with {@link MEMORY_ONLY_CLIENT_ERROR_MAPPINGS}; the full server's list
  * (`clientErrorMappings.ts`) is built from these same entries, with the entries of the modules above `core` among them, in
  * the order the list had. So a refusal both servers can meet is answered by the same entry, and in the same order of
- * precedence, on both (`src/composition/test/memoryOnlyAnswers6899.test.ts` holds the two lists in step).
+ * precedence, on both (`src/composition/test/memoryOnlyImports6899.test.ts` holds the two lists in step).
  *
  * This file loads nothing of a module above `core` (`src/composition/test/memoryOnlyImports6899.test.ts`).
  */
@@ -205,7 +205,7 @@ export const entityNotFound: ClientErrorMapping = mapping(
 );
 
 /** The memory-only server's list: these entries in the order the full server's list has them. */
-export const MEMORY_LAYER_CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
+export const MEMORY_ONLY_CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   taskRoleNotRunnable,
   nodeContentTooLarge,
   ownerLimitReached,

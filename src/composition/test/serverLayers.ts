@@ -5,9 +5,11 @@
  * - {@link layersOf}: one line a layer, independent of Node's list of HTTP methods. `app.all` registers one handler for every
  *   method the running Node knows (Node 22 added `QUERY`), so a route that answers every method is written `ALL`, and its
  *   handler counted once.
- * - {@link layerIdentities}: the same lines, each with a digest of its handler's source, so two servers' layers are compared by
- *   what runs, not by name: two closures of the same mount function have the same source and the same digest; a handler of
- *   another function, under the same name and path, has another.
+ * - {@link layerIdentities}: the same lines, each with a digest of its handler's source text (`Function.prototype.toString`),
+ *   so two servers' layers are compared by the function that runs, not by name: two closures of the same mount function have
+ *   the same source and the same digest; a handler of another function, under the same name and path, has another. The digest
+ *   does NOT see the closure: two closures of one function over different values (another database, another option) have the
+ *   same digest, so what a handler was handed is pinned by the tests that call it, not here.
  * - {@link MOUNT_SWITCHES}: the environment the pins build a server in. Every variable that decides what is mounted is set,
  *   so the list does not depend on the shell it runs in (`serverFrame6899.test.ts` pins that no other switch changes it).
  */
@@ -26,6 +28,7 @@ export const MOUNT_SWITCHES: Readonly<Record<string, string>> = {
 
 const EVERY_METHOD = METHODS.map((m) => m.toLowerCase());
 
+/** A digest of the handler's source text only: not of the variables it closes over. */
 function digest(handle: Handle): string {
   return createHash('sha256').update(Function.prototype.toString.call(handle)).digest('hex').slice(0, 12);
 }

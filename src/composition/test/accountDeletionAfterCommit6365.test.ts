@@ -76,6 +76,29 @@ describe('a callback left for after the commit never fails the deletion', () => 
   });
 });
 
+describe('the full server\'s purge of the erased person\'s file objects (#8311)', () => {
+  it('runs after the commit, and a purge that rejects is logged, never unhandled, and leaves the erasure committed', async () => {
+    const own = await db.memory.create({ data: { class: 'private', userId: ana, ownerUserId: ana, name: 'Files', urn: 'ana-ac6365:files' } });
+    const storageKey = `erase8311/${own.id}/file.txt`;
+    await db.asset.create({ data: { memoryId: own.id, filename: 'file.txt', mimeType: 'text/plain', sizeBytes: 1, storageKey } });
+    // The purge catches every object delete; its own audit line is what can reject it. Make that throw.
+    const audited: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => {
+      if (typeof line === 'string' && line.includes('"eventType":"asset"')) { audited.push(line); throw new Error('audit sink down'); }
+    });
+    const errors: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+
+    await expect(deleteUserAccount(db, { targetUserId: ana, actorUserId: ana })).resolves.not.toThrow();
+    await vi.waitFor(() => expect(errors.filter((line) => line.includes('purge of the erased person'))).toHaveLength(1));
+
+    expect(audited.some((line) => line.includes(storageKey) || line.includes(`deleteUserAccount(${ana})`))).toBe(true);
+    expect(await db.memory.count({ where: { id: own.id } })).toBe(0);
+    expect((await db.user.findUniqueOrThrow({ where: { id: ana } })).deletedAt).not.toBeNull();
+    expect(errors.join('\n')).not.toContain('audit sink down');
+  });
+});
+
 /** Every non-test source file under `dir` that contains `needle`. */
 function sourcesWith(dir: string, needle: RegExp): string[] {
   const found: string[] = [];
