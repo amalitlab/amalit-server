@@ -316,3 +316,26 @@ it('fresh chat serving preserves PUBLIC and own-Agent controls outside the perso
  await serveAgentBootPrompt(db,own.id,'OWN CONTROL');
  expect((await serveChatPrompt(db,own,null,null,context())).text).toContain('OWN CONTROL');
 });
+// #8319 (N2, from #3631/#3626): a later turn of a SHARED chat of an ORGANIZATION App, after the participant loses App membership
+// (the Agent's organisation membership stays). Today's outcome is the typed FORBIDDEN from the chat's host write check
+// (`requireChatHostWrite`), before anything is written: no user message, no node, and no organization text in the error.
+// Pin only; whether this should be the concealed AGENT_NOT_FOUND is the refusal policy of #8321, not decided here.
+it('a later shared chat turn after App membership loss is refused FORBIDDEN, persists nothing and returns no org text (#8319)',async()=>{
+ await seedChatConversation();
+ const orgApp=await db.app.create({data:{id:generateId(),organizationId:orgId,name:'Org App',urn:'publisher1148.test:orgapp'}});
+ await db.appAgent.create({data:{appId:orgApp.id,agentId}});
+ await db.orgMember.create({data:{organizationId:orgId,userId:outsiderId,role:'READER'}});
+ await db.appMember.create({data:{appId:orgApp.id,userId:outsiderId,role:'member'}});
+ const caller={...context(outsiderId),appId:orgApp.id};
+ const started=await mutation.startChat({}, {agentRef: agentId,scope:'shared'},caller);
+ expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ expect((await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Member control'},caller)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ await db.appMember.deleteMany({where:{appId:orgApp.id,userId:outsiderId}});
+ expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:outsiderId,deletedAt:null}})).not.toBeNull();
+ const nodes=await db.node.count();
+ const refused=await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Continue'},caller).then(()=>null,(error:unknown)=>error);
+ expect(refused).toMatchObject({extensions:{code:'FORBIDDEN'}});
+ expect(JSON.stringify(refused)+String((refused as Error).message)).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await db.node.count()).toBe(nodes);
+ expect(await db.node.count({where:{content:'Continue'}})).toBe(0);
+});
