@@ -1,9 +1,9 @@
 /**
  * #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): which `system` rows hold an Agent's
  * instructions, asked of the register (`definitionManagers.liveAgentDefinitionMemoryIds`): a live Agent points at them. A platform
- * ADMIN/OWNER's role shortcut, on GraphQL and MCP, read and write, skips exactly these rows; it still covers a `system`
- * row no live Agent points at (a deleted Agent's, or one never attached), which is nobody's instructions and which the
- * rulings leave as it was. Every other class is never a definition.
+ * ADMIN/OWNER's role shortcut, on GraphQL and MCP, read and write, skips exactly these rows. The WRITE shortcut still
+ * covers a `system` row no live Agent points at (a deleted Agent's, or one never attached), which is nobody's
+ * instructions. The READ shortcut does not (hadron-internal#32, cor:acl:120:01): it follows the record gate. Every other class is never a definition.
  */
 import { memoryAccessRules } from './memoryAccessRules.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';

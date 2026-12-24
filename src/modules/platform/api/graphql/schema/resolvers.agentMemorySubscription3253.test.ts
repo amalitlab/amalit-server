@@ -107,9 +107,14 @@ for (const kind of ['personal', 'private', 'group', 'system', 'app', 'app-scoped
     await db.user.update({ where: { id: caller }, data: { roles: ['ADMIN'] } });
     const admin = ctx(caller, ['ADMIN']);
     const baseline = await refusal(link('read', 'addMemoryToAgent', admin));
-    const expected = ['personal', 'private', 'app'].includes(kind) ? 'UNSUPPORTED_MEMORY_CLASS'
-      : kind === 'system' ? 'BAD_USER_INPUT' : 'FORBIDDEN';
-    expect(JSON.parse(baseline).extensions.code).toBe(expected);
+    // hadron-internal#32: this `system` row names no live Agent, so the record gate does not open it for the platform
+    // admin; the link answers as for a memory that does not exist, not as a class that cannot be linked.
+    if (kind === 'system') {
+      expect(baseline).toContain('MEMORY_NOT_FOUND');
+    } else {
+      const expected = ['personal', 'private', 'app'].includes(kind) ? 'UNSUPPORTED_MEMORY_CLASS' : 'FORBIDDEN';
+      expect(JSON.parse(baseline).extensions.code).toBe(expected);
+    }
     if (kind === 'app-scoped') expect(JSON.parse(baseline).extensions.reason).toBe('APP_SCOPED_ATTACH');
     await subscribe('CONTRIBUTOR');
     expect(await refusal(link('read', 'addMemoryToAgent', admin))).toBe(baseline);
