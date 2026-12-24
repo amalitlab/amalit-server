@@ -103,12 +103,12 @@ describe('#40, #5481: an approval verdict is charged for the asked revision only
     await mk('q', '{{> t rev=20 approved}}');
   });
 
-  // Loaded: the target row (100), the verdict's live row (1 + 100) and the asked revision (1 + 100) = 302.
+  // Loaded: the root (23), the target row (100), the verdict's live row (1 + 100) and the asked revision (1 + 100) = 325.
   it('loaded text: the asked revision is charged at the byte, and no other history row', async () => {
-    expect(await readUnder('p', { maxLoadedBytes: 302 })).toMatchObject({ content: 'H'.repeat(100), limit: null });
-    expect(await readUnder('p', { maxLoadedBytes: 301 })).toMatchObject({ content: null, limit: 'loaded' });
-    expect(await readUnder('q', { maxLoadedBytes: 302 })).toMatchObject({ content: BROKEN_INCLUDE_NOTICE, limit: null });
-    expect(await readUnder('q', { maxLoadedBytes: 301 })).toMatchObject({ content: null, limit: 'loaded' });
+    expect(await readUnder('p', { maxLoadedBytes: 325 })).toMatchObject({ content: 'H'.repeat(100), limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 324 })).toMatchObject({ content: null, limit: 'loaded' });
+    expect(await readUnder('q', { maxLoadedBytes: 325 })).toMatchObject({ content: BROKEN_INCLUDE_NOTICE, limit: null });
+    expect(await readUnder('q', { maxLoadedBytes: 324 })).toMatchObject({ content: null, limit: 'loaded' });
   });
 
   // Lookups: the target (1), the verdict's live row, revision and memories (3), the default data node (1) = 5.
