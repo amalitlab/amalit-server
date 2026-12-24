@@ -218,6 +218,29 @@ describe('hadron-internal#210: the scope reads ask the credential\'s owner bound
     }
   }, 60_000);
 
+  it('a second App of "home": the point read, scopeExplain and the list agree on its scope, and on the one of an App of "away" beside it', async () => {
+    const second = await db.app.create({ data: { organizationId: home.orgId, name: 'home app 2', urn: `${home.urn}:app2` } });
+    await db.appMember.create({ data: { appId: second.id, userId: holder, role: 'owner' } });
+    const mine = (await db.scope.create({ data: { name: 'home-app2', appId: second.id } })).id;
+    const listed = ids(await graphql(cred, SCOPES));
+    expect(listed).toContain(mine);
+    expect(await graphql(cred, SCOPE, { r: mine })).toBe(`OK {"scope":{"id":"${mine}"}}`);
+    expect(await graphql(cred, EXPLAIN, { r: mine })).toBe(`OK {"scopeExplain":{"scope":{"id":"${mine}"}}}`);
+    for (const id of [mine, homeScopes.app, awayScopes.app]) expect(listed.includes(id), id).toBe((await graphql(cred, SCOPE, { r: id })) === `OK {"scope":{"id":"${id}"}}`);
+  }, 60_000);
+
+  it('the credential of a platform administrator is bounded all the same: no scope of "away" on the point read, scopeExplain or the list', async () => {
+    await db.user.update({ where: { id: holder }, data: { roles: ['ADMIN'] } });
+    for (const id of outside()) {
+      expect(await graphql(cred, SCOPE, { r: id })).toBe(NOT_FOUND);
+      expect(await graphql(cred, EXPLAIN, { r: id })).toBe('OK {"scopeExplain":null}');
+    }
+    const listed = ids(await graphql(cred, SCOPES));
+    for (const id of outside()) expect(listed).not.toContain(id);
+    expect(listed).toEqual(expect.arrayContaining([homeScopes.app, homeScopes.agent, homeScopes.publicAgent]));
+    for (const id of outside()) expect(await graphql(key, SCOPE, { r: id })).toBe(`OK {"scope":{"id":"${id}"}}`);
+  }, 60_000);
+
   it('a caller without the credential is unchanged: the holder\'s key, and a platform administrator\'s, read every scope of both kinds', async () => {
     await db.user.update({ where: { id: holder }, data: { roles: ['ADMIN'] } });
     const all = [homeScopes.app, homeScopes.agent, awayScopes.app, awayScopes.agent];

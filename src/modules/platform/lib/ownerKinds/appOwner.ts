@@ -116,7 +116,8 @@ export const appOwnerKind: OwnerKind = {
       // `isAppParticipant` narrows the point read), on every arm, the platform administrator's too; none when it reaches no App.
       if (!where || !credentialIsNarrowed(ask.ctx)) return where;
       const reach = ask.ctx.workerCredential?.id ? await sessionCredentialAppWhere(ask.ctx.db, ask.ctx.workerCredential.id) : null;
-      return reach ? { ...where, AND: [{ app: reach }] } : { id: { in: [] } };
+      // Closed on none: the Agent kind keeps its PUBLIC arm, an App has none.
+      return reach ? { ...where, AND: [...[where.AND ?? []].flat(), { app: reach }] } : { id: { in: [] } };
     },
     inOrganizationWhere: async ({ organizationId }) => ({ app: { organizationId } }),
   },

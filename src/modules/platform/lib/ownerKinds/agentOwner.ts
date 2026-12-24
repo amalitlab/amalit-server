@@ -81,7 +81,7 @@ export const agentOwnerKind: OwnerKind = {
       // The same narrowing as a filter, on every arm (the platform administrator's too): PUBLIC, or the credential's reach.
       if (!where || !credentialIsNarrowed(ask.ctx)) return where;
       const reach = ask.ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ask.ctx.db, ask.ctx.workerCredential.id) : null;
-      return { ...where, AND: [{ agent: { OR: [{ visibility: 'PUBLIC' }, ...(reach ? [reach] : [])] } }] };
+      return { ...where, AND: [...[where.AND ?? []].flat(), { agent: { OR: [{ visibility: 'PUBLIC' }, ...(reach ? [reach] : [])] } }] };
     },
     inOrganizationWhere: async ({ organizationId }) => ({ agent: { organizationId } }),
   },
