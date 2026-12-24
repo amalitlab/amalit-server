@@ -129,6 +129,12 @@ describe('INSERT guard: a row arrives pending (the database half of ruling 0099)
       expect(await query('SELECT id FROM grants')).toHaveLength(0);
     });
   }
+  // #8366: the issuer is set only by the activation (cor:acl:140:04), never named at insert. A REAL user, so the refusal is the
+  // guard's and not the foreign key's.
+  it('issuer_user_id set at insert is refused, even naming a real user', async () => {
+    await refused(insertGrant(w, { issuer_user_id: w.userId }), /grants must arrive pending/);
+    expect(await query('SELECT id FROM grants')).toHaveLength(0);
+  });
   it('an INSERT ... ON CONFLICT upsert cannot activate an existing row either', async () => {
     const id = await insertGrant(w);
     await refused(exec(`INSERT INTO grants (id, app_id, user_id, action, action_values, reason, created_at, updated_at, activated_at)
