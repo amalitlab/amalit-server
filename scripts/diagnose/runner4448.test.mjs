@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 // One run.sh run is capped at this many ms (boundedRun, whole process group); a test that makes N runs needs N times this, not vitest's 5 s default (set file-wide below).
 const RUN_CAP_MS = 20_000;
 // #8339: the default 5 s fails a test that makes two runs when each fork is slow (the pre-settle test on #8170). Every test
-// here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test, five).
+// here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test's `5 * RUN_CAP_MS`).
 vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
 
 // #8339: one bounded run of a command. The command runs in its own process group, with its output in files rather
@@ -23,18 +23,24 @@ vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
 const GROUP_RUNNER = `
 const { spawn } = require('node:child_process');
 const { openSync } = require('node:fs');
+const { writeFileSync } = require('node:fs');
 const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
 const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
 let timedOut = false;
 const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
-const t = setTimeout(() => { timedOut = true; killGroup(); }, Number(capMs));
-c.on('exit', (code) => { clearTimeout(t); killGroup(); process.exit(timedOut ? 124 : (code ?? 128)); });
+const t = setTimeout(() => { timedOut = true; writeFileSync(outFile + '.timedout', '1'); killGroup(); }, Number(capMs));
+// The outer spawnSync backstop signals this runner, not the workload: take the group down with it.
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { writeFileSync(outFile + '.timedout', '1'); killGroup(); process.exit(124); });
+c.on('error', () => { clearTimeout(t); process.exit(127); });
+c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); process.exit(code ?? (signal ? 128 : 1)); });
 `;
 function boundedRun(cmd, args, { env, capMs = RUN_CAP_MS, dir }) {
+  // run.out and run.err are overwritten by each run and read straight after it; the .timedout marker says the cap fired, out of band of the exit status.
   const outFile = join(dir, 'run.out'), errFile = join(dir, 'run.err');
+  rmSync(outFile + '.timedout', { force: true });
   const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, stdio: 'ignore', timeout: capMs + 10_000 });
   const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
-  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: r.status === 124 || r.signal !== null };
+  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: existsSync(outFile + '.timedout') || r.signal !== null };
 }
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
@@ -367,20 +373,23 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
 // #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
 // ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
 // pipes, would hold the shard until the CI watchdog's 40 minutes.
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// A killed child is a zombie until its parent reaps it, and a container may have no reaping init: a zombie is dead.
+const alive = (pid) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
+};
 test('a hung child that ignores TERM fails its run at the cap and leaves no process behind', () => {
   const f = fixture('hang');
   try {
     const t0 = Date.now();
     const r = f.run({ capMs: 1500 });
-    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(Date.now() - t0).toBeLessThan(15_000);   // the old harness returned at its 20 s cap
     expect(r.timedOut).toBe(true);
     expect(r.status).not.toBe(0);
     const pid = Number(readFileSync(join(f.dir, 'hang.pid'), 'utf8'));
     for (let i = 0; i < 20 && alive(pid); i++) spawnSync('/bin/sleep', ['0.1']);
     expect(alive(pid)).toBe(false);
   } finally {
-    if (existsSync(join(f.dir, 'hang.pid'))) { try { process.kill(Number(readFileSync(join(f.dir, 'hang.pid'), 'utf8')), 'SIGKILL'); } catch {} }
     f.clean();
   }
 }, 15_000);
