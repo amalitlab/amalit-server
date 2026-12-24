@@ -1947,6 +1947,24 @@ export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}
 const ENDS_ITEM_SHAPE = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/;
 const ENDS_TOP_SHAPE = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/;
 
+/** {@link lastBlankLineOf}'s memo: the last text asked about and its answer. */
+let lastBlankText: string | null = null;
+let lastBlankAt = -1;
+/** The start of the text's last blank line (one between two line breaks), or -1: found by one backward scan per text, so many walks over one text cost one scan. */
+function lastBlankLineOf(text: string): number {
+  if (text === lastBlankText) return lastBlankAt;
+  let at = -1;
+  for (let end = text.length; ;) {
+    const st = text.lastIndexOf('\n', end - 1);
+    if (st === -1) break;
+    if (end < text.length && /^[ \t]*\r?$/.test(text.slice(st + 1, end))) { at = st + 1; break; }
+    end = st;
+  }
+  lastBlankText = text;
+  lastBlankAt = at;
+  return at;
+}
+
 /**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
@@ -2058,28 +2076,16 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   let breakAfterPara = false;
   // Whether a line with a marker and two blanks or more after it opened no item here (see the closed top-level fence below).
   let markerBlanksDoubt = false;
+  // Whether the line above the range opens an HTML block that CommonMark runs down to a blank line, and one follows the line ending at `e`
+  // (anywhere in the text, past the range too): CommonMark then holds that line as HTML, where marked may read a thematic break with tabs
+  // (E001's LOCAL delta at a99c4fdc: `</textarea>` / `- -\t-` / `  ```` / blank / ` ````). The line above is read once per walk; the last
+  // blank line once per text ({@link lastBlankLineOf}), as a walk runs once per end tag (E001's LOCAL delta at 1d8e7e77, F1).
+  const htmlAbove = from >= 0 && text[from] === '\n' && ((above: string): boolean => HTML_BLOCK_START_LINE.test(above) ||
+    HTML_ONE_TAG_LINE.test(above.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '')))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
+  const htmlHoldsLine = (e: number): boolean => htmlAbove && e !== -1 && lastBlankLineOf(text) > e;
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
   // such line in the range is found once, on the first question, so each later one is a comparison (Jorge's BLIND delta at f093476c: a scan
   // per tab-break line made `a` / `_\t__` repeated quadratic).
-  // Whether the line above the range opens an HTML block that CommonMark runs down to a blank line, and one follows the line ending at `e`
-  // (anywhere in the text, past the range too): CommonMark then holds that line as HTML, where marked may read a thematic break with tabs
-  // (E001's LOCAL delta at a99c4fdc: `</textarea>` / `- -\t-` / `  ```` / blank / ` ````). Both found once per walk; the blank as the last one.
-  let lastBlank: number | undefined;
-  const htmlAbove = from >= 0 && text[from] === '\n' && ((above: string): boolean => HTML_BLOCK_START_LINE.test(above) ||
-    HTML_ONE_TAG_LINE.test(above.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '')))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
-  const htmlHoldsLine = (e: number): boolean => {
-    if (!htmlAbove || e === -1) return false;
-    if (lastBlank === undefined) {
-      lastBlank = -1;
-      for (let end = text.length; ;) {
-        const st = text.lastIndexOf('\n', end - 1);
-        if (st === -1) break;
-        if (end < text.length && /^[ \t]*\r?$/.test(text.slice(st + 1, end))) { lastBlank = st + 1; break; }
-        end = st;
-      }
-    }
-    return lastBlank > e;
-  };
   let lastUnderline: number | undefined;
   const underlineAhead = (e: number): boolean => {
     if (lastUnderline === undefined) {

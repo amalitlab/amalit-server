@@ -891,6 +891,14 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     neutraliseBodyEnd(body, () => undefined);
     expect(performance.now() - start).toBeLessThan(2_000);
   });
+  it('the last blank line is found once per text: `</textarea>` / `a` / `_\\t__` 16,000 times stays fast', () => {
+    // One walk runs per end tag, and a backward scan per walk for the last blank line took 39 s on this 304 KB body at 1d8e7e77 (E001's LOCAL
+    // delta, F1); once per text, about 0.2 s.
+    const body = `${'</textarea>\na\n_\t__\n'.repeat(16_000)}  ~~~`;
+    const start = performance.now();
+    neutraliseBodyEnd(body, () => undefined);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  }, 60_000);
 });
 
 // Xabat's ruling at #8210 (https://github.com/amalitlab/amalit-server/issues/6600#issuecomment-8020297689): option B. These 19 synthetic bodies
@@ -925,5 +933,29 @@ describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => 
 describe('#6600: a tab break under the end tag, a blank line after, where main loses marked', () => {
   it('loses marked only, as on main (E001\'s LOCAL delta at a99c4fdc)', () => {
     expect(losers(neutraliseBodyEnd("</textarea>\n- \t-\n+ \n- -\t--\n  ```\n-  _\t__\n\n   ```\n_\t__\n~~~\n==", () => undefined))).toEqual(['marked']);
+  });
+});
+
+// E001's 31 minimised bodies at a99c4fdc (issuecomment-8018643571, set 1), accounted for at Xabat's word (team chat #203108; the table is at
+// issuecomment-8021908265): the 15 not pinned elsewhere, each with the readers it loses after the pass (none loses one that main keeps).
+describe('#6600: the rest of E001\'s 31 minimised bodies at a99c4fdc', () => {
+  it.each([
+    ["kept", "</textarea>\n*  \n  ~~~\n</div>\n~~~", []],
+    ["fixed", "<\n1.  \n-\n  ```\n[b]:", []],
+    ["kept", "</textarea>\n* \t\n  ```\n\n[b]:\n```", []],
+    ["kept", "=\n</pre>\n* \t\n  ~~~", []],
+    ["kept", "- --\n[b]:\n  ~~~\n[b]:", []],
+    ["kept", "* **\n[b]:\n  ```\n[b]:", []],
+    ["kept", "=\n</pre>\n*  \n  ```", []],
+    ["fixed", "<\n|\n-  \n  ~~~\n[b]:", []],
+    ["fixed", "<\n- \t\n  ```\n[b]:", []],
+    ["kept", "-\t--\n    ~~~\n[b]:\n ```\n[b]:", []],
+    ["kept", "</textarea>\n1.  \n   ```\n<div\n```\n>", []],
+    ["kept", "</textarea>\n*  \n  ```\n<y>\n```\n\n```", []],
+    ["lost as on main", "</textarea>\n- \t\n\t```\n  ```\n\n-\n ```", ["marked"]],
+    ["kept", "[b]:\n</pre>\n*  \n  ~~~", []],
+    ["kept", "</textarea>\n*  \n  ```\n<div\n>\n```", []],
+  ] as const)('%s: %j', (_status, body, lost) => {
+    expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(lost);
   });
 });
