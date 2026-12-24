@@ -25,7 +25,7 @@
 //   or list it (`.provide(`, `.providers(`, `.unfilled(`, `.clearForTests(`), so a register read through an alias, a
 //   destructuring or a namespace (`ns.coreNeeds.use(...)`) counts. Any import that is not type-only loads its file.
 // - "Loads the composition" is strict: a chain of STATIC imports from the entry point to `src/composition/hooks.ts`
-//   in which every link is really executed. An `import()` further down does not count: the e2e sign-in script read a
+//   (or to the memory-only server's `src/composition/memoryOnly/fill.ts`, #6899; `COMPOSITIONS`) in which every link is really executed. An `import()` further down does not count: the e2e sign-in script read a
 //   slot before it lazily loaded the server (hadron-server#6261). Neither does an import the compiler erases: one
 //   whose names are all `type`, or whose names are never used as values in the file (this repository does not set
 //   `verbatimModuleSyntax`, so `tsc` and `tsx` both drop those). A bare `import '<path>'` always counts.
@@ -58,7 +58,12 @@ const SKIP_DIRS = new Set(['node_modules', 'generated', 'migrations']);
 const SOURCE = /\.(ts|mts|cts|mjs|cjs|js)$/;
 /** A register is filled or listed through these, never read. */
 const NOT_A_READ = new Set(['provide', 'providers', 'unfilled', 'clearForTests']);
-const COMPOSITION = 'src/composition/hooks.ts';
+/**
+ * The files that fill the registers: the full server's composition, and the memory-only server's (hadron-server#6899, pull
+ * request 4: a server of `auth` and `core` alone fills its registers itself and never loads `hooks.ts`). An entry point is
+ * composed when a chain of static imports reaches either.
+ */
+export const COMPOSITIONS = ['src/composition/hooks.ts', 'src/composition/memoryOnly/fill.ts'];
 const ENTRY_GUARD = /isProcessEntry\(|import\.meta\.url\s*===|process\.argv\[1\]|isMainModule|require\.main\s*===/;
 const JS_FILE = /\.(mjs|cjs|js)$/;
 /**
@@ -255,7 +260,7 @@ export function slotReach(root) {
   const composedBy = (entry) => {
     const seen = new Set([entry]);
     const q = [entry];
-    while (q.length) { const x = q.shift(); if (x === COMPOSITION) return true; for (const y of info.get(x)?.statics ?? []) if (!seen.has(y)) { seen.add(y); q.push(y); } }
+    while (q.length) { const x = q.shift(); if (COMPOSITIONS.includes(x)) return true; for (const y of info.get(x)?.statics ?? []) if (!seen.has(y)) { seen.add(y); q.push(y); } }
     return false;
   };
   const reaching = [];

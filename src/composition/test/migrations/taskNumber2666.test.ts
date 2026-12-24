@@ -8,12 +8,12 @@ import { Client } from 'pg';
 import { describe, it, expect } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { maintenanceUrl, withDbName, scratchDbName } from '../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, withHostOnly } from '../../../shared/test/dbWorkers.js';
 import { generateId } from '../../../shared/lib/id.js';
 
 const run = promisify(execFile);
 const original = resolve('prisma/migrations/20261027100000_agent_task_number/migration.sql');
-const psqlUrl = () => { const u = new URL(process.env.DATABASE_URL!); u.search = ''; return u.toString(); };
+const psqlUrl = () => withHostOnly(process.env.DATABASE_URL!);
 const postPush = () => run('psql', [psqlUrl(), '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-f', resolve('prisma/post-push.sql')], { timeout: 60_000 });
 
 async function fixture() {

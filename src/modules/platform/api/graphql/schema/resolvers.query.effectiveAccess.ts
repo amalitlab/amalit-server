@@ -6,7 +6,7 @@
 import { type Context, canOpenMemoryRecordById, isMemoryReadableCached, requireAppRead } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { callerCanAudit, computeEffectiveAccess, resolveResource as resolveAccessResource, type ResolvedResource } from '../../../lib/auth/effectiveAccess.js';
+import { callerCanAudit, computeEffectiveAccess, credentialReachesAuditedResource, resolveResource as resolveAccessResource, type ResolvedResource } from '../../../lib/auth/effectiveAccess.js';
 import { parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -36,6 +36,8 @@ import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.
  * resource can be openable without one (a PUBLIC agent, for instance).
  */
 async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource): Promise<boolean> {
+  // hadron-internal#191: a worker session's credential opens nothing of another owner than its own App's.
+  if (ctx.workerCredential && !(await credentialReachesAuditedResource(ctx.db, ctx.workerCredential.id, resolved))) return false;
   if (resolved.kind === 'memory') return canOpenMemoryRecordById(ctx, resolved.memory.id);
   if (resolved.kind === 'node') return isMemoryReadableCached(ctx, resolved.memory.id);
   const findOne = async (): Promise<unknown> => {
@@ -180,7 +182,7 @@ export const effectiveAccessQueries = {
       // case stays gated by callerCanAudit exactly as before.
       if (
         !auditsSelf &&
-        !(await callerCanAudit(ctx.db, { userId: ctx.userId, roles: thresholdRoles(ctx.roles) }, resolved))
+        !(await callerCanAudit(ctx.db, { userId: ctx.userId, roles: thresholdRoles(ctx.roles), workerCredentialId: ctx.workerCredential?.id }, resolved))
       ) {
         throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
       }

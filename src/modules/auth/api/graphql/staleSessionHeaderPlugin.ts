@@ -6,11 +6,16 @@
  * Reads are not touched, and neither are the mutations that open, resume or end a session: a client holding a stale header
  * must still be able to start a new session and to end an old one (its late-metrics path), so the header can never lock a
  * caller out. The refusal does not say whether the name is unknown, ended or someone else's (cor:api:140:02).
+ *
+ * hadron-server#6899 (pull request 4): moved from `platform` to `auth`, as `billingOnlyPlugin` moved in pull request 1. It judges
+ * only `auth`'s context (`sessionBindingRefused`) and imports only `auth`, and a server of `auth` and `core` alone needs it: that
+ * server binds no session, so it marks every named session refused, and without this plugin a write under such a header would
+ * run there while the full server refuses it. The mutation names below are names, not imports.
  */
 import { GraphQLError } from 'graphql';
 import type { OperationDefinitionNode } from 'graphql';
 import type { ApolloServerPlugin } from '@apollo/server';
-import { fragmentMap, topLevelFieldNames } from '../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { fragmentMap, topLevelFieldNames } from './impersonationReadOnlyPlugin.js';
 
 const OPENS_OR_ENDS_A_SESSION = new Set([
   'startSession', 'resumeSession', 'endSession', 'startAgentSession', 'endAgentSession', 'endAgentlessSession', '__typename',

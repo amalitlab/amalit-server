@@ -45,10 +45,20 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     expect(hits).toEqual([]);
   });
 
-  it('imports core\'s manifest only in the list of modules, and core\'s fill only in hooks.ts', () => {
+  // #6899 PR 4: the memory-only server (`memoryOnly/`) is a second composition of `auth` and `core` alone. It names its two
+  // manifests in `memoryOnly/server.ts` (it may not import `modules.ts`, which loads every module) and fills `core`'s slots
+  // through `core`'s own fill in `memoryOnly/fill.ts`, its `hooks.ts`.
+  it('imports core\'s manifest only in the lists of modules, and core\'s fill only in the two fills of the registers', () => {
     const by = (target: string) => all.filter((f) => f.imports.some((i) => i.target === target)).map((f) => f.file).sort();
-    expect(by('src/modules/core/module')).toEqual(['src/composition/modules.ts']);
-    expect(by('src/modules/core/fill')).toEqual(['src/composition/hooks.ts']);
+    expect(by('src/modules/core/module')).toEqual(['src/composition/memoryOnly/server.ts', 'src/composition/modules.ts']);
+    expect(by('src/modules/core/fill')).toEqual(['src/composition/hooks.ts', 'src/composition/memoryOnly/fill.ts']);
+  });
+
+  it('the memory-only server calls every mount core\'s manifest names', async () => {
+    const { coreModule } = await import('../../modules/core/module.js');
+    const server = readFileSync(join(COMPOSITION, 'memoryOnly/server.ts'), 'utf8');
+    for (const name of Object.keys(coreModule.routes)) expect(server, name).toMatch(new RegExp(`coreModule\\.routes\\.${name}\\(app\\)`));
+    expect(server.match(/startModuleJobs\('core', coreModule\.jobs\)/g)).toHaveLength(1);
   });
 
   // LOCAL F1 on #7501: deleting a mount call failed no test. Every mount core's manifest names is called by server.ts.

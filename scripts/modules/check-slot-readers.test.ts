@@ -79,6 +79,22 @@ describe('an entry point that can reach a reader', () => {
     expect(through.uncomposed).toEqual([]);
   });
 
+  it('is fine when it loads the memory-only server\'s composition instead (#6899 PR 4), and named when it loads neither', () => {
+    const memoryOnly = reach({
+      'src/composition/memoryOnly/fill.ts': "import { coreNeeds } from '../../modules/core/needs.js';\ncoreNeeds.provide();\n",
+      'src/composition/memoryOnly/index.ts': "import './fill.js';\nimport { removeMemory } from '../../modules/core/lib/door.js';\nawait removeMemory();\n",
+      'package.json': JSON.stringify({ scripts: { 'start:memory-only': 'node --import tsx src/composition/memoryOnly/index.ts' } }),
+    });
+    expect(memoryOnly.reaching.map((x) => [x.entry, x.composed])).toEqual([['src/composition/memoryOnly/index.ts', true]]);
+    expect(memoryOnly.uncomposed).toEqual([]);
+    const neither = reach({
+      'src/composition/memoryOnly/elsewhere.ts': "import { coreNeeds } from '../../modules/core/needs.js';\ncoreNeeds.provide();\n",
+      'src/composition/memoryOnly/index.ts': "import './elsewhere.js';\nimport { removeMemory } from '../../modules/core/lib/door.js';\nawait removeMemory();\n",
+      'package.json': JSON.stringify({ scripts: { 'start:memory-only': 'node --import tsx src/composition/memoryOnly/index.ts' } }),
+    });
+    expect(neither.uncomposed).toEqual(['src/composition/memoryOnly/index.ts']);
+  });
+
   it('is named when it loads the composition only by a later `import()`: the slot may be read before that', () => {
     const r = reach({ 'scripts/delete.ts': "import { removeMemory } from '../src/modules/core/lib/door.js';\nawait removeMemory();\nawait import('../src/composition/hooks.js');\n" });
     expect(r.uncomposed).toEqual(['scripts/delete.ts']);

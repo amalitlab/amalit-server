@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import ts from 'typescript';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withHostOnly } from '../../src/shared/test/dbWorkers.js';
 import {
   apply,
   beginLocked,
@@ -70,7 +71,9 @@ const admin = new URL(process.env.DATABASE_URL!);
 // databases named under its base, and cannot create pgvector itself).
 const TEMPLATE = scratchDbName('keeporgstpl');
 const NAME = scratchDbName('keeporgs');
-const at = (db: string) => Object.assign(new URL(admin), { pathname: `/${db}`, search: '' }).toString();
+// `withHostOnly` keeps `?host=`: on the socket-form test URL (#8236) a bare `localhost` goes over TCP, where the role has
+// no trust line (#8334, train 257).
+const at = (db: string) => withHostOnly(Object.assign(new URL(admin), { pathname: `/${db}` }).toString());
 const url = at(NAME);
 
 async function sql<T = Record<string, unknown>>(to: string, text: string, params: unknown[] = []): Promise<T[]> {
@@ -809,6 +812,105 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     ]);
   });
 
+  describe('a moved Agent whose new URN is taken: the renames map (#8266)', () => {
+    // As in the Micromentor copy: the kept organization's own Agent extends the one that moves, under the same slug, and
+    // its system memory holds the moved system memory's slug too.
+    const CHILD = `INSERT INTO memories (id, name, urn, class, organization_id, updated_at)
+        VALUES ('s-mm', 'c', 'client.test:agent-sys', 'system', 'client', now());
+      INSERT INTO agents (id, urn, name, organization_id, visibility, type, system_memory_id, extends_agent_id)
+        VALUES ('mm', 'client.test:top', 'C', 'client', 'ORGANIZATION', 'ASSISTANT', 's-mm', 'gone-top');
+      UPDATE nodes SET content = 'built on gone.test:top' WHERE id = 'n-k-client'`;
+    const MAP = { 'gone.test:top': 'client.test:top-base', 'gone.test:agent-sys': 'client.test:agent-sys-base' };
+    const MAPPED: KeepInput = { ...SHARED, renames: MAP };
+
+    it('absent or empty, the input and its digest are as before; a map is part of the digest, whatever its key order', () => {
+      expect(inputDigest({ ...SHARED, renames: {} })).toBe(inputDigest(SHARED));
+      expect(inputDigest(MAPPED)).not.toBe(inputDigest(SHARED));
+      const reversed = Object.fromEntries(Object.entries(MAP).reverse());
+      expect(inputDigest({ ...SHARED, renames: reversed })).toBe(inputDigest(MAPPED));
+      expect(inputDigest({ ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:top-old' } })).not.toBe(
+        inputDigest(MAPPED),
+      );
+    });
+
+    it('moves a parent whose URN its child holds to the mapped URN, rewrites every mention to it, and check passes', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(plan(url, SHARED, SAFE)).rejects.toThrow(
+        'agent gone.test:top would become client.test:top, which agent client.test:top holds',
+      );
+      const p = await plan(url, MAPPED, SAFE);
+      expect(p.moved).toEqual([
+        { kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' },
+        { kind: 'agent', old: 'gone.test:top', new: 'client.test:top-base' },
+        { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys-base' },
+      ]);
+      expect(p.renamedByMap).toEqual([
+        'agent gone.test:top -> client.test:top-base',
+        'memory gone.test:agent-sys -> client.test:agent-sys-base',
+      ]);
+      expect(p.movedHash).toBe(movedDigest(JSON.parse(JSON.stringify(p)).moved));
+      await markCopy(url, SAFE);
+      await apply(url, MAPPED, p.hash, SAFE);
+      expect(await sql(url, `SELECT id, urn, extends_agent_id FROM agents WHERE id IN ('gone-top', 'mm') ORDER BY id`)).toEqual([
+        { id: 'gone-top', urn: 'client.test:top-base', extends_agent_id: 'gone-agent' },
+        { id: 'mm', urn: 'client.test:top', extends_agent_id: 'gone-top' },
+      ]);
+      expect(await column(`SELECT urn AS v FROM memories WHERE id IN ('s-gone', 's-mm') ORDER BY id`)).toEqual([
+        'client.test:agent-sys-base',
+        'client.test:agent-sys',
+      ]);
+      expect(await column(`SELECT content AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([
+        'built on client.test:top-base',
+      ]);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+    });
+
+    it('check looks for a mapped Agent at its mapped URN, not at the one its child holds (LOCAL F1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const p = await cutDown(MAPPED);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+      // The moved Agent off its mapped URN: the kept child still holds client.test:top, where the unmapped formula
+      // looked, so check must find the named Agent missing.
+      await sql(url, `UPDATE agents SET urn = 'client.test:elsewhere' WHERE id = 'gone-top'`);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toContain(
+        'named Agents that are not owned by the server organization: 1',
+      );
+    });
+
+    it('refuses a plan made with another map', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const p = await plan(url, MAPPED, SAFE);
+      await markCopy(url, SAFE);
+      const other: KeepInput = { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:top-old' } };
+      await expect(apply(url, other, p.hash, SAFE)).rejects.toThrow('the plan has changed');
+    });
+
+    it('refuses a key that is not a moved row, a key named twice, and a new URN that is not the server organization\'s slug', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const refused = (renames: Record<string, string>) => plan(url, { ...SHARED, renames }, SAFE);
+      await expect(refused({ ...MAP, 'client.test:child': 'client.test:child-2' })).rejects.toThrow(
+        'client.test:child is not an Agent or memory that keepAgents moves',
+      );
+      await expect(refused({ ...MAP, 'GONE.TEST:TOP': 'client.test:top-2' })).rejects.toThrow(
+        'GONE.TEST:TOP is named twice',
+      );
+      for (const to of ['base.test:top-base', 'client.testx:top-base', 'client.test:a:b', 'client.test:', 'top-base'])
+        await expect(refused({ ...MAP, 'gone.test:top': to })).rejects.toThrow(
+          `gone.test:top -> ${to} is not client.test:<slug>`,
+        );
+    });
+
+    it('refuses a new URN that is still taken, in any letter case, and two keys that name one new URN', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:CHILD' } }, SAFE)).rejects.toThrow(
+        'agent gone.test:top would become client.test:CHILD, which agent client.test:child holds',
+      );
+      await expect(
+        plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:agent': 'client.test:top-base' } }, SAFE),
+      ).rejects.toThrow('agent gone.test:agent and agent gone.test:top would both become client.test:top-base');
+    });
+  });
+
   it('refuses a new URN that an Agent, memory, App or kept alias holds already, naming both', async () => {
     await seed(TOP);
     await sql(
@@ -952,6 +1054,44 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       ),
     ).toEqual([{ pending: true, token: true }]);
     expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+  });
+  it('never rewrites a vector passage that names a moved URN: drops every vector of its node and asks for new ones (Otto #202419)', async () => {
+    // v-k: Otto's case, a rewritten node's passage (it fired node_embedding_no_text_when_encrypted's refusal at plan).
+    // v-s and v-s2: a stale passage of a node the rename does not rewrite, and its sibling that names nothing.
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-k', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, 0, 'cites gone.test:agent-sys'),
+        ('v-s', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-s2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    expect(mentionClass('node_embeddings', 'chunk_text', false)).toBe('dropped');
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings, p.rewrites['node_embeddings.chunk_text']]).toEqual([
+      3,
+      { before: 3, keep: 0 },
+      undefined,
+    ]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    // The stale node is embedded again, and nothing else about it changes: its text never named the URN.
+    expect(
+      await sql(
+        url,
+        `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`,
+      ),
+    ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
+  });
+  it('keeps the vector of an encrypted memory: it holds no passage, so nothing names a moved URN (#8266 acceptance 7)', async () => {
+    await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_text) VALUES
+        ('v-enc', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, NULL)`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([0, { before: 1, keep: 1 }]);
+    expect(
+      await sql(
+        url,
+        `SELECT e.chunk_text, n.embedding_pending_at IS NOT NULL AS pending FROM node_embeddings e JOIN nodes n ON n.id = e.node_id`,
+      ),
+    ).toEqual([{ chunk_text: null, pending: false }]);
   });
   it('refuses a coverage fingerprint of a source whose text the rename changes', async () => {
     await seed(`${TOP};

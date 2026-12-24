@@ -8,7 +8,7 @@ import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { isLocalDbHost, quoteDbIdent, scratchDbName } from '../../../../shared/test/dbWorkers.js';
+import { isLocalDbHost, quoteDbIdent, scratchDbName, withHostOnly } from '../../../../shared/test/dbWorkers.js';
 import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
 
@@ -60,12 +60,10 @@ async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): 
   // Under the base test database, built from its empty template (#8028: the merge train's role reaches only databases
   // named under its base, and cannot create pgvector itself). scratchDbName checks the shape and the length.
   const name = scratchDbName('edge4590');
-  const maintenance = new URL(source);
+  const maintenance = new URL(withHostOnly(source));
   maintenance.pathname = '/postgres';
-  maintenance.search = '';
-  const url = new URL(source);
+  const url = new URL(withHostOnly(source));
   url.pathname = `/${name}`;
-  url.search = '';
   const admin = new pg.Client({ connectionString: maintenance.toString() });
   let c: pg.Client | undefined;
   let created = false;
