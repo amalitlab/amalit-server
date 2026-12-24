@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { checkBlocks, pre8231SigningSql } from '../../../../shared/test/pre8231SigningSql.js';
 
 const HASH = 'a'.repeat(64);
 const OTHER_HASH = 'b'.repeat(64);
@@ -274,13 +275,18 @@ describe('content-change marker and staleness (#1632, #10015, #10017)', () => {
 
 describe('one source of signing SQL', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
-    const source = readFileSync(new URL('../../../../../prisma/signing-invariants.sql', import.meta.url), 'utf8');
-    // The newest migration that touches the guard carries it verbatim (#8231 re-applies it, after #2973;
+    const current = readFileSync(new URL('../../../../../prisma/signing-invariants.sql', import.meta.url), 'utf8');
+    // #8231 widened two CHECKs in the file; the migration that carries it whole keeps the text it shipped with.
+    const source = pre8231SigningSql(current);
+    // The newest migration that touches the guard carries it verbatim (#2973 re-applies it;
     // older carriers keep the text they shipped with, as the passkey guard's migrations do).
-    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
-    // #8231 appends the grant files after it, so it is carried whole and exactly once rather than last.
-    expect(migration.includes(source) && migration.indexOf(source) === migration.lastIndexOf(source)).toBe(true);
+    expect(readFileSync(new URL('../../../../../prisma/migrations/20261109213000_signature_ceremony_stamp/migration.sql', import.meta.url), 'utf8').endsWith(source)).toBe(true);
     expect(readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8')).toContain('\\ir signing-invariants.sql');
+    // #8231: the two CHECKs it widened are carried, byte-identical, by its own migration (and only those: no function or trigger).
+    const m8231 = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
+    const blocks = checkBlocks(current, ['chk_signing_request_shape', 'chk_node_signature_shape']);
+    expect(blocks).toHaveLength(2);
+    for (const b of blocks) expect(m8231.split(b).length - 1, 'exactly one copy').toBe(1);
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync(new URL('../../../../../src/shared/test/globalSetup.ts', import.meta.url), 'utf8')).not.toContain('signing-invariants.sql');
   });
