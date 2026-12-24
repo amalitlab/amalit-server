@@ -206,7 +206,7 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
  * so a caller holding no proof of its own learns nothing about the refs it names. Spending the proof still judges
  * the approvals, the expiry and single use ({@link consumeUserMergeConsent}).
  */
-export async function ownMergeConsentPair(db: PrismaClient, proof: string, requestedBy: string) {
+export async function requestedMergePair(db: PrismaClient, proof: string, requestedBy: string) {
   return db.userMergeConsent.findFirst({ where: { proofHash: digest(proof), requestedBy, scope: SCOPE },
     select: { sourceUserId: true, targetUserId: true } });
 }

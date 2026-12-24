@@ -112,16 +112,17 @@ describe('Mutation.mergeUsers — identity and guards', () => {
   });
 
   // amalit-server#8145 (cor:api:010:02, QYI A): only whoever started a merge executes it. `merge` mints each proof
-  // as `admin`, so every other caller below did not start it and is refused MERGE_CONSENT_REQUIRED (was FORBIDDEN
-  // under #1642's platform-admin gate), before any ref resolves and with nothing changed. Starting a merge as org
-  // support is pinned in src/modules/auth/api/graphql/schema/resolvers.mergeSupport8145.test.ts.
+  // as `admin`, so every other caller below did not start it and is refused MERGE_CONSENT_REQUIRED, before any ref
+  // resolves and with nothing changed. Which org standings may start a merge (a member below ADMIN, an admin of an org
+  // only one account belongs to, a revoked membership) is pinned in resolvers.mergeSupport8145.test.ts, where each
+  // proof is minted as the caller under test.
   it('rejects a caller who did not start the proof and a same-user merge', async () => {
     await expect(
       merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),
     ).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
     // #8392: a pair outside the proof is refused before anything else is judged about it, so naming one account twice
-    // answers MERGE_CONSENT_REQUIRED and carries no id (was MERGE_SOURCE_EQUALS_TARGET with the account's id).
+    // answers MERGE_CONSENT_REQUIRED and carries no id.
     const consentProof = await approvedMergeProof(db, source.id, target.id, admin.id);
     const refused = await orgMutations.mergeUsers({}, { input: { source: target.id, target: 'hrn:user:merge-target', consentProof } }, adminCtx())
       .then(() => null, (e: { extensions?: Record<string, unknown> }) => e);
@@ -199,88 +200,6 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   });
 
-  it('rejects a shared-org member below ADMIN and an admin when the users do not share that org', async () => {
-    const caller = await db.user.create({
-      data: { handle: 'merge-org-caller', roles: ['READER'] },
-    });
-    const sharedOrg = await db.organization.create({
-      data: {
-        id: generateId(),
-        name: 'Shared But Unadministered',
-        urn: 'shared-unadministered',
-      },
-    });
-    await db.orgMember.createMany({
-      data: [
-        { organizationId: sharedOrg.id, userId: caller.id, role: 'CONTRIBUTOR' },
-        { organizationId: sharedOrg.id, userId: source.id, role: 'READER' },
-        { organizationId: sharedOrg.id, userId: target.id, role: 'READER' },
-      ],
-    });
-    const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
-
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-
-    await db.orgMember.update({
-      where: { organizationId_userId: { organizationId: sharedOrg.id, userId: caller.id } },
-      data: { role: 'ADMIN' },
-    });
-    await db.orgMember.delete({
-      where: { organizationId_userId: { organizationId: sharedOrg.id, userId: target.id } },
-    });
-    const targetOnlyOrg = await db.organization.create({
-      data: { id: generateId(), name: 'Target Only', urn: 'merge-target-only' },
-    });
-    await db.orgMember.create({
-      data: { organizationId: targetOnlyOrg.id, userId: target.id, role: 'READER' },
-    });
-
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-  });
-
-  it('rejects revoked caller, source, and target memberships', async () => {
-    const caller = await db.user.create({
-      data: { handle: 'merge-revoked-caller', roles: ['READER'] },
-    });
-    const org = await db.organization.create({
-      data: { id: generateId(), name: 'Revoked Merge Org', urn: 'revoked-merge-org' },
-    });
-    await db.orgMember.createMany({
-      data: [
-        {
-          organizationId: org.id,
-          userId: caller.id,
-          role: 'ADMIN',
-          deletedAt: new Date(),
-        },
-        { organizationId: org.id, userId: source.id, role: 'READER' },
-        { organizationId: org.id, userId: target.id, role: 'READER' },
-      ],
-    });
-    const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
-
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-
-    await db.orgMember.update({
-      where: { organizationId_userId: { organizationId: org.id, userId: caller.id } },
-      data: { deletedAt: null },
-    });
-    await db.orgMember.update({
-      where: { organizationId_userId: { organizationId: org.id, userId: source.id } },
-      data: { deletedAt: new Date() },
-    });
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-
-    await db.orgMember.update({
-      where: { organizationId_userId: { organizationId: org.id, userId: source.id } },
-      data: { deletedAt: null },
-    });
-    await db.orgMember.update({
-      where: { organizationId_userId: { organizationId: org.id, userId: target.id } },
-      data: { deletedAt: new Date() },
-    });
-    await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-  });
 });
 
 describe('Mutation.mergeUsers — relationships', () => {

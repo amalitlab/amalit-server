@@ -8,17 +8,17 @@ import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
-import { ownMergeConsentPair } from '../../../lib/userMergeConsent.js';
+import { requestedMergePair } from '../../../lib/userMergeConsent.js';
 
 vi.mock('../../../lib/entityRef/userRef.js', () => ({ resolveUserRef: vi.fn() }));
 vi.mock('../../../controller/operations/mergeUsers.js', () => ({ mergeUsers: vi.fn() }));
 vi.mock('../../../lib/userMergeConsent.js', async (original) => ({
-  ...(await original<typeof import('../../../lib/userMergeConsent.js')>()), ownMergeConsentPair: vi.fn(),
+  ...(await original<typeof import('../../../lib/userMergeConsent.js')>()), requestedMergePair: vi.fn(),
 }));
 
 const lookup = vi.mocked(resolveUserRef);
 const consolidate = vi.mocked(mergeUsers);
-const ownPair = vi.mocked(ownMergeConsentPair);
+const ownPair = vi.mocked(requestedMergePair);
 const request = (roles: AuthRequest['roles'], userId?: string) => orgMutations.mergeUsers(
   {}, { input: { source: 'source-ref', target: 'target-ref', consentProof: 'mock-proof' } },
   { db: {} as AuthRequest['db'], roles, userId },
