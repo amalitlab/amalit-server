@@ -377,6 +377,7 @@ describe('#8234: the loc as given keeps every fragment', () => {
     const batched = await batch([urn('a#')]).then((b) => b.nodes.map((n: { id: string }) => n.id), refusal);
     expect(single).toBeNull();
     expect(batched).toEqual([]);
+    expect((await batch([urn('a')])).nodes.map((n: { id: string }) => n.id)).toEqual([plain.id]); // control: the plain address reads
   });
 });
 

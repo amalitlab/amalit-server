@@ -65,8 +65,9 @@ describe('#8234: a branch-only caller reads a #data address as the plain address
     const { urn } = await branchWorld();
     const denied = `${urn('other')}#data`;
     const missing = `${urn('nothing8234')}#data`;
-    expect(await one(denied)).toEqual(await one(missing));
-    expect((await one(denied)).data!.node).toBeNull();
+    const single = await one(denied);
+    expect(single).toEqual({ data: { node: null } });
+    expect(single).toEqual(await one(missing));
     const d = await refs([denied]);
     const n = await refs([missing]);
     expect(d.data!.nodeBatch!.nodes).toEqual([]);
@@ -106,6 +107,8 @@ describe('#8234: a literal <loc>#data row across the branch boundary from its pa
     const single = await one(ref);
     expect(single.errors).toBeUndefined();
     expect(single.data!.node?.id).toBe(parent.id);
+    // The literal row exists and is stored as given: the whole-memory reader gets it, so the parent above is a fall-through.
+    expect(await db.node.findFirst({ where: { memoryId: m.id, loc: 'docs#data' }, select: { id: true } })).toEqual({ id: literal.id });
     const b = await refs([ref]);
     expect(b.errors).toBeUndefined();
     expect(b.data!.nodeBatch!.nodes.map((n) => n.id)).toEqual([parent.id]);
