@@ -82,6 +82,17 @@ const REEMBEDDED = 'SELECT id FROM pg_temp.keep_reembedded_nodes';
 /** The approval-hashed fields (approvalHash.ts): a rewrite of one of them supersedes an approval. */
 const APPROVED_FIELDS = ['name', 'abstract', 'content'];
 
+/**
+ * Where a URN goes when the server organization takes it: `<serverOrganization>` plus the part from the first `:` on. A URN
+ * with no owner part has nothing to keep, so it refuses (never the last character that `slice(-1)` would give).
+ */
+export function newUrnOf(urn: string, serverOrganization: string): string {
+  const cut = urn.indexOf(':');
+  if (cut < 1) throw new KeepRefusal(`${urn}: the URN has no owner part to rename`);
+  if (cut === urn.length - 1) throw new KeepRefusal(`${urn}: the URN has nothing after its owner part to rename`);
+  return serverOrganization + urn.slice(cut);
+}
+
 /** The part of a new URN after its owner: one segment, as a slug. */
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -94,7 +105,7 @@ const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export async function movedUrns(
   c: Client,
   serverOrganization: string,
-  renames: Readonly<Record<string, string>> = {},
+  renames: Readonly<Record<string, string>>,
 ): Promise<Moved[]> {
   const { rows } = await c.query(
     `SELECT 'agent' AS kind, urn, owner_user_id IS NOT NULL AS personal FROM agents WHERE id IN (${MOVED_AGENTS})
@@ -107,11 +118,23 @@ export async function movedUrns(
       `keepAgents would move what a person owns to the server organization, which nobody has decided: ${personal.join(', ')}`,
     );
   const moved: Moved[] = rows.map((r) => {
-    const cut = (r.urn as string).indexOf(':');
-    if (cut < 1) throw new KeepRefusal(`${r.kind} ${r.urn}: the URN has no owner part to rename`);
-    return { kind: r.kind, old: r.urn, new: serverOrganization + (r.urn as string).slice(cut) };
+    try {
+      return { kind: r.kind, old: r.urn, new: newUrnOf(r.urn as string, serverOrganization) };
+    } catch (e) {
+      throw e instanceof KeepRefusal ? new KeepRefusal(`${r.kind} ${e.message}`) : e;
+    }
   });
-  const byOld = new Map(moved.map((m) => [m.old.toLowerCase(), m]));
+  // #8302 item 3: the renames map is keyed by the old URN in any letter case, so two moved rows that share one (an Agent and a
+  // memory, or case variants) could not both be named: the later would win and the other could never be renamed.
+  const byOld = new Map<string, Moved>();
+  const shared: string[] = [];
+  for (const m of moved) {
+    const key = m.old.toLowerCase();
+    const earlier = byOld.get(key);
+    if (earlier) shared.push(`${earlier.kind} ${earlier.old} and ${m.kind} ${m.old} share one old URN`);
+    else byOld.set(key, m);
+  }
+  if (shared.length) throw new KeepRefusal(`keepAgents moves rows the renames map could not tell apart (a key names an old URN in any letter case, so it cannot pick one); give the rows different URNs before the move or drop one from keepAgents:\n${shared.join('\n')}`);
   const wrong: string[] = [];
   const named = new Set<string>();
   for (const [old, to] of Object.entries(renames)) {
@@ -305,7 +328,7 @@ export async function planRename(
   c: Client,
   cat: Catalog,
   serverOrganization: string,
-  renames: Readonly<Record<string, string>> = {},
+  renames: Readonly<Record<string, string>>,
 ): Promise<RenamePlan> {
   await c.query('CREATE TEMP TABLE IF NOT EXISTS keep_rewritten_nodes (id text PRIMARY KEY)');
   await c.query('TRUNCATE keep_rewritten_nodes');
@@ -513,6 +536,8 @@ const BATCH = 2000;
 export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promise<void> {
   if (!p.moved.length) return;
   const { source, rewrite } = matcher(p.moved);
+  // No `keepWhere` here, unlike the plan's count: the vectors of a re-embedded node all go, kept or not. A row the count did
+  // not see makes `dropped` differ from the plan, and the refusal below stops the run (the check fails safe).
   const dropped = (await c.query(`DELETE FROM node_embeddings WHERE node_id IN (${REEMBEDDED})`)).rowCount;
   if (dropped !== p.embeddingsDropped)
     throw new KeepRefusal(`node_embeddings: ${dropped} vector(s) dropped, the plan says ${p.embeddingsDropped}`);

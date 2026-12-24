@@ -225,6 +225,13 @@ describe('chatHistoryPage page bounds (cor:api:120:04; Vera FIT delta 3)', () =>
     expect(seqs(await page({}))).toEqual(range(6, 25));
   });
 
+  it('#8409: chatHistory with an explicit limit: null still defaults to 20 (the refactor kept limit ?? 20)', async () => {
+    await seed(25);
+    const old = await gql(HISTORY, readerCtx(), { chatId: CHAT, limit: null });
+    expect(old.errors).toBeUndefined();
+    expect((old.data as { chatHistory: Item[] }).chatHistory.map((i) => i.seq)).toEqual(range(6, 25));
+  });
+
   it('limit 0 is count-only: no items, the total, and whether a read at this cursor has rows', async () => {
     await seed(6);
     expect(await page({ limit: 0 })).toEqual({ items: [], total: 6, hasMore: true });
@@ -305,5 +312,16 @@ describe('chatHistoryPage keeps chatHistory\'s side effects', () => {
     const neu = await gql(PAGE, readerCtx(), { chatId: CHAT });
     expect(old.errors?.[0]?.extensions?.code).toBe('SESSION_EXPIRED');
     expect(neu.errors?.[0]?.extensions?.code).toBe('SESSION_EXPIRED');
+  });
+
+  it('#8409: a keyless encrypted chat answers counts, not SESSION_EXPIRED, when no message is returned, as chatHistory(limit: 0) does', async () => {
+    await seed(3);
+    await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
+    sessionKeyCache.clear();
+    const old = await gql(HISTORY, readerCtx(), { chatId: CHAT, limit: 0 });
+    expect(old.errors).toBeUndefined();
+    expect((old.data as { chatHistory: Item[] }).chatHistory).toEqual([]);
+    expect(await page({ limit: 0 })).toEqual({ items: [], total: 3, hasMore: true });
+    expect(await page({ limit: 5, beforeSeq: 1 })).toEqual({ items: [], total: 3, hasMore: false });
   });
 });

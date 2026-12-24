@@ -16,6 +16,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { amalitListEstimator } from './admissionComplexity.js';
+import { GRAPHQL_ADMISSION_DEFAULTS } from './admission.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
@@ -80,13 +81,15 @@ describe('chatHistoryPage serves the cap over real HTTP (cor:api:120:04 S2)', ()
 
 describe('drift guard: admission sizes chatHistoryPage by the resolver\'s pageTake', () => {
   const schema = buildSchema(typeDefs);
-  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES);
+  // #8409 item 4: the production defaults, not literals, so a retuned listFactor or maxCost moves this guard with it.
+  const { maxCost, listFactor } = GRAPHQL_ADMISSION_DEFAULTS;
+  const est = amalitListEstimator({ maxCost, listFactor }, FULL_ADMISSION_TABLES);
   const cost = (limit: string) => getComplexity({
     schema, query: parse(`{ chatHistoryPage(chatId: "c"${limit}) { items { seq } } }`), variables: {},
     estimators: [est, simpleEstimator({ defaultComplexity: 1 })],
   });
   // wrapper = 1 + max(1, size / listFactor) x items; items = 1 + listFactor x seq
-  const expected = (take: number) => 1 + Math.max(1, Math.max(1, take) / 10) * 11;
+  const expected = (take: number) => 1 + Math.max(1, Math.max(1, take) / listFactor) * (1 + listFactor);
 
   it.each([undefined, null, 0, -5, 1, 20, 200, 201, 1000000])('stated %s costs what its pageTake costs', (v) => {
     expect(cost(v === undefined ? '' : `, limit: ${v}`)).toBe(expected(pageTake(v as number | null | undefined)));
