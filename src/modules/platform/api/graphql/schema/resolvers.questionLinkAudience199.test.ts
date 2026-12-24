@@ -125,7 +125,7 @@ describe('who is told that one account became another', () => {
       const q = await M.askQuestion(null, { logRef: log.row.id, input: { title: 'Who?', yesno: true, recommendation: { key: 'yes', reason: 'r' }, assignee: from.id } }, as(writer.id));
       await M.mergeUsers(null, { input: { source: from.id, target: to.id,
         consentProof: await approvedMergeProof(db, from.id, to.id, platformAdmin.id) } }, as(platformAdmin.id, { roles: ['ADMIN'] }));
-      return { id: q.row.id as string, from, to };
+      return { id: q.row.id as string, from, to, logRef: log.row.id as string };
     };
     const effectiveFor = async (id: string, ctx: Context) => {
       const q = await Q.question(null, { ref: id }, ctx);
@@ -138,11 +138,37 @@ describe('who is told that one account became another', () => {
       expect(seen.id).toBe(to.id);
       expect(seen.actor).toMatchObject({ id: to.id });
     });
-    it.each(['other-org', 'anonymous'] as const)('a %s reader is shown the stored routing, not the survivor', async who => {
+    it.each(['an other-org', 'an anonymous'] as const)('%s reader is shown the stored routing, not the survivor', async who => {
       const { id, from } = await assigned();
-      const seen = await effectiveFor(id, who === 'anonymous' ? as(undefined) : as(otherOrgUser.id));
+      const seen = await effectiveFor(id, who === 'an anonymous' ? as(undefined) : as(otherOrgUser.id));
       expect(seen.id).toBe(from.id);
       expect(seen.actor).toMatchObject({ id: from.id });
+    });
+
+    it.each(['retired', 'surviving'] as const)('a reader of only the %s account is shown the stored routing, on the fields and in the list filter', async end => {
+      const { id, from, to, logRef } = await assigned();
+      const solo = await db.organization.create({ data: { id: generateId(), name: 'Solo Org', urn: `solo-eff-${end}.example` } });
+      const reader = await user(end === 'retired' ? 30 : 31);
+      await db.orgMember.createMany({ data: [
+        { organizationId: solo.id, userId: reader.id, role: 'ADMIN' },
+        { organizationId: solo.id, userId: (end === 'retired' ? from : to).id, role: 'CONTRIBUTOR' },
+      ] });
+      const ctx = as(reader.id);
+      expect((await effectiveFor(id, ctx)).id).toBe(from.id);
+      const listed = async (assigneeRef: string) => ((await Q.questions(null, { logRef, assigneeRef }, ctx)).items as { row: { id: string } }[]).map((v) => v.row.id);
+      expect(await listed(to.id)).toEqual([]);
+      expect(await listed(from.id)).toEqual([id]);
+    });
+    it('the assignee list filter matches on what the caller is shown', async () => {
+      const { id, from, to, logRef } = await assigned();
+      const found = async (ctx: Context, assigneeRef: string) =>
+        ((await Q.questions(null, { logRef, assigneeRef }, ctx)).items as { row: { id: string } }[]).map((v) => v.row.id);
+      const admin = as(platformAdmin.id, { roles: ['ADMIN'] });
+      expect(await found(admin, to.id)).toEqual([id]);
+      for (const ctx of [as(otherOrgUser.id), as(undefined)]) {
+        expect(await found(ctx, to.id)).toEqual([]);
+        expect(await found(ctx, from.id)).toEqual([id]);
+      }
     });
   });
 });

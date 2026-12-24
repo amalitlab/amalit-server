@@ -1778,6 +1778,9 @@ export const questionQueries = {
     // #4428 §3 — every filter reads the EVALUATED view, never `properties`.
     const assigneeIds = assigneeUserId === undefined ? null : assigneeUserId === NOTHING ? new Set<string>() : await identitiesOf(ctx.db, assigneeUserId);
     const byMe = args.askedByMe ? true : null;
+    // The assignee filters match on the routing the caller is shown (a merge is stated only to a reader who may see both ends).
+    const mergedEnds = views.flatMap((v) => (v.effectiveAssigneeFromId && v.effectiveAssigneeId && v.effectiveAssigneeFromId !== v.effectiveAssigneeId ? [v.effectiveAssigneeFromId, v.effectiveAssigneeId] : []));
+    const visibleEnds = mergedEnds.length > 0 ? await canSeeUserPersonalFieldsMany(ctx, mergedEnds) : new Set<string>();
     views = views.filter((v) => {
       if (args.state && !args.state.includes(v.evaluation.state)) return false;
       if (tier && v.shown?.tier !== tier) return false;
@@ -1788,8 +1791,10 @@ export const questionQueries = {
         const isAnswered = st === 'ANSWERED_UNCONFIRMED' || st === 'DECIDED' || st === 'STALE';
         if (args.answered ? !isAnswered : st !== 'OPEN') return false;
       }
-      const eff = v.effectiveAssigneeId ?? null;
-      const mine = !!assigneeIds && eff !== null && assigneeIds.has(eff);
+      const eff = shownEffective(v, visibleEnds);
+      // A merge hidden from this caller is not matched through the survivor's identities: only the account named as the routing matches.
+      const hiddenMerge = eff !== null && eff === v.effectiveAssigneeFromId && eff !== v.effectiveAssigneeId;
+      const mine = !!assigneeIds && eff !== null && (hiddenMerge ? assigneeUserId === eff : assigneeIds.has(eff));
       if (assigneeIds && args.unassigned) { if (!mine && eff !== null) return false; }
       else if (assigneeIds) { if (!mine) return false; }
       else if (args.unassigned != null) { if (args.unassigned ? eff !== null : eff === null) return false; }
@@ -2063,7 +2068,13 @@ async function identityMergesOf(ctx: Context, payload: unknown) {
 async function effectiveAssigneeShownTo(ctx: Context, v: QuestionView): Promise<string | null> {
   const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
   if (!from || !to || from === to) return to;
-  const visible = await canSeeUserPersonalFieldsMany(ctx, [from, to]);
+  return shownEffective(v, await canSeeUserPersonalFieldsMany(ctx, [from, to]));
+}
+
+/** The same rule over a visibility set already read for a batch of views (the list filter matches on what the caller is shown). */
+function shownEffective(v: QuestionView, visible: ReadonlySet<string>): string | null {
+  const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
+  if (!from || !to || from === to) return to;
   return visible.has(from) && visible.has(to) ? to : from;
 }
 

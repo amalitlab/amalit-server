@@ -141,9 +141,9 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     const q = await asWorker('worker-merge', () => ask(logA.row.id));
     await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
       as(platformAdmin.id, { roles: ['ADMIN'] }));
-    const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
-    expect(await D.effectiveAssigneeId(view, {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    const view = await Q.question(null, { ref: q.row.id }, as(platformAdmin.id, { roles: ["ADMIN"] }));
+    expect(await D.effectiveAssigneeId(view, {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toBe(kay.id);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(platformAdmin.id, { roles: ["ADMIN"] })))).toEqual([q.row.id]);
   });
 
   it('maps a STALE holder row through the merge too (a holder the merge did not reach)', async () => {
@@ -158,21 +158,21 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
       as(platformAdmin.id, { roles: ['ADMIN'] }));
     await db.$executeRaw`UPDATE workers SET held_by_user_id = ${holger.id} WHERE id = 'worker-stale'`;
-    const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
+    const view = await Q.question(null, { ref: q.row.id }, as(platformAdmin.id, { roles: ["ADMIN"] }));
     expect(await D.effectiveAssigneeId(view, {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(platformAdmin.id, { roles: ["ADMIN"] })))).toEqual([q.row.id]);
   });
 
   it('shows the assignee by name and handle, and follows an account merge for the explicit assignee', async () => {
     const q = await ask(logA.row.id, simple({ assignee: holger.id }));
-    const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
-    expect(await D.assignee(view, {}, as(reader.id))).toMatchObject({ id: holger.id });
-    expect(await D.effectiveAssignee(view, {}, as(reader.id))).toMatchObject({ id: holger.id });
+    const view = await Q.question(null, { ref: q.row.id }, as(platformAdmin.id, { roles: ["ADMIN"] }));
+    expect(await D.assignee(view, {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toMatchObject({ id: holger.id });
+    expect(await D.effectiveAssignee(view, {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toMatchObject({ id: holger.id });
     // The explicit assignee's account is merged into kay's: the question now routes to the survivor, and the survivor's filter finds it.
     await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
       as(platformAdmin.id, { roles: ['ADMIN'] }));
-    expect(await D.effectiveAssigneeId(await Q.question(null, { ref: q.row.id }, as(reader.id)), {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(await D.effectiveAssigneeId(await Q.question(null, { ref: q.row.id }, as(platformAdmin.id, { roles: ["ADMIN"] })), {}, as(platformAdmin.id, { roles: ["ADMIN"] }))).toBe(kay.id);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(platformAdmin.id, { roles: ["ADMIN"] })))).toEqual([q.row.id]);
   });
 });
 
