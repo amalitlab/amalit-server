@@ -1,6 +1,6 @@
 /** #3332: existing App participation gates, extracted without body changes. */
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
@@ -126,7 +126,7 @@ export async function isAppParticipant(
  * Used by the served-prompt read (`readAgentServedBootPrompt`); `isAppParticipant` and the pointer fields are unchanged.
  */
 export async function mayReadAsAppParticipant(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   // A run first: an on-behalf-of run carries its person's userId, so a userId check alone can't tell it from that person.

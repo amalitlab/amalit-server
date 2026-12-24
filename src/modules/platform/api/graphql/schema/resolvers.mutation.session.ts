@@ -1025,7 +1025,7 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
     throw e;
   });
   const app = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-  return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx as Context, app));
+  return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx, app));
 }
 
 export const sessionMutations = {
@@ -1910,7 +1910,7 @@ export const sessionMutations = {
         // the bind waited). An agent-only bind also resolves its boot prompt here, so one that cannot be served binds
         // nothing (cor:agt:040:10).
         if (agentBindGate && agentId) {
-          const txCtx = await liveTxContext(ctx, tx) as Context;
+          const txCtx = await liveTxContext(ctx, tx);
           if (workerId) await requireAgentBindable(txCtx, agentId, appId, workerRef ?? agentId);
           else await readAgentBindBriefing(txCtx, { agentId, appId, llmModel: input.llmModel ?? null, ref: agentRef ?? agentId });
         }

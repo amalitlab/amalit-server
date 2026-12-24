@@ -17,7 +17,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { sessionCredentialReachesAgent } from '../../../lib/auth/sessionCredentialReach.js';
+import { sessionCredentialAgentWhere } from '../../../lib/auth/sessionCredentialReach.js';
 import { credentialIsNarrowed } from '../../../../core/lib/auth/credentialReach.js';
 import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
@@ -224,11 +224,9 @@ export const agentQueries = {
         // memories PUBLIC carve-out, #362); non-public needs READER. #1944: the
         // shared read gate answers a denied Agent exactly like an absent one,
         // so both come back null here, never FORBIDDEN.
+        // hadron-internal#202/#203 (cor:dmo:050:12): the gate also keeps a worker session's credential to the Agents of its
+        // own App's owner (or installed in a live App of that owner) and the PUBLIC ones; another is answered as absent.
         await requireReadableAgent(ctx, agent, ref);
-        // hadron-internal#202 (cor:dmo:050:12): a worker session's credential reads an Agent of its own App's owner or
-        // installed in an App of that owner, or a PUBLIC one (which every caller reads); another is answered as an absent one.
-        if (credentialIsNarrowed(ctx) && agent!.visibility !== 'PUBLIC'
-          && !(ctx.workerCredential?.id && (await sessionCredentialReachesAgent(ctx.db, ctx.workerCredential.id, agent!)))) throw new AgentNotFoundError(ref);
         return agent;
       } catch (e) {
         // Genuine miss (AgentNotFoundError) → null. A malformed /
@@ -365,6 +363,13 @@ export const agentQueries = {
           }
           where = { ...filters, OR: ownerClauses };
         }
+      }
+      // hadron-internal#203 (cor:dmo:050:12): a worker session's credential lists only the Agents of its own App's owner
+      // and those installed in a live App of that owner, in every view; a credential that reaches none lists none.
+      if (credentialIsNarrowed(ctx)) {
+        const reach = ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ctx.db, ctx.workerCredential.id) : null;
+        if (!reach) return { items: [], total: 0 };
+        where = { AND: [where, reach] };
       }
       const [total, items] = await Promise.all([
         ctx.db.agent.count({ where }),

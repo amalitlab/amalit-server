@@ -7,14 +7,15 @@
  * envelope rather than a thrown error, and the hidden-memory count is a count.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { registerScopeTools } from './scopeTools.js';
-import { scopeQueries } from '../api/graphql/schema/resolvers.scope.js';
+import { registerScopeTools, renderFailureFields } from './scopeTools.js';
+import { redirectLogOutput } from '../../../shared/lib/log/index.js';
+import { scopeMutations, scopeQueries } from '../api/graphql/schema/resolvers.scope.js';
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -187,4 +188,128 @@ it('routes context construction failures through the scope error boundary on eve
   }
   expect(scopeErrorResult).toHaveBeenCalledTimes(5);
   expect(scopeErrorResult).toHaveBeenCalledWith(failure);
+});
+
+// #6462: a render failure after a committed create or update returns the scope id (#6129), and now leaves one bounded line.
+describe('#6462 the diagnostic of a render failure after a commit', () => {
+  type Line = Record<string, unknown>;
+  let lines: Line[];
+  let undoLog: (() => void) | null = null;
+  beforeEach(() => { lines = []; undoLog = redirectLogOutput((l) => { lines.push(JSON.parse(l) as Line); }, 'info'); });
+  afterEach(() => { undoLog?.(); undoLog = null; });
+
+  /** An error that carries everything a line must not: a message with the names and ids, a message-like `name`, a code of its own. */
+  const leaky = (scopeName: string, mem: { id: string; urn: string }) =>
+    Object.assign(new Error(`render of ${scopeName} in ${mem.id} ${mem.urn} failed`), { name: `Leak ${scopeName}`, code: `SECRET-${mem.id}` });
+  const ALLOWED = new Set(['time', 'level', 'service', 'release', 'event', 'msg', 'requestId', 'tool', 'errorClass', 'code']);
+  const diagnostics = () => lines.filter((l) => l.event === 'scope.render_failed');
+
+  it('a create writes one line: the tool and the class of the error, none of the names, ids or text', async () => {
+    const asAdmin = server(admin.id);
+    const spy = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(leaky('render-failure', mem1));
+    try {
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'render-failure', memoryUrns: [mem1.id], description: 'a private description' });
+      const saved = await db.scope.findFirstOrThrow({ where: { name: 'render-failure' } });
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
+      const [line, ...rest] = diagnostics();
+      expect(rest).toEqual([]);
+      expect(line).toMatchObject({ level: 'warn', event: 'scope.render_failed', tool: 'amalit_create_scope', errorClass: 'Error' });
+      expect(Object.keys(line!).filter((k) => !ALLOWED.has(k))).toEqual([]);
+      const written = JSON.stringify(lines);
+      for (const secret of ['render-failure', 'a private description', mem1.id, mem1.urn, saved.id, 'render of', 'SECRET', 'Leak', admin.id, org.id, app.id, ' at ']) {
+        expect(written, secret).not.toContain(secret);
+      }
+    } finally { spy.mockRestore(); }
+  });
+
+  it('an update writes one line, the same way', async () => {
+    const asAdmin = server(admin.id);
+    await asAdmin.callTool('amalit_create_scope', { name: 'before', memoryUrns: [mem1.id] });
+    const saved = await db.scope.findFirstOrThrow({ where: { name: 'before' } });
+    lines.length = 0;
+    const spy = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(leaky('after', mem2));
+    try {
+      const out = await asAdmin.callTool('amalit_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
+      expect(out.content[0]?.text).toBe(`Updated. Scope id ${saved.id}.`);
+      const [line, ...rest] = diagnostics();
+      expect(rest).toEqual([]);
+      expect(line).toMatchObject({ level: 'warn', event: 'scope.render_failed', tool: 'amalit_update_scope', errorClass: 'Error' });
+      expect(Object.keys(line!).filter((k) => !ALLOWED.has(k))).toEqual([]);
+      const written = JSON.stringify(lines);
+      for (const secret of ['after', 'before', mem2.id, mem2.urn, mem1.id, saved.id, 'SECRET', 'Leak']) expect(written, secret).not.toContain(secret);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('writes nothing when the render works, on a refusal (create or update), or when the write itself fails, and says so in the response', async () => {
+    const asAdmin = server(admin.id);
+    await asAdmin.callToolText('amalit_create_scope', { name: 'fine', memoryUrns: [mem1.id] });
+    const saved = await db.scope.findFirstOrThrow({ where: { name: 'fine' } });
+    expect(await asAdmin.callToolText('amalit_update_scope', { scope: saved.id, name: 'fine2', memoryUrns: [mem2.id] })).toContain('Updated.');
+    expect((await asAdmin.callTool('amalit_create_scope', { name: 'global', memoryUrns: [mem1.id] })).content[0]?.text).toMatch(/^\[bad_user_input\]/); // reserved name
+    expect((await server(member.id).callTool('amalit_create_scope', { name: 'nope', memoryUrns: [mem1.id] })).content[0]?.text).toBe('[forbidden] Forbidden');
+    expect((await server(member.id).callTool('amalit_update_scope', { scope: saved.id, name: 'nope' })).content[0]?.text).toMatch(/^\[/);
+    const failing = vi.spyOn(scopeMutations, 'createScope').mockRejectedValueOnce(new Error('the write failed'));
+    try {
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'write-fails', memoryUrns: [mem1.id] });
+      expect(out.content[0]?.text).not.toMatch(/^Created/);
+    } finally { failing.mockRestore(); }
+    expect(diagnostics()).toEqual([]);
+  });
+
+  it('a name or a code that looks like an identifier is not written: only a listed class and a Prisma code are', async () => {
+    const asAdmin = server(admin.id);
+    // The name is the scope's own name, identifier-shaped (BLIND F1); the code holds a memory id.
+    const spy = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(Object.assign(new Error('x'), { name: 'renderfailure', code: mem1.id }));
+    try {
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'renderfailure', memoryUrns: [mem1.id] });
+      expect(out.content[0]?.text).toMatch(/^Created\. Scope id /);
+      const [line] = diagnostics();
+      expect(line).toMatchObject({ errorClass: 'Error' });
+      expect(line).not.toHaveProperty('code');
+      expect(JSON.stringify(lines)).not.toContain('renderfailure');
+      expect(JSON.stringify(lines)).not.toContain(mem1.id);
+    } finally { spy.mockRestore(); }
+  });
+
+  it.each([
+    ['a Symbol name', () => Object.assign(new Error('x'), { name: Symbol('secret') })],
+    ['a non-string name and code', () => Object.assign(new Error('x'), { name: { toString: () => 'secret' }, code: 12345 })],
+    ['a getter that throws', () => Object.defineProperty(new Error('x'), 'name', { get() { throw new Error('getter secret'); } })],
+    ['a code getter that throws', () => Object.defineProperty(new Error('x'), 'code', { get() { throw new Error('getter secret'); } })],
+  ])('%s: the committed write still answers with its scope id, and the line holds nothing of it', async (_what, make) => {
+    const asAdmin = server(admin.id);
+    const spy = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(make());
+    try {
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'hostile', memoryUrns: [mem1.id] });
+      const saved = await db.scope.findFirstOrThrow({ where: { name: 'hostile' } });
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
+      expect(diagnostics()).toHaveLength(1);
+      expect(JSON.stringify(lines)).not.toContain('secret');
+    } finally { spy.mockRestore(); }
+  });
+
+  it('a logger that throws does not turn the committed write into an error', async () => {
+    const asAdmin = server(admin.id);
+    undoLog?.();
+    undoLog = redirectLogOutput(() => { throw new Error('sink down'); }, 'info');
+    const spy = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('x'));
+    try {
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'sink-down', memoryUrns: [mem1.id] });
+      const saved = await db.scope.findFirstOrThrow({ where: { name: 'sink-down' } });
+      expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('what the fields keep: a listed class and a Prisma code, nothing else', () => {
+    expect(renderFailureFields(new TypeError('x'))).toEqual({ errorClass: 'TypeError' });
+    expect(renderFailureFields(Object.assign(new Error('x'), { name: 'PrismaClientKnownRequestError', code: 'P2025' }))).toEqual({ errorClass: 'PrismaClientKnownRequestError', code: 'P2025' });
+    expect(renderFailureFields(Object.assign(new Error('x'), { name: 'PrismaClientInitializationError', errorCode: 'P1001' }))).toEqual({ errorClass: 'PrismaClientInitializationError', code: 'P1001' });
+    expect(renderFailureFields(Object.assign(new Error('x'), { code: 'P2025 secret' }))).toEqual({ errorClass: 'Error' });
+    expect(renderFailureFields(Object.assign(new Error('x'), { code: 'ECONNRESET' }))).toEqual({ errorClass: 'Error' });
+    expect(renderFailureFields(Object.assign(new Error('x'), { name: 'ScopeResearchSecret' }))).toEqual({ errorClass: 'Error' });
+    expect(renderFailureFields('a scope name')).toEqual({ errorClass: 'non_error' });
+    expect(renderFailureFields(null)).toEqual({ errorClass: 'non_error' });
+  });
 });

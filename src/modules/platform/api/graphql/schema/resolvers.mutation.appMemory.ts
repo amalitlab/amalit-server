@@ -45,6 +45,7 @@ import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { openAppLinkHandle } from '../../../lib/appLinkHandle.js';
+import { detachAnchorsOfApp } from '../../../lib/appLinkDetachable.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -816,9 +817,7 @@ export const appMemoryMutations = {
     return withAuthorizedTx(
       ctx,
       [
-        { kind: 'app', id: app.id },
-        ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-        ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+        ...detachAnchorsOfApp(app),
         { kind: 'memory', id: memoryId },
         ...(first.organizationId ? [{ kind: 'org' as const, id: first.organizationId }] : []),
         ...(first.ownerUserId ? [{ kind: 'user' as const, id: first.ownerUserId }] : []),

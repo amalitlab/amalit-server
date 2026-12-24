@@ -34,7 +34,7 @@ import {
 } from './client.js';
 
 export interface SageMakerEmbeddingClientOptions {
-  /** SageMaker endpoint name (NOT a URL). e.g. "hadron-embed-nomic-v1". */
+  /** SageMaker endpoint name (NOT a URL). e.g. "my-embedding-endpoint". */
   endpointName: string;
   /** AWS region the endpoint lives in. */
   region: string;
