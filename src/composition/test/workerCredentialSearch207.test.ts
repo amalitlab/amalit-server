@@ -20,6 +20,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
 import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
+import { ALL_ENTITY_TYPES } from '../../modules/platform/lib/global-search/types.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 const M = resolvers.Mutation as any;
@@ -27,7 +28,8 @@ const S = (resolvers as any).Session;
 const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
 const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP_SERVING_MODE };
 
-const KINDS = ['organization', 'memory', 'node', 'agent', 'app', 'aiServiceConfig', 'user', 'agentTask'] as const;
+// Every kind the engine returns: a new adapter shows up here, and its pins fail until it is bounded.
+const KINDS = ALL_ENTITY_TYPES;
 type Kind = (typeof KINDS)[number];
 type Thing = { kind: Kind; id: string; label: string };
 type Org = { orgId: string; appId: string; agentId: string; things: Thing[] };
@@ -251,10 +253,17 @@ describe('hadron-internal#207: a worker session credential searches only within 
       viewerUserId: holder, isPlatformAdmin: false, accessibleMemoryIds: [], orgIds: [home.orgId, away.orgId], viewerOrgIds: [home.orgId, away.orgId],
       taskReadGate: async () => true,
     };
-    const run = async (credentialOwner?: { organizationId: string }) =>
-      (await globalSearch(db, { query: token, entityTypes: ['agentTask'], fields: ['name'], limit: 200 }, { ...principal, credentialOwner })).hits.map((h) => h.id).sort();
-    expect(await run()).toEqual([...of(home, 'agentTask'), ...of(away, 'agentTask')].map((t) => t.id).sort());
-    expect(await run({ organizationId: home.orgId })).toEqual(of(home, 'agentTask').map((t) => t.id));
+    const run = async (query: string, field: 'name' | 'urn', credentialOwner?: { organizationId: string }) =>
+      (await globalSearch(db, { query, entityTypes: ['agentTask'], fields: [field], limit: 200 }, { ...principal, credentialOwner })).hits.map((h) => h.id).sort();
+    expect(await run(token, 'name')).toEqual([...of(home, 'agentTask'), ...of(away, 'agentTask')].map((t) => t.id).sort());
+    expect(await run(token, 'name', { organizationId: home.orgId })).toEqual(of(home, 'agentTask').map((t) => t.id));
+    // The URN paths (direct and broad) are bounded too, not only the name search.
+    for (const o of [home, away]) {
+      const [task] = of(o, 'agentTask');
+      const urn = (await urnOf(task))!;
+      expect(await run(urn, 'urn'), `${o === home ? 'home' : 'away'} task by URN, unbounded`).toEqual([task.id]);
+      expect(await run(urn, 'urn', { organizationId: home.orgId }), `${o === home ? 'home' : 'away'} task by URN, bounded`).toEqual(o === home ? [task.id] : []);
+    }
   }, 60_000);
 
   it('a credential whose holder is a platform admin is bounded the same way', async () => {
@@ -262,9 +271,85 @@ describe('hadron-internal#207: a worker session credential searches only within 
     for (const kind of KINDS) {
       const all = (await graphqlSearch(cred, token, kind, 'name')).map((h) => h.id);
       expect(all.filter((id) => away.things.some((t) => t.id === id)), `${kind} on GraphQL`).toEqual([]);
+      expect(all, `${kind} on GraphQL: all of "home"`).toEqual(expect.arrayContaining(of(home, kind).map((t) => t.id)));
       if (kind === 'agentTask') continue;
-      const text = await mcpSearch(cred, token, kind, 'name');
+      // memory and node under `global`, the widest MCP scope, so the App scope cannot be what keeps "away" out.
+      const text = await mcpSearch(cred, token, kind, 'name', { scope: kind === 'memory' || kind === 'node' ? 'global' : undefined });
       for (const thing of of(away, kind)) expect(text, `${kind} on MCP`).not.toContain(thing.label);
+      for (const thing of of(home, kind)) expect(text, `${kind} on MCP: all of "home"`).toContain(thing.label);
     }
+  }, 120_000);
+  it('agent and user: an Agent of "away" installed in a live App of "home" is found, one installed only in an uninstalled App of "home" is not; a former member of "home" is not', async () => {
+    const agent = async (label: string) =>
+      (await db.agent.create({ data: { organizationId: away.orgId, name: `${token} away ${label}`, urn: `away-${s}.test:${label}`, visibility: 'ORGANIZATION' } })).id;
+    const guest = await agent('guest');
+    const gone = await agent('gone');
+    await db.appAgent.create({ data: { appId: home.appId, agentId: guest } });
+    const oldApp = await db.app.create({ data: { organizationId: home.orgId, name: `${token} home old app`, urn: `home-${s}.test:old`, uninstalledAt: new Date() } });
+    await db.appAgent.create({ data: { appId: oldApp.id, agentId: gone } });
+    const former = await db.user.create({ data: { handle: `${token}-home-former`, name: `Former ${token}`, roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: home.orgId, userId: former.id, role: 'CONTRIBUTOR', deletedAt: new Date() } });
+
+    // The holder's own key finds all three (the fixture): only the credential's bound leaves two out.
+    const byKey = async (kind: Kind) => (await graphqlSearch(key, token, kind, 'name')).map((h) => h.id);
+    expect(await byKey('agent')).toEqual(expect.arrayContaining([guest, gone]));
+    expect(await byKey('user')).toContain(former.id);
+
+    const agents = (await graphqlSearch(cred, token, 'agent', 'name')).map((h) => h.id);
+    expect(agents, 'installed in a live App of "home"').toContain(guest);
+    expect(agents, 'installed only in an uninstalled App of "home"').not.toContain(gone);
+    const agentText = await mcpSearch(cred, token, 'agent', 'name');
+    expect(agentText).toContain(`${token} away guest`);
+    expect(agentText).not.toContain(`${token} away gone`);
+
+    const users = (await graphqlSearch(cred, token, 'user', 'name')).map((h) => h.id);
+    expect(users, 'a former member of "home"').not.toContain(former.id);
+    expect(users).toEqual(expect.arrayContaining(of(home, 'user').map((t) => t.id)));
+    const userText = await mcpSearch(cred, token, 'user', 'name');
+    expect(userText).not.toContain(former.id);
+    expect(userText).not.toContain(former.handle!);
+  }, 120_000);
+
+  it('a credential for an App a person owns finds only that person\'s things, of every kind but memory and node, on both surfaces', async () => {
+    const app = await db.app.create({ data: { ownerUserId: holder, name: `${token} solo app`, urn: `solo-${s}.test:app` } });
+    await db.appMember.create({ data: { appId: app.id, userId: holder, role: 'owner' } });
+    const agent = await db.agent.create({ data: { ownerUserId: holder, name: `${token} solo eng`, urn: `solo-${s}.test:eng` } });
+    await serveAgentBootPrompt(db, agent.id, 'Boot.');
+    const config = (owner: Record<string, string>, of: string) =>
+      db.aiServiceConfig.create({ data: { name: `${token}-solo-${of}`, provider: 'anthropic', model: 'm', ...owner } });
+    const configs = [await config({ appId: app.id }, 'app'), await config({ agentId: agent.id }, 'agent')];
+    const task = await db.agentTask.create({ data: { id: generateId(), appId: app.id, title: `${token} solo task`, ownerUserId: holder } });
+    const solo = await credentialFor(app.id, agent.id, holder, 'Sol');
+
+    const configThings = configs.map((c) => ({ kind: 'aiServiceConfig' as const, id: c.id, label: c.name }));
+    const taskThing: Thing = { kind: 'agentTask', id: task.id, label: `${token} solo task` };
+    // What the credential finds, kind by kind: the person's own things the search reaches at all, and nothing of "home" or
+    // "away". A non-admin's Agent and App search is held to their organizations (`orgIds`), so even the holder's own key
+    // finds neither the person's Agent nor App: there the pin is that "home" and "away" are left out.
+    const expected: Record<Exclude<Kind, 'memory' | 'node'>, Thing[]> = {
+      organization: [], // the person owns none; "home" and "away" are not discoverable
+      agent: [],
+      app: [],
+      aiServiceConfig: configThings, // those of the person's App and Agent; never an organization's
+      user: [], // the members of "home" and "away" carry the token; the person is asked for below, by handle
+      agentTask: [taskThing],
+    };
+    expect((await graphqlSearch(key, token, 'agent', 'name')).map((h) => h.id), 'the key does not find the person\'s Agent either').not.toContain(agent.id);
+    expect((await graphqlSearch(key, token, 'app', 'name')).map((h) => h.id), 'the key does not find the person\'s App either').not.toContain(app.id);
+    for (const [kind, things] of Object.entries(expected) as [Exclude<Kind, 'memory' | 'node'>, Thing[]][]) {
+      // The holder's own key finds "home"'s and "away"'s things of this kind: only the bound leaves them out.
+      const byKey = (await graphqlSearch(key, token, kind, 'name')).map((h) => h.id);
+      expect(byKey, `${kind} by the key`).toEqual(expect.arrayContaining([...of(home, kind), ...of(away, kind)].map((t) => t.id)));
+      const hits = (await graphqlSearch(solo, token, kind, 'name')).map((h) => h.id).sort();
+      expect(hits, `${kind} on GraphQL`).toEqual(things.map((t) => t.id).sort());
+      if (kind === 'agentTask') continue;
+      const text = await mcpSearch(solo, token, kind, 'name');
+      for (const thing of [...of(home, kind), ...of(away, kind)]) expect(text, `${kind} on MCP`).not.toContain(thing.label);
+      for (const thing of things) expect(text, `${kind} on MCP`).toContain((await urnOf(thing)) ?? thing.id);
+    }
+    // user: the person is found, by handle, and nobody else.
+    const me = (await graphqlSearch(solo, `leo-${s}`, 'user', 'name')).map((h) => h.id);
+    expect(me).toEqual([holder]);
+    expect(await mcpSearch(solo, `leo-${s}`, 'user', 'name')).toContain(`leo-${s}`);
   }, 120_000);
 });
