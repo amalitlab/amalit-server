@@ -360,7 +360,10 @@ describe('#5276 8: paging (cor:api:120:02)', () => {
     expect(all.items).toHaveLength(27);
     const key = (i: any) => `${i.createdAt}|${i.linkHandle}`;
     const keys = all.items.map(key);
-    expect(keys).toEqual([...keys].sort());
+    // #6959: the order is `createdAt`, then the App (in the database), no longer the handle: createdAt never decreases, and the
+    // rows are still all distinct (the equal-createdAt order is pinned in resolvers.memoryAppLinks6959.test.ts).
+    const times = all.items.map((i: any) => i.createdAt as string);
+    expect(times).toEqual([...times].sort());
     expect(new Set(keys).size).toBe(27);
     const first = (await list(dana, guide.id)).body.data.memory.appLinksPage;
     expect(first).toMatchObject({ total: 27 });
