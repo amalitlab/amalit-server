@@ -22,7 +22,7 @@ beforeEach(async () => {
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` } });
 });
 
-const auth = (): AuthContext => ({ userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` });
 
 describe('amalit_start_session accountLabel (#7987)', () => {
   it('records the label on the session it starts, trimmed', async () => {
