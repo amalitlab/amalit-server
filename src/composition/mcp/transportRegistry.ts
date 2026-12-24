@@ -960,7 +960,18 @@ async function openOrRejectMcpSession(
   // canonical way for hadron-client / Claude Code MCP / Cursor / etc. to
   // authenticate; user-credential MCP arrives via OAuth or portal-minted
   // hdr_user_<…> bearer tokens.
-  const { auth } = await resolveCredentialContextWithStatus(req, db);
+  // A credential store that cannot answer (a busy pool, an unreachable server, any other fault of the lookup) is answered 503, the
+  // same fixed body the open-connection and sessionless paths give, never left to reject: Express 4 does not answer a rejected async
+  // handler. The body names no driver text, and it is not the refusal an unknown credential gets, so a client can tell "retry" from
+  // "refused" (hadron-internal#83). Logged with its kind, as the sessionless path logs its own.
+  let auth: AuthContext;
+  try {
+    auth = (await resolveCredentialContextWithStatus(req, db)).auth;
+  } catch (error) {
+    mcpLog('error', 'mcp_open_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
+    res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    return;
+  }
   noteMcpCaller(auth);
   // Admin impersonation: impersonation tokens are not accepted on /mcp (v1).
   // MCP binds credential identity at session init. Ordinary-user roles are
@@ -1234,10 +1245,10 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
   }
 
   // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession), with one difference:
-  // a database failure answers 503 here (the credential lookup, and below the session binding and the principal's
-  // App and stored selections), where the sessionful open lets the error propagate. That path meets it once per
-  // connection and answers 503 on an open one (authenticateBoundMcpSession); this path meets it on every request, and
-  // Express 4 never answers a rejected async handler.
+  // a database failure answers 503 here for the credential lookup, and below it for the session binding and the principal's
+  // App and stored selections. A connection being opened answers the same 503 for its credential lookup (hadron-internal#83)
+  // and on an open one (authenticateBoundMcpSession); this path meets it on every request, and Express 4 never answers a
+  // rejected async handler.
   let auth: AuthContext;
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
