@@ -967,4 +967,28 @@ describe('#8365 item 3: the selection completion holds the signer\'s app_members
     } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
     expect((await grantRow(g)).activated_at).not.toBeNull();
   });
+
+  // The org half of the same call (a surviving mutant at the first head: no selection pin held the org_members lock).
+  it('completion first: an org demotion of the signer waits until the activation commits', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const demoted = b.c.query(`UPDATE org_members SET role = 'CONTRIBUTOR' WHERE organization_id = $1 AND user_id = $2`, [orgId, admin.id]);
+      demoted.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await demoted;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
 });
