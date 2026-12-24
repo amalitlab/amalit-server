@@ -1162,6 +1162,12 @@ const restTypeDefs = `#graphql
     "Recorded on a session the redemption starts only."
     transcriptPath: String
     """
+    #7987: the account label (see SessionInput.accountLabel), recorded on a session the redemption starts only. An open
+    session it resumes keeps the label of its start: never overwritten, never filled. A label that breaks SessionInput.accountLabel's
+    rule: BAD_USER_INPUT, before any claim is spent.
+    """
+    accountLabel: String
+    """
     #3822 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — the worker the caller expects to recover, e.g. the
     worker a CLI worktree was last bound to. #5163: a worker reference, its id or its fully qualified worker URN,
     resolved through the shared worker resolver (hrn:node:hadronmemory.com:specs:cor:api:140:00,
@@ -6316,6 +6322,15 @@ const restTypeDefs = `#graphql
     """
     effort: EffortLevel
     """
+    #7987 (account usage S2; the draft account-use attribution rule, not yet in the corpus):
+    the subscription account this session runs on, as the label the host's collector writes on its account-usage
+    snapshots (hrn:node:hadronmemory.com:specs:cor:agt:140:01). Trimmed, then held to the collector's rule: not blank, no @
+    (never an email address), no control character, at most 64 bytes; otherwise BAD_USER_INPUT before anything is
+    written, without echoing the value. Recorded once, at this start, and never changed after: a resume neither overwrites nor
+    fills it, so every use of the session is attributed to this account (accountUseByWorker). Omitted or null records none.
+    """
+    accountLabel: String
+    """
     #928 / cor:api:140: the role-Agent driving this session, as a PK or URN.
     Resolves to Session.agentId. The caller must be able to READ the agent
     (PUBLIC, or owner / org member) - a session is never attributed to an
@@ -7553,6 +7568,31 @@ const restTypeDefs = `#graphql
     UNKNOWN; under 5% used, or fewer than 3 snapshots spanning an hour, is INSUFFICIENT_DATA and gives no run-out time.
     """
     accountUsageProjection(appRef: ID!, account: String!, host: String, family: String, whatIf: AccountUsageWhatIfInput): AccountUsageProjection!
+
+    """
+    #7987 (account usage S2) — where an App's use went: the App's usage events in [from, to), grouped by account, worker
+    and task, per the draft account-use attribution rule (Proposed, not yet in the corpus). A use is the worker's whose session made
+    it, under the account label that session recorded at its start (SessionInput.accountLabel), and the task's that worker
+    held when it held exactly one started task of the App (from the later of its start and its assignment to that worker,
+    up to the first of its finish and cancellation). With none the row has no task; with several it has no task and counts
+    the use in taskAmbiguousEvents, never giving it to one of them. Two limits under-attribute, never misattribute (the
+    draft's S9 and S10): a task names only its current holder, so an earlier holder's use of a task that has since moved to
+    another worker has no task; and a use has no task when the task's history shows the worker holding another task then
+    that has left it since (handed back, rejected, parked, moved away or cancelled), or cannot prove who held a
+    task when. A usage event with no session is outside the rule and not reported, even one the App stamped: the account
+    is recorded on the session, so it has none. So, per the draft's S8 (what an erasure takes with it), the two paths that
+    remove sessions for good, person-data erasure and the miscast-worker delete (a pristine casting only), take a removed
+    session's use from every App: its events lose the session and are no longer reported. Otherwise nothing is dropped: a
+    session with no worker, a deleted (soft) session and a session that recorded no account are reported with no worker or
+    no account. An event the App stamped from another App's session is reported with neither, so another App's worker or
+    account is never named, and a session's worker that is not this App's own is never named either. The window is at most 31 days; to after
+    from. account narrows to one label; workerRef (an id or worker URN) to one worker of this App, and one of another App
+    answers BAD_USER_INPUT exactly like one that names nothing. Rows are ordered by account (none last), worker name (none
+    last), then task (none first), and paged by first (default 50, 1 to 200) and the opaque cursor after. Arguments are
+    judged after the gate. Readers: as accountUsageProjection's (hrn:node:hadronmemory.com:specs:cor:agt:140:03): the App's
+    participants and its own key; anyone else is refused APP_NOT_FOUND. No cost is shown: the account-usage reads show none.
+    """
+    accountUseByWorker(appRef: ID!, from: DateTime!, to: DateTime!, account: String, workerRef: ID, first: Int, after: String): AccountUseByWorkerPage!
 
     """
     #4281 — an App's review quality measures for one calendar month, one row per reviewer model family and model. month is YYYY-MM, a UTC calendar month; anything else is
@@ -16366,6 +16406,46 @@ const restTypeDefs = `#graphql
   type AccountUsageWhatIf {
     adjusted: [AccountUsageWindowProjection!]!
     target: AccountUsageMoveTarget
+  }
+
+  "#7987: the worker a use is attributed to: an App worker, retired or not."
+  type AccountUseWorker {
+    id: ID!
+    name: String!
+  }
+
+  "#7987: the task a use is attributed to: a task of the App."
+  type AccountUseTask {
+    id: ID!
+    handle: String
+    title: String!
+  }
+
+  "#7987: one group of accountUseByWorker: the use of one account by one worker under one task. A null part is unattributed."
+  type AccountUseRow {
+    "The label the session recorded at its start; null when it recorded none, or the session is another App's."
+    account: String
+    "Null when the session had no worker, was deleted (soft), or is another App's, or its worker is not this App's."
+    worker: AccountUseWorker
+    "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents), or when the task could not be proven: an earlier holder's use of a task that moved to another worker, or a use beside a task that has since left the worker or whose history proves nothing (the draft's S9 and S10)."
+    task: AccountUseTask
+    "The usage events in the group."
+    events: Int!
+    "Of events, those recorded while the worker held several started tasks; 0 on a row with a task."
+    taskAmbiguousEvents: Int!
+    "Input tokens over the group's events, as a decimal string (it can exceed an Int)."
+    tokensIn: String!
+    "Output tokens over the group's events, as a decimal string."
+    tokensOut: String!
+  }
+
+  "#7987: a page of accountUseByWorker."
+  type AccountUseByWorkerPage {
+    rows: [AccountUseRow!]!
+    "Pass as after for the next page; null on the last."
+    nextCursor: String
+    "The start of the App's earliest session that recorded an account; use before it carries none (no backfill). Null when no session has."
+    since: DateTime
   }
 
   """

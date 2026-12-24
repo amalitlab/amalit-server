@@ -41,7 +41,7 @@ const ADMITTED_TOOLS = ['amalit_find_nodes', 'amalit_get_node', 'amalit_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents

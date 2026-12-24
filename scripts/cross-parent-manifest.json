@@ -1896,6 +1896,24 @@
       "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::organizations",
       "target": "Organization"
     },
+    "AccountUseByWorkerPage.rows": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A row holds an account label its own session recorded, counts and token sums of the App's own usage events, and sanitized projections of the App's own worker and task: an event the App stamped from another App's session is reported with no worker and no account, so nothing another tenant owns is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseRow"
+    },
+    "AccountUseRow.task": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A sanitized projection (id, handle, title) of one of the App's own tasks, read with appId = the gated App: no AgentTask field resolver is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseTask"
+    },
+    "AccountUseRow.worker": {
+      "class": "parent-implies-child",
+      "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #7987): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A sanitized projection (id, name) of one of the App's own workers, read with appId = the gated App: no Worker field resolver is reachable",
+      "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
+      "target": "AccountUseWorker"
+    },
     "AccountUsageAccounts.accounts": {
       "class": "parent-implies-child",
       "audience": "the readers of the team's tasks and events (cor:agt:140:05, :140:03, :050:21, :23; #3853): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. An entry holds an account label, host, family, a timestamp and worker names only, read from the App's own team-space memory: nothing another tenant owns is reachable",
