@@ -8884,7 +8884,10 @@ const restTypeDefs = `#graphql
     chatHistory (unauthenticated; Forbidden for an impersonated session; chat not found when no chat you may read
     matches; Forbidden when its memory is not readable), the same window (the newest limit messages, after beforeSeq),
     the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
-    key answers SESSION_EXPIRED, and each message returned is recorded as read.
+    key answers SESSION_EXPIRED when the page would return a message, and each message returned is recorded as read. A
+    call that returns no message (limit: 0, an empty chat, or a cursor with nothing below it) decrypts nothing: it
+    answers items: [] with total and hasMore and no SESSION_EXPIRED, as chatHistory(limit: 0) does (counts only, no
+    content).
 
     total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
     it: it is a position, not a filter.
@@ -8894,7 +8897,9 @@ const restTypeDefs = `#graphql
     hrn:node:hadronmemory.com:specs:cor:cht:050:02) offers no such cursor, so it answers false even when older
     seq-less messages exist: they are counted in total and readable through chatHistory
     (hrn:node:hadronmemory.com:specs:cor:cht:050:01: a cursor is not a completeness guarantee). Two legacy messages
-    sharing a seq (#992) are not split: the cursor at that seq excludes both, and hasMore says so.
+    sharing a seq (#992) can be split: when the page's lowest message shares its seq with an older one, the cursor at
+    that seq excludes the older one, so paging skips it; hasMore then says only whether messages below that seq remain.
+    The skipped message is counted in total and readable through chatHistory.
 
     Capped, where chatHistory is not: default page 20, limit: 0 is count-only (no messages; hasMore says whether this
     cursor has any), a negative limit is 0, and a limit over 200 is served as 200, never refused. There is no offset

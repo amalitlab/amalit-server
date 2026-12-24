@@ -732,7 +732,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `resolveAiServiceConfigs`. The same read gate, refusals and per-row masking; the rows are the deduped set in `name` order; offset only, no cursor. `resolveAiServiceConfigs` is unchanged and still returns every row. No migration, no MCP change.
 // 0.129.0 — ADDITIVE (GraphQL) (#8376, #2212 A4, cor:api:120:04): `chatHistoryPage(chatId, limit, beforeSeq): ChatMessagePage`
 // (`items`, `total`, `hasMore`), the paged sibling of `chatHistory`: the same gate, window, order, messages, read records and
-// SESSION_EXPIRED. `total` counts the whole chat, whatever `beforeSeq`; `hasMore` is true only if the page's lowest seq as
+// SESSION_EXPIRED (raised only when a message is returned: a count-only or empty page answers counts, as `chatHistory(limit: 0)`
+// does; #8409). Two legacy messages sharing a seq (#992) can be split by paging; the skipped one stays readable through
+// `chatHistory`. `total` counts the whole chat, whatever `beforeSeq`; `hasMore` is true only if the page's lowest seq as
 // `beforeSeq` would return a message it did not, so it is false on a page that reaches the messages with no seq. Capped by the
 // shared page bounds (default 20, over 200 served as 200, 0 count-only), where `chatHistory` stays uncapped and unchanged.
 // No migration, no MCP change.
