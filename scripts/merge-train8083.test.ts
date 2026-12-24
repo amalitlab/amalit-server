@@ -308,6 +308,8 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     mkdirSync(small);
     writeFileSync(join(small, 'entry'), '');
     const control = boundaryAt(small);
+    // Any other refusal of the control is a setup regression and fails here, as it did before the control.
+    if (!control.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(control.reason)) throw new Error(control.reason);
     if (!control.ok) {
       // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
       expect(process.env.AMALIT_REQUIRE_BOUNDARY, control.reason).not.toBe('1');
@@ -357,8 +359,8 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     const middle = join(root, 'middle');
     symlinkSync(join(root, 'elsewhere'), middle);
     const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle }, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
-    // #8280 item 4: the bound path is not itself a direct entry of HOME; it leads to one, and the reason says so.
-    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path leads to a direct entry of the operator's home directory/) });
+    // #8280 item 4: the bound path is not itself a direct entry of HOME; a HOME entry (a link out) resolves to the same real path, and the reason says so.
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path resolves to the same real path as a direct entry of the operator's home directory/) });
     expect(fence.reason).not.toMatch(/is the operator's home directory/);
   });
 
@@ -374,10 +376,12 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
   });
 
   // #8280 item 2: the /tmp check judges the worktree in both spellings, as written and as its real path; each spelling alone must refuse.
-  it('item 9: a worktree that is a link into /tmp, and one that is a link out of /tmp, are both refused with the /tmp reason', () => {
+  it('#8280 item 2: a worktree that is a link into /tmp, and one that is a link out of /tmp, are both refused with the /tmp reason', () => {
     const outside = mkdtempSync('/var/tmp/mt8280-');
     const inside = mkdtempSync('/tmp/mt8280-');
     try {
+      // The two spellings only differ if /var/tmp is not itself under /tmp on this host.
+      expect(realpathSync(outside).startsWith('/tmp/'), 'the outside directory must not resolve under /tmp').toBe(false);
       const intoTmp = join(outside, 'into-tmp');   // written outside /tmp, its real path is under /tmp
       symlinkSync(inside, intoTmp);
       const outOfTmp = join(inside, 'out-of-tmp'); // written under /tmp, its real path is outside it
