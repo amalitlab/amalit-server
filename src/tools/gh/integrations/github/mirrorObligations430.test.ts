@@ -549,4 +549,21 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     expect(await db.gitMirrorObligation.count()).toBe(0);
     expect(await abandoned).toBeInstanceOf(Error); // the abandoned body ends on its released connection
   }, 30_000);
+
+  it('(o) a backend that survives pg_terminate_backend fails the release loudly, and a gone one does not (#8345)', async () => {
+    // pg_terminate_backend($1, 10000) returns false when the backend is still there after the wait. The release used to
+    // ignore that and let the next test meet the lock. A pid no backend owns makes the real call answer false too.
+    const fake = (ended: { n: number }) => ({ processID: 2147483647, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    const stuck = { n: 0 };
+    legacyClient = fake(stuck);
+    await expect(releaseLegacyTable(async () => false)).rejects.toThrow(/pg_terminate_backend.*2147483647/);
+    expect(stuck.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
+    expect(legacyClient).toBeNull();
+    const gone = { n: 0 };
+    legacyClient = fake(gone);
+    await expect(releaseLegacyTable(async () => true)).resolves.toBeUndefined();
+    expect(gone.n).toBe(1);
+    legacyClient = fake({ n: 0 });
+    await expect(releaseLegacyTable()).rejects.toThrow(/pg_terminate_backend/); // the real call, on a pid that is no backend
+  });
 });
