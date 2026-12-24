@@ -2032,6 +2032,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       // that opened no item here (#6600 item 10: under a paragraph marked opens an item there, which may hold a fence the walk put at the top).
       if (markerBlanksDoubt || DANGLING_LINK_LABEL.test(text.slice(text.lastIndexOf('\n', s - 2) + 1, s - 1))) return -1;
       if (text.lastIndexOf('\n', fence.closeEnd - 1) + 1 >= to || fence.closeEnd === text.length) return -1;
+      // Nor where the closer stands left of an opener right under a bare marker or an HTML line (an item the walk did not see may hold it).
+      if (/^ */.exec(text.slice(text.lastIndexOf('\n', fence.closeEnd - 1) + 1))![0].length < /^ */.exec(line)![0].length &&
+        /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]*|<.*)\r?$/.test(text.slice(text.lastIndexOf('\n', s - 2) + 1, s - 1))) return -1;
       listed.length = 0;
       kinds.length = 0;
       underParagraph = ownParagraph = noLazy = prevTag = prevCode = quotePara = prevRefused = paraNoSetext = prevMarkerText = false;
@@ -2128,7 +2131,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // is a setext underline, whose text may run back across the break (`--` / `***` / `-  `); that form is what stays of #6600 item 10 (#8211).
     const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
     if (opensNoItem && !endsList && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest) && (underParagraph || breakAfterPara)) &&
-      (!underParagraph || (!quotePara && /^(?:[-*+]|1[.)])$/.test(item![2]) && /^ /.test(rest)))) opensNoItem = false;
+      (!underParagraph || (!quotePara && !ownParagraph && /^(?:[-*+]|1[.)])$/.test(item![2]) && /^ /.test(rest)))) opensNoItem = false;
     // A marker with a tab right after it (`1.\t>`, `-\t--`) is no bullet-and-space to `lheading`, so in a paragraph `lheading` may take from its
     // first line (`1.\t`, which is no item: marked's list rule wants a character after the blank) it is heading text when an underline follows
     // in this range: it opens no item there (Cedric's QA delta at f093476c: `1.\t` / `1.\t>` / `-`). A bare marker is an empty item, which

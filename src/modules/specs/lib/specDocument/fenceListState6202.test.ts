@@ -859,6 +859,17 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['bare markers, then `=`', '</textarea>\n-\n-\n-\n=\n  ~~~'],
     ['empty items, then `-\\t--` / `--`', '</textarea>\n-\n-\n-\t--\n--\n  ~~~'],
     ['an item\'s paragraph, then `-\\t--` at column 0 / `--`', '</textarea>\n- \t\n  x\n-\t--\n--\n  ~~~'],
+    // E001's LOCAL delta at a99c4fdc: an empty item under the end tag's own paragraph stays paragraph text, as on main (F1); a blank line goes
+    // under a bare label only before a closer of two lines, and not where the label's block opens HTML (F2); no walk past a closed fence whose
+    // closer stands left of an opener right under a bare marker or an HTML line (F3).
+    ['F1: `*  ` / a fence / `</div>`', '</textarea>\n*  \n  ```\n</div>\n```'],
+    ['F1: `- \\t` / a fence / `</div>`', '</textarea>\n- \t\n  ```\n</div>\n```'],
+    ['F1: `*  ` / a fence / `</y>`', '</textarea>\n*  \n  ~~~\n</y>\n```\n ~~~'],
+    ['F2: a bare `<` above `[b]:`', '<\n- \t\n  ~~~\n[b]:'],
+    ['F2: `<y></y>` above `[b]:`', '<y></y>\nx\n- \t\n  ~~~\n[b]:'],
+    ['F3: `>` / `*` / an item fence, then a fence pair', '</textarea>\n>\n*\n  ```\n```\n```'],
+    ['F3: `1. <y>` / `</pre>` / an item fence, then a fence pair', '1. <y>\n</pre>\n   ```\n```\n```'],
+    ['F3: `- --` / `[b]:` / a fence / `[b]:`', '- --\n[b]:\n  ```\n[b]:'],
     // #6600 item 10 after a break that no paragraph text came before: `-  ` opens an empty item there (marked's list rule comes before
     // `lheading`, and no paragraph is open), so this body main loses in marked is now kept.
     ['item 10 after a break: `***` / `-  `', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],
