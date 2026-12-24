@@ -19,6 +19,7 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
+import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 const M = resolvers.Mutation as any;
@@ -235,6 +236,12 @@ describe('hadron-internal#207: a worker session credential searches only within 
     expect(await mcpSearch(cred, `${token} open`, 'organization', 'name')).toContain(`${token} open org`);
     const orgs = (await graphqlSearch(cred, token, 'organization', 'name')).map((h) => h.id).sort();
     expect(orgs).toEqual([home.orgId, open.id].sort());
+  }, 60_000);
+
+  it('a credential that reaches no owner finds nothing, of any kind (the engine fails closed)', async () => {
+    const principal = { viewerUserId: holder, isPlatformAdmin: false, accessibleMemoryIds: null, orgIds: null, viewerOrgIds: [home.orgId, away.orgId] };
+    expect((await globalSearch(db, { query: token, fields: ['name'], limit: 200 }, principal)).total).toBeGreaterThan(0);
+    expect(await globalSearch(db, { query: token, fields: ['name'], limit: 200 }, { ...principal, credentialOwner: null })).toEqual({ hits: [], total: 0, degraded: [] });
   }, 60_000);
 
   it('a credential whose holder is a platform admin is bounded the same way', async () => {
