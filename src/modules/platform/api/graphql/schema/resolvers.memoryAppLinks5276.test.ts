@@ -365,6 +365,8 @@ describe('#5276 8: paging (cor:api:120:02)', () => {
     const times = all.items.map((i: any) => i.createdAt as string);
     expect(times).toEqual([...times].sort());
     expect(new Set(keys).size).toBe(27);
+    const walked = [...(await list(dana, guide.id, { limit: 10 })).body.data.memory.appLinksPage.items, ...(await list(dana, guide.id, { limit: 10, offset: 10 })).body.data.memory.appLinksPage.items, ...(await list(dana, guide.id, { limit: 10, offset: 20 })).body.data.memory.appLinksPage.items];
+    expect(walked.map(key)).toEqual(keys);
     const first = (await list(dana, guide.id)).body.data.memory.appLinksPage;
     expect(first).toMatchObject({ total: 27 });
     expect(first.items).toHaveLength(20);

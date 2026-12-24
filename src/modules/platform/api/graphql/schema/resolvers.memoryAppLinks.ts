@@ -19,8 +19,9 @@
  *     the App anywhere in the row (QKA = B; the clients say "an App in another organization").
  *   - `attachedById` / `attachedByHandle`: null on a withheld row; on a named row the App side's roster rule (#2089), passed in
  *     as `rosterWithheld` because it lives with the App type's resolvers.
+ *   - `linkHandle`: the opaque handle of (memory, App) (`appLinkHandle.ts`), on every row, the one detach accepts.
  *   - `active`: the shared at-use judgement (`judgeAppLinks`), as on the App side.
- * Order, in the database (#6959): `createdAt`, then `appId`, then `attachedBy`, a total order on stored columns. The App id only
+ * Order, in the database (#6959): `createdAt`, then `appId`, then `attachedBy`, a total order on stored columns (the primary key is `(appId, memoryId, attachedBy)`, so within one memory the three are unique). The App id only
  * sorts and is never sent; only the page's handles are minted. `total` is a separate count over the same filter, never a ceiling.
  * limit default 20, cap 200, 0 or negative = the count only; a negative offset starts at 0. The judgements run for the returned
  * page only, and the first failed judgement fails the whole field.

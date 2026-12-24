@@ -13,7 +13,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { signJwt } from '../../../../auth/auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-const spies = vi.hoisted(() => ({ mint: vi.fn(), judge: vi.fn() }));
+const spies = vi.hoisted(() => ({ mint: vi.fn(), judge: vi.fn(), realJudge: null as null | ((...a: never[]) => unknown) }));
 vi.mock('../../../lib/appLinkHandle.js', async (orig) => {
   const real = await orig<typeof import('../../../lib/appLinkHandle.js')>();
   spies.mint.mockImplementation(real.mintAppLinkHandle);
@@ -21,6 +21,7 @@ vi.mock('../../../lib/appLinkHandle.js', async (orig) => {
 });
 vi.mock('../../../lib/appMemoryLinks.js', async (orig) => {
   const real = await orig<typeof import('../../../lib/appMemoryLinks.js')>();
+  spies.realJudge = real.judgeAppLinks as never;
   spies.judge.mockImplementation(real.judgeAppLinks);
   return { ...real, judgeAppLinks: spies.judge };
 });
@@ -91,7 +92,8 @@ beforeEach(async () => {
   await cleanDb(db);
   tokens.clear();
   spies.mint.mockClear();
-  spies.judge.mockClear();
+  spies.judge.mockReset();
+  spies.judge.mockImplementation(spies.realJudge as never);
   acme = await org('acme');
   globex = await org('globex');
   [ann, gus, dana, rita] = [await person('ann'), await person('gus'), await person('dana'), await person('rita')];
