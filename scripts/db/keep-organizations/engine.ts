@@ -130,10 +130,10 @@ export interface Plan extends RenamePlan {
 }
 /**
  * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now
- * and
- * former (matched anywhere in a value), and the handles of the people who do not stay in full (matched only as the
- * first
- * part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
+ * and former (matched as a URN segment, #8342; a bare root without `.` or `:`, such as `company`, only in a root's place,
+ * since in prose it is a word),
+ * and the handles of the people who do not stay in full (matched only as the first part of a URN,
+ * `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
  */
 export interface Removed {
   ids: string[];
