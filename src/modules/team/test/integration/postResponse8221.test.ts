@@ -40,7 +40,7 @@ let session: { id: string };
  * users besides the shared one, so the draws for the three kinds must not be able to meet whatever the random source
  * returns.
  */
-const GITHUB_ID_BASE = { user: 822_100, admin: 822_800, stranger: 822_900 } as const;
+const GITHUB_ID_BASE = { user: 822_000, admin: 823_000, stranger: 824_000 } as const; // 1000 apart: the ranges are disjoint
 const githubId = (who: keyof typeof GITHUB_ID_BASE) => GITHUB_ID_BASE[who] + Math.floor(Math.random() * 1000);
 
 const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: user.id, roles: ['READER'], ...extra }) as Context;
