@@ -69,8 +69,8 @@ async function taskEvents(tx: Prisma.TransactionClient, ids: string[]): Promise<
     ORDER BY e.task_id, e.type, e.created_at DESC, e.id DESC`;
   return rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
 }
-/** `refusal` (#8237) builds the whole message from the frozen head (null when no `pr.frozen` event exists); without it the
- *  default text stands. The code is the caller's either way. */
+/** `refusal` (#8237) replaces the default message and gets the frozen head, or null when no `pr.frozen` event names a head
+ *  (the write path stores a string, so a malformed event cannot occur). `code` applies in both cases. */
 function frozen(events: Event[], taskId: string, head: string, code = 'PR_HEAD_NOT_FROZEN', refusal?: (frozenHead: string | null) => string): string {
   const value = data(latest(events, 'pr.frozen', taskId)).head;
   if (value !== head) throw taskError(code, refusal ? refusal(typeof value === 'string' ? value : null) : `This is not the build task's frozen head.`);
@@ -404,10 +404,10 @@ export const prProtocolMutations = {
       const head = headValue(args.head), slot = slotValue(args.slot);
       const buildEvents = await taskEvents(tx, [row.parentTaskId]);
       // #8237: name the command, and tell "never frozen" from "frozen at another head".
-      const freezeCmd = `pr freeze ${build.handle ?? build.id} --head ${head}`;
+      const buildRef = build.handle ?? build.id; // a trigger fills the handle and forbids changing it; the id is only the type's null branch
       frozen(buildEvents, row.parentTaskId, head, 'REVIEW_HEAD_MISMATCH', frozenHead => frozenHead === null
-        ? `This build task has no frozen head. Freeze it first: ${freezeCmd}. Then bind the seat. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`
-        : `This is not the build task's frozen head (frozen: ${frozenHead}; given: ${head}). Bind at the frozen head, or re-freeze: ${freezeCmd}. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`);
+        ? `This build task has no frozen head. Freeze it first: pr freeze ${buildRef} --head ${head}. Then bind the seat. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`
+        : `This is not the build task's frozen head (frozen: ${frozenHead}; given: ${head}). Bind at the frozen head. Only if the head has really moved, the build assignee re-freezes: pr freeze ${buildRef} --head <new head>. If the seat truly cannot bind, ${RECEIPT_IF_UNBINDABLE}`);
       if (!scheduled(buildEvents, row.parentTaskId).includes(slot)) throw taskError('REVIEW_SLOT_UNKNOWN', 'The slot is not scheduled.');
       const siblings = await tx.agentTask.findMany({ where: { appId: app.id, parentTaskId: row.parentTaskId }, select: { id: true } });
       const history = await taskEvents(tx, siblings.map(s => s.id));

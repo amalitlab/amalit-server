@@ -71,10 +71,10 @@ describe('#4494 refusal texts name the remedy (rows 1-7)', () => {
     await expect(seatCmd(t.id)).rejects.toMatchObject(refused('REVIEW_HEAD_MISMATCH',
       `This build task has no frozen head. Freeze it first: pr freeze ${other.handle} --head ${H}. Then bind the seat. If the seat truly cannot bind, ${UNBINDABLE}`));
   });
-  it('row 6b: pr seat at a head other than the frozen one says which head is frozen and names pr freeze (#8237)', async () => {
+  it('row 6b: pr seat at a head other than the frozen one says which head is frozen, binds there by default and names pr freeze only for a moved head (#8237)', async () => {
     await readyBuild(); const t = await child(build.id);
     await expect(seatCmd(t.id, H2)).rejects.toMatchObject(refused('REVIEW_HEAD_MISMATCH',
-      `This is not the build task's frozen head (frozen: ${H}; given: ${H2}). Bind at the frozen head, or re-freeze: pr freeze ${build.handle} --head ${H2}. If the seat truly cannot bind, ${UNBINDABLE}`));
+      `This is not the build task's frozen head (frozen: ${H}; given: ${H2}). Bind at the frozen head. Only if the head has really moved, the build assignee re-freezes: pr freeze ${build.handle} --head <new head>. If the seat truly cannot bind, ${UNBINDABLE}`));
   });
   it('row 7: pr verdict at a head other than the assigned one', async () => {
     await readyBuild(); const t = await child(build.id); await seatCmd(t.id); await M.startAgentTask!({}, { taskRef: t.id }, ctx(reviewer.id));
