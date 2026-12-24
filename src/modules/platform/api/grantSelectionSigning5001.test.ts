@@ -939,7 +939,7 @@ describe('#8365 item 3: the selection completion holds the signer\'s app_members
       await b.c.query('COMMIT');
       const r = await done;
       if (r.status === 200) expect((await outcomesOf(r))[g]).toBe('SIGNER_NOT_ELIGIBLE');
-      else expect((await r.json()).error).toBe('SIGNER_NOT_ELIGIBLE');
+      else expect(((await r.json()) as { error: string }).error).toBe('SIGNER_NOT_ELIGIBLE');
     } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
     expect((await grantRow(g)).activated_at).toBeNull();
     expect(await activateEvents(g)).toBe(0);
