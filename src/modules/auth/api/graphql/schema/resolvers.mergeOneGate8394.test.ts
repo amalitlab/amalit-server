@@ -42,6 +42,13 @@ async function workerSession(holderId: string): Promise<Partial<AuthRequest>> {
   return { sessionId: session.id };
 }
 
+/** A session row with NO worker, held by the account holder: the credential is bound to a real session, but not to a worker. */
+async function workerlessSession(holderId: string): Promise<Partial<AuthRequest>> {
+  const session = await db.session.create({ data: { id: generateId(), userId: holderId, tool: 'vitest' } });
+  expect(session.workerId).toBeNull();
+  return { sessionId: session.id };
+}
+
 /** The principal's whole context for the holder: its fixed extra, then whatever its rows add. */
 const extraFor = async ({ extra, prepare }: Principal, holderId: string) => ({ ...extra, ...(await prepare?.(holderId)) });
 
@@ -58,6 +65,7 @@ const PRINCIPALS: Principal[] = [
   { label: 'an App key', extra: { appId: 'm8394-app', appKeyId: 'm8394-app-key' } as Partial<AuthRequest> },
   { label: 'a session-bound credential', extra: { sessionId: 'm8394-session' } },
   { label: 'a worker-bound session, with its session row', extra: {}, prepare: workerSession },
+  { label: 'a session-bound credential on a real session row with no worker', extra: {}, prepare: workerlessSession },
   { label: 'an impersonation', extra: { impersonation } },
   { label: 'no user', extra: { userId: undefined } },
   { label: 'a refused session binding', extra: { sessionBindingRefused: true } as Partial<AuthRequest> },
