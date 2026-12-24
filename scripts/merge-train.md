@@ -267,7 +267,16 @@ a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `
 remote or `url.*` URL with userinfo, a `core.sshCommand` or `core.askPass`) in the configuration the worktree reads; the
 probe cannot read that configuration at all; or `TEST_DATABASE_URL` (which becomes the batch's `DATABASE_URL`) carries a
 password or a key (`password`, `sslpassword`, `passfile`, `sslkey`) or names a host other than this one, or a parameter
-through which libpq could (`host`, `hostaddr`, `service`, `servicefile`), or a parameter that names a file or passes server settings (`sslcert`, `sslrootcert`, `sslcrl`, `options`); or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
+through which libpq could (`host`, `hostaddr`, `service`, `servicefile`), or any query parameter but
+`application_name`, `connect_timeout`, `connection_limit` and `sslmode` (another one, such as `user` or `options`,
+could change the role between the check and the batch), or names no role, or names a role or database that is not a
+plain name (lower-case letters, digits, underscores: `psql` would read a database name holding `=` as a connection
+string, and connect as another role); or that role reaches beyond the test databases (hadron-server#8028): `test`
+connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
+any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
+any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
+read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
 URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
 value. A host without a working bubblewrap therefore stops testing until it has one.
 
@@ -276,10 +285,23 @@ value. A host without a working bubblewrap therefore stops testing until it has 
 - **The network namespace**, shared with the host: the package registry and the test Postgres need it. With it come
   every service listening on loopback, every abstract-namespace unix socket of the host (D-Bus, agents), and on a cloud
   host its instance-metadata endpoint.
-- **The local Postgres, as the role in `TEST_DATABASE_URL`.** On orca1 that role is a superuser: it reaches every
-  database of the cluster, not only the test ones, and a superuser can run programs (`COPY ... PROGRAM`) and read or
-  write files on the server as the cluster's OS user (`postgres`, not the operator). The sandbox is therefore not a
-  boundary against that cluster. A dedicated non-superuser test role closes it: hadron-server#8028.
+- **The local Postgres, as the role in `TEST_DATABASE_URL`** (hadron-server#8028). `test` refuses that role when it,
+  or a role it can become, is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member of any
+  role (`pg_execute_server_program`, `pg_read_all_data`, `pg_signal_backend`, `pg_monitor` and the rest among them),
+  or holds a grant on a server parameter beyond the host step's `SET` on `session_replication_role`. Through that role
+  the batch runs no program and reads or writes no file on the server. What it keeps through it is what the role has:
+  on orca1 `hadron_train` (see "The test database role"), which pg_hba admits only to `postgres` and its own
+  `hadron_train_test*` databases, and which may create databases there, cloned from its own or from any database marked
+  as a template (`template0`, `template1`, `hadron_train_empty`, and a template another tool left). It can still read
+  what any role may read in `postgres` (the catalog: other databases' and roles' names), take connections and memory
+  from the cluster, and hold a transaction open long enough to time out another suite on it.
+- **The local Postgres, as any other role pg_hba admits from loopback without a password.** The check bounds the role
+  the URL names; the batch can open a connection of its own, as any role, and it carries no password (no `PG*`
+  variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
+  loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
+  cluster's OS user through it. Closing that is a host change (`holger` moves to `peer` on the unix socket, which the
+  sandbox cannot reach, and the workspaces' URLs to socket URLs: Holger, QYB) followed by a check that refuses while any
+  role but the train's is admitted from loopback without a password: hadron-server#8236. Until then #8028 stays open.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.
@@ -305,6 +327,50 @@ value. A host without a working bubblewrap therefore stops testing until it has 
 Pinned by `scripts/merge-train5976-boundary.test.ts` with synthetic sentinels only. The test that runs a batch through
 the real sandbox skips, visibly, on a host where the boundary cannot be established (GitHub's runners); a train host
 sets `AMALIT_REQUIRE_BOUNDARY=1` so that it fails there instead.
+
+### The test database role (hadron-server#8028)
+
+The batch's `DATABASE_URL` role is its whole reach into the cluster, so a train host gives it a role of its own that
+reaches only the test databases. Creating it is a **host step**: it needs its own register row, and the host manager
+runs it, not the operator. On orca1, as the cluster's superuser (`sudo -u postgres psql -v ON_ERROR_STOP=1`):
+
+```sql
+CREATE ROLE hadron_train LOGIN NOSUPERUSER NOCREATEROLE CREATEDB NOREPLICATION NOBYPASSRLS;
+-- The suite's base database: only read; every run builds its schema templates and clones beside it (hadron_train_test_*).
+CREATE DATABASE hadron_train_test OWNER hadron_train TEMPLATE template0 ENCODING 'UTF8' LOCALE 'en_US.UTF-8';
+-- The empty database the schema templates are built from: pgvector is not a trusted extension, so the role cannot create it.
+CREATE DATABASE hadron_train_empty TEMPLATE template0 ENCODING 'UTF8' LOCALE 'en_US.UTF-8';
+\connect hadron_train_empty
+CREATE EXTENSION vector;
+\connect postgres
+ALTER DATABASE hadron_train_empty WITH IS_TEMPLATE true ALLOW_CONNECTIONS false;
+-- Tests that load fixtures with triggers off (SET session_replication_role = replica); it affects only the role's own sessions.
+GRANT SET ON PARAMETER session_replication_role TO hadron_train;
+```
+
+and in `pg_hba.conf`, **above** every line that could match it (the first matching line wins), then
+`SELECT pg_reload_conf();`:
+
+```
+host  postgres,hadron_train_test,"/^hadron_train_test_"  hadron_train  127.0.0.1/32  trust
+host  postgres,hadron_train_test,"/^hadron_train_test_"  hadron_train  ::1/128       trust
+host  all  hadron_train  all  reject
+local all  hadron_train       reject
+```
+
+`trust` on loopback, because `test` refuses a password in the URL (the batch would read it); the regular expression
+needs PostgreSQL 16 or later. The role needs `postgres` too: `CREATE DATABASE ... TEMPLATE` runs from a database other
+than its source. Then the operator unsets any `TEST_DATABASE_URL` that names another role, so `test` uses the default
+(`postgresql://hadron_train@localhost:5432/hadron_train_test`, empty template `hadron_train_empty`). `test` checks the
+role on every run (see "Refuses" above) and stops the train until it holds.
+
+What the suite needs of the role, measured on a disposable cluster (hadron-server#8028, issue comment 7993137957):
+`CREATEDB` for its clones, the empty template for pgvector, and `SET session_replication_role` for the fixtures that
+load with triggers off. A test that creates a database of its own names it with `scratchDbName` (`<base>_x<tag>_<hex>`,
+`src/shared/test/dbWorkers.ts`), so the one pg_hba pattern admits it, and builds it from `emptyTemplate()` where it
+needs pgvector; `src/shared/test/scratchDatabases8028.test.ts` fails on a file that does not. The few tests that need a
+superuser or CREATEROLE skip under this role, visibly, and run in hosted CI, whose role is a superuser: they are listed
+in `ROLE_SKIPS` (`src/shared/test/roleCapabilities.ts`), and the same test fails on a skip that is not listed there.
 
 ## Before you remove a lock, a receipt or a worktree: prove it is yours and that nothing is running (hadron-server#5976)
 
@@ -470,7 +536,7 @@ file disagrees):
 
 | Setting | What `test` does | What it means for you |
 |---|---|---|
-| Test database | Every step runs with `DATABASE_URL` set to `$TEST_DATABASE_URL`, or, when that is unset, to `postgresql://holger@localhost:5432/hadron_test`. | The default is **orca1's**: the Postgres user `holger` on `localhost:5432`, database `hadron_test`. It is not portable. On another host set `TEST_DATABASE_URL` for `test`. `vitest.config.ts` has the same default; the suite clones its own per-schema databases from it, so the train never writes into the dev database. |
+| Test database | Every step runs with `DATABASE_URL` and `TEST_DATABASE_URL` (which `vitest.config.ts` and the harness read) set to `$TEST_DATABASE_URL`, or, when that is unset, to `postgresql://hadron_train@localhost:5432/hadron_train_test`, and with `AMALIT_TEST_EMPTY_TEMPLATE` set to `$TEST_EMPTY_TEMPLATE`, or `hadron_train_empty`. `test` refuses a role that reaches beyond the test databases (see "The test database role"). | The default is **orca1's**: the train's own role `hadron_train` on `localhost:5432`, base database `hadron_train_test`, which the host step creates. It is not portable. On another host set `TEST_DATABASE_URL` (and `TEST_EMPTY_TEMPLATE`) for `test`. The suite clones its own per-schema databases beside the base (`hadron_train_test_*`), so the train never writes into the dev database, nor into the templates other checkouts build for `hadron_test` (`vitest.config.ts` keeps `holger`'s `hadron_test` for local runs). |
 | `tsc-slot` | A **full** run (no failing-file rerun) typechecks with `tsc-slot run -- pnpm tsc --noEmit`, with `--max-old-space-size=8192` added to `NODE_OPTIONS`. It does this with or without `--test-slot`. | `tsc-slot` is a host command (`~/.local/bin/tsc-slot` on orca1) that waits for one of the host's typecheck slots. It must be on `PATH`: if it is not, the step fails as `tsc-slot run failed` and names the spawn error. If no slot frees within its wait (900 s by default) it exits 75 and the step fails the same way. |
 | `--test-slot` | The suite and the failing-file reruns run as `test-slot run -- pnpm vitest run ...`. The result records `testSlot: true`. | `test-slot` waits for one of the host's full-suite slots and for the host load to allow it, and clamps the fork count to 4. With `--test-slot`, `--workers` must be 1 to 4 (`workers must be 1–12, or 1–4 with test-slot`). If no slot frees in time it exits 75 with no report and `test` says `test-slot timed out; no suite ran`. |
 | `--workers <1-12>` | Sets `AMALIT_TEST_MAX_WORKERS`; the default is 12. The suite also runs with `AMALIT_TEST_PARALLEL=1` and `AMALIT_TEST_SLOW=1`, so the slow tests run too. | **The 12-fork default is the merge-train operator's explicit grant for a train, not a host-wide grant.** Anyone else's full suite on orca1 uses `--workers 4 --test-slot`, and the operator confirms its current host-load grant before running 12 (the header of `merge-train.mjs`). Nothing in the script checks the grant. |

@@ -8,20 +8,20 @@
  *     generation expression as a default and Postgres refuses to drop it;
  *   - the migration and post-push.sql carry the same generation expression (they are two copies of one definition).
  */
-import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { baseTestDbUrl, maintenanceUrl, quoteDbIdent, withDbName } from '../../../../shared/test/dbWorkers.js';
+import { baseTestDbUrl, maintenanceUrl, quoteDbIdent, withDbName, scratchDbName } from '../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 import { buildTestSchema } from '../../../../shared/test/schemaTemplate.js';
 
 const execFileAsync = promisify(execFile);
 const root = new URL('../../../../../', import.meta.url).pathname;
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 
-const scratch = `hadron_test_dur855_${process.pid}_${randomBytes(4).toString('hex')}`;
+const scratch = scratchDbName('dur855');
 let admin: Client;
 let client: Client;
 let url: string;
@@ -42,7 +42,7 @@ describe('#855 app_runs.duration_ms survives the dev-setup sequence', () => {
   beforeAll(async () => {
     admin = new Client({ connectionString: maintenanceUrl() });
     await admin.connect();
-    await admin.query(`CREATE DATABASE ${quoteDbIdent(scratch)} TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE ${quoteDbIdent(scratch)} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     url = withDbName(baseTestDbUrl(), scratch);
     await buildTestSchema(url);
     client = new Client({ connectionString: url });

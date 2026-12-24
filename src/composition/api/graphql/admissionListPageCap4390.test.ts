@@ -68,10 +68,14 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     //  Query.appKeysPage and Query.myUserApiKeysPage stay in PAGE_ARGS_FIELDS, not here.
     //  resolvers.agentTask.ts 1 (#2753): Query.agentTasksPage uses only the cursor part, with its own cap of 200 passed as
     //  `cap`; it is charged by PAGE_ARGS_FIELDS (pageTake, 200), not LIST_PAGE_ARGS_FIELDS, so the two stay equal.
+    //  resolvers.query.memory.ts 1 (#471): graphCursorWindow, for Query.memoryNodes and Query.memoryEdges. It passes its own
+    //  cap of 2000 as `cap` and sets take itself (clampGraphTake, which keeps `limit: 0`), so it uses the cursor part only.
+    //  Both stay charged by their own `limit` entries (OMITTED_PAGE_SIZE), not by LIST_PAGE_ARGS_FIELDS.
     expect(sites).toEqual({
       'src/modules/core/api/graphql/schema/branchNodeFields.ts': 1,
       'src/modules/core/api/graphql/schema/installConcealment.ts': 1,
       'src/modules/core/api/graphql/schema/resolvers.inheritedNode.ts': 1,
+      'src/modules/core/api/graphql/schema/resolvers.query.memory.ts': 1,
       'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.query.app.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.webPoll.ts': 2,

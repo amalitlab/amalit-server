@@ -130,6 +130,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.registerEntries",
   "Query.registerRoleCandidates", // #2608: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.resendSenders",
+  "Query.resolveAiServiceConfigsPage", // #8375 (#2213 S4): pageArgs, default 20, cap 200.
   "Query.scopes",
   "Query.secretEvents", // #3997: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.secrets",
