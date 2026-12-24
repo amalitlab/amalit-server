@@ -20,16 +20,22 @@ test('a child that ignores TERM and a grandchild that holds the pipes are stoppe
     const script = join(dir, 'hang.sh');
     writeFileSync(script, `#!/bin/bash\ntrap '' TERM HUP\n/bin/sleep 60 &\necho $! > '${dir}/grandchild.pid'\necho started\nwait\n`, { mode: 0o755 });
     const t0 = Date.now();
-    const r = boundedSpawnSync('bash', [script], { timeout: 1500 });
+    const r = boundedSpawnSync('bash', [script], { timeout: 1500, allowTimeout: true });
     const took = Date.now() - t0;
     expect(r.timedOut).toBe(true);
     expect(took, `returned after ${took} ms, the cap is 1500`).toBeLessThan(10_000);
     expect(r.stdout).toContain('started');
     const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'));
-    let alive = true;
-    try { process.kill(pid, 0); } catch { alive = false; }
-    expect(alive, `grandchild ${pid} outlived the cap`).toBe(false);
+    // SIGKILL is delivered at once, but the kernel reaps the process a moment later: poll, do not assert in the same tick.
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(alive(), `grandchild ${pid} outlived the cap`).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a run that hit the cap, or could not start, throws instead of reading as a non-zero exit', () => {
+  expect(() => boundedSpawnSync('bash', ['-c', 'sleep 30'], { timeout: 500 })).toThrow(/hit its 500 ms cap/);
+  expect(() => boundedSpawnSync('/nonexistent/bounded8353', [])).toThrow(/could not start/);
 });
 
 test('a command that finishes returns its status and both streams, as spawnSync does', () => {
