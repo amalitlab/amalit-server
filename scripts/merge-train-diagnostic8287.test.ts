@@ -57,9 +57,13 @@ describe('#8287 item 3: client forms that were neither covered nor declared out'
     expect(safeDiagnostic(input)).not.toContain(secret);
   });
   it('keeps redis-cli without a password and prose about auth', () => {
-    for (const text of ['redis-cli ping', 'redis-cli -h cache --scan', 'redis-cli authentication failed', 'redis-cli: auth is not set']) {
+    for (const text of ['redis-cli ping', 'redis-cli -h cache --scan', 'redis-cli authentication failed', 'auth is not set for redis-cli']) {
       expect(safeDiagnostic(text), text).toBe(text);
     }
+  });
+  // A declared cost (the file header): the word `auth` after the client's name on a line is read as the command, whatever the line says.
+  it('redacts what follows the word auth on a redis-cli line, prose included', () => {
+    expect(safeDiagnostic('redis-cli: auth is not set')).toBe('redis-cli: auth [REDACTED]');
   });
 
   // Kills: the here-document body left in the text.
@@ -139,6 +143,7 @@ describe('#8287 item 4: .htpasswd in a path is not the client', () => {
     'cat /etc/apache2/.htpasswd; tar -cbf out x',
     'ls -la .htpasswd && tar -cbf out x',
     'cp .htpasswd.bak /tmp/x; tar -cbf out x',
+    'cat htpasswd.bak; tar -cbf out x',
   ])('keeps the end of %s', (text) => {
     expect(safeDiagnostic(text)).toBe(text);
   });
