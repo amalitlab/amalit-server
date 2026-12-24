@@ -2971,8 +2971,8 @@ const restTypeDefs = `#graphql
     UNAUTHENTICATED signed out; FORBIDDEN for an App key, run, worker session or impersonation. No platform-admin bypass.
     An App is named only when you may see it; any other row has 'app' and its attacher null and carries nothing of the App
     (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Only links that can be
-    detached are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
-    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
+    detached now are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
+    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then the App, then the attacher (no ceiling: 'total' is exact); limit default 20, cap 200, 0 = count only
     (hrn:node:hadronmemory.com:specs:cor:api:120:02).
     """
     appLinksPage(limit: Int, offset: Int): MemoryAppLinksPage
