@@ -14,6 +14,7 @@ import { unrelatedPublicWhere } from '../../../../core/lib/auth/unrelatedPublicM
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { mayReadAppTasks } from './appAccessGate.js';
+import { searchCredentialOwner } from '../../../lib/global-search/credentialOwner.js';
 
 /**
  * #3945: the Apps a caller's task read could ever admit, as an App `where` (a superset that tracks `isAppParticipant`
@@ -165,6 +166,8 @@ export const globalSearchQueries = {
         // gets no task hits even where the direct read would admit it (every admitting arm of resolveTaskActor needs a user).
         taskAppScope: await taskAppScopeFor(ctx, isPlatformAdmin),
         taskReadGate: taskReadGateFor(ctx),
+        // hadron-internal#207: a worker session's credential finds only what its own App's owner owns.
+        credentialOwner: await searchCredentialOwner(ctx.db, ctx),
       };
       const res = await runGlobalSearch(ctx.db, { query, entityTypes, fields, limit, offset }, principal);
       if (!scopeRes) return res;
