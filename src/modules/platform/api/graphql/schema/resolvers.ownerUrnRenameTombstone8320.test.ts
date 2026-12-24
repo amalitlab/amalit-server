@@ -60,3 +60,18 @@ describe('#8320 — a handle rename keeps an Agent tombstone an install memory s
     expect(await db.memory.count({ where: { urn: 'new-handle:detached-install' } }), 'the install memory itself stays').toBe(1);
   });
 });
+
+describe('#8320 — a kept tombstone meets a URN the rename moves in', () => {
+  it('is refused as a taken name (CONFLICT), not an internal error, and nothing moves', async () => {
+    const c = ctx({ userId, roles: ['READER'] });
+    const agent = await resolvers.Mutation.createAgent({}, { name: 'My Agent' }, c);
+    const kept = await tombstone('new-handle:my-agent', 'referenced');
+    await expect(rename()).rejects.toMatchObject({
+      message: 'The name "new-handle" is already taken.',
+      extensions: { code: 'CONFLICT' },
+    });
+    expect(await exists(kept), 'the kept tombstone is untouched').toBe(true);
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).urn, 'the Agent did not move').toBe('old-handle:my-agent');
+    expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).handle, 'the handle is unchanged').toBe('old-handle');
+  });
+});
