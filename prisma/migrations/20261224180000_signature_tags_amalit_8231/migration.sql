@@ -93,3 +93,20 @@ ALTER TABLE grant_selection_signatures ADD CONSTRAINT chk_grant_selection_signat
   AND octet_length(client_data_json) > 0
   AND octet_length(signature) > 0
 );
+
+-- #8231 (BLIND P2-1): with two accepted tags per version, an item request must carry its selection's tag. Checked when the
+-- item is inserted, AFTER the row CHECKs so their refusals keep their own message (a touch record already requires it of every item it signs). A trigger, not a composite foreign key: an
+-- unmodelled unique key is dropped by `prisma db push`. The selection's tag is immutable (the guard below), so the tie
+-- cannot drift afterwards. A one-grant request has no selection_id and is not checked.
+CREATE OR REPLACE FUNCTION hadron_grant_item_tag_matches_selection() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.selection_id IS NOT NULL
+     AND NEW.payload_version IS DISTINCT FROM (SELECT s.payload_version FROM grant_signing_selections s WHERE s.id = NEW.selection_id) THEN
+    RAISE EXCEPTION 'A selection item must carry its selection''s payload version' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS grant_signing_request_selection_tag ON grant_signing_requests;
+CREATE TRIGGER grant_signing_request_selection_tag AFTER INSERT ON grant_signing_requests
+  FOR EACH ROW EXECUTE FUNCTION hadron_grant_item_tag_matches_selection();

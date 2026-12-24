@@ -9,7 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
-import { checkBlocks, pre8231SigningSql } from '../../../../shared/test/pre8231SigningSql.js';
+import { checkBlocks, pre8231SigningSql, tagTieBlock } from '../../../../shared/test/pre8231SigningSql.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';
 import { GRANT_SELECTION_CAP } from '../../lib/signing/grantSelectionPayload.js';
@@ -99,6 +99,9 @@ describe('parity', () => {
     const blocks = checkBlocks(currentSelection, ['chk_grant_signing_selection_shape', 'chk_grant_selection_signature_shape']);
     expect(blocks).toHaveLength(2);
     for (const b of blocks) expect(m8231.split(b).length - 1, 'exactly one copy').toBe(1);
+    const tie = tagTieBlock(currentSelection);
+    expect(tie).toContain('grant_signing_request_selection_tag');
+    expect(m8231.split(tie).length - 1, 'exactly one copy of the tag tie').toBe(1);
     expect(migration.endsWith(selection)).toBe(true);
     expect(migration.includes(signing)).toBe(true);
     expect(migration.includes(registration)).toBe(true);
@@ -129,6 +132,23 @@ describe('parity', () => {
     expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('passkey-registration-invariants.sql'));
     expect(at(selection)).toBeGreaterThan(at(signing));
     expect(at(selection)).toBeGreaterThan(at(registration));
+  });
+});
+
+describe('#8231: the amalit form of the selection tag is admitted, and a selection, its items and its touch never mix tags', () => {
+  const SEL_AMALIT = 'amalit-grant-selection-signature-v1';
+  it('admits the amalit tag on a selection and on its item, refuses a third tag', async () => {
+    const g = await insertGrant(w);
+    await refused(insertSelection({ payload_version: 'amalit-grant-selection-signature-v2' }), /chk_grant_signing_selection_shape/);
+    const sel = await insertSelection({ payload_version: SEL_AMALIT });
+    expect(await insertItem(sel, g, 0, { payload_version: SEL_AMALIT })).toBeTruthy();
+  });
+  it('a hadron selection takes no amalit item, and an amalit selection takes no hadron item', async () => {
+    const g = await insertGrant(w);
+    const hadron = await insertSelection();
+    await expect(insertItem(hadron, g, 0, { payload_version: SEL_AMALIT })).rejects.toThrow();
+    const amalit = await insertSelection({ payload_version: SEL_AMALIT });
+    await expect(insertItem(amalit, g, 0, { payload_version: SEL })).rejects.toThrow();
   });
 });
 

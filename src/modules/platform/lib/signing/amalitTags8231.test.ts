@@ -22,7 +22,8 @@ import {
   CURRENT_GRANT_SELECTION_PAYLOAD_VERSION, GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT, grantSelectionPayloadBytes,
 } from './grantSelectionPayload.js';
 import { grantSignatureRecordVerifies } from './grantRecordVerify.js';
-import { grantTermsBytes, grantTermsHash, grantTermsHashes, GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT, type GrantTerms } from '../grants/terms.js';
+import { grantEnded, type GrantRow } from './grantCeremony.js';
+import { grantTermsBytes, grantTermsHash, grantTermsHashForPayload, termsTagForPayload, GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT, type GrantTerms } from '../grants/terms.js';
 
 interface Base { name: string; payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string }
 interface FixtureTerms {
@@ -82,7 +83,15 @@ describe('the builders write the amalit bytes the fixture pins, and the hadron b
       expect(bytes.toString('base64').replace(/=+$/, '')).toBe(c.canonical);
       expect(signatureChallenge(bytes).toString('hex')).toBe(c.challengeHex);
       // The hadron terms hash is a different value (the terms tag is inside it), so a stored pin matches under exactly one.
-      expect(grantTermsHashes(termsOf(c.terms))).toEqual([grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1), c.termsHash]);
+      // BLIND P2-2: the payload tag implies its terms tag; a mixed pair is not accepted.
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'amalit-grant-signature-v1')).toBe(c.termsHash);
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'amalit-grant-selection-signature-v1')).toBe(c.termsHash);
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).not.toBe(c.termsHash);
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'amalit-grant-signature-v1')).not.toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
+      expect(termsTagForPayload('amalit-grant-signature-v2')).toBe(GRANT_TERMS_V1_AMALIT);
+      expect(termsTagForPayload('other-v1')).toBeNull();
+      expect(grantTermsHashForPayload(termsOf(c.terms), 'other-v1')).toBeNull();
       expect(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1)).not.toBe(c.termsHash);
     });
   }
@@ -167,5 +176,33 @@ describe('a stored record verifies through the real verifier under either tag, a
       expect(await grantSignatureRecordVerifies(record, credentialOf(key), RP), v).toBe(true);
       expect(await grantSignatureRecordVerifies({ ...record, id: `${record.id}-third`, payloadVersion: 'amalit-grant-selection-signature-v2' }, credentialOf(key), RP)).toBe(false);
     }
+  });
+});
+
+describe('the ceremony\'s stale check judges a request\'s terms hash by its own payload tag (LOCAL P2, SECURITY P3)', () => {
+  const c = fixture.grant[0];
+  const t = termsOf(c.terms);
+  const row = {
+    id: c.grantId, app_id: t.appId, user_id: t.holder.kind === 'user' ? t.holder.id : null, agent_id: t.holder.kind === 'agent' ? t.holder.id : null,
+    worker_id: t.holder.kind === 'worker' ? t.holder.id : null, grantee_app_id: t.holder.kind === 'app' ? t.holder.id : null,
+    action: t.action, action_values: t.values, starts_at: t.startsAt, expires_at: t.expiresAt, max_uses: t.maxUses, reason: t.reason,
+    version: c.recordVersion, activated_at: null, revoked_at: null, holder_departed_at: null,
+    requested_by_user_id: null, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
+  } as unknown as GrantRow;
+  const hadronHash = grantTermsHash(t, GRANT_TERMS_V1);
+  const amalitHash = grantTermsHash(t, GRANT_TERMS_V1_AMALIT);
+  const pins = (payloadVersion: string, termsHash: string) => ({ id: 'r', grantId: c.grantId, version: c.recordVersion, termsHash, payloadVersion });
+  const now = new Date('2000-01-01T00:00:00Z');
+
+  it('the pair of one prefix is current, under either prefix', () => {
+    expect(grantEnded(row, pins('hadron-grant-signature-v1', hadronHash), now)).toBeNull();
+    expect(grantEnded(row, pins('amalit-grant-signature-v1', amalitHash), now)).toBeNull();
+    expect(grantEnded(row, pins('amalit-grant-selection-signature-v1', amalitHash), now)).toBeNull();
+  });
+  it('a mixed pair, a hash of other terms and an unknown tag are STALE', () => {
+    expect(grantEnded(row, pins('hadron-grant-signature-v1', amalitHash), now)).toBe('STALE');
+    expect(grantEnded(row, pins('amalit-grant-signature-v1', hadronHash), now)).toBe('STALE');
+    expect(grantEnded(row, pins('amalit-grant-signature-v1', 'd'.repeat(64)), now)).toBe('STALE');
+    expect(grantEnded(row, pins('other-v1', hadronHash), now)).toBe('STALE');
   });
 });

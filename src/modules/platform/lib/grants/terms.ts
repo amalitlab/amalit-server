@@ -215,7 +215,19 @@ export function grantTermsHash(terms: GrantTerms, tag: string = GRANT_TERMS_V1):
   return createHash('sha256').update(grantTermsBytes(terms, tag)).digest('hex');
 }
 
-/** The hash of the terms under every accepted tag: a stored pin made under either tag still matches (#8231). */
-export function grantTermsHashes(terms: GrantTerms): string[] {
-  return ACCEPTED_GRANT_TERMS_VERSIONS.map((t) => grantTermsHash(terms, t));
+/**
+ * The terms tag a payload tag implies (#8231, BLIND P2-2): the same prefix. A `hadron-*` payload pairs with
+ * `hadron-grant-terms-v1` and an `amalit-*` payload with `amalit-grant-terms-v1`; a mixed pair is not accepted, so a pin
+ * means one thing. Null for a tag that is neither.
+ */
+export function termsTagForPayload(payloadVersion: string): string | null {
+  if (payloadVersion.startsWith('hadron-')) return GRANT_TERMS_V1;
+  if (payloadVersion.startsWith('amalit-')) return GRANT_TERMS_V1_AMALIT;
+  return null;
+}
+
+/** The terms hash a request or record with this payload tag pins, or null when the tag implies no terms tag. */
+export function grantTermsHashForPayload(terms: GrantTerms, payloadVersion: string): string | null {
+  const tag = termsTagForPayload(payloadVersion);
+  return tag === null ? null : grantTermsHash(terms, tag);
 }
