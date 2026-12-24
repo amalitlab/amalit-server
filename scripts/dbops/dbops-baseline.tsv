@@ -21,6 +21,10 @@
 #   reading rights re-decided under the lock (#2102; hrn:node:hadronmemory.com:hadron-server:findings:ack-rights-read-after-lock-wait-is-pinned).
 #   The holder is the caller here, but the caller's rights also depend on its key and run context, so the two sets are
 #   not provably equal and both are read.
+# hadron-server#6472: wake poll / host-key / DueWakes 248 -> 249. The spending read's reservation transaction now sets
+#   `lock_timeout` as its first operation, so every lock wait in it is bounded (Prisma's transaction timeout does not interrupt a
+#   lock wait). It has to come before the first lock the transaction takes, so it cannot ride on an existing statement. The
+#   member-session row is unchanged: that read reserves nothing here.
 # #7318 removed what was a repeat: the last-usage-event probe where the session row alone proves the session live
 # (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
 request	caller	step	ops	per_worker
@@ -69,7 +73,7 @@ event read	member-session	AgentTeamEventsPage	13	-
 team roster	platform-admin	TeamRoster	61	-
 team roster	member	TeamRoster	63	-
 team roster	member-session	TeamRoster	66	-
-wake poll	host-key	DueWakes	248	3.8
+wake poll	host-key	DueWakes	249	3.8
 wake poll	member-session	DueWakes	160	2
 delivery-batch read	host-key	DeliveryBatches	113	-
 delivery-batch read	member-session	DeliveryBatches	102	-
