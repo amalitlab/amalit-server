@@ -156,13 +156,21 @@ let legacyClient: pg.Client | null = null;
  * its locks before the next test's cleanDb. Ending the socket alone is not enough: a backend in the middle of a long
  * statement keeps its locks until the statement ends.
  */
-async function releaseLegacyTable(): Promise<void> {
+async function releaseLegacyTable(
+  terminate: (pid: number) => Promise<boolean> = async (p) => {
+    const res = await db.$queryRawUnsafe<{ pg_terminate_backend: boolean }[]>('SELECT pg_terminate_backend($1::int, 10000)', p);
+    return res[0]?.pg_terminate_backend === true;
+  },
+): Promise<void> {
   const client = legacyClient;
   if (!client) return;
   legacyClient = null;
   const pid = (client as unknown as { processID?: number }).processID;
-  if (pid) await db.$queryRawUnsafe('SELECT pg_terminate_backend($1::int, 10000)', pid);
+  // #8345: false means the backend was still there after the 10 s wait (or was no backend); its locks may still be held,
+  // so fail here, in afterEach, rather than let the next test meet the lock.
+  const gone = pid ? await terminate(pid) : true;
   await client.end().catch(() => {});
+  if (!gone) throw new Error(`releaseLegacyTable: pg_terminate_backend(${pid}) did not end the backend within 10 s; its locks may still be held`);
 }
 
 const rows = () => db.gitMirrorObligation.findMany({ where: { memoryId }, orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }, { removeLoc: 'asc' }] });
@@ -549,4 +557,21 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     expect(await db.gitMirrorObligation.count()).toBe(0);
     expect(await abandoned).toBeInstanceOf(Error); // the abandoned body ends on its released connection
   }, 30_000);
+
+  it('(o) a backend that survives pg_terminate_backend fails the release loudly, and a gone one does not (#8345)', async () => {
+    // pg_terminate_backend($1, 10000) returns false when the backend is still there after the wait. The release used to
+    // ignore that and let the next test meet the lock. A pid no backend owns makes the real call answer false too.
+    const fake = (ended: { n: number }) => ({ processID: 2147483647, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    const stuck = { n: 0 };
+    legacyClient = fake(stuck);
+    await expect(releaseLegacyTable(async () => false)).rejects.toThrow(/pg_terminate_backend.*2147483647/);
+    expect(stuck.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
+    expect(legacyClient).toBeNull();
+    const gone = { n: 0 };
+    legacyClient = fake(gone);
+    await expect(releaseLegacyTable(async () => true)).resolves.toBeUndefined();
+    expect(gone.n).toBe(1);
+    legacyClient = fake({ n: 0 });
+    await expect(releaseLegacyTable()).rejects.toThrow(/pg_terminate_backend/); // the real call, on a pid that is no backend
+  });
 });
