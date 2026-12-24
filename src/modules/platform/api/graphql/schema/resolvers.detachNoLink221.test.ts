@@ -67,6 +67,16 @@ describe('detachMemoryFromApp: a manager of the App, a memory with no link in it
     for (const a of answers) expect(a).toEqual(answers[0]);
   });
 
+  it('a memory linked only in another App answers as an unknown one, and its link stays', async () => {
+    const m = await memory({});
+    await attach(asUser(attacher), m.id, orgApp.id);
+    const unknown = generateId();
+    const elsewhere = same(await refusal(detach(asUser(mgr), m.id, mgrApp.id)), m.id);
+    expect(elsewhere).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+    expect(elsewhere).toEqual(same(await refusal(detach(asUser(mgr), unknown, mgrApp.id)), unknown));
+    expect(await links(m.id)).toHaveLength(1);
+  });
+
   it('takes no anchor on the memory: a held memory lock is not waited for', async () => {
     const live = await memory({});
     let held!: () => void;
