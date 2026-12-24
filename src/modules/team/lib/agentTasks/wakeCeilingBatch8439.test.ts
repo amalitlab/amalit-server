@@ -1,0 +1,234 @@
+/**
+ * #8439 (slice B of #6572) — the wake-ceiling alarm's background pass writes in bounded batches and ends at an overall
+ * deadline. The rule these pins hold:
+ *
+ *  - the sweep (one transaction per BATCH of live workers, their advisory locks taken blocking in one fixed order) and the
+ *    hold (one transaction per batch of held workers) write at most `batchSize` workers per transaction;
+ *  - the pass has a deadline: a phase starts no new batch once it is past, but always starts ONE (a store slower than the
+ *    deadline still advances), the sweep may use at most the first half of the deadline when workers are held, and the
+ *    unreached workers are listed in one log line;
+ *  - the carry rule: the next pass for the App sweeps on from the first unreached worker and holds the unreached held workers
+ *    first, each in id order, so every worker is reached within ceil(n / batchSize) passes: none is skipped forever.
+ *
+ * The alarms a fast store raises are the ones the per-worker writes raised (wakeLimitAlarms5900.test.ts keeps pinning those).
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { recordCeilingHolds } from './wakeLimitAlarms.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+
+vi.setConfig({ testTimeout: 60_000 });
+const MIN = 60_000;
+const T0 = new Date(Date.now() + 2 * 3600_000);
+const at = (min: number) => new Date(T0.getTime() + min * MIN);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+let appId: string;
+let floorMs: number;
+let ceilingMs: number;
+let workers: string[] = [];
+
+const mkWorkers = async (n: number, prefix = 'W') => {
+  const org = await db.organization.findFirstOrThrow();
+  const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
+  const holder = await db.user.findFirstOrThrow();
+  const made = await Promise.all(Array.from({ length: n }, (_, i) =>
+    db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: agent.id, name: `${prefix}${i}`, slug: `${prefix.toLowerCase()}${i}-${generateId().slice(-6)}`, heldByUserId: holder.id, heldAt: new Date() },
+      select: { id: true },
+    })));
+  return made.map((w) => w.id).sort();
+};
+const episodesOf = async () => (await db.wakeCeilingEpisode.findMany({ where: { appId } })).map((e) => e.workerId).sort();
+const alarms = () => db.agentTeamEvent.findMany({ where: { appId, type: 'alarm.wake-ceiling' } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const suffix = generateId().slice(-10).toLowerCase();
+  const user = await db.user.create({ data: { id: generateId(), githubId: 8_439_000 + Math.floor(Math.random() * 1000), githubUsername: `wb-${suffix}`, roles: ['READER'] } });
+  const org = await db.organization.create({ data: { id: generateId(), name: 'wb-org', urn: `wb-org-${suffix}.com` } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+  const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team`, visibility: 'ORGANIZATION' } });
+  const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'member' } });
+  appId = app.id;
+  await db.app.update({ where: { id: appId }, data: { wakeCeilingAlarmSeconds: 600 } });
+  const a = await db.app.findUniqueOrThrow({ where: { id: appId }, select: { tickerMinCadenceSeconds: true, wakeCeilingAlarmSeconds: true } });
+  floorMs = a.tickerMinCadenceSeconds * 1000;
+  ceilingMs = a.wakeCeilingAlarmSeconds * 1000;
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_episode_8439 ON wake_ceiling_episodes');
+  await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_episode_8439()');
+});
+
+/** A store that answers each statement after a fixed delay (the #8439 fixture): every raw statement, model call and transaction start. */
+function slowStore(real: typeof db, ms: number, counter = { statements: 0 }) {
+  const delayed = <T extends object>(target: T): T => new Proxy(target, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r);
+      if (typeof v === 'function') return (...a: unknown[]) => { counter.statements++; return sleep(ms).then(() => (v as (...x: unknown[]) => unknown).apply(t, a)); };
+      if (v && typeof v === 'object') return delayed(v as object);
+      return v;
+    },
+  });
+  const store = new Proxy(real, {
+    get(t, p, r) {
+      if (p === '$transaction') return (fn: (tx: unknown) => Promise<unknown>, opts: unknown) => { counter.statements++; return sleep(ms).then(() => t.$transaction((tx) => fn(delayed(tx)), opts as never)); };
+      if (p === '$queryRaw' || p === '$executeRaw') return (...a: unknown[]) => { counter.statements++; return sleep(ms).then(() => (Reflect.get(t, p, r) as (...x: unknown[]) => unknown).apply(t, a)); };
+      return Reflect.get(t, p, r);
+    },
+  }) as typeof db;
+  return { store, counter };
+}
+const passLog = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.map((c) => { try { return JSON.parse(String(c[0])); } catch { return null; } }).filter((l) => l?.event === 'wake_ceiling_pass.deadline');
+
+describe('#8439 batched sweep and hold', () => {
+  it('writes in bounded batches: the sweep and the hold of 60 workers cost a handful of transactions, not one or two each', async () => {
+    workers = await mkWorkers(60);
+    const spy = vi.spyOn(db, '$transaction');
+    await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 25 });
+    // 60 live workers in batches of 25 is 3 sweep transactions and 3 hold transactions; a worker whose episode is far from the alarm needs no raise.
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(8);
+    expect(await episodesOf()).toEqual(workers);
+  });
+
+  it('a fast store raises the same alarms: one per worker held for the duration, none below it', async () => {
+    workers = await mkWorkers(30);
+    const early = workers.slice(0, 10);
+    const opts = { batchSize: 7 };
+    // A poller's passes, every half floor window, so the run is continuous (as wakeLimitAlarms5900.test.ts does).
+    const step = floorMs / MIN / 2;
+    const end = ceilingMs / MIN;
+    for (let m = 0; m < end; m += step) await recordCeilingHolds(db, appId, workers, at(m), floorMs, opts);
+    expect(await alarms()).toHaveLength(0);
+    await recordCeilingHolds(db, appId, early, at(end), floorMs, opts);
+    expect((await alarms()).map((a) => a.subjectWorkerId).sort()).toEqual(early);
+    await recordCeilingHolds(db, appId, workers, at(end + step), floorMs, opts);
+    expect(await alarms()).toHaveLength(30);
+    const eps = await db.wakeCeilingEpisode.findMany({ where: { appId } });
+    expect(eps).toHaveLength(30);
+    for (const e of eps) { expect(e.heldSince.getTime()).toBe(at(0).getTime()); expect(e.alarmedAt).not.toBeNull(); }
+  });
+
+  it('a worker whose hold is in flight is waited for, not skipped, even inside a batch', async () => {
+    workers = await mkWorkers(4);
+    const [a, b] = workers;
+    let release!: () => void; let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const inflight = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + b}))`;
+      locked();
+      await gate;
+    }, { timeout: 30_000 });
+    await lockTaken;
+    let done = false;
+    const pass = recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 10 }).then(() => { done = true; });
+    await sleep(500);
+    expect(done, 'the pass waits for the locked worker').toBe(false);
+    expect(await episodesOf(), 'nothing of the batch committed while one worker of it is locked').toEqual([]);
+    release();
+    await inflight; await pass;
+    expect(await episodesOf()).toEqual(workers);
+    expect(a).toBeDefined();
+  });
+
+  it('several passes over the same workers in different orders finish: the locks of a batch are taken in one fixed order (no deadlock)', async () => {
+    workers = await mkWorkers(30);
+    const shuffled = (n: number) => [...workers].sort((x, y) => ((x + n).split('').reverse().join('') < (y + n).split('').reverse().join('') ? -1 : 1));
+    await Promise.all(Array.from({ length: 8 }, (_, i) => recordCeilingHolds(db, appId, shuffled(i), at(i), floorMs, { batchSize: 12 })));
+    expect(await episodesOf()).toEqual(workers);
+  });
+
+  it('one worker whose write fails does not cost the others of its batch their observation; the failure is still thrown', async () => {
+    workers = await mkWorkers(6);
+    const bad = workers[2]!;
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION refuse_episode_8439() RETURNS trigger AS $$ BEGIN
+      IF NEW.worker_id = '${bad}' THEN RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe('CREATE TRIGGER refuse_episode_8439 BEFORE INSERT ON wake_ceiling_episodes FOR EACH ROW EXECUTE FUNCTION refuse_episode_8439()');
+    await expect(recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 6 })).rejects.toThrow();
+    expect(await episodesOf()).toEqual(workers.filter((w) => w !== bad));
+  });
+});
+
+describe('#8439 the pass deadline and the carry rule (a slow store: each statement answers after a fixed delay)', () => {
+  it('ends at its deadline on a slow store and lists the unreached workers in the log line', async () => {
+    workers = await mkWorkers(40);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = slowStore(db, 25);
+    const t0 = Date.now();
+    await recordCeilingHolds(store, appId, workers, at(0), floorMs, { batchSize: 5, deadlineMs: 400 });
+    const elapsed = Date.now() - t0;
+    // One batch in flight at the deadline completes (about 4 statements of 25 ms); nothing else starts.
+    expect(elapsed).toBeLessThan(400 + 600);
+    const [line] = passLog(warn);
+    expect(line, 'one log line').toBeDefined();
+    expect(line.appId).toBe(appId);
+    const reached = await episodesOf();
+    expect(reached.length).toBeGreaterThan(0);
+    expect(reached.length).toBeLessThan(40);
+    expect(line.holdUnreached).toEqual(workers.filter((w) => !reached.includes(w)));
+    expect(Array.isArray(line.sweepUnreached)).toBe(true);
+    expect(JSON.stringify(line)).not.toMatch(/error|message/i);
+  });
+
+  it('the next pass picks up the unreached held workers first, in order: every worker is reached, none skipped forever', async () => {
+    workers = await mkWorkers(40);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = slowStore(db, 15);
+    let previous: string[] = [];
+    let passes = 0;
+    for (; passes < 12; passes++) {
+      await recordCeilingHolds(store, appId, workers, at(passes), floorMs, { batchSize: 5, deadlineMs: 300 });
+      const now = await episodesOf();
+      // Each pass reaches a contiguous run of the sorted list right after what the previous passes reached: in the same order.
+      expect(now).toEqual(workers.slice(0, now.length));
+      if (passes === 0) expect(now.length, 'the first pass ends at its deadline').toBeLessThan(40);
+      if (passes > 0 && now.length < 40) expect(now.length, 'every pass advances').toBeGreaterThan(previous.length);
+      previous = now;
+      if (now.length === 40) break;
+    }
+    expect(previous).toEqual(workers);
+    expect(passes).toBeLessThan(12);
+  });
+
+  it('the sweep carries on from the first unreached worker, and the log names the rest of the live workers', async () => {
+    workers = await mkWorkers(40);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = slowStore(db, 15);
+    const live = (await db.worker.findMany({ where: { appId }, select: { id: true } })).map((w) => w.id).sort();
+    await recordCeilingHolds(store, appId, [], at(0), floorMs, { batchSize: 5, deadlineMs: 250 });
+    await recordCeilingHolds(store, appId, [], at(1), floorMs, { batchSize: 5, deadlineMs: 250 });
+    const [first, second] = passLog(warn);
+    expect(first.sweepUnreached.length).toBeGreaterThan(0);
+    // A suffix of the sorted live workers, and the second pass left a strictly shorter one: it started where the first stopped.
+    expect(first.sweepUnreached).toEqual(live.slice(live.length - first.sweepUnreached.length));
+    expect(second.sweepUnreached.length).toBeLessThan(first.sweepUnreached.length);
+    expect(second.sweepUnreached.every((id: string) => first.sweepUnreached.includes(id))).toBe(true);
+  });
+
+  it('a store slower than the whole deadline still advances: each phase starts one batch per pass', async () => {
+    workers = await mkWorkers(12);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store } = slowStore(db, 40);
+    await recordCeilingHolds(store, appId, workers, at(0), floorMs, { batchSize: 4, deadlineMs: 1 });
+    expect(await episodesOf()).toEqual(workers.slice(0, 4));
+    await recordCeilingHolds(store, appId, workers, at(1), floorMs, { batchSize: 4, deadlineMs: 1 });
+    expect(await episodesOf()).toEqual(workers.slice(0, 8));
+  });
+
+  it('a pass that finishes in time logs nothing and clears the carry: the next pass starts from the front again', async () => {
+    workers = await mkWorkers(12);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await recordCeilingHolds(db, appId, workers, at(0), floorMs, { batchSize: 5 });
+    expect(passLog(warn)).toHaveLength(0);
+    expect(await episodesOf()).toEqual(workers);
+  });
+});
