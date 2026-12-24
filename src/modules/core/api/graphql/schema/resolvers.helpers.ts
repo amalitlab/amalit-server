@@ -437,19 +437,29 @@ export async function resolveReadableMemoryId(
   ctx: Context,
   memoryRef: string,
 ): Promise<string | null> {
-  let resolvedId: string;
+  const resolvedId = await resolveMemoryIdOrNull(ctx, memoryRef);
+  return resolvedId === null ? null : readableMemoryIdOrNull(ctx, resolvedId);
+}
+
+/**
+ * The resolve half of {@link resolveReadableMemoryId}: the memory's id, or null for a genuine miss. Only a miss
+ * collapses (no existence disclosure); a malformed URN or an unexpected DB/runtime error propagates rather than
+ * masquerade as "empty graph", mirroring the Query.memory(id:) resolver. Split out so the graph view's cursor path
+ * (#471), which must name its cursor's binding before it gates, resolves exactly as the offset path does.
+ */
+export async function resolveMemoryIdOrNull(ctx: Context, memoryRef: string): Promise<string | null> {
   try {
-    ({ id: resolvedId } = await resolveMemoryRef(ctx.db, memoryRef));
+    return (await resolveMemoryRef(ctx.db, memoryRef)).id;
   } catch (e) {
-    // Only a genuine miss collapses to an empty page (no existence disclosure).
-    // A malformed URN or an unexpected DB/runtime error must propagate rather
-    // than masquerade as "empty graph" — mirrors the Query.memory(id:) resolver.
     if (e instanceof MemoryNotFoundError) return null;
     throw e;
   }
+}
+
+/** The gate half of {@link resolveReadableMemoryId}: the id when the caller may read the memory's nodes, else null. */
+export async function readableMemoryIdOrNull(ctx: Context, resolvedId: string): Promise<string | null> {
   const accessible = await getAccessibleMemoryIds(ctx, resolvedId);
-  if (!accessible.includes(resolvedId)) return null;
-  return resolvedId;
+  return accessible.includes(resolvedId) ? resolvedId : null;
 }
 
 /**

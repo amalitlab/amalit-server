@@ -8778,6 +8778,14 @@ const restTypeDefs = `#graphql
     resolveAiServiceConfigs(appRef: ID, agentRef: ID): [AiServiceConfig!]!
 
     """
+    #8375 (#2213 S4, hrn:node:hadronmemory.com:specs:cor:api:120:04): \`resolveAiServiceConfigs\` as a page. The same read gate, refusals
+    (an Agent not installed in the App answers as no such Agent) and per-row masking, answered before anything is counted. The rows are
+    the deduped set (innermost owner wins per name) in \`name\` order, which is unique after the dedup, so an offset is repeatable;
+    \`total\` counts every config the caller may list, masked rows included. Offset paging only, no cursor.
+    """
+    resolveAiServiceConfigsPage(appRef: ID, agentRef: ID, limit: Int, offset: Int): AiServiceConfigPage!
+
+    """
     #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): what a chat of this App may choose from — the App's OWN enabled AI configs plus one
     \`default\` entry, which resolves through the App -> Agent -> Org -> Host walk at turn time (a person's App reaches only its own and its Agent's configurations, #5075). Send an entry's
     \`value\` back as the chat's aiConfigChoice. Never a key, key preview, params or endpoint. Any App member, or the owner of a personal App, may
@@ -8870,6 +8878,29 @@ const restTypeDefs = `#graphql
         so paging can skip the sibling. See #992 for the underlying gap.
     """
     chatHistory(chatId: String!, limit: Int, beforeSeq: Int): [ChatMessage!]!
+
+    """
+    #2212 A4 (hrn:node:hadronmemory.com:specs:cor:api:120:04): chatHistory as a page. The same gate and refusals as
+    chatHistory (unauthenticated; Forbidden for an impersonated session; chat not found when no chat you may read
+    matches; Forbidden when its memory is not readable), the same window (the newest limit messages, after beforeSeq),
+    the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
+    key answers SESSION_EXPIRED, and each message returned is recorded as read.
+
+    total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
+    it: it is a position, not a filter.
+
+    hasMore is true only if passing the lowest seq on this page as beforeSeq would return at least one message this
+    page did not. A page that reaches the messages with no seq (pre-#919 transcripts; they are the oldest,
+    hrn:node:hadronmemory.com:specs:cor:cht:050:02) offers no such cursor, so it answers false even when older
+    seq-less messages exist: they are counted in total and readable through chatHistory
+    (hrn:node:hadronmemory.com:specs:cor:cht:050:01: a cursor is not a completeness guarantee). Two legacy messages
+    sharing a seq (#992) are not split: the cursor at that seq excludes both, and hasMore says so.
+
+    Capped, where chatHistory is not: default page 20, limit: 0 is count-only (no messages; hasMore says whether this
+    cursor has any), a negative limit is 0, and a limit over 200 is served as 200, never refused. There is no offset
+    and no nextCursor: page back with beforeSeq.
+    """
+    chatHistoryPage(chatId: String!, limit: Int, beforeSeq: Int): ChatMessagePage!
 
     """
     Read a team App's chat (#939), seq-ordered ascending, as a uniform
@@ -10914,14 +10945,14 @@ const restTypeDefs = `#graphql
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
     that App. So does an administrator of the memory's organization (an ADMIN or OWNER member), for that organization's
     shared memories only (knowledge, group and app), never a personal or private memory, even one anchored in the
-    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). The App's manager has a say only over a link of that memory in that App; with none, they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The memory is judged first. A caller with authority over a link in a live App
     needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
     soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
     #5276: name the App with exactly one of 'appRef' and 'linkHandle' (a row's handle from Memory.appLinksPage, which detaches an
     App you may not see); both or neither is BAD_USER_INPUT. A handle that is not this memory's (edited, forged, or from another
-    memory) is answered as an unknown App is. A handle whose links are already gone is success.
+    memory) is answered as an unknown App is. A handle whose links are already gone is success for the owner and the organization administrator.
     """
     detachMemoryFromApp(memoryRef: ID!, appRef: ID, linkHandle: String): Boolean!
 
@@ -13893,6 +13924,13 @@ const restTypeDefs = `#graphql
     nextCursor: String
   }
 
+  "#2212 A4 — one page of a chat's messages, oldest-first, counted over the whole chat. See chatHistoryPage for hasMore."
+  type ChatMessagePage {
+    items: [ChatMessage!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
   type ChatPage {
     items: [Chat!]!
@@ -13956,6 +13994,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
     nextCursor: String
+  }
+
+  "#8375 (#2213 S4) — one page of the masked AI configs a chat context can resolve."
+  type AiServiceConfigPage {
+    items: [AiServiceConfig!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2213 — one page of the caller's own user API keys."

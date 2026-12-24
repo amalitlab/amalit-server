@@ -71,6 +71,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.channelMessages",
   "Query.channels",
   "Query.chatHistory",
+  "Query.chatHistoryPage", // #8376 (#2212 A4): pageTake, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.chatServedPrompts", // #2862: default 20, cap 200 (the field's own paging); under the shared 100 default.
   "Query.commentThreads",
   "Query.compiledPromptProvenance",
@@ -129,6 +130,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.registerEntries",
   "Query.registerRoleCandidates", // #2608: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.resendSenders",
+  "Query.resolveAiServiceConfigsPage", // #8375 (#2213 S4): pageArgs, default 20, cap 200.
   "Query.scopes",
   "Query.secretEvents", // #3997: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.secrets",
