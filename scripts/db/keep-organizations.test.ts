@@ -65,7 +65,15 @@ const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
 const TEMPLATE = `keep_orgs_${run}_tpl`;
 const NAME = `keep_orgs_${run}`;
-const at = (db: string) => Object.assign(new URL(admin), { pathname: `/${db}`, search: '' }).toString();
+// Every query parameter goes but `host`: in the socket form of the harness URL (#8236) it names the socket directory, and
+// without it the client falls back to TCP, where this cluster asks for a password.
+const at = (db: string) => {
+  const u = Object.assign(new URL(admin), { pathname: `/${db}` });
+  const host = u.searchParams.get('host');
+  u.search = '';
+  if (host) u.searchParams.set('host', host);
+  return u.toString();
+};
 const url = at(NAME);
 
 async function sql<T = Record<string, unknown>>(to: string, text: string, params: unknown[] = []): Promise<T[]> {
