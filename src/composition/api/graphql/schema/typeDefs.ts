@@ -8802,6 +8802,14 @@ const restTypeDefs = `#graphql
     resolveAiServiceConfigs(appRef: ID, agentRef: ID): [AiServiceConfig!]!
 
     """
+    #8375 (#2213 S4, hrn:node:hadronmemory.com:specs:cor:api:120:04): \`resolveAiServiceConfigs\` as a page. The same read gate, refusals
+    (an Agent not installed in the App answers as no such Agent) and per-row masking, answered before anything is counted. The rows are
+    the deduped set (innermost owner wins per name) in \`name\` order, which is unique after the dedup, so an offset is repeatable;
+    \`total\` counts every config the caller may list, masked rows included. Offset paging only, no cursor.
+    """
+    resolveAiServiceConfigsPage(appRef: ID, agentRef: ID, limit: Int, offset: Int): AiServiceConfigPage!
+
+    """
     #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): what a chat of this App may choose from — the App's OWN enabled AI configs plus one
     \`default\` entry, which resolves through the App -> Agent -> Org -> Host walk at turn time (a person's App reaches only its own and its Agent's configurations, #5075). Send an entry's
     \`value\` back as the chat's aiConfigChoice. Never a key, key preview, params or endpoint. Any App member, or the owner of a personal App, may
@@ -14001,6 +14009,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
     nextCursor: String
+  }
+
+  "#8375 (#2213 S4) — one page of the masked AI configs a chat context can resolve."
+  type AiServiceConfigPage {
+    items: [AiServiceConfig!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2213 — one page of the caller's own user API keys."

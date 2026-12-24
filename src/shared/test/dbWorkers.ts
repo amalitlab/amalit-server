@@ -123,6 +123,8 @@ export function psqlEnvFromUrl(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   const host = u.searchParams.get('host') || decodeURIComponent(u.hostname);
   if (host) out.PGHOST = host;
+  // The port is read from the authority only. On the socket-form URL a non-default port still belongs there
+  // (`postgresql://holger@localhost:5433/db?host=/var/run/postgresql`): libpq names the socket file `.s.PGSQL.<port>`.
   if (u.port) out.PGPORT = u.port;
   if (u.username) out.PGUSER = decodeURIComponent(u.username);
   if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
@@ -133,6 +135,16 @@ export function psqlEnvFromUrl(raw: string): Record<string, string> {
 
 export function baseDbName(url = baseTestDbUrl()): string {
   return new URL(url).pathname.replace(/^\//, '');
+}
+
+/**
+ * #8028: whether `name` is a test database: one of the two test bases, `hadron_test` (local development, hosted CI)
+ * and `hadron_train_test` (the merge train's role, scripts/merge-train.md, "The test database role"), or a database
+ * named under one of them (`<base>_...`: a worker's clone, a schema template, a scratch database). The one place a
+ * guard that refuses to touch anything else (a fixture that seeds, a helper that changes a database default) asks.
+ */
+export function isTestDatabaseName(name: string): boolean {
+  return /^hadron_(?:train_)?test(?:_|$)/.test(name);
 }
 
 /**
@@ -244,6 +256,19 @@ export function workerDbName(
     );
   }
   return assertFitsIdentifier(`${base}_r${runToken(runId)}_${poolId}`, base);
+}
+
+/**
+ * #8028: the name of a scratch database a test creates for itself (a migration replay, a decoy, a probe):
+ * `<base>_x<tag>_<8 hex>`, under the base test database (short enough that a schema template built on it as a base,
+ * `<name>_s<16 hex>_build`, still fits 63 bytes). The merge train's role is admitted by pg_hba only to its base
+ * and the databases named under it (scripts/merge-train.md, "The test database role"), so a scratch database named
+ * otherwise is refused there. The worker-clone and schema-template parsers do not match the `_x` form, so the orphan
+ * sweep never takes one. A test that builds one from empty uses `emptyTemplate()` (schemaTemplate.ts), not `template0`.
+ */
+export function scratchDbName(tag: string, base = baseDbName()): string {
+  if (!/^[a-z0-9]{1,12}$/.test(tag)) throw new Error(`scratchDbName: the tag must be 1-12 lower-case letters or digits, got: ${tag}`);
+  return assertFitsIdentifier(`${base}_x${tag}_${randomBytes(4).toString('hex')}`, base);
 }
 
 /**

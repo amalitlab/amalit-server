@@ -91,6 +91,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
   // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
+  // #8375 (#2213 S4): the same pageArgs cap (pinned in resolvers.aiServiceConfigsPage8375.test.ts and admissionComplexity.test.ts).
+  'Query.resolveAiServiceConfigsPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',
   'Query.agentSubscriptionsPage',

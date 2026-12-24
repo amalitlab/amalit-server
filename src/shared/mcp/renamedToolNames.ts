@@ -45,8 +45,9 @@ export function currentToolName<T>(name: T): T | string {
 export const FORMER_TOOL_NAMES: readonly string[] = [...CURRENT_BY_FORMER.keys()];
 
 /**
- * Whether `tools/list` also lists each renamed tool under its former name. The one switch for that answer (question QUC):
- * a former name is callable either way.
+ * Whether `tools/list` also lists each renamed tool under its former name. The one switch for that answer: spec
+ * cor:api:020, "The rename to `amalit_*`", answered A on 2026-12-21, so only the current names are listed. A former name
+ * is callable either way.
  */
 export const LIST_FORMER_TOOL_NAMES = false;
 
@@ -57,4 +58,14 @@ export function listedTools<T extends { name: string }>(tools: readonly T[], wit
     const former = FORMER_BY_CURRENT.get(tool.name);
     return former ? [{ ...tool, name: former }] : [];
   })];
+}
+
+/**
+ * #7861 item 3: the `tools/list` answer with {@link listedTools} applied. The SDK's handler answers `{ tools }`; one that
+ * ever answers without a tools array is a fault to see, not a `[...undefined]` TypeError from inside the listing.
+ */
+export function listedAnswer(answer: unknown): { tools: Array<{ name: string }> } {
+  const tools = (answer as { tools?: unknown } | null | undefined)?.tools;
+  if (!Array.isArray(tools)) throw new Error('tools/list handler returned no tools array');
+  return { ...(answer as object), tools: listedTools(tools as Array<{ name: string }>) };
 }

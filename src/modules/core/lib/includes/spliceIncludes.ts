@@ -439,11 +439,14 @@ async function spliceWithin(
  * `BROKEN_INCLUDE_NOTICE`, and the rest of the text still resolves. Writes nothing.
  * `nodeId` is the includer, so a cycle through it is caught at its first repeat.
  */
-export function spliceIncludes(
+export async function spliceIncludes(
   db: Db, access: Record<string, unknown>, content: string, includer: { id?: string; memoryId: string },
   opts: SpliceOptions = {},
 ): Promise<string> {
   const bounded = opts.budget ? opts : { ...opts, budget: new ResolutionBudget() };
+  // The root text is loaded text like every text an include loads (hadron-internal#42): charged before it is
+  // masked or its tags are located, so that work is bounded by the loaded limit. async, so a refusal rejects.
+  bounded.budget!.chargeLoaded(content);
   return spliceWithin(
     db, access, opts.memo ?? new IncludeReadMemo(), bounded, content, includer.memoryId,
     new Set(includer.id ? [includer.id] : []), 1,

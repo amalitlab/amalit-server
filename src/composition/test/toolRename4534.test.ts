@@ -100,7 +100,7 @@ describe('the table of former names (#4534)', () => {
     await withClient(async (c) => {
       for (const name of ['amalit_create_grant', 'hadron_create_grant']) {
         const got = await answer(c, name, { session: 'x' });
-        expect([got.code, got.text], name).toEqual([-32602, expect.stringContaining('Tool amalit_create_grant not found')]);
+        expect([got.code, got.text], name).toEqual([-32602, expect.stringContaining(`Tool ${name} not found`)]); // the sent name (#7861)
       }
     });
   });
@@ -125,7 +125,7 @@ describe('one answer for both names, gate by gate (#4534)', () => {
     const binds = new Set(['amalit_start_session', 'amalit_end_session']);
     const clock = (t: string) => t.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>');
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
-    let gated = 0;
+    const gated: string[] = [];
     await withClient(async (c) => {
       for (const old of FORMER_TOOL_NAMES) {
         const name = currentToolName(old);
@@ -133,10 +133,12 @@ describe('one answer for both names, gate by gate (#4534)', () => {
         const [a, b] = [await answer(c, name, { session: 'not-mine' }), await answer(c, old, { session: 'not-mine' })];
         expect({ ...b, text: clock(b.text) }, old).toEqual({ ...a, text: clock(a.text) });
         expect(b.text, old).not.toContain(old);
-        if (b.text.startsWith('[session_not_bound]')) gated += 1;
+        if (b.text.startsWith('[session_not_bound]')) gated.push(name);
       }
     });
-    expect(gated).toBeGreaterThan(0); // some calls reach the writer gate; the rest stop at the SDK's own argument check
+    // The tools that reach the session gate are named, so a count cannot pass on one (#7861 item 4); the rest stop at the
+    // SDK's own argument check. The same list is pinned, under both names, in toolRenameFollowups7861.test.ts.
+    expect(gated.sort()).toEqual(['amalit_get_instructions', 'amalit_get_question', 'amalit_list_question_logs', 'amalit_list_questions', 'amalit_run_task']);
   });
 
   it('writer gate: a former name writes nothing under a session that is not the caller\'s, and writes without one', async () => {

@@ -12,7 +12,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { PARALLEL_DBS, baseTestDbUrl, workerDbUrl } from '../../../shared/test/dbWorkers.js';
+import { PARALLEL_DBS, baseTestDbUrl, isTestDatabaseName, workerDbUrl } from '../../../shared/test/dbWorkers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 const exec = promisify(execFile);
@@ -31,7 +31,7 @@ function seedDatabaseName(value: string | undefined, expected: string): string {
   let name: string;
   try { name = decodeURIComponent(new URL(value).pathname.slice(1)); }
   catch { throw new Error('Seed fixture requires a valid configured Vitest database'); }
-  if (!/^hadron_test(?:_|$)/.test(name)) throw new Error('Seed fixture refuses a non-test database');
+  if (!isTestDatabaseName(name)) throw new Error('Seed fixture refuses a non-test database');
   return name;
 }
 
