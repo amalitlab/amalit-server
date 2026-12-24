@@ -146,9 +146,9 @@ describe('#8231: the amalit form of the selection tag is admitted, and a selecti
   it('a hadron selection takes no amalit item, and an amalit selection takes no hadron item', async () => {
     const g = await insertGrant(w);
     const hadron = await insertSelection();
-    await expect(insertItem(hadron, g, 0, { payload_version: SEL_AMALIT })).rejects.toThrow();
+    await refused(insertItem(hadron, g, 0, { payload_version: SEL_AMALIT }), /must carry its selection's payload version/);
     const amalit = await insertSelection({ payload_version: SEL_AMALIT });
-    await expect(insertItem(amalit, g, 0, { payload_version: SEL })).rejects.toThrow();
+    await refused(insertItem(amalit, g, 0, { payload_version: SEL }), /must carry its selection's payload version/);
   });
 });
 

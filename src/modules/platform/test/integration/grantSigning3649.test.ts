@@ -170,6 +170,8 @@ describe('D1: signature records are insert-only against an open request whose pi
     const r = await insertRequest(g);
     await refused(insertSignature(r, g, { version: 2 }), /exactly what its request pinned/);
     await refused(insertSignature(r, g, { terms_hash: 'b'.repeat(64) }), /exactly what its request pinned/);
+    // #8231 (BLIND P2-1): the signature's tag is the request's, whichever of the two accepted tags the request pinned.
+    await refused(insertSignature(r, g, { payload_version: 'amalit-grant-signature-v1' }), /exactly what its request pinned/);
     await refused(insertSignature(r, await insertGrant(w), {}), /exactly what its request pinned/);
     await refused(insertSignature(r, g, { holder_kind: 'agent', holder_id: w.agentId }), /name the grant's holder/);
     await refused(insertSignature(r, g, { holder_id: w.user2Id }), /name the grant's holder/);

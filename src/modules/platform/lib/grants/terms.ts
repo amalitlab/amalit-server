@@ -221,8 +221,10 @@ export function grantTermsHash(terms: GrantTerms, tag: string = GRANT_TERMS_V1):
  * means one thing. Null for a tag that is neither.
  */
 export function termsTagForPayload(payloadVersion: string): string | null {
-  if (payloadVersion.startsWith('hadron-')) return GRANT_TERMS_V1;
-  if (payloadVersion.startsWith('amalit-')) return GRANT_TERMS_V1_AMALIT;
+  // From the closed payload lists (grantPayload.ts, grantSelectionPayload.ts), never by prefix: a tag no verifier accepts implies
+  // no terms tag. The strings are written out because those files import this one; a pin compares them with the lists.
+  if (payloadVersion === 'hadron-grant-signature-v1' || payloadVersion === 'hadron-grant-selection-signature-v1') return GRANT_TERMS_V1;
+  if (payloadVersion === 'amalit-grant-signature-v1' || payloadVersion === 'amalit-grant-selection-signature-v1') return GRANT_TERMS_V1_AMALIT;
   return null;
 }
 

@@ -16,10 +16,10 @@ import {
 } from '../../../core/lib/signing/payload.js';
 import { signatureRecordVerifies } from '../../../core/lib/signing/recordVerify.js';
 import {
-  CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION, GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, grantSignaturePayloadBytes,
+  ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS, CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION, GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, grantSignaturePayloadBytes,
 } from './grantPayload.js';
 import {
-  CURRENT_GRANT_SELECTION_PAYLOAD_VERSION, GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT, grantSelectionPayloadBytes,
+  ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS, CURRENT_GRANT_SELECTION_PAYLOAD_VERSION, GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT, grantSelectionPayloadBytes,
 } from './grantSelectionPayload.js';
 import { grantSignatureRecordVerifies } from './grantRecordVerify.js';
 import { grantEnded, type GrantRow } from './grantCeremony.js';
@@ -89,7 +89,12 @@ describe('the builders write the amalit bytes the fixture pins, and the hadron b
       expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
       expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).not.toBe(c.termsHash);
       expect(grantTermsHashForPayload(termsOf(c.terms), 'amalit-grant-signature-v1')).not.toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
-      expect(termsTagForPayload('amalit-grant-signature-v2')).toBe(GRANT_TERMS_V1_AMALIT);
+      expect(termsTagForPayload('amalit-grant-signature-v2')).toBeNull();
+      expect(termsTagForPayload('amalit-anything')).toBeNull();
+      // The written-out strings in terms.ts equal the accepted lists of the two payload builders (LOCAL/BLIND P3-12).
+      for (const v of [...ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS, ...ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS]) {
+        expect(termsTagForPayload(v), v).toBe(v.startsWith('amalit-') ? GRANT_TERMS_V1_AMALIT : GRANT_TERMS_V1);
+      }
       expect(termsTagForPayload('other-v1')).toBeNull();
       expect(grantTermsHashForPayload(termsOf(c.terms), 'other-v1')).toBeNull();
       expect(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1)).not.toBe(c.termsHash);
@@ -157,6 +162,8 @@ describe('a stored record verifies through the real verifier under either tag, a
     for (const v of [GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT]) {
       const a = key.assert({ payload: grantSignaturePayloadBytes(v, pins), origin: ORIGIN, rpId: RP });
       expect(await grantSignatureRecordVerifies({ id: `g-${v}`, payloadVersion: v, ...pins, ...a }, credentialOf(key), RP), v).toBe(true);
+      const otherGrant = v === GRANT_SIGNATURE_PAYLOAD_V1 ? GRANT_SIGNATURE_PAYLOAD_V1_AMALIT : GRANT_SIGNATURE_PAYLOAD_V1;
+      expect(await grantSignatureRecordVerifies({ id: `g-${v}-as-other`, payloadVersion: otherGrant, ...pins, ...a }, credentialOf(key), RP), `${v} as ${otherGrant}`).toBe(false);
       expect(await grantSignatureRecordVerifies({ id: `g-${v}-third`, payloadVersion: 'amalit-grant-signature-v2', ...pins, ...a }, credentialOf(key), RP)).toBe(false);
       expect(await grantSignatureRecordVerifies({ id: `g-${v}-node`, payloadVersion: SIGNATURE_PAYLOAD_V3_AMALIT, ...pins, ...a }, credentialOf(key), RP)).toBe(false);
     }
@@ -174,6 +181,9 @@ describe('a stored record verifies through the real verifier under either tag, a
         selection: { selectionId, items: c.items.map((i) => ({ grantId: i.grantId, version: i.recordVersion, termsHash: i.termsHash })) },
       };
       expect(await grantSignatureRecordVerifies(record, credentialOf(key), RP), v).toBe(true);
+      const otherSel = v === GRANT_SELECTION_PAYLOAD_V1 ? GRANT_SELECTION_PAYLOAD_V1_AMALIT : GRANT_SELECTION_PAYLOAD_V1;
+      // An item that says the other tag over a selection signed under this one does not verify (BLIND P2-1, verifier side).
+      expect(await grantSignatureRecordVerifies({ ...record, id: `${record.id}-as-other`, payloadVersion: otherSel }, credentialOf(key), RP), `${v} as ${otherSel}`).toBe(false);
       expect(await grantSignatureRecordVerifies({ ...record, id: `${record.id}-third`, payloadVersion: 'amalit-grant-selection-signature-v2' }, credentialOf(key), RP)).toBe(false);
     }
   });
