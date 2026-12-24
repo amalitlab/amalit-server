@@ -34,10 +34,17 @@ import {
   type Safety,
   type ScanTiming,
 } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, movedDigest, readCatalog, removedDigest } from './keep-organizations/engine.js';
+import {
+  inputDigest,
+  type KeepInput,
+  movedDigest,
+  readCatalog,
+  removedDigest,
+  STAMP_GROUP,
+} from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
 import { type Moved, scannable } from './keep-organizations/rename.js';
-import { RULES } from './keep-organizations/rules.js';
+import { type Rule, RULES } from './keep-organizations/rules.js';
 import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
 import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
@@ -348,6 +355,72 @@ describe('keep-organizations: the wipe', () => {
     expect(
       await checked(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, []),
     ).toEqual([]);
+  });
+
+  describe('a ceremony-stamped signature (#8258)', () => {
+    // Two signatures on a kept node: one stamped (its key goes, as every stamp key does: stamp_signing_keys is 'none'),
+    // one not. The stamp is five columns, all set or all NULL (chk_node_signature_stamp).
+    const STAMPED = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE nodes SET approved_rev_no = 1, approved_at = now(), approved_by = 'cara', approval_hash = repeat('a', 64)
+        WHERE id = 'n-k-client';
+      INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label)
+        VALUES ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
+      INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
+        VALUES ('sr-1', 'n-k-client', 1, repeat('a', 64), 'hadron-signature-v3', 'cara', now() + interval '1 day'),
+        ('sr-2', 'n-k-client', 1, repeat('a', 64), 'hadron-signature-v3', 'cara', now() + interval '1 day');
+      INSERT INTO stamp_signing_keys (id, key_material) VALUES (1, 'k1'), (2, 'k2');
+      INSERT INTO node_signatures (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash,
+          payload_version, rp_id, authenticator_data, client_data_json, signature,
+          ceremony_stamp, stamp_key_id, stamp_memory_id, stamp_owner_kind, stamp_owner_id)
+        VALUES
+        ('ns-stamped', 'n-k-client', 'sr-1', 'cara', 'pk-cara', 1, repeat('a', 64), 'hadron-signature-v3', 'x.test',
+          sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x01', '\\x02',
+          decode(repeat('ab', 32), 'hex'), 2, 'k-client', 'AGENT', 'child'),
+        ('ns-plain', 'n-k-client', 'sr-2', 'cara', 'pk-cara', 1, repeat('a', 64), 'hadron-signature-v3', 'x.test',
+          sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x03', '\\x04',
+          NULL, NULL, NULL, NULL, NULL);
+      COMMIT`;
+    const stamp = `SELECT id, num_nonnulls(${STAMP_GROUP.columns.join(', ')})::text AS set FROM node_signatures ORDER BY id`;
+
+    it('plan passes, and apply clears all five stamp columns and keeps the signature; an unstamped one is untouched', async () => {
+      await sql(url, STAMPED);
+      const plain = await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`);
+      const p = await plan(url, INPUT, SAFE);
+      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+      await cutDown();
+      expect(await sql(url, stamp)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+      expect(await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`)).toEqual(plain);
+    });
+
+    it('plan clears the stamp only where its key goes: a stamp whose key is kept is not a lost link', async () => {
+      await sql(url, STAMPED);
+      const rules = RULES as Record<string, Rule>;
+      const was = rules.stamp_signing_keys;
+      rules.stamp_signing_keys = 'sql t.id = 2';
+      try {
+        // Signatures are append-only: stamp the second one with the triggers off, as the seed writes.
+        await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
+          UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
+            stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
+          COMMIT`);
+        const p = await plan(url, INPUT, SAFE);
+        expect(p.lostLinks['node_signatures.stamp_key_id > stamp_signing_keys']).toBe(1);
+      } finally {
+        rules.stamp_signing_keys = was;
+      }
+    });
+
+    it("pins the plan's stamp group to apply's own clear of the stamp, so the two cannot drift", () => {
+      const source = readFileSync(join(ROOT, 'scripts/db/keep-organizations/apply.ts'), 'utf8');
+      const set = /UPDATE node_signatures\s+SET ([^`]*?)\s+WHERE stamp_key_id IS NOT NULL/.exec(source);
+      expect(set, 'apply clears the stamp in one UPDATE').not.toBeNull();
+      const cleared = set![1].split(',').map((a) => a.trim().replace(/\s*=\s*NULL$/, ''));
+      expect(cleared.sort()).toEqual([...STAMP_GROUP.columns].sort());
+      expect(STAMP_GROUP.columns).toContain(STAMP_GROUP.link.split('.')[1]);
+    });
   });
 
   it('clears a link to a removed row in a column without a foreign key, and leaves one that was already broken', async () => {

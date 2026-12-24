@@ -16,8 +16,11 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, dropTestActions, insertEvent, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { grantManageMutations } from './resolvers.grantManage.js';
+import { grantFieldResolvers } from './resolvers.grant.js';
+import { markManagerAudience, type GrantUseView } from '../../../lib/grants/read.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -79,15 +82,37 @@ async function eventWhere(g: string, match: (e: any) => boolean, what: string): 
   return row;
 }
 const eventRow = (g: string, id: string) => eventWhere(g, (e) => e.id === id, `row ${id}`);
+/** #8259 item 2: the wire shapes these tests read, typed, and the one lookup they share. */
+interface UseItem { id: string; at: string; workerId: string | null; sessionId: string | null; runId: string | null; detail: string | null; detailBlankedAt: string | null; detailBlankedByUserId: string | null }
+interface UsesPage { total: number; items: UseItem[] }
+interface GrantItem { id: string; uses: UsesPage }
+/** The item with this id; a missing one fails naming the id and what was there, not as a TypeError on undefined. */
+function byId<T extends { id: string }>(items: readonly T[], id: string): T {
+  const found = items.find((i) => i.id === id);
+  if (!found) throw new Error(`no item ${id} among [${items.map((i) => i.id).join(', ')}]`);
+  return found;
+}
+const ids = (items: readonly UseItem[]): string[] => items.map((i) => i.id);
+/** The uses page of grant `g` as the manager reads it through appGrants. */
+async function managerUses(g: string): Promise<UsesPage> {
+  const r = await post(managerKey, null, APP_GRANTS, { a: w.appId });
+  expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+  return byId<GrantItem>(r.data.appGrants.items, g).uses;
+}
 const useCount = async (g: string) => (await db.$queryRawUnsafe<any[]>('SELECT use_count FROM grants WHERE id = $1', g))[0].use_count as number;
 /** Two recorded uses through the door, the second with the leaked secret; returns the grant and the two USE event ids, oldest first. */
 async function grantWithTwoUses(over: Record<string, any> = {}): Promise<{ g: string; first: string; second: string }> {
+  expect(NOTE_1, 'the two notes must differ, or the events cannot be told apart').not.toBe(NOTE_2);
   const g = await active(over);
   for (const d of [NOTE_1, NOTE_2]) expect((await post(memberKey, workerSession, RECORD, { g, v: TERMS, d })).errors).toBeUndefined();
   const uses = (await events(g)).filter((e) => e.action === 'USE');
   expect(uses, `the USE events of grant ${g}`).toHaveLength(2);
   // By note, not by position: the two events may share a database time, and then their order is not the order they were recorded in.
-  const noted = (note: string) => uses.find((e) => e.detail === note)!.id;
+  const noted = (note: string): string => {
+    const use = uses.find((e) => e.detail === note);
+    if (!use) throw new Error(`grantWithTwoUses: no USE event of grant ${g} carries the note "${note}"`);
+    return use.id;
+  };
   return { g, first: noted(NOTE_1), second: noted(NOTE_2) };
 }
 
@@ -111,11 +136,11 @@ describe('#6518 part 1: Grant.uses, read by whoever may read the grant', () => {
     await insertEvent(w, g, { action: 'REVOKE', actor_user_id: managerId }); // not a use: never listed
     expect((await post(managerKey, null, BLANK, { e: second })).errors).toBeUndefined();
 
-    const asManager = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses;
+    const asManager = await managerUses(g);
     const asWorker = (await post(memberKey, workerSession, GRANT, { r: g })).data.grant.uses;
     for (const page of [asManager, asWorker]) {
       expect(page.total).toBe(2);
-      expect(page.items.map((i: any) => i.id)).toEqual([second, first]);
+      expect(ids(page.items)).toEqual([second, first]);
       expect(page.items[0]).toMatchObject({ detail: null, workerId: w.workerId, sessionId: workerSession, runId: null });
       expect(page.items[0].detailBlankedAt).toBeTruthy();
       expect(page.items[1]).toMatchObject({ detail: NOTE_1, detailBlankedAt: null, detailBlankedByUserId: null });
@@ -127,7 +152,7 @@ describe('#6518 part 1: Grant.uses, read by whoever may read the grant', () => {
   it('a person who holds the grant reads its notes through myGrants', async () => {
     const g = await active({ worker_id: null, user_id: memberId, action_values: TERMS });
     await insertEvent(w, g, { action: 'USE', detail: NOTE_1 });
-    const mine = (await post(memberKey, null, MY)).data.myGrants.items.find((i: any) => i.id === g);
+    const mine = byId<GrantItem>((await post(memberKey, null, MY)).data.myGrants.items, g);
     expect(mine.uses).toMatchObject({ total: 1, items: [{ detail: NOTE_1, detailBlankedByUserId: null }] });
   });
 
@@ -160,7 +185,7 @@ describe('#6518 part 1: Grant.uses, read by whoever may read the grant', () => {
     const { g, first, second } = await grantWithTwoUses();
     const r = await post(memberKey, workerSession, GRANT_PAGE, { r: g, l: 5, o: -3 });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
-    expect(r.data.grant.uses.items.map((i: any) => i.id)).toEqual([second, first]);
+    expect(ids(r.data.grant.uses.items)).toEqual([second, first]);
   });
 });
 
@@ -228,7 +253,7 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     const { g, second } = await grantWithTwoUses();
     const [a, b] = await Promise.all([post(managerKey, null, BLANK, { e: second }), post(managerKey, null, BLANK, { e: second })]);
     expect([a.errors, b.errors]).toEqual([undefined, undefined]);
-    const at = (r: any) => r.data.blankGrantUseNote.uses.items.find((i: any) => i.id === second).detailBlankedAt;
+    const at = (r: any) => byId<UseItem>(r.data.blankGrantUseNote.uses.items, second).detailBlankedAt;
     expect(at(a)).toBe(at(b));
     expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
@@ -281,8 +306,8 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     expect(b.errors, JSON.stringify(b.errors)).toBeUndefined();
     const row = await eventRow(g, use);
     expect(row).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
-    const stamp = b.data.blankGrantUseNote.uses.items.find((i: any) => i.id === use);
-    expect(stamp, 'the second call reads the use it asked to blank').toBeDefined();
+    const stamp = byId<UseItem>(b.data.blankGrantUseNote.uses.items, use);
+    if (stamp.detailBlankedAt === null) throw new Error(`the second call reads no stamp on use ${use}`);
     expect([new Date(stamp.detailBlankedAt).getTime(), stamp.detailBlankedByUserId]).toEqual([row.detail_blanked_at.getTime(), managerId]);
   });
 
@@ -356,20 +381,20 @@ describe('#6518: the refusal matrix and every read path', () => {
 
   it('every read path of a grant\'s readers shows its uses (the holder worker\'s grant and grants, the holder person\'s myGrants, appGrants, a manager\'s revoke and blank)', { timeout: 60_000 }, async () => {
     const { g } = await grantWithTwoUses();
-    const total = (page: any) => page?.total;
+    const total = (page: UsesPage): number => page.total;
     expect(total((await post(memberKey, workerSession, GRANT, { r: g })).data.grant.uses)).toBe(2);
-    expect(total((await post(memberKey, workerSession, GRANTS)).data.grants.items.find((i: any) => i.id === g).uses)).toBe(2);
-    expect(total((await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses)).toBe(2);
+    expect(total(byId<GrantItem>((await post(memberKey, workerSession, GRANTS)).data.grants.items, g).uses)).toBe(2);
+    expect(total(await managerUses(g))).toBe(2);
     const held = await active({ worker_id: null, user_id: memberId });
     await insertEvent(w, held, { action: 'USE', detail: NOTE_1 });
-    expect(total((await post(memberKey, null, MY)).data.myGrants.items.find((i: any) => i.id === held).uses)).toBe(1);
+    expect(total(byId<GrantItem>((await post(memberKey, null, MY)).data.myGrants.items, held).uses)).toBe(1);
     const firstUse = (await eventWhere(g, (e) => e.action === 'USE', 'a USE event')).id;
     expect(total((await post(managerKey, null, BLANK, { e: firstUse })).data.blankGrantUseNote.uses)).toBe(2);
     expect(total((await post(managerKey, null, REVOKE, { r: g })).data.revokeGrant.uses)).toBe(2);
   });
 
   it('the issuer\'s and the requester\'s records of a grant are returned, and show none of its uses the manager reads', { timeout: 60_000 }, async () => {
-    const managerTotal = async (g: string) => (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.total;
+    const managerTotal = async (g: string) => (await managerUses(g)).total;
     const empty = { total: 0, items: [] };
     // The issuer who does not manage the App is handed the grant by revokeGrant (the one door that returns it to them).
     const { g: issued } = await grantWithTwoUses({ issuer_user_id: memberId });
@@ -403,9 +428,9 @@ describe('#6518: the refusal matrix and every read path', () => {
     await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
     expect((await post(await keyFor(helper), null, BLANK, { e: second })).errors).toBeUndefined();
     await db.user.update({ where: { id: helper }, data: { deletedAt: new Date() } });
-    const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses;
-    expect(page.items.find((i: any) => i.id === second)).toMatchObject({ detail: null, detailBlankedByUserId: null });
-    expect(page.items.find((i: any) => i.id === second).detailBlankedAt).toBeTruthy();
+    const page = await managerUses(g);
+    expect(byId(page.items, second)).toMatchObject({ detail: null, detailBlankedByUserId: null });
+    expect(byId(page.items, second).detailBlankedAt).toBeTruthy();
     // Clamping is intended: a limit below zero reads as zero and an offset below zero as zero (an empty page with the total
     // here; a negative offset with a positive limit reads from the start, above), never an error. #7966 item 6: the SDL text of
     // Grant.uses need not state it: both clamps are the shared list paging (clampListTake and the resolver's Math.max(0, offset)),
@@ -497,7 +522,7 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     const { g, second, adminKey } = await personsApp();
     const listed = await post(adminKey, null, APP_GRANTS, { a: w.appId });
     expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
-    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
+    expect(byId<GrantItem>(listed.data.appGrants.items, g).uses).toEqual({ total: 0, items: [] });
     const refused = await post(adminKey, null, BLANK, { e: second });
     const unknown = await post(adminKey, null, BLANK, { e: generateId() });
     expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
@@ -511,7 +536,7 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     await db.appMember.delete({ where: { appId_userId: { appId: w.appId, userId: adminId } } });
     const listed = await post(adminKey, null, APP_GRANTS, { a: w.appId });
     expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
-    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
+    expect(byId<GrantItem>(listed.data.appGrants.items, g).uses).toEqual({ total: 0, items: [] });
     // The platform admin may list the grants but is not a manager here: a note is content (#1734), which the platform role does
     // not give on a person's App. So blanking answers exactly as an unknown event id does (code and message), and that one
     // answer's code is GRANT_NOT_MANAGER: it names "not a manager who may read the content", not "not allowed to list".
@@ -542,7 +567,7 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
   it('the App\'s own owner reads the notes and blanks one there', async () => {
     const { g, second } = await personsApp();
     const listed = await post(memberKey, null, APP_GRANTS, { a: w.appId });
-    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
+    expect(byId<GrantItem>(listed.data.appGrants.items, g).uses.total).toBe(2);
     const r = await post(memberKey, null, BLANK, { e: second });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect(r.data.blankGrantUseNote.uses.total).toBe(2);
@@ -553,7 +578,7 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     const { g, second } = await grantWithTwoUses();
     const [adminId, adminKey] = [outsiderId, outsiderKey]; // the outsider, given the platform ADMIN role here
     await db.user.update({ where: { id: adminId }, data: { roles: ['ADMIN'] } });
-    expect((await post(adminKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
+    expect(byId<GrantItem>((await post(adminKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items, g).uses.total).toBe(2);
     expect((await post(adminKey, null, BLANK, { e: second })).errors).toBeUndefined();
   });
 });
@@ -579,6 +604,15 @@ describe('#6518 a non-manager racing an uninstall still gets exactly GRANT_NOT_M
     expect(await eventRow(g, second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
   });
 });
+
+/** How each caller of the refusal table relates to its grants: a builder each, read when the test runs (the ids are made in beforeEach). */
+const OVER_FOR = {
+  holder: () => ({ worker_id: null, user_id: memberId }),
+  requester: () => ({ requested_by_user_id: memberId }),
+  issuer: () => ({ issuer_user_id: memberId }),
+  unrelated: () => ({}),
+} satisfies Record<string, () => Record<string, any>>;
+type CallerName = keyof typeof OVER_FOR;
 
 describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () => {
   const answer = (r: any) => `${code(r)}|${r.errors?.[0]?.message}`;
@@ -611,23 +645,20 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
   });
 
-  const overFor = (name: string): Record<string, any> => ({
-    holder: { worker_id: null, user_id: memberId }, requester: { requested_by_user_id: memberId }, issuer: { issuer_user_id: memberId }, unrelated: {},
-  } as Record<string, Record<string, any>>)[name]!;
   // One test per caller (#7670): each builds its own grants, so a failure names the caller and no caller depends on another's state.
-  it.each(['holder', 'requester', 'issuer', 'unrelated'])('a %s gets GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 60_000 }, async (name) => {
+  it.each(Object.keys(OVER_FOR) as CallerName[])('caller: %s gets GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 60_000 }, async (name) => {
     const key = name === 'unrelated' ? outsiderKey : memberKey;
-    const live = await fixture(overFor(name));
-    const spare = await fixture(overFor(name));
+    const live = await fixture(OVER_FOR[name]());
+    const spare = await fixture(OVER_FOR[name]());
     const reference = await fixture();
-    const refusal = async (as: string, f: { g: string; second: string }) => [answer(await post(as, null, BLANK, { e: f.second })), answer(await post(as, null, REVOKE, { r: f.g }))];
+    const refusal = async (caller: string, f: { g: string; second: string }) => [answer(await post(caller, null, BLANK, { e: f.second })), answer(await post(caller, null, REVOKE, { r: f.g }))];
     // The unrelated caller's refusal on the installed App is the one every other refusal must equal.
     const canonical = await refusal(outsiderKey, reference);
     expect(canonical.map((x) => x.split('|')[0])).toEqual(['GRANT_NOT_MANAGER', 'GRANT_NOT_MANAGER']);
     if (name === 'issuer') {
       // The premise: the issuer is still a member of the App's Org (beforeEach), which is why they may revoke on the installed App
       // (#4167: that arm closes on an uninstalled one), so on the installed App only the blank door refuses them.
-      expect(await db.orgMember.findFirst({ where: { organizationId: w.orgId, userId: memberId, deletedAt: null } })).toMatchObject({ role: 'CONTRIBUTOR' });
+      expect(await db.orgMember.findFirst({ where: { organizationId: w.orgId, userId: memberId, deletedAt: null } }), 'the issuer is a live member of the App\'s Org').not.toBeNull();
       expect(answer(await post(memberKey, null, BLANK, { e: live.second }))).toBe(canonical[0]);
       expect((await post(memberKey, null, REVOKE, { r: live.g })).errors, 'the issuer revokes on the installed App').toBeUndefined();
       expect((await db.grant.findUniqueOrThrow({ where: { id: live.g } })).revokedAt, 'and the grant is revoked').not.toBeNull();
@@ -652,5 +683,116 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     // The same manager as a person blanks it.
     expect((await post(managerKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
     expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+  });
+});
+
+// #7806 (cor:acl:140:03, cor:api:010:02, ruling QVN = A): the id a manager reads for who blanked a note follows the blanker's merges to the
+// surviving account, and reads null only once the account behind it is erased. The sealed id in the row is never rewritten.
+describe('#7806: a merged blanker reads as the account they became', () => {
+  const user = async (tag: string) => (await db.user.create({ data: { handle: `${tag}-${generateId().slice(-6)}` } })).id;
+  /** A grant with two uses, the second blanked by a fresh org admin; returns the grant, the use and the blanker. */
+  async function blankedBy(): Promise<{ g: string; second: string; helper: string }> {
+    const { g, second } = await grantWithTwoUses();
+    const helper = await user('h');
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
+    expect((await post(await keyFor(helper), null, BLANK, { e: second })).errors).toBeUndefined();
+    return { g, second, helper };
+  }
+  /** Who blanked use `use` of grant `g`, as the manager reads it. */
+  const blankerAsManager = async (g: string, use: string): Promise<string | null> => byId((await managerUses(g)).items, use).detailBlankedByUserId;
+
+  it('a blanker merged into another account reads as that account\'s id, and the row keeps the sealed id', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    expect(await blankerAsManager(g, second)).toBe(target);
+    expect((await eventRow(g, second)).detail_blanked_by_user_id).toBe(helper);
+  });
+
+  it('a merge chain is followed to the end: A into B, then B into C reads C', async () => {
+    const { g, second, helper } = await blankedBy();
+    const b = await user('b');
+    const c = await user('c');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: b });
+    await mergeUsers(db, { sourceUserId: b, targetUserId: c });
+    expect(await blankerAsManager(g, second)).toBe(c);
+  });
+
+  it('a blanker who was never merged reads their own id, and an erased one reads null, as before', async () => {
+    const { g, second, helper } = await blankedBy();
+    expect(await blankerAsManager(g, second)).toBe(helper);
+    await db.user.update({ where: { id: helper }, data: { deletedAt: new Date() } });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a blanker merged into an account that is then erased reads null: the account behind the id is gone', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    await db.user.update({ where: { id: target }, data: { deletedAt: new Date() } });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a merge loop reads null and ends: the chain is refused, never followed round', async () => {
+    const { g, second, helper } = await blankedBy();
+    const other = await user('o');
+    // A loop cannot be made through mergeUsers (a merge refuses a deleted target); a corrupt table is the only way to have one.
+    await db.userMerge.createMany({ data: [{ sourceUserId: helper, targetUserId: other }, { sourceUserId: other, targetUserId: helper }] });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a merged-away blanker is soft-deleted, which is why the read follows the merge instead of reading deletedAt', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    expect((await db.user.findUniqueOrThrow({ where: { id: helper } })).deletedAt).not.toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: target } })).deletedAt).toBeNull();
+    expect(await blankerAsManager(g, second)).toBe(target);
+  });
+
+  it('one page with a merged, a never-merged and an erased blanker reads each as its own case', async () => {
+    const { g, first, second } = await grantWithTwoUses();
+    const third = await insertEvent(w, g, { action: 'USE', detail: 'third note' });
+    const [merged, plain, erased] = [await user('m'), await user('p'), await user('e')];
+    for (const u of [merged, plain, erased]) await db.orgMember.create({ data: { organizationId: w.orgId, userId: u, role: 'ADMIN' } });
+    for (const [u, e] of [[merged, first], [plain, second], [erased, third]] as const) expect((await post(await keyFor(u), null, BLANK, { e })).errors).toBeUndefined();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: merged, targetUserId: target });
+    await db.user.update({ where: { id: erased }, data: { deletedAt: new Date() } });
+    const page = (await managerUses(g)).items;
+    const read = (id: string) => byId(page, id).detailBlankedByUserId;
+    expect([read(first), read(second), read(third)]).toEqual([target, plain, null]);
+  });
+
+  it('only a manager reads it: the holder worker\'s page still reads null after the merge, and shows no surviving id', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    const r = await post(memberKey, workerSession, GRANT_PAGE, { r: g, l: 10, o: 0 });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(byId<UseItem>(r.data.grant.uses.items, second).detailBlankedByUserId).toBeNull();
+    expect(JSON.stringify(r)).not.toContain(target);
+  });
+});
+
+describe('#8259: the field resolver holds its own manager gate on who blanked', () => {
+  // The holder worker's page test above stays green with this gate removed, because listGrantUses already reads null for a page that is
+  // not a manager's. These hand the resolver rows directly, so the gate at resolvers.grant.ts (isManagerAudience) is the only layer.
+  const blanker = grantFieldResolvers.GrantUse.detailBlankedByUserId;
+  const row = (): GrantUseView => ({
+    id: 'use-1', at: new Date(), workerId: null, sessionId: null, runId: null,
+    detail: null, detailBlankedAt: new Date(), detailBlankedByUserId: 'blanker-id',
+  });
+
+  it('a row that carries an id but no manager mark reads null', () => {
+    expect(blanker(row())).toBeNull();
+  });
+
+  it('the same row marked a manager read reads the id (the control)', () => {
+    expect(blanker(markManagerAudience(row()))).toBe('blanker-id');
+  });
+
+  it('a copy of a manager\'s row reads null: the mark is on the object listGrantUses returned, not on its fields', () => {
+    expect(blanker({ ...markManagerAudience(row()) })).toBeNull();
   });
 });

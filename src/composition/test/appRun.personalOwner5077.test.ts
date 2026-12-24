@@ -344,11 +344,14 @@ describe('#5077 acceptance 7: quota', () => {
 
 describe('#5077 acceptance 8: organization-only tools', () => {
   const orgOnly = ['amalit_send_sms', 'amalit_send_email', 'web_poll_start', 'web_poll_cancel', 'web_poll_list', 'github_issue_snapshot', 'mcp__srv__tool', 'ha__home__get_state'];
-  for (const tool of orgOnly) {
-    it(`a node naming ${tool} fails NODE_LOAD_FAILED with no model call`, async () => {
+  // #8160 F3: the former names are translated before the refusal, so they are refused the same way, under the current name
+  // (a mutant that refuses before translating lets a former name through the load).
+  const formerOrgOnly: Array<[declared: string, refused: string]> = [['hadron_send_sms', 'amalit_send_sms'], ['hadron_send_email', 'amalit_send_email']]; // rename:keep
+  for (const [declared, refused] of [...orgOnly.map((t): [string, string] => [t, t]), ...formerOrgOnly]) {
+    it(`a node naming ${declared} fails NODE_LOAD_FAILED with no model call`, async () => {
       const a = await person('pa5077');
       await db.aiServiceConfig.create({ data: { name: 'default', appId: a.app.id, provider: 'test', model: 'test' } });
-      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: [tool] } } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: [declared] } } });
       const run = await mintFor(a, { userId: a.user.id });
       const llm = vi.fn();
       const deps: RunExecutionDeps = { ...makeProdRunDeps(db), llm, llmWithTools: vi.fn(), writeOutput: vi.fn(async () => null) } as never;
@@ -356,18 +359,20 @@ describe('#5077 acceptance 8: organization-only tools', () => {
       expect(llm).not.toHaveBeenCalled();
       const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
       expect(after.status).toBe('FAILED');
-      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${tool}.`) });
+      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${refused}.`) });
     });
   }
 
-  it('a script node naming an organization-only tool fails the same way', async () => {
-    const a = await person('pa5077');
-    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: 'amalit_send_sms', args: {} } } } } });
-    const run = await mintFor(a, { userId: a.user.id });
-    await executeAppRun(db, run.id, { ...makeProdRunDeps(db), writeOutput: vi.fn(async () => null) });
-    const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining('Tool(s) not available to an App a person owns: amalit_send_sms.') });
-  });
+  for (const [declared, refused] of [['amalit_send_sms', 'amalit_send_sms'], ...formerOrgOnly]) {
+    it(`a script node naming ${declared} fails the same way`, async () => {
+      const a = await person('pa5077');
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: declared, args: {} } } } } });
+      const run = await mintFor(a, { userId: a.user.id });
+      await executeAppRun(db, run.id, { ...makeProdRunDeps(db), writeOutput: vi.fn(async () => null) });
+      const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining(`Tool(s) not available to an App a person owns: ${refused}.`) });
+    });
+  }
 
   const handlers: Array<[RunToolDef, Record<string, unknown>]> = [
     [amalitSendSms, { to: '+15551234567', body: 'hi' }],

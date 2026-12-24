@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { runBuiltSuite, execSuiteCommand, establishBoundary, testCommand, sandboxArgs, verifyBuiltHead, testDatabaseUrl } from './merge-train-test.mjs';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
+import { TCP_TEST_DB_URL, defaultTestDbUrl } from '../src/shared/test/defaultTestDbUrl.js';
 
 const SENTINELS = {
   store: 'SENTINEL-git-credentials-5976b',
@@ -324,6 +325,17 @@ describe('#5976 item 4: the execution boundary', () => {
     }
     // #8028: the default is the train's own role, which is not a superuser (merge-train8028.test.ts).
     expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://hadron_train@localhost:5432/hadron_train_test' });
+  });
+
+  // #8236 step 2: the harness defaults to a unix-socket URL on a host that has the socket. The batch is not the harness: it keeps
+  // its own TCP default and refuses `host=`, so a socket URL can never reach the batch's commands.
+  it('a socket URL is refused for the batch, and the batch default stays TCP (#8236)', () => {
+    const socket = defaultTestDbUrl({ env: {}, socketExists: true });
+    expect(socket).toContain('host=/var/run/postgresql');
+    expect(testDatabaseUrl({ TEST_DATABASE_URL: socket }).ok).toBe(false);
+    // with no TEST_DATABASE_URL the batch takes its own default, never the harness's socket default
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: TCP_TEST_DB_URL });
+    expect(testDatabaseUrl({})).not.toEqual({ ok: true, url: socket });
   });
 
   it('test refuses before any batch command runs, records the refusal as an ERROR result, and leaves no lock', async () => {

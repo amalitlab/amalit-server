@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 import { revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { EXIT, main, redact, verifyRuntimeRole } from './verify-runtime-role.js';
 import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
@@ -32,7 +33,10 @@ const DB = scratchDbName('rrdb');
 const PASSWORD = randomBytes(12).toString('hex');
 
 function urlFor(user: string, db: string): string {
-  const u = new URL(maintenanceUrl());
+  const base = new URL(maintenanceUrl());
+  // The admin keeps whatever transport the harness uses; a throwaway role with a password logs in over TCP, because the socket's
+  // peer authentication admits only the operating-system user (#8236).
+  const u = user === base.username ? base : new URL(tcpFormOf(base.toString()));
   // Keep the admin's own credentials (CI's carry a password); the throwaway roles get the throwaway one.
   if (user !== u.username) {
     u.username = user;

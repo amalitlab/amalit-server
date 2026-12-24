@@ -420,6 +420,7 @@ export const authTypeDefs = `#graphql
     githubInstallationId: Int
     githubAppId: String
     hasGithubAppPrivateKey: Boolean!
+    "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
     createdAt: DateTime!
     updatedAt: DateTime!
@@ -822,9 +823,9 @@ export const authTypeDefs = `#graphql
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
     """
     mergeUsers(input: MergeUsersInput!): User!
-    "A platform admin using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; API keys, Apps, impersonation and session-bound callers refuse FORBIDDEN. Returns its opaque proof once."
+    "Either account's holder, or a platform admin as support, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required of a holder (hrn:node:hadronmemory.com:specs:cor:api:010:02). Only a person acting as themselves may begin; any other principal refuses FORBIDDEN. A person who is neither account's holder nor a platform admin, and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN too. Every attempt that passes that person gate by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller. A consent a holder started cannot be executed yet: mergeUsers still requires a platform admin who is the consent's requester."
     beginMergeUsersConsent(source: String!, target: String!): UserMergeConsentRequest!
-    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). API keys, Apps, impersonation and any session-bound caller cannot approve. Source and target name the exact ordered pair. No admin substitute."
+    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). Only a person acting as themselves may approve; any other principal refuses FORBIDDEN, before the proof is read (hrn:node:hadronmemory.com:specs:cor:api:010:02). A missing, stale or mismatched login or proof refuses MERGE_CONSENT_REQUIRED. Source and target name the exact ordered pair. No admin substitute."
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
     """
     Delete a user account (self-serve account deletion, Apple 5.1.1(v) /

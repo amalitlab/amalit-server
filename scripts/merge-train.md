@@ -258,8 +258,9 @@ not a proof; rerun the suspect PR alone before you drop it. The result's `culpri
 
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason (`no
 execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds is the
-operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there (both are compared
-as real paths, after symbolic links, since bubblewrap binds what a link leads to); the probe does not run (user
+operator's HOME, a direct entry of it (such as `~/.local`), which would hand on every sibling there, or a directory that
+contains HOME, or a path whose real path is the real path of a direct entry of HOME (HOME entries that are links out; each bound path is judged in both spellings, as written and as its real path after symbolic links, against
+both spellings of HOME, since bubblewrap binds what a link leads to); the probe does not run (user
 namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's HOME (other than the
 directories a bind passes through), an environment variable outside the allow-list, a HOME other than the sandbox's, or
 a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
@@ -274,7 +275,8 @@ string, and connect as another role); or that role reaches beyond the test datab
 connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
 any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
 any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
-read the answer. The batch's `DATABASE_URL` is only ever the
+read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
 URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
 value. A host without a working bubblewrap therefore stops testing until it has one.
 

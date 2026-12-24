@@ -5,6 +5,7 @@ import { Client, escapeIdentifier } from 'pg';
 import { beforeAll, beforeEach, afterAll, it, expect, vi } from 'vitest';
 import { CONNECT_TIMEOUT_MS, main, revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 
 // #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
 // train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
@@ -38,7 +39,8 @@ const password = randomBytes(16).toString('hex');
 const q = escapeIdentifier;
 const createdRoles: string[] = [];
 function url(user: string) {
-  const value = new URL(workerUrl);
+  // a throwaway role with a password logs in over TCP: the socket's peer authentication admits only the operating-system user (#8236)
+  const value = new URL(tcpFormOf(workerUrl));
   value.username = user;
   value.password = password;
   return value.toString();

@@ -48,7 +48,8 @@
 import type { Response } from 'express';
 import { GraphQLError } from 'graphql';
 import { faultRequestId, logInternalFault } from '../../../shared/lib/internalFault.js';
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 
 /**
  * Fixed prose, so no driver text can ride the message onto the wire. One sentence skeleton, two
@@ -135,7 +136,7 @@ export class AuthStoreBusyError extends GraphQLError {
  */
 export function isPrismaPoolWaitFault(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error instanceof prismaRuntime.PrismaClientKnownRequestError &&
     (error.code === 'P2024' || (error.code === 'P2028' && /unable to start/i.test(error.message)))
   );
 }
@@ -172,9 +173,9 @@ export function isPrismaPoolWaitFault(error: unknown): error is Prisma.PrismaCli
 export function isPrismaStoreUnreachableFault(
   error: unknown,
 ): error is Prisma.PrismaClientKnownRequestError | Prisma.PrismaClientInitializationError {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P1001';
+  if (error instanceof prismaRuntime.PrismaClientKnownRequestError) return error.code === 'P1001';
   return (
-    error instanceof Prisma.PrismaClientInitializationError &&
+    error instanceof prismaRuntime.PrismaClientInitializationError &&
     (error.errorCode === 'P1001' || /Can't reach database server/i.test(error.message))
   );
 }

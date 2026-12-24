@@ -12,8 +12,12 @@
 //
 //   UPDATE_TOOL_GOLDEN=1 pnpm -s vitest run src/modules/platform/mcp/server.sharedToolShapes2260.test.ts
 //
-// It changes only names on the closed lists. `hadron_*` is also the prefix of database functions, triggers and test
-// databases; those are not touched. A name an MCP tool and a run tool share is renamed everywhere: there is no run-tool
+// It changes names on the closed lists, and a standalone `hadron_` that is the start of a name built or matched by part
+// (PART below: `hadron_` followed by `${`, `*`, `set_active_`, `register_`, `chatbot_`, or `create_${` / `update_${`),
+// whether in a name or in a comment. A comment that means a FORMER name must not put `hadron_` in front of one of those
+// (write "a former `hadron_` name"), or the script rewrites it (#8160 F1). A line that names a former name on purpose
+// carries the marker `rename:keep` (in a comment, or an HTML comment in a doc) and is left as written. `hadron_*` is also the prefix of database
+// functions, triggers and test databases; those are not touched. A name an MCP tool and a run tool share is renamed everywhere: there is no run-tool
 // context to keep a former name in (pull request 1 had one, as a hand-made list; BLIND F2 on #7715).
 
 import { execFileSync } from 'node:child_process';
@@ -80,6 +84,7 @@ const SKIP_PATH = [
   /^AGENTS\.md$/, // tells agents which tools to call NOW: it follows when the host they use serves the new names
   /^src\/shared\/mcp\/renamedToolNames\.ts$/, // the table of former names
   /^src\/modules\/platform\/lib\/runner\/runToolNames\.ts$/, // the table of former run-tool names
+  /(?:runToolPolicyChain8160|resolveRunTools8160)\.test\.ts$/, // pin the former run-tool names on purpose (#8160)
   /^src\/shared\/lib\/renamedRequestNames/, // former cookies
   /[Tt]oolRename4534\.test\.ts$/, // call and store the former names on purpose
   /taskIntakeRetired4085\.test\.ts$/, // pins that retired names are gone under both prefixes
@@ -88,6 +93,9 @@ const SKIP_PATH = [
 /** The version log says what a version shipped, under the names it had then. */
 const VERSION_LOG = 'src/composition/mcp/deploymentInfo.ts';
 const isVersionLogLine = (line) => line.startsWith('//');
+
+/** A line carrying this marker is left as written: it names a former tool name on purpose (stored content, a test of it). */
+const KEEP = 'rename:keep';
 
 const names = [...LIVE, ...RUN, ...SWITCHED_OFF, ...RETIRED].sort((a, b) => b.length - a.length);
 const NAME = new RegExp(`(?<![A-Za-z0-9_])hadron_(${names.join('|')})(?![A-Za-z0-9_])`, 'g');
@@ -102,6 +110,7 @@ for (const path of files) {
   if (!/hadron_|\b[Aa] [`'"]?amalit_/.test(before)) continue;
   const after = before.split('\n').map((line, i) => {
     if (path === VERSION_LOG && isVersionLogLine(line)) return line;
+    if (line.includes(KEEP)) return line; // a line that names a former name on purpose (#8160)
     let out = line.replace(NAME, 'amalit_$1').replace(PART, 'amalit_');
     out = out.replace(/\b([Aa]) (?=[`'"]?amalit_)/g, '$1n '); // "a hadron_x call" → "an amalit_x call"
     if (check && out !== line) console.log(`${path}:${i + 1}: ${line.trim().slice(0, 160)}`);

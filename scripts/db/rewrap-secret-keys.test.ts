@@ -17,6 +17,7 @@ import { decryptBytesAad, encryptBytesAad } from '../../src/shared/lib/tokenCryp
 import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
 import { main, type SecretRewrapToolIo } from './rewrap-secret-keys.js';
 import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 
 const caps = await suiteRoleCapabilities();
 
@@ -280,7 +281,8 @@ describe('secrets-root re-wrap tool: the credential (#4573)', () => {
       // What runtime-role.sql leaves the serve role on the two tables the re-wrap touches.
       await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.secret_app_keys TO ${escapeIdentifier(role)}`);
       await admin.query(`GRANT SELECT, INSERT ON public.secret_root_check TO ${escapeIdentifier(role)}`);
-      const url = new URL(process.env.DATABASE_URL!);
+      // a throwaway role with a password logs in over TCP: the socket's peer authentication admits only the OS user (#8236)
+      const url = new URL(tcpFormOf(process.env.DATABASE_URL!));
       url.username = role;
       url.password = password;
       const [from, to] = await rootPair();

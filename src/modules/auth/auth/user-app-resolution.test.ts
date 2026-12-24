@@ -178,6 +178,7 @@ describe('resolveUserApps', () => {
         urn: `${org.urn}:alpha`,
         name: 'alpha',
         organizationId: org.id,
+        ownerUserId: null,
         role: 'owner',
       });
     });

@@ -4,8 +4,9 @@
  * deploy keeps its session. Any other issuer is refused, and the audience stays `hadron` (Vera's FIT).
  *
  * Tokens are signed here with jose and literal values, not with signJwt: a round trip reads the same constant on both
- * sides and cannot see a value change. Which issuer signJwt writes follows Holger's QXV; until it is answered it keeps
- * writing `hadron-server`, so an old image can still verify a token minted by the new one (rollback, gate item 2).
+ * sides and cannot see a value change. Which issuer signJwt writes follows Holger's QXV (answer B): #8233 kept writing
+ * `hadron-server` until every rollback target verified both; amalit-server#8240 flips it to `amalit-server` once the
+ * production rollback floor carries #8233.
  */
 import { describe, expect, it } from 'vitest';
 import { SignJWT, decodeJwt } from 'jose';
@@ -23,7 +24,7 @@ function tokenWith(issuer: string, audience = 'hadron'): Promise<string> {
     .sign(new TextEncoder().encode(process.env.JWT_SECRET!));
 }
 
-describe('#8230 the JWT issuer: both names verify for the window', () => {
+describe('the session JWT issuer: both names verify for the window', () => {
   it('verifies a token issued as amalit-server (the new name)', async () => {
     const claims = await verifyJwt(await tokenWith('amalit-server'));
     expect(claims.sub).toBe('user-8230');
@@ -54,9 +55,20 @@ describe('#8230 the JWT issuer: both names verify for the window', () => {
     await expect(verifyJwt(await tokenWith(iss, 'amalit'))).rejects.toMatchObject({ claim: 'aud' });
   });
 
-  it('signJwt writes the issuer QXV decides (until then hadron-server, so a rollback keeps sessions) and audience hadron', async () => {
+  it('signJwt writes the new issuer amalit-server and the audience hadron', async () => {
     const claims = decodeJwt(await signJwt(PAYLOAD));
-    expect(claims.iss).toBe('hadron-server');
+    expect(claims.iss).toBe('amalit-server');
     expect(claims.aud).toBe('hadron');
+  });
+
+  // #8295: a token signJwt writes must verify, whichever issuer signing uses. If the signing issuer were not one that
+  // verification accepts, every new session would fail at once; the pin reads the issuer from the token, never a literal.
+  it('a token signJwt writes verifies, under whatever issuer it was signed with, and that issuer is one of the two', async () => {
+    const token = await signJwt(PAYLOAD);
+    const signedAs = decodeJwt(token).iss;
+    const claims = await verifyJwt(token);
+    expect(claims.iss).toBe(signedAs);
+    expect(['amalit-server', 'hadron-server']).toContain(signedAs);
+    expect(claims.sub).toBe(PAYLOAD.sub);
   });
 });

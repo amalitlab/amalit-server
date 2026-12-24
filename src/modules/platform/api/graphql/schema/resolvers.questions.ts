@@ -51,6 +51,7 @@ import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../
 import { generateId } from '../../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from '../../../../core/api/graphql/schema/resolvers.comments.js';
+import { mayNameUsers } from '../../../../core/api/graphql/schema/actorRefGate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -2014,11 +2015,17 @@ async function answerOut(ctx: Context, a: AnswerEntry) {
 const optionOut = (o: QuestionData['options'][number]) => ({ key: o.key, label: o.label, whyChoose: o.whyChoose, whyNot: o.whyNot, risks: o.risks });
 
 async function actorOut(ctx: Context, a: QuestionActor) {
+  // Each id goes only with its gated ref: a worker or an App the caller may not read is left out whole, the id included, and a user is
+  // named to a signed-in caller or an App key only.
+  const worker = a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null;
+  const app = a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null;
   return {
-    userId: a.userId, workerId: a.workerId, appId: a.appId,
+    userId: a.userId && mayNameUsers(ctx) ? a.userId : null,
+    workerId: worker ? a.workerId : null,
+    appId: app ? a.appId : null,
     user: a.userId ? await loadCommentActor(ctx, 'user', a.userId) : null,
-    worker: a.workerId ? await loadCommentActor(ctx, 'worker', a.workerId) : null,
-    app: a.appId ? await loadCommentActor(ctx, 'app', a.appId) : null,
+    worker,
+    app,
   };
 }
 

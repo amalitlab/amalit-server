@@ -51,6 +51,7 @@
  * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
  * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
  * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
+ * | `actorGates` (a record, optional) | `platform` (whether a caller may read the worker or the session a projection names: the worker's profile read and the session read; without it a worker and a session are left out of every projection that names one) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
@@ -160,6 +161,7 @@ import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.
 import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
 import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
 import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
+import { platformActorGates } from '../modules/platform/lib/actorGates.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart, recordedKeyCall, runAsSelfRecordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -276,6 +278,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
   // Where a write that names an App's install memory runs (optional; without it such a write is refused).
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
+  coreNeeds.provide('actorGates', 'platform', () => platformActorGates);
 }
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.

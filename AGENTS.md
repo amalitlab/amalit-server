@@ -119,7 +119,7 @@ dev, the test databases and the disposable E2E stacks run **single-role**: `holg
 
 - `hadron` is the canonical dev DB; `.env` (gitignored) is the single source of truth for it. `hadron_dev` is
   deprecated.
-- Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test`. Parallel runs (the default) clone
+- Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test` (socket if present, #8236). Parallel runs (the default) clone
   a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
   template by hand. Serial mode (`AMALIT_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
 - **Never run a bare `prisma db push` / `pnpm db:push`**: it drops the pgvector HNSW index and fails on the generated

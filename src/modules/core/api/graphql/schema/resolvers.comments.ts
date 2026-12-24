@@ -37,7 +37,7 @@ import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorization
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { loadActorRef } from './resolvers.nodeAttribution.js';
+import { loadGatedActorRef, mayNameUsers } from './actorRefGate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import type { EncryptionKey } from '../../../../../shared/lib/crypto.js';
@@ -46,7 +46,6 @@ import { approvalFieldsOf } from '../../../lib/nodeApproval.js';
 import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
 import { computeApprovalHash } from '../../../lib/approvalHash.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
-import { safeCanonicalUrn } from './resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import {
   COMMENT_NODE_TYPE,
@@ -1140,19 +1139,18 @@ export function loadCommentActor(ctx: Context, kind: 'user' | 'worker' | 'agent'
   let pending = cache.get(cacheKey);
   if (!pending) {
     pending = (async (): Promise<CommentActorRef | null> => {
-      if (kind === 'worker' || kind === 'agent') {
-        const ref = await loadActorRef(ctx, kind, id);
-        return ref ? { id: ref.id, name: ref.name, handle: null, urn: ref.urn } : null;
-      }
       if (kind === 'user') {
+        // Nobody is named to a caller with neither a user nor an App key (hadron-internal#195, QXH B).
+        if (!mayNameUsers(ctx)) return null;
         const user = await ctx.db.user.findUnique({ where: { id }, select: { id: true, name: true, handle: true } });
         if (!user) return null;
         // hadron-internal#139 (cor:acl:070:01): a name is the person's, a platform admin's and a co-member's; null for anyone else.
         const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [user.id]);
         return { id: user.id, name: nameVisible.has(user.id) ? user.name : null, handle: user.handle, urn: null };
       }
-      const app = await ctx.db.app.findUnique({ where: { id }, select: { id: true, name: true, urn: true } });
-      return app ? { id: app.id, name: app.name, handle: null, urn: safeCanonicalUrn('app', app.urn) } : null;
+      // A worker, an Agent and an App each answer as their own read does, null when it refuses (actorRefGate.ts).
+      const ref = await loadGatedActorRef(ctx, kind, id);
+      return ref ? { id: ref.id, name: ref.name, handle: null, urn: ref.urn } : null;
     })();
     cache.set(cacheKey, pending);
   }

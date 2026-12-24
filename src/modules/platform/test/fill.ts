@@ -32,6 +32,7 @@ import { agentBaseInheritance } from '../lib/agentBaseInheritance.js';
 import { skillExportMergedKeys } from '../lib/skilldoc/exportsMerge.js';
 import { agentTaskCreateExtras } from '../lib/taskCreateExtras.js';
 import { appInstallTargetWrites } from '../lib/installTarget.js';
+import { platformActorGates } from '../lib/actorGates.js';
 
 export function fillPlatformForTests(): void {
   const handlers = () => import('../lib/ownerRootHandlers.js');
@@ -172,6 +173,7 @@ export function fillPlatformForTests(): void {
   // load and loads `platform/api/graphql/schema/installMemory.ts` when it is asked, so importing it here loads none of
   // `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
+  coreNeeds.provide('actorGates', 'platform', () => platformActorGates);
 
   // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
   // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

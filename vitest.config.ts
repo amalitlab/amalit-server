@@ -2,6 +2,7 @@ import { readRenamedEnv } from './src/shared/lib/renamedEnv.js';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
+import { defaultTestDbUrl } from './src/shared/test/defaultTestDbUrl.js';
 import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
 import { SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
@@ -50,8 +51,7 @@ export default defineConfig({
     globalSetup: ['./src/shared/test/globalSetup.ts'],
     env: {
       [SLOW_TEST_MODE_ENV]: SLOW_TEST_MODE,
-      DATABASE_URL:
-        process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test',
+      DATABASE_URL: defaultTestDbUrl(),
       DB_PROVIDER: 'postgresql',
       JWT_SECRET: 'test-secret-at-least-32-characters-!!',
       RATE_LIMIT_KEYRING: JSON.stringify({ current: 'test', keys: { test: '1'.repeat(64) } }),

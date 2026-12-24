@@ -112,6 +112,11 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
       caller.workerCredential?.id
         ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation)
         : new Set<string>(),
+    appsReached: async ({ db, caller, apps }) =>
+      // hadron-internal#202: as `allows`, a caller with no credential id here reaches no App (fails closed).
+      caller.workerCredential?.id
+        ? new Set((await (await credentialReach()).sessionCredentialAppsReached(db, caller.workerCredential.id, apps)).map((app) => app.id))
+        : new Set<string>(),
   },
   readGrantReach: {
     kind: 'any-row',

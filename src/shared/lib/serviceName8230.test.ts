@@ -91,16 +91,24 @@ describe('#8230 the former name is not reported anywhere', () => {
   // scripts/ is not scanned: there the name is the repository's (issue references, the repo slug), never one the
   // running server reports.
   const ISSUE_REF = /hadron-server(?:#|\s+#|\s+issue\s+)\d/g;
+  const SDL_FILE = /^src\/composition\/api\/graphql\/schema\/typeDefs\.ts$/;
   const ALLOWED: { where: RegExp; line: RegExp; why: string }[] = [
     { where: /^src\/modules\/auth\/auth\/jwt\.ts$/, line: /JWT_FORMER_ISSUER = 'hadron-server'/,
       why: 'the former JWT issuer, still verified for the window (#8241 drops it)' },
     { where: /^Dockerfile$/, line: /'\/tmp\/hadron-server\.port'/,
       why: 'the health probe reads the former port file for the window (#8241 drops it)' },
-    { where: /\/typeDefs\.ts$/, line: /hadron-server/,
+    // #8247 F1: one entry per current SDL description line, in the composition schema only. A real runtime string in any
+    // typeDefs.ts no longer rides on a broad `hadron-server` match.
+    { where: SDL_FILE, line: /Plan: hrn:node:hadronmemory\.com:hadron-server:design:decision-nodes\./,
+      why: 'SDL description prose naming the memory hadron-server; the memory keeps its name' },
+    { where: SDL_FILE, line: /Identity of the hadron-server this GraphQL endpoint is bound to/,
+      why: 'SDL description prose; the lowercase-name prose step renames it with the SDL lockstep' },
+    { where: SDL_FILE, line: /Identity of the running hadron-server \(see Query\.serverInfo\)\./,
       why: 'SDL description prose; the lowercase-name prose step renames it with the SDL lockstep' },
     { where: /^src\/composition\/mcp\/server\.ts$/, line: /Returns the identity of the hadron-server/,
       why: 'tool description prose (hashed by the tool golden); renamed in the prose step' },
   ];
+  const allowedBy = (file: string, line: string): number => ALLOWED.findIndex((a) => a.where.test(file) && a.line.test(line));
   const repoRoot = join(srcRoot, '..');
   const scanned = (): { file: string; lines: string[] }[] => [
     ...files(srcRoot).map((file) => ({ file: relative(repoRoot, file), lines: readFileSync(file, 'utf8').split('\n') })),
@@ -113,13 +121,30 @@ describe('#8230 the former name is not reported anywhere', () => {
       lines.forEach((line, i) => {
         if (/^\s*(\/\/|\*|\/\*|#)/.test(line)) return;
         if (!/hadron-server/.test(line.replace(ISSUE_REF, ''))) return;
-        const hit = ALLOWED.findIndex((a) => a.where.test(file) && a.line.test(line));
+        const hit = allowedBy(file, line);
         if (hit === -1) offenders.push(`${file}:${i + 1}`);
         else used.add(hit);
       });
     }
     expect(offenders).toEqual([]);
     expect(ALLOWED.filter((_, i) => !used.has(i)).map((a) => a.why)).toEqual([]);
+  });
+
+  // #8247 F1: the typeDefs.ts entries are the SDL description lines, nothing broader.
+  it('a real runtime string in a typeDefs.ts is not allowed (only the current SDL description lines are)', () => {
+    for (const file of ['src/composition/api/graphql/schema/typeDefs.ts', 'src/modules/core/api/graphql/schema/typeDefs.ts']) {
+      for (const line of ["const SERVICE = 'hadron-server';", "export const name = `hadron-server`;", "  serviceName: 'hadron-server',"]) {
+        expect(allowedBy(file, line), `${file}: ${line}`).toBe(-1);
+      }
+    }
+    expect(allowedBy('src/modules/core/api/graphql/schema/typeDefs.ts', '    Identity of the hadron-server this GraphQL endpoint is bound to: the')).toBe(-1);
+    expect(allowedBy('src/composition/api/graphql/schema/typeDefs.ts', '    Identity of the hadron-server this GraphQL endpoint is bound to: the')).toBeGreaterThanOrEqual(0);
+  });
+
+  // #8247 F2: package.json is scanned for the old name above; this also pins the new one, so `@hadron/controller` fails.
+  it('package.json names the package amalit-server', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { name?: string };
+    expect(pkg.name).toBe('amalit-server');
   });
 
   it('the scan catches every shape BLIND F3 named', () => {

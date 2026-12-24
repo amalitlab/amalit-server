@@ -6,6 +6,8 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { authModule } from '../module.js';
 import { authJobs } from './authJobs.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanupRateBuckets } from '../lib/rateLimit/index.js';
 import { startRateBucketCleanupLoop } from '../lib/rateLimit/maintenance.js';
 import { startOauthClientGcLoop } from './gcOauthClients.js';
 import { startPasskeyRegistrationNoticeLoop } from './sendPasskeyRegistrationNotices.js';
@@ -14,6 +16,7 @@ import { startMergeConsentSweepLoop } from './sweepMergeConsents.js';
 import { startPasskeyCeremonySweepLoop } from './sweepPasskeyCeremonies.js';
 
 // #7697: the loop starters are mocked, so a job's `start()` is called and the loop it calls is read off the mock, not off the source text.
+vi.mock('../lib/rateLimit/index.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/rateLimit/index.js')>()), cleanupRateBuckets: vi.fn(async () => ({ count: 0 })) }));
 vi.mock('../lib/rateLimit/maintenance.js', () => ({ startRateBucketCleanupLoop: vi.fn() }));
 vi.mock('./gcOauthClients.js', () => ({ startOauthClientGcLoop: vi.fn() }));
 vi.mock('./sendPasskeyRegistrationNotices.js', () => ({ startPasskeyRegistrationNoticeLoop: vi.fn() }));
@@ -55,6 +58,24 @@ describe('#6899 auth\'s jobs', () => {
       expect(called, job.name).toEqual([job.name]);
       expect(JOBS[job.name].starts, job.name).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('each hands its loop the database client, and the rate bucket cleanup calls its callback with cleanupRateBuckets (#8249)', async () => {
+    for (const job of authJobs) {
+      if (job.name === 'rateBucketCleanup') continue;
+      const { starts } = JOBS[job.name];
+      starts.mockClear();
+      await job.start();
+      expect(starts, job.name).toHaveBeenCalledWith(db);
+    }
+    const starts = JOBS.rateBucketCleanup.starts;
+    starts.mockClear();
+    await authJobs.find((j) => j.name === 'rateBucketCleanup')!.start();
+    const [clean, onError] = starts.mock.calls[0] as [() => Promise<unknown>, (error: unknown) => void];
+    vi.mocked(cleanupRateBuckets).mockClear();
+    await clean();
+    expect(cleanupRateBuckets).toHaveBeenCalledExactlyOnceWith(db);
+    expect(onError).toBeTypeOf('function');
   });
 
   it('are all off in tests', () => {
