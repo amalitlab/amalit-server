@@ -617,11 +617,23 @@ const DETACHES = {
   when: "t.class IN ('personal', 'private')",
 };
 
+/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When its key goes, the
+ * whole stamp goes and the signature stays, as `apply` clears it (#8258): clearing the key alone would break the CHECK.
+ * Pinned equal to apply's own clear of the stamp in keep-organizations.test.ts. */
+export const STAMP_GROUP = {
+  link: 'node_signatures.stamp_key_id',
+  columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
+} as const;
+
 /** Column -> value after the clean-up, for the links one table loses. */
 function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );
+  const key = lost.find((r) => `${r.table}.${r.column}` === STAMP_GROUP.link);
+  if (key)
+    for (const column of STAMP_GROUP.columns)
+      value.set(column, `CASE WHEN ${isLost(cat, key)} THEN NULL ELSE t.${quoteIdent(column)} END`);
   const agent = lost.find((r) => `${r.table}.${r.column}` === DETACHES.link);
   if (agent)
     value.set(

@@ -106,13 +106,12 @@ table-read-up	src/modules/auth/lib/auth/orgScope.ts	1
 table-read-up	src/modules/auth/lib/auth/personAsThemselves.ts	1
 table-read-up	src/modules/auth/lib/ownerLimits/nodes.ts	1
 table-read-up	src/modules/auth/middleware/auth.ts	1
+table-read-up	src/modules/core/api/graphql/schema/actorRefGate.ts	3
 table-read-up	src/modules/core/api/graphql/schema/memoryDelete.ts	1
-table-read-up	src/modules/core/api/graphql/schema/resolvers.comments.ts	1
 table-read-up	src/modules/core/api/graphql/schema/resolvers.helpers.ts	1
 table-read-up	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	1
 table-read-up	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	2
 table-read-up	src/modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.ts	12
-table-read-up	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	2
 table-read-up	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	1
 table-read-up	src/modules/core/api/graphql/schema/resolvers.query.node.ts	1
 table-read-up	src/modules/core/api/graphql/schema/signingKeyUse5815.ts	1
@@ -127,7 +126,7 @@ table-read-up	src/modules/core/lib/nodeSubtreeMove.ts	1
 table-read-up	src/modules/core/lib/protectedLoc.ts	1
 table-read-up	src/modules/core/lib/scopes.ts	1
 table-read-up	src/modules/core/lib/signing/requestCeremony.ts	2
-table-read-up	src/modules/core/mcp/readProjection.ts	2
+table-read-up	src/modules/core/mcp/readProjection.ts	1
 table-read-up	src/modules/platform/api/graphql/schema/appInstallState.ts	1
 table-read-up	src/modules/platform/api/graphql/schema/resolvers.instruction.ts	1
 table-read-up	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	1

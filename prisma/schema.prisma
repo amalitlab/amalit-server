@@ -2110,6 +2110,12 @@ model Session {
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
+  /// #7987 (account usage S2; the draft account-use attribution rule, Holger's QWL answer A): the subscription account this
+  /// session runs on, as the label the host's collector uses (hrn:node:hadronmemory.com:specs:cor:agt:140:01: at most 64 bytes, no @, no control character).
+  /// Written once, by the start that creates the session, and never changed after: a resume neither overwrites nor fills it, so
+  /// every use of the session is attributed to its start account. Null when the start named none, and on every session from
+  /// before the column (no backfill).
+  accountLabel      String?           @map("account_label") @db.VarChar(64)
   /// #1709 (hrn:node:hadronmemory.com:specs:cor:agt:070:08; Holger via Vera #10773) — a host-launched session:
   /// the host that started it, the `worker.start` operation, the task it was
   /// launched for (none for a manager's start without one), and who issued the
@@ -2546,6 +2552,12 @@ model Agent {
   /// float drift. Default 100 keeps the count rule as it was. Written by whoever manages the Agent, like `openTaskLimit`;
   /// `chk_agents_waiting_task_weight` keeps it from 10 (0.10) to 100 (1.00).
   waitingTaskWeightHundredths Int      @default(100) @map("waiting_task_weight_hundredths")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed, unminted): the weight
+  /// expression, a JSONLogic expression as text, judged per open task by the edge-condition engine against the platform's
+  /// own facts of the task and its own weight, never its `properties` (Holger, QWX A). Null (the default) is slice 1's
+  /// rule. Written by whoever manages the Agent, like `openTaskLimit`; read back only by them. Validated on write
+  /// (src/modules/proj/lib/agentTasks/taskWeight.ts); `chk_agents_weight_expression_length` keeps it to 2,000 characters.
+  weightExpression      String?         @map("weight_expression")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
@@ -4983,6 +4995,12 @@ model Worker {
   /// "only whether it runs"). Set and cleared by whoever manages the App (`setWorkerLifecycle`), each change one
   /// `worker.lifecycle-changed` team event.
   lifecycleOverride     AgentLifecycle?        @map("lifecycle_override")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — the worker's own
+  /// open-task limit, which can only LOWER its Agent's (`Agent.openTaskLimit`): a write above the Agent's current limit is
+  /// refused. The limit that applies is the lesser of the two; a later lowering of the Agent's does not rewrite this. Null
+  /// (the default) follows the Agent. Set and cleared by whoever manages the App (`setWorkerOpenTaskLimit`).
+  /// `chk_workers_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int?                   @map("open_task_limit")
   /// #4291 (decisions 2 and 8) — the worker's record of its run settings: the family, model and effort its session last
   /// reported, one value each and no history. A REPORT, not a control: written only from a session's bind or report
   /// (src/lib/agentTasks/runSettings.ts `recordRunSettings`), never cleared by a null, kept when the worker unbinds. A
@@ -8092,6 +8110,12 @@ model AgentTask {
   /// cancelled or backlog child blocks it). Off for every existing row; set through the edit gate of
   /// hrn:node:hadronmemory.com:specs:cor:agt:050:09.
   finishWithChild      Boolean   @default(false) @map("finish_with_child")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — the task's own weight
+  /// (`AgentTask.weight`), in HUNDREDTHS (100 = 1.00): an input of the assignee's Agent's weight expression. Written only
+  /// by the task's current assignee while the task is open (`setAgentTaskWeight`). Any change of assignee resets it to
+  /// 100 (trg_agent_tasks_weight_reset_on_assignee): it was the previous assignee's own statement.
+  /// `chk_agent_tasks_weight_hundredths` keeps it from 10 to 10,000.
+  weightHundredths     Int       @default(100) @map("weight_hundredths")
   /// #4856 (Holger's ruling (a), 2026-11-30; refines hrn:node:hadronmemory.com:specs:cor:agt:050:08): the end conditions
   /// the task's owner states for it, each a stored word of src/lib/agentTasks/endConditions.ts (pr_frozen, seats_started;
   /// chk_agent_tasks_end_conditions). A finish is refused TASK_END_CONDITION_UNMET while one does not hold. Empty for every
@@ -10469,9 +10493,8 @@ model AgentTaskStopHold {
 /// Behaviour:
 /// - `name` comes from a closed list (CHECK `chk_app_grants_shape`, prisma/ticker-invariants.sql):
 ///   `ticker.subscribe-workers` lets the worker subscribe other workers to tickers, and lets its `@all` and
-///   `@team` mentions wake everyone at once when a person is behind its session; `workers.staff` lets the
-///   worker's session use the staffing calls, and `app.members` the member calls, without a per-call
-///   instruction from its holder. In each case the holder must still have the right.
+///   `@team` mentions wake everyone at once when a person is behind its session; the holder must still have the
+///   right. (`workers.staff` and `app.members` were names here until #6242; they are signed Grant actions only.)
 /// - There is at most one live row per App, worker and name (partial index `app_grants_live_uniq`). A row is
 ///   live while `revokedAt` is null; revoking keeps the row.
 /// - Only whoever manages the App gives or revokes a grant, and giving is done by a person as themselves. A

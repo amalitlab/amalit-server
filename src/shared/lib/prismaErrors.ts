@@ -1,4 +1,5 @@
-import { Prisma } from '../../generated/prisma/index.js';
+import type { Prisma } from '../../generated/prisma/index.js';
+import { prismaRuntime } from '../integrations/db/prismaRuntime.js';
 import { GraphQLError } from 'graphql';
 
 /**
@@ -8,11 +9,11 @@ import { GraphQLError } from 'graphql';
  * an error of its own (#1691: the partial-merge wrapper).
  */
 export function isPrismaClientError(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientValidationError ||
-    err instanceof Prisma.PrismaClientKnownRequestError ||
-    err instanceof Prisma.PrismaClientUnknownRequestError ||
-    err instanceof Prisma.PrismaClientInitializationError ||
-    err instanceof Prisma.PrismaClientRustPanicError;
+  return err instanceof prismaRuntime.PrismaClientValidationError ||
+    err instanceof prismaRuntime.PrismaClientKnownRequestError ||
+    err instanceof prismaRuntime.PrismaClientUnknownRequestError ||
+    err instanceof prismaRuntime.PrismaClientInitializationError ||
+    err instanceof prismaRuntime.PrismaClientRustPanicError;
 }
 
 /** What a client is told in place of a Prisma message. */
@@ -29,7 +30,7 @@ const NODE_LOC_UNIQUE_NAME = 'nodes_loc_memory_id_key';
  * Any other unique, a missing target, or a non-Prisma error is not that race.
  */
 export function isNodeLocUniqueViolation(err: unknown): boolean {
-  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false;
+  if (!(err instanceof prismaRuntime.PrismaClientKnownRequestError) || err.code !== 'P2002') return false;
   const target = err.meta?.target;
   if (target === NODE_LOC_UNIQUE_NAME) return true;
   if (!Array.isArray(target) || target.length !== 2) return false;
@@ -41,7 +42,7 @@ const NODE_PKEY_NAME = 'nodes_pkey';
 
 /** #6994: true only for a P2002 on the Node primary key — a write that chose an `id` some node already holds. */
 export function isNodeIdUniqueViolation(err: unknown): boolean {
-  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false;
+  if (!(err instanceof prismaRuntime.PrismaClientKnownRequestError) || err.code !== 'P2002') return false;
   if (err.meta?.modelName !== 'Node') return false;
   const target = err.meta.target;
   return target === NODE_PKEY_NAME || (Array.isArray(target) && target.length === 1 && target[0] === 'id');
@@ -74,7 +75,7 @@ export const CHAT_SEQ_CONFLICT_MESSAGE =
  * index). Any other unique, a missing target or a non-Prisma error is not it.
  */
 export function isChatSeqUniqueViolation(err: unknown): boolean {
-  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+  if (err instanceof prismaRuntime.PrismaClientKnownRequestError && err.code === 'P2002') {
     const target = err.meta?.target;
     // Name spelling: some paths report a raw-SQL index by name.
     if (target === CHAT_SEQ_UNIQUE_NAME) return true;

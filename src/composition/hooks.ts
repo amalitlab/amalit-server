@@ -51,6 +51,7 @@
  * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
  * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
  * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
+ * | `actorGates` (a record, optional) | `platform` (whether a caller may read the worker or the session a projection names: the worker's profile read and the session read; without it a worker and a session are left out of every projection that names one) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
@@ -84,7 +85,7 @@
  * | `matcherTickSteps`, `stallTickSteps`, both required | `team` (its steps of the matcher tick and the stall tick, its own functions, each run by `proj` at its place in the pass) |
  * | `stoppedAndHeld`, required | `team` (which workers are stopped, held or launchable now, and the App's stop fence; its own functions and values) |
  * | `alarmDoors`, required | `team` (the host-lapse lock, the end of a live context reset with its stop lease, and the team's health, for the alarm and availability doors; its own functions) |
- * | `assigneeStops`, `wakeBudget`, `assignmentLaunch`, `sessionEnds`, `contextResets`, `hostKeyDoors`, `eventPayloads`, all required | `team` (its own functions, called by `proj`'s task doors where they called them before, in the write's own transaction; #6890) |
+ * | `assigneeStops`, `assignmentLaunch`, `sessionEnds`, `contextResets`, `hostKeyDoors`, `eventPayloads`, all required | `team` (its own functions, called by `proj`'s task doors where they called them before, in the write's own transaction; #6890) |
  * | `registerAnswers`, required | `team` (the role task an action code maps to, for a task warning's codes, read as the caller; its own function) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
@@ -129,10 +130,9 @@ import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js'
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
-  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld,
 } from '../modules/proj/needs.js';
 import { refuseStoppedAssignee } from '../modules/team/lib/stopSignals/enforce.js';
-import { lockWakeBudget } from '../modules/team/lib/tickers/dueWakes.js';
 import { loadLaunchable, lockAppHostLapse, sweepLostHosts } from '../modules/team/lib/agentTasks/hosts.js';
 import { sweepExpiredStopSignals } from '../modules/team/lib/stopSignals/sweep.js';
 import { contextCapTick } from '../modules/team/lib/contextReset/capSweep.js';
@@ -161,6 +161,7 @@ import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.
 import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
 import { agentListsTask } from '../modules/platform/lib/agentListsTask.js';
 import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
+import { platformActorGates } from '../modules/platform/lib/actorGates.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart, recordedKeyCall, runAsSelfRecordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -277,6 +278,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
   // Where a write that names an App's install memory runs (optional; without it such a write is refused).
   coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
+  coreNeeds.provide('actorGates', 'platform', () => platformActorGates);
 }
 
 // The records below are frozen: every caller of a slot is handed the same object, and none may change it.
@@ -379,7 +381,6 @@ const buildTeamStoppedAndHeld = (): StoppedAndHeld => Object.freeze<StoppedAndHe
 const teamAlarmDoors: AlarmDoors = Object.freeze<AlarmDoors>({ lockAppHostLapse, cancelLiveReset, holdForStopLease, teamHealthView });
 /** `team`'s calls of `proj`'s task doors, its own functions as they are (`proj/needs.ts`, "The task doors' slots", #6890). */
 const teamAssigneeStops: AssigneeStops = Object.freeze<AssigneeStops>({ refuseStoppedAssignee });
-const teamWakeBudget: WakeBudget = Object.freeze<WakeBudget>({ lockWakeBudget });
 const teamAssignmentLaunch: AssignmentLaunch = Object.freeze<AssignmentLaunch>({ launchForAssignment });
 const teamSessionEnds: SessionEnds = Object.freeze<SessionEnds>({ requestSessionEnd, withdrawSessionEndRequests });
 const teamContextResets: ContextResets = Object.freeze<ContextResets>({ requestContextResetSafely });
@@ -403,7 +404,6 @@ export function provideProjNeeds(): void {
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
   projNeeds.provide('registerAnswers', 'team', async () => teamRegisterAnswers);
   projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
-  projNeeds.provide('wakeBudget', 'team', async () => teamWakeBudget);
   projNeeds.provide('assignmentLaunch', 'team', async () => teamAssignmentLaunch);
   projNeeds.provide('sessionEnds', 'team', async () => teamSessionEnds);
   projNeeds.provide('contextResets', 'team', async () => teamContextResets);

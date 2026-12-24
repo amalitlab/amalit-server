@@ -1,4 +1,5 @@
 import { moduleManifests } from '../../../modules.js';
+import { narrowAppsToCredentialReach } from '../../../../modules/core/lib/auth/credentialReach.js';
 import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
 import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
@@ -73,6 +74,7 @@ import {
   APP_INCLUDE,
   getAccessibleMemoryIds,
   holdsContentReadIndependently,
+  passesAgentManageGate,
 } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import {
   loadAppUrn,
@@ -434,7 +436,7 @@ export async function filterReadableAppRows<T extends {
           select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
         })).map((m) => [m.appId, m.role] as [string, string]),
   );
-  return apps.filter((app) => {
+  const readable = apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
@@ -448,6 +450,8 @@ export async function filterReadableAppRows<T extends {
     recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
     return true;
   });
+  // hadron-internal#202: the list form of `canReadApp` narrows as it does, for a caller the credential rule narrows.
+  return narrowAppsToCredentialReach(ctx.db, ctx, readable);
 }
 
 /** One verdict per organization (or user-owned App) per request, keyed on the request context: a role changed between requests is judged on the next. */
@@ -550,6 +554,9 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
  * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
+ * So this filter alone passes an App key (no user) for an organization's App. `App.agentInstallation` still answers an App key
+ * null, and the gate that does it is the App read gate in {@link loadReadableNestedApp} (`requireAppRead`, which a caller with
+ * no user does not pass), asked before this filter in {@link agentInstallationOf} (#8239 F1; the pin is the App-key case of #7728 F9).
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
@@ -1719,6 +1726,15 @@ export const typeResolvers = {
     },
     // #6113: stored in hundredths, read as the decimal.
     waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
+    // #6114: the weight expression is shown only to whoever manages the Agent (updateAgent's own gate); null to every
+    // other reader of the Agent, a PUBLIC Agent's included. A parent missing a column the gate reads is re-read.
+    weightExpression: async (a: { id: string; organizationId?: string | null; ownerUserId?: string | null; weightExpression?: string | null }, _: unknown, ctx: Context) => {
+      const row = a.organizationId !== undefined && a.ownerUserId !== undefined && a.weightExpression !== undefined
+        ? { organizationId: a.organizationId, ownerUserId: a.ownerUserId, weightExpression: a.weightExpression }
+        : await ctx.db.agent.findUnique({ where: { id: a.id }, select: { organizationId: true, ownerUserId: true, weightExpression: true } });
+      if (!row?.weightExpression) return null;
+      return (await passesAgentManageGate(ctx, row)) ? row.weightExpression : null;
+    },
     // 036-ai-service-config: registry-backed reads of the Agent's
     // 'default' config (legacy ai_* columns dropped). Never return the
     // encrypted key itself. Identity fields remain public; the preview follows

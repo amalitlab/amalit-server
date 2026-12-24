@@ -10,7 +10,8 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
@@ -95,7 +96,7 @@ function hostKeyErrorDiagnostic(thrown: unknown): string[] {
   // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: a log line must never turn a refusal or a record into a throw (#7002).
   let code: string[] = [];
   try {
-    code = thrown instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
+    code = thrown instanceof prismaRuntime.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
   } catch {
     code = [];
   }

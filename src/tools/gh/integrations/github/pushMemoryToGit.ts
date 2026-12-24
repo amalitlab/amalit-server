@@ -30,6 +30,7 @@ import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { checkoutFailureText } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
+import { SERVICE_NAME } from '../../../../shared/lib/serviceName.js';
 
 function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
   const slug = memoryUrn.includes(':') ? memoryUrn.split(':').slice(1).join(':') : memoryUrn;
@@ -360,7 +361,7 @@ async function pushMemoryToGitUnderLock(
         };
 
         await execGit([
-          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[hadron-server pushMemoryToGit]`,
+          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[${SERVICE_NAME} pushMemoryToGit]`,
         ], { cwd: localPath, env: gitEnv });
       }
 

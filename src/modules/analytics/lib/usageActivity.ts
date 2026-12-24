@@ -22,7 +22,8 @@
  * caller has been confirmed to read. It performs no access checks.
  */
 
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 
 /** Bucket widths, mirroring the `UsageActivityBucketSize` GraphQL enum. */
@@ -207,11 +208,11 @@ export async function getUsageActivity(
   const field = BUCKET_FIELD[scope.bucket];
 
   const rawScope = scope.memoryIds
-    ? Prisma.sql`e.memory_id IN (${Prisma.join(scope.memoryIds)})`
-    : Prisma.sql`e.user_id = ${scope.userId}`;
+    ? prismaRuntime.sql`e.memory_id IN (${prismaRuntime.join(scope.memoryIds)})`
+    : prismaRuntime.sql`e.user_id = ${scope.userId}`;
   const cellScope = scope.memoryIds
-    ? Prisma.sql`c.scope_kind = 'memory' AND c.scope_id IN (${Prisma.join(scope.memoryIds)})`
-    : Prisma.sql`c.scope_kind = 'user' AND c.scope_id = ${scope.userId}`;
+    ? prismaRuntime.sql`c.scope_kind = 'memory' AND c.scope_id IN (${prismaRuntime.join(scope.memoryIds)})`
+    : prismaRuntime.sql`c.scope_kind = 'user' AND c.scope_id = ${scope.userId}`;
 
   // #5607: the plan reads the fold boundary in one statement and the counts come from another, each with its own
   // snapshot. A fold batch that raises the boundary in between deletes raw rows the plan still sends to the raw side, so
@@ -222,25 +223,25 @@ export async function getUsageActivity(
   for (let attempt = 0; attempt < BOUNDARY_ATTEMPTS && rows === null; attempt++) {
     const { middle, foldedEdges, foldedBefore } = await rollupPlan(db, scope.from, scope.to);
     const cellTerm = middle
-      ? Prisma.sql`
+      ? prismaRuntime.sql`
         SELECT c.cell AS t, c.reads AS reads, c.writes AS writes
         FROM usage_activity_cells c
         WHERE c.cell >= ${toNaiveUtc(middle.from)}::timestamp
           AND c.cell < ${toNaiveUtc(middle.to)}::timestamp
           AND ${cellScope}
         UNION ALL`
-      : Prisma.empty;
+      : prismaRuntime.empty;
     // #5607: the folded remainder of a partial edge cell wholly before the fold boundary, counted whole at the cell's
     // start. The cell nets every live read of the scope, raw or folded, so the cell's reads minus the reads still raw in
     // it are the folded ones. It is never below zero while the rollup holds (the drift check owns repairing it); the
     // floor keeps a drifted cell from showing a negative count.
     const foldedTerm = foldedEdges.length
-      ? Prisma.sql`
+      ? prismaRuntime.sql`
         SELECT x.cell AS t, GREATEST(x.reads - r.n, 0)::bigint AS reads, 0::bigint AS writes
         FROM (
           SELECT c.cell, SUM(c.reads) AS reads
           FROM usage_activity_cells c
-          WHERE c.cell IN (${Prisma.join(foldedEdges.map((d) => Prisma.sql`${toNaiveUtc(d)}::timestamp`))})
+          WHERE c.cell IN (${prismaRuntime.join(foldedEdges.map((d) => prismaRuntime.sql`${toNaiveUtc(d)}::timestamp`))})
             AND ${cellScope}
           GROUP BY c.cell
         ) x
@@ -253,11 +254,11 @@ export async function getUsageActivity(
             AND ${rawScope}
         ) r
         UNION ALL`
-      : Prisma.empty;
+      : prismaRuntime.empty;
     const rawRange = middle
-      ? Prisma.sql`((e.created_at >= ${toNaiveUtc(scope.from)}::timestamp AND e.created_at < ${toNaiveUtc(middle.from)}::timestamp)
+      ? prismaRuntime.sql`((e.created_at >= ${toNaiveUtc(scope.from)}::timestamp AND e.created_at < ${toNaiveUtc(middle.from)}::timestamp)
             OR (e.created_at >= ${toNaiveUtc(middle.to)}::timestamp AND e.created_at < ${toNaiveUtc(scope.to)}::timestamp))`
-      : Prisma.sql`(e.created_at >= ${toNaiveUtc(scope.from)}::timestamp AND e.created_at < ${toNaiveUtc(scope.to)}::timestamp)`;
+      : prismaRuntime.sql`(e.created_at >= ${toNaiveUtc(scope.from)}::timestamp AND e.created_at < ${toNaiveUtc(scope.to)}::timestamp)`;
 
     // The DOUBLE `AT TIME ZONE` is load-bearing — do not "simplify" it to one.
     // `created_at` is `timestamp WITHOUT time zone` holding a UTC instant (how

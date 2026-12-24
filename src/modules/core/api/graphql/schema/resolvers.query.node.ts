@@ -363,6 +363,16 @@ export async function nodeRevisionsScope(ctx: ContextBase, nodeRef: string) {
   return { nodeId, memoryId: node.memoryId, accessible, canRead };
 }
 
+/**
+ * #6641 / #8234: a node URN's memory address and its loc AS GIVEN, a fragment put back on the loc (`a#data` stays `a#data`).
+ * The inherited lookups of `node(ref:)` and `nodeBatch` read the address as given; the parent address is a separate read.
+ * Throws what `splitNodeUrn` throws. That strict split refuses an empty fragment (`a#`), so a fragment here is never empty.
+ */
+function memoryAndLocAsGiven(ref: string): { memoryUrn: string; loc: string } {
+  const { memoryUrn, loc, fragment } = splitNodeUrn(ref);
+  return { memoryUrn, loc: fragment === undefined ? loc : `${loc}#${fragment}` };
+}
+
 /** The memory ids of a {@link memoryAccessFilter} result; any other shape fails closed (no ids). */
 function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): string[] {
   const m = access.memoryId as { in?: unknown } | undefined;
@@ -494,7 +504,7 @@ export const nodeQueries = {
       // Project only what picking a winner needs; the chosen node is fetched in
       // full through node(ref:) below.
       const descendants = await ctx.db.node.findMany({
-        where: { memoryId: parent.memoryId, loc: { startsWith: prefix }, deletedAt: null },
+        where: { memoryId: parent.memoryId, loc: { startsWith: escapePrismaLikePattern(prefix) }, deletedAt: null },
         select: { id: true, loc: true, seq: true },
       });
       // DIRECT children only — no further ':' beyond the prefix. Prisma can't
@@ -834,20 +844,20 @@ export const nodeQueries = {
       };
 
       // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): every form below reads ONE address. A node URN ending in `#data`
-      // is read as given first, since a stored loc can literally end in `#data` (PR #1088 review, Codex P2): its live row, then
+      // is read as given first, since a stored loc can literally end in `#data` (why: `splitNodeUrnTolerant`): its live row, then
       // its moved node, then an inherited one. Only when that whole read answers null is the parent address read, the same way.
       // Each read ends in `finish`, so the gate runs on the node actually returned, and an unreadable literal row answers as a
       // missing one and falls through to the parent, which is what a caller who could not see it would get anyway.
-      const readAt = async (ref: string) => {
+      const readAt = async (address: string) => {
         // Form 1: primary key. #391: a soft-deleted node must not resolve by PK
         // (findUnique can't carry deletedAt in its where, so guard post-fetch).
-        if (isId(ref)) {
-          const node = await ctx.db.node.findUnique({ where: { id: ref }, include });
+        if (isId(address)) {
+          const node = await ctx.db.node.findUnique({ where: { id: address }, include });
           if (!node || node.deletedAt || !(await admits(node.memoryId, node.loc))) return null;
           return finish(node);
         }
 
-        const parsed = parseUrnInput(ref);
+        const parsed = parseUrnInput(address);
         const typeErr = validateUrnType(parsed, 'node');
         // #5266: a URN of another kind is a typed input refusal naming the expected kind. The plain Error this replaces reached the wire as
         // INTERNAL_SERVER_ERROR, and `typeErr` echoes the caller's own prefix, which no message may quote (#5225).
@@ -860,10 +870,9 @@ export const nodeQueries = {
         const inheritedUrnRead = async () => {
           let parts: { memoryUrn: string; loc: string };
           try {
-            const split = splitNodeUrn(ref);
             // #6641: the loc as given, `#data` included. The parent is read only after this whole read misses (`readAt` below),
             // so the inherited lookup must not strip the fragment and answer for the parent ahead of the parent's own live row.
-            parts = { memoryUrn: split.memoryUrn, loc: split.fragment ? `${split.loc}#${split.fragment}` : split.loc };
+            parts = memoryAndLocAsGiven(address);
           } catch {
             return null;
           }
@@ -877,7 +886,7 @@ export const nodeQueries = {
         const movedUrnRead = async () => {
           let id: string;
           try {
-            ({ id } = await resolveNodeRefForCaller(ctx, ref));
+            ({ id } = await resolveNodeRefForCaller(ctx, address));
           } catch (e) {
             if (e instanceof NodeNotFoundError) return inheritedUrnRead();
             throw e;
@@ -897,7 +906,7 @@ export const nodeQueries = {
           // below applies), so an ambiguous memory address answers as MCP amalit_get_node does and not as a quiet null.
           let addressUrn: string | null = null;
           try {
-            addressUrn = splitNodeUrn(ref).memoryUrn;
+            addressUrn = splitNodeUrn(address).memoryUrn;
           } catch {
             // not a node address: resolution below answers as before
           }
@@ -999,7 +1008,7 @@ export const nodeQueries = {
       const hit = await readAt(ref);
       if (hit) return hit;
       // Only a full node URN has a parent address (cor:urn:010:04); a bare loc, even under `memoryRef`, has none. A URN given
-      // with `memoryRef` is read as a URN (Form 2), so it falls back to its parent as it does without one (PR #8209 LOCAL, Jerry).
+      // with `memoryRef` is read as a URN (Form 2), so it falls back to its parent as it does without one.
       const parentRef = dataFragmentParentRef(ref);
       return parentRef ? readAt(parentRef) : null;
     },
@@ -1392,7 +1401,7 @@ export const nodeQueries = {
             }
           : {}),
         ...(f.tags?.length ? tagsFilter(f.tags) : {}),
-        ...(f.locPrefix ? { loc: { startsWith: f.locPrefix } } : {}),
+        ...(f.locPrefix ? { loc: { startsWith: escapePrismaLikePattern(f.locPrefix) } } : {}),
         ...(f.createdBy ? { createdBy: f.createdBy } : {}),
         ...((f.updatedAfter || f.updatedBefore)
           ? { updatedAt: {
@@ -2401,9 +2410,8 @@ export const nodeQueries = {
             // down, gated on the child's memory (Diego, #1891 P2-3).
             let parts: { memoryUrn: string; loc: string };
             try {
-              const split = splitNodeUrn(ref);
               // #6641: the loc as given, `#data` included, as on the single read; the parent is its own candidate below.
-              parts = { memoryUrn: split.memoryUrn, loc: split.fragment ? `${split.loc}#${split.fragment}` : split.loc };
+              parts = memoryAndLocAsGiven(ref);
             } catch {
               return null;
             }
@@ -2416,9 +2424,17 @@ export const nodeQueries = {
           }
         };
         // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): a ref ending in `#data` has two candidates, in order: the ref as
-        // given (a stored loc can literally end in `#data`, PR #1088 review, Codex P2), then its parent address. Both resolve
+        // given (a stored loc can literally end in `#data`; why: `splitNodeUrnTolerant`), then its parent address. Both resolve
         // here and are gated together below; the first one the gate admits is the ref's node, so an unreadable literal row
         // answers as a missing one, exactly as `node(ref:)` reads it. Every other ref has one candidate, as before.
+        //
+        // Cost (#8234): a `#data` ref resolves its parent even when the literal address names a node, so it costs up to twice the
+        // lookups of a plain ref, run concurrently; an id or a ref with no `#data` costs what it did. The parent is not resolved
+        // lazily on purpose. Whether the literal answers is known only after the gate below, which runs once for the whole
+        // batch, so a lazy parent would need a second resolution and gate round. It would also change what the batch answers: an
+        // error on the parent lookup (an ambiguous old address, a database fault) fails the batch today even when the literal
+        // address names a readable node, where the single read, which reads the parent only after the literal misses, returns
+        // the literal node. That case is pinned (nodeReadDataFragment6641.test.ts, #8234).
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             const parentRef = dataFragmentParentRef(ref);
@@ -2443,7 +2459,7 @@ export const nodeQueries = {
         for (const n of await branchRowsAmong(candidateIds.filter((id) => !byId.has(id)))) byId.set(n.id, n);
         // cor:api:040:03: a ref the gate admits no candidate for is listed under its own string, in caller order, whether it
         // resolved to a node or to nothing. Only ADMITTED nodes are deduped: deduping a denied node's refs (a URN and its id,
-        // or `x` and `x#data`) would list fewer refs than the same refs naming nothing do (PR #8209 BLIND, Jessie P2).
+        // or `x` and `x#data`) would list fewer refs than the same refs naming nothing do.
         refByNodeId = new Map();
         for (const { ref, ids } of resolved) {
           const id = ids.find((c) => byId.has(c));
@@ -2482,7 +2498,7 @@ export const nodeQueries = {
         const rows = await ctx.db.node.findMany({
           where: {
             memoryId: batchInheritance ? { in: batchInheritance.memoryIds } : memId,
-            loc: { startsWith: locPrefix! },
+            loc: { startsWith: escapePrismaLikePattern(locPrefix!) },
             deletedAt: null,
             ...(batchInheritance && batchInheritance.excludeNodeIds.length > 0 ? { id: { notIn: batchInheritance.excludeNodeIds } } : {}),
             ...(branchOnlyPrefixes ? { OR: branchNodeWhereArms(new Map([[memId, branchOnlyPrefixes]])) as Prisma.NodeWhereInput[] } : {}),

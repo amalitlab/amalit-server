@@ -6,57 +6,21 @@
  * revision editor (cor:dmo:060:04). A field never hands out the `Worker` or
  * `Agent` object itself: their field resolvers assume their own read gate ran,
  * and widening a node read into another tenant's nested object is the #552
- * class. Reaching the node already passed its memory's read gate; naming who
- * wrote it is the point of the field.
+ * class. Each actor is named only as far as its own read admits the caller
+ * (`actorRefGate.ts`); otherwise the field is null.
  */
 import type { Context } from './resolvers.helpers.js';
-import { safeCanonicalUrn } from './resolvers.helpers.js';
-import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
+import { loadGatedActorRef, type ActorRef } from './actorRefGate.js';
 import { resolveRevisionEditor } from './resolvers.typeFields.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 
-export type ActorRef = { id: string; name: string; urn: string | null };
+export type { ActorRef } from './actorRefGate.js';
 
 type ActorKind = 'worker' | 'agent';
-const actorCaches = new WeakMap<Context, Map<string, Promise<ActorRef | null>>>();
 
-/** One lookup per actor per request: a list page names few distinct actors. */
+/** One lookup per actor per request, named only as far as the actor's own read admits this caller (actorRefGate.ts). */
 export function loadActorRef(ctx: Context, kind: ActorKind, id: string): Promise<ActorRef | null> {
-  let cache = actorCaches.get(ctx);
-  if (!cache) {
-    cache = new Map();
-    actorCaches.set(ctx, cache);
-  }
-  const key = `${kind}:${id}`;
-  let pending = cache.get(key);
-  if (!pending) {
-    pending = kind === 'worker' ? loadWorkerRef(ctx, id) : loadAgentRef(ctx, id);
-    cache.set(key, pending);
-  }
-  return pending;
-}
-
-async function loadWorkerRef(ctx: Context, id: string): Promise<ActorRef | null> {
-  const worker = await ctx.db.worker.findUnique({
-    where: { id },
-    select: { id: true, name: true, slug: true, app: { select: { urn: true } } },
-  });
-  if (!worker) return null;
-  let urn: string | null = null;
-  try {
-    urn = composeWorkerUrn(normalizeUrnForLookup(worker.app.urn), worker.slug);
-  } catch {
-    urn = null;
-  }
-  return { id: worker.id, name: worker.name, urn };
-}
-
-async function loadAgentRef(ctx: Context, id: string): Promise<ActorRef | null> {
-  // A soft-deleted agent still names who wrote the node: history must keep
-  // resolving, as the revision editor does for a deleted user's handle.
-  const agent = await ctx.db.agent.findUnique({ where: { id }, select: { id: true, name: true, urn: true } });
-  return agent ? { id: agent.id, name: agent.name, urn: safeCanonicalUrn('agent', agent.urn) } : null;
+  return loadGatedActorRef(ctx, kind, id);
 }
 
 type AttributionColumn =

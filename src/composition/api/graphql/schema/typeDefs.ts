@@ -1162,6 +1162,12 @@ const restTypeDefs = `#graphql
     "Recorded on a session the redemption starts only."
     transcriptPath: String
     """
+    #7987: the account label (see SessionInput.accountLabel), recorded on a session the redemption starts only. An open
+    session it resumes keeps the label of its start: never overwritten, never filled. A label that breaks SessionInput.accountLabel's
+    rule: BAD_USER_INPUT, before any claim is spent.
+    """
+    accountLabel: String
+    """
     #3822 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — the worker the caller expects to recover, e.g. the
     worker a CLI worktree was last bound to. #5163: a worker reference, its id or its fully qualified worker URN,
     resolved through the shared worker resolver (hrn:node:hadronmemory.com:specs:cor:api:140:00,
@@ -2295,10 +2301,11 @@ const restTypeDefs = `#graphql
     agents: [Agent!]
     """
     #3464: whether this Agent is usable in this App and, when it is not, why. Agent.apps and
-    apps(filter: {agentRef}) list every install, usable or not; this answers per install. Null when the caller is outside
-    the audience of those lists, when the Agent is unknown, unreadable or not installed in this App, and for a deleted
-    organization's App (which a platform admin's list may still show): all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
-    the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
+    apps(filter: {agentRef}) list every install, usable or not; this answers per install.
+    Null when the caller is outside the audience of those lists, when the Agent is unknown, unreadable or
+    not installed in this App, and for a deleted organization's App (which a platform admin's list may
+    still show): all the same null, so the field is no existence oracle. Where an Agent read was lost,
+    null as well: the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
     an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
     member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an impersonated session, a headless run and a
     worker-bound session included); an App key is not in the audience of the install lists and reads null. It carries no date, grantor or id.
@@ -3119,6 +3126,18 @@ const restTypeDefs = `#graphql
     places, default 1 (the count rule as it was). Set by whoever manages the Agent, like openTaskLimit.
     """
     waitingTaskWeight: Float!
+    """
+    #6114 (slice 2 of #6106; draft rule, Proposed, unminted): the weight expression, a JSONLogic expression as text (at most
+    2,000 characters) that gives each open task of this Agent's workers its weight toward openTaskLimit, in place of the
+    waitingTaskWeight rule. It reads only the task's own facts: task.status, task.openChildren, task.source,
+    task.referenceKinds, task.referenceUrls, task.requiredRole and task.weight (never the task's properties), with the
+    edge-condition operators, and no clock. A failure or a missing (null) input gives weight 1; every result is held to
+    0.1..100. Null when there is none, AND for every reader who does not manage the Agent: only whoever manages it (the
+    updateAgent gate) reads it back. Set by whoever manages the Agent, like openTaskLimit. There is no if operator: choose a
+    weight with and/or, as {"or":[{"and":[{"in":["github.com",{"var":"task.source"}]},3]},1]} (3 for a task whose
+    source names the tracker, else 1). Arithmetic on a true/false gives no number, so it weighs every task 1.
+    """
+    weightExpression: String
     "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the home a chat takes when startChat names neither memoryRef nor scope. Null (the default) keeps the behaviour from before this field existed. Set by whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like usesTasks."
     defaultChatHome: ChatHome
     type: AgentType!
@@ -4183,6 +4202,8 @@ const restTypeDefs = `#graphql
     leaveAloneAt: DateTime
     "#6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, A worker's own lifecycle): the worker's own lifecycle (setWorkerLifecycle). Set, it wins over its Agent's (Agent.lifecycle) for this worker only; null, the worker follows its Agent. WORKING-STATE field (#1149, hrn:node:hadronmemory.com:specs:cor:dmo:050:11): null also for a caller who may see only the worker's profile, like leaveAlone."
     lifecycleOverride: AgentLifecycle
+    "#6114 (slice 2 of #6106; draft rule, Proposed): the worker's own open-task limit (setWorkerOpenTaskLimit), 1 to 100; null when it follows its Agent's. It can only lower the Agent's: the limit that applies is the lesser of the two. WORKING-STATE field (#1149), masked like lifecycleOverride."
+    openTaskLimit: Int
     """
     #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: the boot prompt served to this worker's open session. Readable by whoever may read the worker's
     internals; null for anyone else, and when no session is open.
@@ -6301,6 +6322,15 @@ const restTypeDefs = `#graphql
     """
     effort: EffortLevel
     """
+    #7987 (account usage S2; the draft account-use attribution rule, not yet in the corpus):
+    the subscription account this session runs on, as the label the host's collector writes on its account-usage
+    snapshots (hrn:node:hadronmemory.com:specs:cor:agt:140:01). Trimmed, then held to the collector's rule: not blank, no @
+    (never an email address), no control character, at most 64 bytes; otherwise BAD_USER_INPUT before anything is
+    written, without echoing the value. Recorded once, at this start, and never changed after: a resume neither overwrites nor
+    fills it, so every use of the session is attributed to this account (accountUseByWorker). Omitted or null records none.
+    """
+    accountLabel: String
+    """
     #928 / cor:api:140: the role-Agent driving this session, as a PK or URN.
     Resolves to Session.agentId. The caller must be able to READ the agent
     (PUBLIC, or owner / org member) - a session is never attributed to an
@@ -7538,6 +7568,31 @@ const restTypeDefs = `#graphql
     UNKNOWN; under 5% used, or fewer than 3 snapshots spanning an hour, is INSUFFICIENT_DATA and gives no run-out time.
     """
     accountUsageProjection(appRef: ID!, account: String!, host: String, family: String, whatIf: AccountUsageWhatIfInput): AccountUsageProjection!
+
+    """
+    #7987 (account usage S2) — where an App's use went: the App's usage events in [from, to), grouped by account, worker
+    and task, per the draft account-use attribution rule (Proposed, not yet in the corpus). A use is the worker's whose session made
+    it, under the account label that session recorded at its start (SessionInput.accountLabel), and the task's that worker
+    held when it held exactly one started task of the App (from the later of its start and its assignment to that worker,
+    up to the first of its finish and cancellation). With none the row has no task; with several it has no task and counts
+    the use in taskAmbiguousEvents, never giving it to one of them. Two limits under-attribute, never misattribute (the
+    draft's S9 and S10): a task names only its current holder, so an earlier holder's use of a task that has since moved to
+    another worker has no task; and a use has no task when the task's history shows the worker holding another task then
+    that has left it since (handed back, rejected, parked, moved away or cancelled), or cannot prove who held a
+    task when. A usage event with no session is outside the rule and not reported, even one the App stamped: the account
+    is recorded on the session, so it has none. So, per the draft's S8 (what an erasure takes with it), the two paths that
+    remove sessions for good, person-data erasure and the miscast-worker delete (a pristine casting only), take a removed
+    session's use from every App: its events lose the session and are no longer reported. Otherwise nothing is dropped: a
+    session with no worker, a deleted (soft) session and a session that recorded no account are reported with no worker or
+    no account. An event the App stamped from another App's session is reported with neither, so another App's worker or
+    account is never named, and a session's worker that is not this App's own is never named either. The window is at most 31 days; to after
+    from. account narrows to one label; workerRef (an id or worker URN) to one worker of this App, and one of another App
+    answers BAD_USER_INPUT exactly like one that names nothing. Rows are ordered by account (none last), worker name (none
+    last), then task (none first), and paged by first (default 50, 1 to 200) and the opaque cursor after. Arguments are
+    judged after the gate. Readers: as accountUsageProjection's (hrn:node:hadronmemory.com:specs:cor:agt:140:03): the App's
+    participants and its own key; anyone else is refused APP_NOT_FOUND. No cost is shown: the account-usage reads show none.
+    """
+    accountUseByWorker(appRef: ID!, from: DateTime!, to: DateTime!, account: String, workerRef: ID, first: Int, after: String): AccountUseByWorkerPage!
 
     """
     #4281 — an App's review quality measures for one calendar month, one row per reviewer model family and model. month is YYYY-MM, a UTC calendar month; anything else is
@@ -9350,7 +9405,7 @@ const restTypeDefs = `#graphql
     """
     appGrants(appRef: String!, limit: Int, offset: Int): GrantsPage!
     """
-    #7219 (hrn:node:hadronmemory.com:specs:cor:agt:080:24, hrn:node:hadronmemory.com:specs:cor:api:120:04): the AppGrant rows of one App, all three names, live and revoked, newest first (grantedAt, then id), for whoever manages the App as a person (the reach appGrants gives). name and state narrow the rows (absent = all). limit is clamped like every list (default 20, at most 200; 0 returns the count only), offset is floored at 0. Anyone else (a member who does not manage, an outsider, an App key, a run, an impersonation, a worker session) and an unknown or deleted App get the same empty page, never an error. Only revokedAt tells a live row from a revoked one: WORKERS_STAFF and APP_MEMBERS rows allow nothing whether live or not. The wider audience hrn:node:hadronmemory.com:specs:cor:agt:080:24 proposes (anyone who can see the App's workers) is not built; today only the manager reads.
+    #7219 (hrn:node:hadronmemory.com:specs:cor:agt:080:24, hrn:node:hadronmemory.com:specs:cor:api:120:04): the AppGrant rows of one App, live and revoked, newest first (grantedAt, then id), for whoever manages the App as a person (the reach appGrants gives). name and state narrow the rows (absent = all). limit is clamped like every list (default 20, at most 200; 0 returns the count only), offset is floored at 0. Anyone else (a member who does not manage, an outsider, an App key, a run, an impersonation, a worker session) and an unknown or deleted App get the same empty page, never an error. Only revokedAt tells a live row from a revoked one. The wider audience hrn:node:hadronmemory.com:specs:cor:agt:080:24 proposes (anyone who can see the App's workers) is not built; today only the manager reads.
     """
     appWorkerGrants(appRef: String!, name: AppGrantName, state: AppGrantState, limit: Int, offset: Int): AppGrantsPage!
     """
@@ -9664,6 +9719,16 @@ const restTypeDefs = `#graphql
     """
     setWorkerLifecycle(input: SetWorkerLifecycleInput!, instruction: ActInstructionInput): WorkerLifecycle!
     """
+    #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — set a worker's own
+    open-task limit, or clear it with null, as whoever manages the App (setWorkerLifecycle's door). It can only LOWER the
+    limit of the worker's Agent: a value above that Agent's current openTaskLimit is BAD_USER_INPUT. The limit the matcher
+    applies is the lesser of the two, so a later lowering of the Agent's needs no rewrite. Takes no task from a worker.
+    openTaskLimit is required (1 to 100, or null): omitted is BAD_USER_INPUT. A call that changes nothing writes nothing.
+    Refusals: BAD_USER_INPUT, WORKER_NOT_FOUND (also for a non-participant), WORKER_OPEN_TASK_LIMIT_NOT_PERMITTED (a
+    participant who does not manage the App; a worker's session without an instruction; an App key), WORKER_RETIRED.
+    """
+    setWorkerOpenTaskLimit(input: SetWorkerOpenTaskLimitInput!, instruction: ActInstructionInput): WorkerOpenTaskLimit!
+    """
     #3125 S1 (hrn:node:hadronmemory.com:specs:cor:dmo:050:20) — replace the App's properties with this JSON object; null
     or an empty object clears them. Whoever manages the App only: as themselves, or through their held worker's
     session on an instruction (a worker with none, an App key, a run and an impersonation are refused). Never put a secret here. When expectedRevision is sent it must equal
@@ -9955,7 +10020,7 @@ const restTypeDefs = `#graphql
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
     reportContextResetRelaunchFailed(input: ReportContextResetRelaunchFailedInput!): ContextResetStep!
 
-    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. WORKERS_STAFF and APP_MEMBERS are accepted for compatibility but no longer authorize acts; use signed Grant actions instead."
+    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. The only name is TICKER_SUBSCRIBE_WORKERS: WORKERS_STAFF and APP_MEMBERS were removed in #6242 (they are signed Grant actions, not App grants), so a client that still sends either is refused."
     grantApp(appRef: String!, workerRef: String!, name: AppGrantName!): AppGrant!
 
     "#1747 — revoke a grant. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6); an admitted instructed revoke records one team event (never the grant id). ${RUN_REFUSAL_3340} Takes effect at the grantee next call."
@@ -10010,6 +10075,15 @@ const restTypeDefs = `#graphql
     Refusals: TASK_NOT_FOUND, TASK_NOT_OWNER, TASK_ENDED, TASK_INVALID_TRANSITION (not started), BAD_USER_INPUT, APP_UNINSTALLED.
     """
     setAgentTaskWaiting(taskRef: ID!, reason: String!, until: DateTime): AgentTask!
+    """
+    #6114 (slice 2 of #6106; draft rule, Proposed, unminted): set the task's own weight (AgentTask.weight), an input of its
+    assignee's Agent's weightExpression. Only the task's CURRENT assignee, on its own task: never the sender, the owner,
+    whoever may assign it or whoever manages the App. weight: 0.1 to 100 with at most two decimal places. A later change of
+    assignee returns it to 1 (the weight was the previous assignee's own statement). Without an expression on the assignee's
+    Agent the weight is stored but not used. Writes no event.
+    Refusals: BAD_USER_INPUT (judged first), TASK_NOT_FOUND, TASK_NOT_ASSIGNEE, TASK_ENDED (finished or cancelled), APP_UNINSTALLED.
+    """
+    setAgentTaskWeight(taskRef: ID!, weight: Float!): AgentTask!
 
     """
     #6207: clear a task's waiting mark; the same callers as setAgentTaskWaiting. The no-progress window counts from the
@@ -10868,7 +10942,7 @@ const restTypeDefs = `#graphql
     orgRef accepts the org's ID or URN; an empty orgRef is BAD_USER_INPUT. An empty
     systemMemoryRef means none (a system memory is provisioned).
     """
-    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null is 1." waitingTaskWeight: Float, "#2171: the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
+    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null is 1." waitingTaskWeight: Float, "#6114: the weight expression (Agent.weightExpression), JSONLogic as text; omitted, null or blank is none. Invalid is BAD_USER_INPUT." weightExpression: String, "#2171: the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
     """
     Clone an Agent into an organization you administer: a new PERSONAL-draft Agent
     with its own copy of the source's system memory, its links and imports, and a recorded origin. Needs a
@@ -10908,7 +10982,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    updateAgent(ref: ID!, chatTurnLimits: JSON, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null leaves it unchanged. Raising it takes no task from a worker." waitingTaskWeight: Float, registerDefaults: RegisterDefaultsInput, "#2171: replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
+    updateAgent(ref: ID!, chatTurnLimits: JSON, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null leaves it unchanged. Raising it takes no task from a worker." waitingTaskWeight: Float, "#6114: the weight expression (Agent.weightExpression), JSONLogic as text; omitted leaves it, null or blank clears it (the waitingTaskWeight rule again). Invalid is BAD_USER_INPUT. A new expression takes no task from a worker." weightExpression: String, registerDefaults: RegisterDefaultsInput, "#2171: replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
 
     """
     Soft-delete an Agent and its owned system memory. Requires management
@@ -13470,14 +13544,10 @@ const restTypeDefs = `#graphql
     OFF
   }
 
-  "#1747, #3308 — the closed list of named App grants (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Giving any grant stays person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12)."
+  "#1747, #3308, #6242 — the closed list of named App grants (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Giving any grant stays person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). WORKERS_STAFF and APP_MEMBERS left the list in #6242: workers.staff and app.members are signed Grant actions only, and a client that still sends either name to grantApp, revokeAppGrant or appWorkerGrants is refused as an unknown enum value."
   enum AppGrantName {
     "Subscribe and unsubscribe OTHER workers of the App, at any cadence."
     TICKER_SUBSCRIBE_WORKERS
-    "Legacy AppGrant name; it no longer authorizes staffing acts. Use a signed Grant for the workers.staff action instead."
-    WORKERS_STAFF
-    "Legacy AppGrant name; it no longer authorizes App-member changes. Use a signed Grant for the app.members action instead."
-    APP_MEMBERS
   }
 
   enum DueWakeStatus {
@@ -14295,6 +14365,25 @@ const restTypeDefs = `#graphql
     agentLifecycle: AgentLifecycle!
   }
 
+  "#6114: a worker's open-task limit after setWorkerOpenTaskLimit."
+  type WorkerOpenTaskLimit {
+    workerId: ID!
+    "The worker's own limit; null when it follows its Agent."
+    workerOpenTaskLimit: Int
+    "The limit of the worker's Agent (Agent.openTaskLimit)."
+    agentOpenTaskLimit: Int!
+    "The limit that applies: the lesser of the two (the Agent's when the worker has none)."
+    openTaskLimit: Int!
+  }
+
+  input SetWorkerOpenTaskLimitInput {
+    "The worker: its id or URN, or its name together with appRef."
+    worker: String!
+    appRef: ID
+    "Required: a whole number from 1 to the Agent's openTaskLimit sets the worker's own; null clears it."
+    openTaskLimit: Int
+  }
+
   input SetWorkerLifecycleInput {
     "The worker: its id or URN, or its name together with appRef."
     worker: String!
@@ -14543,6 +14632,12 @@ const restTypeDefs = `#graphql
   workers acting through their sessions included (hrn:node:hadronmemory.com:specs:cor:agt:050:21).
   """
   type AgentTask {
+    """
+    #6114 (slice 2 of #6106; draft rule, Proposed): the task's own weight, 1 unless its assignee set it (setAgentTaskWeight),
+    0.1 to 100. An input of the assignee's Agent's weightExpression (task.weight); without an expression it is not used.
+    Returns to 1 whenever the task's assignee changes. Readable as the task is.
+    """
+    weight: Float!
     """
     #3816 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): the candidates a failed match skipped, each with EVERY reason it
     was skipped, in the enum's declared order. Returned only in the createAgentTask(match: true) answer; never stored, so any
@@ -16079,10 +16174,18 @@ const restTypeDefs = `#graphql
     load: Float!
     "How many open tasks it holds, whatever their weight (the session-ending solo rule counts these)."
     openTaskCount: Int!
-    "Its effective open-task limit."
+    "Its effective open-task limit. #6114: the lesser of agentOpenTaskLimit and workerOpenTaskLimit."
     openTaskLimit: Int!
+    "#6114: the limit of the Agent it is matched under (its open session's, else its own)."
+    agentOpenTaskLimit: Int!
+    "#6114: its own lower limit (Worker.openTaskLimit); null when it has none."
+    workerOpenTaskLimit: Int
     "Its effective waiting-task weight."
     waitingTaskWeight: Float!
+    "#6114: the Agent it is matched under has a weight expression: every task's weight comes from it (basis EXPRESSION or FALLBACK)."
+    hasWeightExpression: Boolean!
+    "#6114: that expression's text, only for a reader who manages that Agent (the updateAgent gate); null for everyone else."
+    weightExpression: String
     "It holds a task that ends its session when it finishes: then it has no room, whatever the load."
     holdsSessionEndingTask: Boolean!
     "Would the matcher give it another task by the room test: no session-ending task held, and load below the limit."
@@ -16098,6 +16201,36 @@ const restTypeDefs = `#graphql
     weight: Float!
     "The hrn:node:hadronmemory.com:specs:cor:agt:050:04 fact the weight used, e.g. waiting: 2 open children. Never a child's title."
     reason: String!
+    "#6114: the task's own weight (AgentTask.weight)."
+    taskWeight: Float!
+    "#6114: which rule gave the weight."
+    basis: TaskWeightBasis!
+    "#6114: the expression's result before the floor (0.1) and the ceiling (100); null unless basis is EXPRESSION."
+    expressionResult: Float
+    "#6114: each input the expression read, with the value it was given (empty without an expression). Facts of this task only."
+    inputs: [TaskWeightInputValue!]!
+    "#6114: why the expression gave no weight (basis FALLBACK), e.g. missing input task.source. Never the expression text."
+    fallbackReason: String
+  }
+
+  "#6114: the rule that gave an open task its weight."
+  enum TaskWeightBasis {
+    "The Agent's weight expression."
+    EXPRESSION
+    "The Agent has an expression, but it failed or lacked an input: weight 1."
+    FALLBACK
+    "No expression: a started task waiting on an open child weighs the Agent's waitingTaskWeight."
+    WAITING
+    "No expression: every other open task weighs 1."
+    DEFAULT
+  }
+
+  "#6114: one input a weight expression read, and its value as JSON text."
+  type TaskWeightInputValue {
+    "The variable, e.g. task.source."
+    name: String!
+    "Its value for this task as JSON (null as the text null)."
+    value: String!
   }
 
   """
@@ -16269,6 +16402,46 @@ const restTypeDefs = `#graphql
   type AccountUsageWhatIf {
     adjusted: [AccountUsageWindowProjection!]!
     target: AccountUsageMoveTarget
+  }
+
+  "#7987: the worker a use is attributed to: an App worker, retired or not."
+  type AccountUseWorker {
+    id: ID!
+    name: String!
+  }
+
+  "#7987: the task a use is attributed to: a task of the App."
+  type AccountUseTask {
+    id: ID!
+    handle: String
+    title: String!
+  }
+
+  "#7987: one group of accountUseByWorker: the use of one account by one worker under one task. A null part is unattributed."
+  type AccountUseRow {
+    "The label the session recorded at its start; null when it recorded none, or the session is another App's."
+    account: String
+    "Null when the session had no worker, was deleted (soft), or is another App's, or its worker is not this App's."
+    worker: AccountUseWorker
+    "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents), or when the task could not be proven: an earlier holder's use of a task that moved to another worker, or a use beside a task that has since left the worker or whose history proves nothing (the draft's S9 and S10)."
+    task: AccountUseTask
+    "The usage events in the group."
+    events: Int!
+    "Of events, those recorded while the worker held several started tasks; 0 on a row with a task."
+    taskAmbiguousEvents: Int!
+    "Input tokens over the group's events, as a decimal string (it can exceed an Int)."
+    tokensIn: String!
+    "Output tokens over the group's events, as a decimal string."
+    tokensOut: String!
+  }
+
+  "#7987: a page of accountUseByWorker."
+  type AccountUseByWorkerPage {
+    rows: [AccountUseRow!]!
+    "Pass as after for the next page; null on the last."
+    nextCursor: String
+    "The start of the App's earliest session that recorded an account; use before it carries none (no backfill). Null when no session has."
+    since: DateTime
   }
 
   """

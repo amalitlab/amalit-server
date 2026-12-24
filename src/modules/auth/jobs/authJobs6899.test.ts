@@ -3,21 +3,37 @@
  * `src/composition/server.ts`: off in tests, otherwise off only when their own switch is `true`. The passkey
  * registration notices run only while passkey registration is on.
  */
-import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { authModule } from '../module.js';
 import { authJobs } from './authJobs.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanupRateBuckets } from '../lib/rateLimit/index.js';
+import { startRateBucketCleanupLoop } from '../lib/rateLimit/maintenance.js';
+import { startOauthClientGcLoop } from './gcOauthClients.js';
+import { startPasskeyRegistrationNoticeLoop } from './sendPasskeyRegistrationNotices.js';
+import { startUserDeletionNoticeLoop } from './sendUserDeletionNotices.js';
+import { startMergeConsentSweepLoop } from './sweepMergeConsents.js';
+import { startPasskeyCeremonySweepLoop } from './sweepPasskeyCeremonies.js';
+
+// #7697: the loop starters are mocked, so a job's `start()` is called and the loop it calls is read off the mock, not off the source text.
+vi.mock('../lib/rateLimit/index.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/rateLimit/index.js')>()), cleanupRateBuckets: vi.fn(async () => ({ count: 0 })) }));
+vi.mock('../lib/rateLimit/maintenance.js', () => ({ startRateBucketCleanupLoop: vi.fn() }));
+vi.mock('./gcOauthClients.js', () => ({ startOauthClientGcLoop: vi.fn() }));
+vi.mock('./sendPasskeyRegistrationNotices.js', () => ({ startPasskeyRegistrationNoticeLoop: vi.fn() }));
+vi.mock('./sendUserDeletionNotices.js', () => ({ startUserDeletionNoticeLoop: vi.fn() }));
+vi.mock('./sweepMergeConsents.js', () => ({ startMergeConsentSweepLoop: vi.fn() }));
+vi.mock('./sweepPasskeyCeremonies.js', () => ({ startPasskeyCeremonySweepLoop: vi.fn() }));
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
 /** Each job: its own switch, and the loop its start calls. */
-const JOBS: Record<string, { flag: string | null; starts: string }> = {
-  rateBucketCleanup: { flag: null, starts: 'startRateBucketCleanupLoop(() => cleanupRateBuckets(db)' },
-  mergeConsentSweep: { flag: 'DISABLE_MERGE_CONSENT_SWEEP', starts: 'startMergeConsentSweepLoop(db)' },
-  passkeyCeremonySweep: { flag: 'DISABLE_PASSKEY_CEREMONY_SWEEP', starts: 'startPasskeyCeremonySweepLoop(db)' },
-  oauthClientGc: { flag: 'DISABLE_OAUTH_CLIENT_GC', starts: 'startOauthClientGcLoop(db)' },
-  userDeletionNotices: { flag: 'DISABLE_USER_DELETION_NOTICES', starts: 'startUserDeletionNoticeLoop(db)' },
-  passkeyRegistrationNotices: { flag: null, starts: 'startPasskeyRegistrationNoticeLoop(db)' },
+const JOBS: Record<string, { flag: string | null; starts: Mock }> = {
+  rateBucketCleanup: { flag: null, starts: vi.mocked(startRateBucketCleanupLoop) },
+  mergeConsentSweep: { flag: 'DISABLE_MERGE_CONSENT_SWEEP', starts: vi.mocked(startMergeConsentSweepLoop) },
+  passkeyCeremonySweep: { flag: 'DISABLE_PASSKEY_CEREMONY_SWEEP', starts: vi.mocked(startPasskeyCeremonySweepLoop) },
+  oauthClientGc: { flag: 'DISABLE_OAUTH_CLIENT_GC', starts: vi.mocked(startOauthClientGcLoop) },
+  userDeletionNotices: { flag: 'DISABLE_USER_DELETION_NOTICES', starts: vi.mocked(startUserDeletionNoticeLoop) },
+  passkeyRegistrationNotices: { flag: null, starts: vi.mocked(startPasskeyRegistrationNoticeLoop) },
 };
 const FLAGS = Object.values(JOBS).flatMap(({ flag }) => (flag ? [flag] : []));
 
@@ -34,15 +50,32 @@ describe('#6899 auth\'s jobs', () => {
     expect(authModule.jobs).toBe(authJobs);
   });
 
-  it('each starts its own loop, as server.ts did', () => {
-    const src = readFileSync(new URL('./authJobs.ts', import.meta.url), 'utf8');
-    const names = Object.keys(JOBS);
-    names.forEach((name, i) => {
-      const from = src.indexOf(`name: '${name}'`);
-      const to = i + 1 < names.length ? src.indexOf(`name: '${names[i + 1]}'`) : src.length;
-      expect(from, name).toBeGreaterThan(-1);
-      expect(src.slice(from, to), name).toContain(JOBS[name].starts);
-    });
+  it('each starts its own loop, and no other, as server.ts did', async () => {
+    for (const job of authJobs) {
+      for (const { starts } of Object.values(JOBS)) starts.mockClear();
+      await job.start();
+      const called = Object.entries(JOBS).filter(([, { starts }]) => starts.mock.calls.length > 0).map(([name]) => name);
+      expect(called, job.name).toEqual([job.name]);
+      expect(JOBS[job.name].starts, job.name).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('each hands its loop the database client, and the rate bucket cleanup calls its callback with cleanupRateBuckets (#8249)', async () => {
+    for (const job of authJobs) {
+      if (job.name === 'rateBucketCleanup') continue;
+      const { starts } = JOBS[job.name];
+      starts.mockClear();
+      await job.start();
+      expect(starts, job.name).toHaveBeenCalledWith(db);
+    }
+    const starts = JOBS.rateBucketCleanup.starts;
+    starts.mockClear();
+    await authJobs.find((j) => j.name === 'rateBucketCleanup')!.start();
+    const [clean, onError] = starts.mock.calls[0] as [() => Promise<unknown>, (error: unknown) => void];
+    vi.mocked(cleanupRateBuckets).mockClear();
+    await clean();
+    expect(cleanupRateBuckets).toHaveBeenCalledExactlyOnceWith(db);
+    expect(onError).toBeTypeOf('function');
   });
 
   it('are all off in tests', () => {

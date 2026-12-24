@@ -56,6 +56,7 @@ import {
   foreignNodeUrn,
 } from '../../../lib/specReferences.js';
 import { NODE_URN_PREFIX } from '../../../../../shared/lib/urnScheme.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
@@ -261,7 +262,7 @@ export const specCorpusMutations = {
       const prefix = `${parentLoc}:`;
       // Every row of any state under the parent: live, soft-deleted, archived.
       const rows = await tx.node.findMany({
-        where: { memoryId, loc: { startsWith: prefix } },
+        where: { memoryId, loc: { startsWith: escapePrismaLikePattern(prefix) } },
         select: { loc: true },
       });
       // A one-segment alpha parent is a flat module only while it has numbered
@@ -291,7 +292,7 @@ export const specCorpusMutations = {
       for (const memoryUrn of memoryUrns) {
         const aliasPrefix = safeNodeUrnV2(memoryUrn, parentLoc).slice(urnPrefix('node').length) + ':';
         const aliases = await tx.urnAlias.findMany({
-          where: { entityType: 'NODE', urn: { startsWith: aliasPrefix } },
+          where: { entityType: 'NODE', urn: { startsWith: escapePrismaLikePattern(aliasPrefix) } },
           select: { urn: true },
         });
         for (const alias of aliases) {

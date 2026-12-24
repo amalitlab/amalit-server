@@ -144,6 +144,31 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
 }
 
 /**
+ * #8221 (Holger, QXR = B; cor:agt:100:03) — record that a worker POSTED to its App's team channel: fills `responded_at`
+ * on its delivered wakes of the tickers that cover the channel, through the same {@link respondedTicks} update a check
+ * runs, and NOTHING else. It is deliberately not {@link stampChannelCheck}: a post is a response, not a check, so
+ * `last_checked_at`, the read cursor and the mention watermark are untouched and the `read-team-channel` tick of a worker
+ * that only posts still fires (cor:agt:100:01).
+ *
+ * Same fences as a check: only the App's TEAM channel (a `chats:team` root in a memory of the worker's own App) and a
+ * worker that is not retired. Callers must have established that the actor IS the worker's own live session; this
+ * function cannot tell a person's `asMe` post from the worker's, so it is never called for those. Returns whether the
+ * channel and worker qualified (not whether a wake was waiting).
+ */
+export async function stampChannelResponse(db: Db, workerId: string, channelId: string): Promise<boolean> {
+  const rows = await db.$queryRaw<Array<{ ok: number }>>`
+    WITH team AS (
+      SELECT c.id AS channel_id
+      FROM workers w
+      JOIN channels c ON c.id = ${channelId} AND c.deleted_at IS NULL AND c.loc = ${TEAM_CHAT_LOC}
+      JOIN memories m ON m.id = c.memory_id AND m.app_id = w.app_id
+      WHERE w.id = ${workerId} AND w.retired_at IS NULL
+    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM team`, workerId)})
+    SELECT 1 AS ok FROM team`;
+  return rows.length > 0;
+}
+
+/**
  * #2138 §3.1 — the inbox read: a worker's own session read of its pending batches checks the team channel(s) of its App
  * (the inbox is not addressed to one channel). Same rules as {@link stampChannelCheck}; returns the channels stamped.
  */

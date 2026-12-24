@@ -24,7 +24,19 @@ export interface AmalitJwtPayload extends JWTPayload {
   };
 }
 
-const JWT_ISSUER = 'hadron-server';
+/**
+ * The issuer (cor:aut:010:01). amalit-server#8230 renamed it from `hadron-server` to `amalit-server`: verification accepts
+ * BOTH for the 6-month window, so a token signed before the deploy keeps its session, and refuses any other issuer.
+ * Signing writes the new name (since amalit-server#8240; under Holger's QXV, answer B, it kept the former name until
+ * every rollback target verified both). Verification accepts both until amalit-server#8241 drops the former name when the
+ * window ends. Do not roll back below the rollback floor recorded on amalit-server#8240 while tokens signed
+ * `amalit-server` are live: an older image accepts only `hadron-server` and refuses them, so every such session is
+ * signed out. The audience stays `hadron` (spec FIT on #8230).
+ */
+const JWT_NEW_ISSUER = 'amalit-server';
+const JWT_FORMER_ISSUER = 'hadron-server';
+const JWT_SIGNING_ISSUER = JWT_NEW_ISSUER;
+const JWT_ACCEPTED_ISSUERS = [JWT_NEW_ISSUER, JWT_FORMER_ISSUER];
 const JWT_AUDIENCE = 'hadron';
 const JWT_EXPIRY = process.env.JWT_EXPIRY || '7d';
 /// #421: signJwt only emits HS256; jose would accept any HS* on this key
@@ -49,7 +61,7 @@ export async function signJwt(
   return new SignJWT(payload as unknown as Record<string, unknown>)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setIssuer(JWT_ISSUER)
+    .setIssuer(JWT_SIGNING_ISSUER)
     .setAudience(JWT_AUDIENCE)
     .setExpirationTime(opts?.expiresIn ?? JWT_EXPIRY)
     .sign(getSecret());
@@ -57,7 +69,7 @@ export async function signJwt(
 
 export async function verifyJwt(token: string): Promise<AmalitJwtPayload> {
   const { payload } = await jwtVerify(token, getSecret(), {
-    issuer: JWT_ISSUER,
+    issuer: JWT_ACCEPTED_ISSUERS,
     audience: JWT_AUDIENCE,
     algorithms: JWT_ALGORITHMS,
   });

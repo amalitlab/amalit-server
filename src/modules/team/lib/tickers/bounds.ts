@@ -32,17 +32,23 @@ export const SUBSCRIPTION_END_REASONS = ['UNSUBSCRIBED', 'WORKER_RETIRED', 'TICK
  *   older server serves the App. Rolling back the CHECK itself fails while such rows exist.
  * - Clients: an exhaustive switch over `AppGrantName` (the CLI, the portal) needs the two new values before
  *   it reads a grant that carries them.
+ * - #6242 (the contract step of #6159/#6241): `workers.staff` and `app.members` left the list, the enum, both maps and the CHECK.
+ *   They stay as signed Grant ACTIONS (grants/actions.ts); only the AppGrant names went. The migration refuses with HDPRF
+ *   if any `app_grants` row, live or ended, carries either name, and deletes nothing. The previous image (0.121.0) still
+ *   accepts the names in `grantApp`; against this schema its insert of either fails at the CHECK (the approved refusal of an
+ *   older client, QWV 2026-12-22). After a refusal this release serves against the old CHECK and no longer maps the names, so
+ *   the production count must be zero live and zero ended before it ships (migration header).
  * - Lock duration: `ADD CONSTRAINT ... CHECK` takes ACCESS EXCLUSIVE on `app_grants` and scans every row to
  *   validate it. The table holds at most one live row per App, worker and name, so it is small and the scan is
  *   short. If it ever grows large, add the CHECK `NOT VALID` and `VALIDATE CONSTRAINT` separately (the second
  *   step takes only SHARE UPDATE EXCLUSIVE). This note evaluates; it authorizes no production DDL.
  */
-export const APP_GRANT_NAMES = ['ticker.subscribe-workers', 'workers.staff', 'app.members'] as const;
+export const APP_GRANT_NAMES = ['ticker.subscribe-workers'] as const;
 export type AppGrantName = (typeof APP_GRANT_NAMES)[number];
 export const GRANT_SUBSCRIBE_WORKERS: AppGrantName = 'ticker.subscribe-workers';
 
 /** The GraphQL enum spells the grant name as an identifier; the column keeps the dotted form. */
-export const GRANT_NAME_TO_ENUM: Record<AppGrantName, string> = { 'ticker.subscribe-workers': 'TICKER_SUBSCRIBE_WORKERS', 'workers.staff': 'WORKERS_STAFF', 'app.members': 'APP_MEMBERS' };
+export const GRANT_NAME_TO_ENUM: Record<AppGrantName, string> = { 'ticker.subscribe-workers': 'TICKER_SUBSCRIBE_WORKERS' };
 /** The inverse of GRANT_NAME_TO_ENUM, derived so the two cannot drift (#3341); the type of that map makes it complete. */
 export const GRANT_ENUM_TO_NAME: Record<string, AppGrantName> = Object.fromEntries(
   (Object.entries(GRANT_NAME_TO_ENUM) as Array<[AppGrantName, string]>).map(([name, wire]) => [wire, name]),

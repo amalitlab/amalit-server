@@ -46,7 +46,7 @@ import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './sig
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
-import { CODE_PAGE_TEMPLATE } from './code-page.template.js';
+import { CODE_PAGE_TEMPLATE, CODE_PAGE_WORDS_ADDRESS, CODE_PAGE_WORDS_CODE } from './code-page.template.js';
 import {
   EMAIL_ENTRY_TEMPLATE,
   EMAIL_SENT_TEMPLATE,
@@ -140,7 +140,7 @@ export function validateBaseUrl(raw: string | undefined): string | null {
 }
 
 /**
- * Resolved at module load. When set, every consumer of `getServerOrigin`
+ * Resolved when the OAuth routes are mounted (#7697). When set, every consumer of `getServerOrigin`
  * uses this value verbatim — bypassing the per-request `req.protocol +
  * req.get('host')` derivation. That removes the dependency on
  * `trust proxy` + `X-Forwarded-Proto` correctness for OAuth metadata
@@ -184,11 +184,19 @@ export function validateBaseUrl(raw: string | undefined): string | null {
 // ended up with `BASE_URL=/` still throws at boot rather than
 // silently emitting derived-from-headers URLs. The collision is a
 // test-environment-specific tooling artifact; we treat it as one.
+//
+// #7697: the value is judged when the OAuth routes are mounted (`buildOAuthRouter`, which the server's start runs), not
+// when this file loads. Loading it throwing meant every entry file that imports auth's manifest (so a hand-run
+// script in `scripts/jobs/`) failed on a malformed `BASE_URL` it never uses. A server with a malformed value still
+// refuses to start: the mount throws.
+// The raw value (and the test-mode carve-out above) is read at load, as before; only the judging moves.
 const RAW_BASE_URL =
-  process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/'
-    ? undefined
-    : process.env.BASE_URL;
-const BASE_URL_OVERRIDE = validateBaseUrl(RAW_BASE_URL);
+  process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/' ? undefined : process.env.BASE_URL;
+let baseUrlOverride: { value: string | null } | undefined;
+function resolveBaseUrlOverride(): string | null {
+  baseUrlOverride ??= { value: validateBaseUrl(RAW_BASE_URL) };
+  return baseUrlOverride.value;
+}
 
 /**
  * Canonical server-origin resolver. Used by every public-facing URL
@@ -198,12 +206,16 @@ const BASE_URL_OVERRIDE = validateBaseUrl(RAW_BASE_URL);
  *   1. `BASE_URL` env var (production-recommended).
  *   2. `${req.protocol}://${req.get('host')}` (dev fallback).
  *
+ * Throws, naming `BASE_URL`, when the env var is malformed, at the first call as at the mount (#8249): a caller never
+ * gets a header-derived origin in place of a value the server refuses to start with.
+ *
  * Returns `null` only when the env var is unset AND the request lacks
  * a Host header (RFC 7230 §5.4 says that can't happen on a well-formed
  * HTTP/1.1 request; the caller emits a 400 in that case).
  */
 export function getServerOrigin(req: Request): string | null {
-  if (BASE_URL_OVERRIDE) return BASE_URL_OVERRIDE;
+  const override = resolveBaseUrlOverride();
+  if (override) return override;
   const host = req.get('host');
   if (!host) return null;
   return `${req.protocol}://${host}`;
@@ -583,6 +595,19 @@ function switchOptionalFields(params: ConsentParams): string {
   ].join('\n      ');
 }
 
+/**
+ * #8250 — the person's own choice on the consent page: "I'm on another computer". A checkbox outside the grant (the
+ * grant proof covers what the application asked for, not where the person is), posted as `another_computer=1`. Shown
+ * only when the request did not already ask for the code page; never decided from the redirect address or anything
+ * else about the client's host (hrn:node:hadronmemory.com:specs:cor:aut:030:01, option 2 of the #8250 FIT).
+ */
+const ANOTHER_COMPUTER_PLACEHOLDER = '{{anotherComputerOption}}';
+if (!CONSENT_TEMPLATE.includes(ANOTHER_COMPUTER_PLACEHOLDER)) throw new Error('consent template: the "another computer" choice lost its place');
+const ANOTHER_COMPUTER_OPTION = `<div class="another-computer">
+      <label for="another-computer"><input type="checkbox" id="another-computer" name="another_computer" value="1" form="consent-decision" aria-describedby="another-computer-help">I’m on another computer</label>
+      <p class="helper" id="another-computer-help">Check this if the application is not running on the computer you are using now. The next page shows an address to copy into the application.</p>
+    </div>`;
+
 /** The viewer's own handle and email (cor:acl:070:01: a person always sees their own record). */
 export interface ConsentAccount {
   handle: string;
@@ -653,7 +678,8 @@ export function renderConsent(params: ConsentParams): string {
     ? CODE_PAGE_CONSENT_TEMPLATE
     : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
   // A function replacement (#7201): nothing in the fragment is read as a replacement pattern.
-  return renderTemplate(template.replace(SWITCH_FIELDS_PLACEHOLDER, () => switchOptionalFields(params)), {
+  const withChoice = template.replace(ANOTHER_COMPUTER_PLACEHOLDER, () => (params.codeDelivery === 'page' ? '' : ANOTHER_COMPUTER_OPTION));
+  return renderTemplate(withChoice.replace(SWITCH_FIELDS_PLACEHOLDER, () => switchOptionalFields(params)), {
     loginProvider: params.loginProvider ?? '',
     account: accountLabel(params.account),
     clientName: params.clientName,
@@ -1405,11 +1431,15 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
     return;
   }
-  const codeDelivery = parseCodeDelivery(body.code_delivery);
-  if (codeDelivery === null) {
+  const askedDelivery = parseCodeDelivery(body.code_delivery);
+  if (askedDelivery === null) {
     redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
     return;
   }
+  // #8250: the person's own choice on the consent page. The grant proof below covers what the request asked for
+  // (`askedDelivery`); the choice only adds the page, so a request that asked for the redirect still verifies.
+  const chosePage = body.another_computer === '1';
+  const codeDelivery: CodeDelivery = chosePage ? 'page' : askedDelivery;
   const csrfToken = typeof body._csrf === 'string' ? body._csrf : '';
   if (
     !hasValidConsentGrantProof(
@@ -1422,7 +1452,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
         codeChallengeMethod,
         oauthScopes: parsedScopes.scopes,
         state,
-        codeDelivery,
+        codeDelivery: askedDelivery,
       },
       body.grant_proof,
     )
@@ -1491,7 +1521,9 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
 
   // 7. #5125: the request asked for the code page. Nothing is sent to the redirect URI.
   if (codeDelivery === 'page') {
-    sendCodePage(res, rawCode, clientName);
+    // #8250: a person who chose "another computer" is shown the whole callback address (what the client's prompt takes);
+    // a request that asked for the page itself keeps the bare code, as before.
+    sendCodePage(res, chosePage && askedDelivery === 'redirect' ? { kind: 'address', value: buildRedirectWithParams(redirectUri, { code: rawCode, state }) } : { kind: 'code', value: rawCode }, clientName);
     return;
   }
 
@@ -1636,7 +1668,7 @@ function buildStaleFormRefusal(csrf: DoubleCsrfUtilities) {
 }
 
 /** The code page (#5125). Its policy admits only the one copy script; the code is never stored, framed or referred. */
-function sendCodePage(res: Response, code: string, clientName: string): void {
+function sendCodePage(res: Response, shown: { kind: 'code' | 'address'; value: string }, clientName: string): void {
   const nonce = randomBytes(16).toString('base64');
   res.status(200).set({
     'Cache-Control': 'no-store',
@@ -1646,7 +1678,8 @@ function sendCodePage(res: Response, code: string, clientName: string): void {
     'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   });
   // clientName goes last: it is client-controlled, so a `{{code}}` inside it is never substituted.
-  res.type('html').send(renderTemplate(CODE_PAGE_TEMPLATE, { code, nonce, clientName }));
+  const words = shown.kind === 'address' ? CODE_PAGE_WORDS_ADDRESS : CODE_PAGE_WORDS_CODE;
+  res.type('html').send(renderTemplate(CODE_PAGE_TEMPLATE, { ...words, code: shown.value, nonce, clientName }));
 }
 
 // ── /oauth/authorize/email (#804 — magic-link sign-in leg) ───────────
@@ -2270,6 +2303,8 @@ export interface OAuthRouteOptions {
 }
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
+  // #7697: a malformed BASE_URL refuses the server's start here, not at module load.
+  resolveBaseUrlOverride();
   const router = Router();
   // #4675: only the authorize GET is a navigation that may get the page; the decision POST and the token endpoint never do.
   const authorizePageRate = buildAuthRateAdmission(db, { protocol: 'oauth', credential: 'cookie', form: 'page' });

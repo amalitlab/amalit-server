@@ -19,9 +19,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { splitNodeUrn, UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { Role } from '../../generated/prisma/index.js';
 
 type Resolver = (p: unknown, a: unknown, c: Context) => Promise<any>;
 const Q = resolvers.Query as unknown as Record<string, Resolver>;
@@ -31,6 +33,8 @@ let org: { id: string; urn: string };
 let mem: { id: string; urn: string };
 let admin: string;
 let outsider: string;
+// #8235: a counter, not Math.random, so a failing run's names are the same on the next run.
+let seq = 0;
 
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, userId, roles } as Context);
 const adminCtx = () => ctx(admin, ['ADMIN']);
@@ -47,15 +51,16 @@ const refusal = (e: Error & { extensions?: { code?: unknown } }) => ({ code: e.e
 // A write resolves `<node>#data` as a literal loc through the shared resolveNodeRef, which names no node: not found.
 const WRITE_REFUSAL = { code: 'NODE_NOT_FOUND', message: 'Node not found' };
 
-const mcpAuth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` } as AuthContext);
-const mcpGet = (ref: string, userId = admin, roles = ['ADMIN']) =>
+// #8235: typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
+const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` });
+const mcpGet = (ref: string, userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_node', { urn: ref });
-const mcpGetMany = (refs: string[], userId = admin, roles = ['ADMIN']) =>
+const mcpGetMany = (refs: string[], userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_nodes', { refs });
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = ++seq;
   org = await db.organization.create({ data: { name: 'Frag', urn: `frag6641-${n}.example` }, select: { id: true, urn: true } });
   admin = (await db.user.create({ data: { handle: `frag-admin-${n}`, roles: ['ADMIN'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'ADMIN' } });
@@ -86,7 +91,7 @@ describe('#6641 GraphQL: a #data address reads the node (acceptance 1)', () => {
 });
 
 describe('#6641 GraphQL: memoryRef does not change the #data reading (acceptance 1)', () => {
-  // PR #8209 LOCAL (Jerry) P3: a URN given with `memoryRef` is read as a URN, so its `#data` reads the node as without one;
+  // A URN given with `memoryRef` is read as a URN, so its `#data` reads the node as without one;
   // a bare loc under `memoryRef` names no URN fragment, so it is read literally and has no parent.
   it('node(ref: <URN>#data, memoryRef:) returns the node', async () => {
     const topic = await node('topic', 'TOPIC');
@@ -192,8 +197,8 @@ describe('#6641 GraphQL: the gate runs on the resolved parent (acceptance 3, cor
     const member = (await db.user.create({ data: { handle: `frag-member-${generateId()}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'READER' } });
     const other = await db.organization.create({ data: { name: 'Other', urn: `other6641-${generateId()}.example` }, select: { id: true, urn: true } });
-    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'f', urn: `${other.urn}:f` } as never });
-    const hidden = await node('hidden', 'HIDDEN', (foreign as { id: string }).id);
+    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'f', urn: `${other.urn}:f` } });
+    const hidden = await node('hidden', 'HIDDEN', foreign.id);
     await db.urnAlias.create({ data: { urn: `${mem.urn}:gl#data`, entityType: 'NODE', entityId: hidden.id, reason: 'RENAME' } });
     const gl = await node('gl', 'GL');
     expect((await read(urn('gl'), ctx(member)))?.id).toBe(gl.id); // control: the member reads the parent
@@ -220,7 +225,7 @@ describe('#6641 GraphQL: the gate runs on the resolved parent (acceptance 3, cor
       .toBe(JSON.stringify({ ...missing, unavailable: missing.unavailable.map((r: string) => r.replaceAll('never', 'X')) }));
   });
 
-  // PR #8209 BLIND (Jessie) P2: refs naming one denied node twice must each be listed, as two refs naming nothing are. Deduping
+  // cor:api:040:03: refs naming one denied node twice must each be listed, as two refs naming nothing are. Deduping
   // them on the resolved id before the gate listed one ref, which told the caller the two named one existing node.
   it('a denied node named plainly and by #data lists both refs, as a missing node named twice does', async () => {
     await node('secret', 'SECRET');
@@ -229,7 +234,7 @@ describe('#6641 GraphQL: the gate runs on the resolved parent (acceptance 3, cor
     expect(denied.nodes).toEqual([]);
     expect(denied.unavailable).toEqual([urn('secret'), `${urn('secret')}#data`]);
     expect(missing.unavailable).toEqual([urn('never'), `${urn('never')}#data`]);
-    // The reverse order too (PR #8209 SECURITY, Riana).
+    // The reverse order too.
     const deniedRev = await batch([`${urn('secret')}#data`, urn('secret')], ctx(outsider));
     const missingRev = await batch([`${urn('never')}#data`, urn('never')], ctx(outsider));
     expect(deniedRev.unavailable).toEqual([`${urn('secret')}#data`, urn('secret')]);
@@ -269,7 +274,7 @@ describe('#6641 GraphQL batch: echo and once-only (acceptance 4)', () => {
 });
 
 describe('#6641 GraphQL batch: the first ref naming a node is the one echoed (acceptance 4)', () => {
-  // PR #8209 LOCAL (Jerry) P3: a node named twice is echoed in `omitted` under the FIRST ref that named it. Two nodes of
+  // A node named twice is echoed in `omitted` under the FIRST ref that named it. Two nodes of
   // 600 kB each pass the 1 MB response cap, so the second is omitted.
   it('omitted echoes the first of a node\'s refs', async () => {
     const big = 'x'.repeat(600_000);
@@ -302,6 +307,9 @@ describe('#6641 GraphQL: a write through a #data address does not act on the par
     const out = await M.moveNode({}, { sourceRef: `${urn('topic')}#data`, targetUrn: urn('elsewhere') }, adminCtx()).then(() => 'moved', refusal);
     expect(out).toEqual(WRITE_REFUSAL);
     expect((await db.node.findUnique({ where: { id: topic.id } }))?.loc).toBe('topic');
+    // Control: the same target takes the plain address, so the refusal above came from the #data source, not the target.
+    await M.moveNode({}, { sourceRef: urn('topic'), targetUrn: urn('elsewhere') }, adminCtx());
+    expect((await db.node.findUnique({ where: { id: topic.id } }))?.loc).toBe('elsewhere');
   });
 });
 
@@ -349,5 +357,74 @@ describe('#6641 MCP (existing behaviour, recorded): the same addresses', () => {
     const deniedMany = await mcpGetMany([`${urn('secret')}#data`], outsider, ['READER']);
     expect(deniedMany).not.toContain('SECRET-BODY');
     expect(deniedMany.replaceAll('secret', 'X')).toBe((await mcpGetMany([`${urn('never')}#data`], outsider, ['READER'])).replaceAll('never', 'X'));
+  });
+});
+
+describe('#8234: the loc as given keeps every fragment', () => {
+  // The inherited lookups put a URN's fragment back on its loc. The strict split they use refuses an empty fragment, so a
+  // trailing `#` is never silently dropped from the loc: the read answers as for any address the split refuses.
+  it('the strict node split refuses an empty fragment', () => {
+    expect(() => splitNodeUrn(urn('a#'))).toThrow(UrnNotQualifiedError);
+    expect(splitNodeUrn(`${urn('a')}#data`).fragment).toBe('data');
+  });
+});
+
+describe('#8234 GraphQL: a soft-deleted row through a #data address', () => {
+  it('a soft-deleted parent answers as a missing one, on both reads', async () => {
+    const gone = await node('gone', 'GONE');
+    await db.node.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    expect(await read(`${urn('gone')}#data`)).toBeNull();
+    const got = await batch([`${urn('gone')}#data`]);
+    expect(got.nodes).toEqual([]);
+    expect(got.unavailable).toEqual([`${urn('gone')}#data`]);
+  });
+
+  it('a soft-deleted literal <loc>#data row is passed over for the live parent, on both reads', async () => {
+    const parent = await node('lit', 'PARENT');
+    const literal = await node('lit#data', 'LITERAL');
+    await db.node.update({ where: { id: literal.id }, data: { deletedAt: new Date() } });
+    expect((await read(urn('lit#data')))?.id).toBe(parent.id);
+    const got = await batch([urn('lit#data')]);
+    expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([parent.id]);
+    expect(got.unavailable).toEqual([]);
+  });
+});
+
+describe('#8234 GraphQL: nodeBatch memory + locPrefix reads #data literally', () => {
+  // The prefix form names locs, not node URNs, so it has no fragment: a prefix ending in `#data` matches only locs that
+  // literally start with it, and never falls back to the parent's subtree.
+  it('a prefix ending in #data lists only the literal locs under it', async () => {
+    await node('topic', 'TOPIC');
+    await node('topic:child', 'CHILD');
+    const literal = await node('lit#data', 'LITERAL');
+    expect((await Q.nodeBatch({}, { memory: mem.id, locPrefix: 'topic#data' }, adminCtx())).nodes).toEqual([]);
+    const got = await Q.nodeBatch({}, { memory: mem.id, locPrefix: 'lit#data' }, adminCtx());
+    expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([literal.id]);
+  });
+
+  it('refs together with memory + locPrefix is refused, a #data ref included', async () => {
+    await node('topic', 'TOPIC');
+    const out = await Q.nodeBatch({}, { refs: [`${urn('topic')}#data`], memory: mem.id, locPrefix: 'topic' }, adminCtx()).then(() => 'read', refusal);
+    expect(out).toMatchObject({ code: 'BAD_USER_INPUT' });
+  });
+});
+
+describe('#8234 GraphQL: nodeBatch resolves both candidates of a #data ref', () => {
+  // The batch resolves the literal address and the parent address of a `#data` ref together, so an error on the parent
+  // lookup fails the batch even when the literal address names a readable node. The single read reads the parent only after
+  // the literal misses, so it returns the literal node. Here the parent address `amb` is an old address recorded for two
+  // live nodes the caller reads (cor:urn:030:02): resolving it refuses with the ambiguity.
+  it('an error on the parent lookup fails the batch; the single read returns the literal node', async () => {
+    const one = await node('one', 'ONE');
+    const two = await node('two', 'TWO');
+    for (const n of [one, two]) {
+      await db.urnAlias.create({ data: { urn: `${mem.urn}:amb`, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
+    }
+    const literal = await node('amb#data', 'LITERAL');
+    expect((await read(urn('amb#data')))?.id).toBe(literal.id);
+    const out = await batch([urn('amb#data')]).then(() => 'read', refusal);
+    expect(out).toEqual({ code: 'AmbiguousLegacyUrnError', message: expect.stringMatching(/^AMBIGUOUS_LEGACY_URN:/) });
+    // Control: the parent address alone refuses the same way.
+    expect(await batch([urn('amb')]).then(() => 'read', refusal)).toEqual(out);
   });
 });

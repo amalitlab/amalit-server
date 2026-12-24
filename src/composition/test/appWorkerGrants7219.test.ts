@@ -1,6 +1,6 @@
 /**
- * #7219 (cor:agt:080:24, cor:api:120:04): `appWorkerGrants`, a manager's paged read of an App's AppGrant rows, all three names,
- * live and revoked. The caller gate is `appGrants`' (a person acting as themselves who manages the App); everyone else, and an
+ * #7219 (cor:agt:080:24, cor:api:120:04): `appWorkerGrants`, a manager's paged read of an App's AppGrant rows, live and revoked
+ * (#6242: the only name left is ticker.subscribe-workers; the two legacy names were removed, and the rows here are all of it). The caller gate is `appGrants`' (a person acting as themselves who manages the App); everyone else, and an
  * unknown App, gets the same empty page. Over real GraphQL POSTs. The record carries no field that says a row allows anything.
  */
 import { randomBytes } from 'node:crypto';
@@ -49,15 +49,15 @@ async function post(key: string, session: string | null, query: string, variable
 const LIST = `query($a:String!,$n:AppGrantName,$s:AppGrantState,$l:Int,$o:Int){
   appWorkerGrants(appRef:$a,name:$n,state:$s,limit:$l,offset:$o){total items{id name grantedAt revokedAt worker{id}}}}`;
 const EMPTY = { total: 0, items: [] };
-const NAMES = ['ticker.subscribe-workers', 'workers.staff', 'app.members'] as const;
+const NAME = 'ticker.subscribe-workers';
 
-/** One row per name, granted a minute apart (newest last created), the second name's row revoked. */
+/** Three rows (one per worker), granted a minute apart (newest last created), the second row revoked. */
 async function seedRows(): Promise<string[]> {
   const ids: string[] = [];
-  for (const [i, name] of NAMES.entries()) {
+  for (const i of [0, 1, 2]) {
     const row = await db.appGrant.create({
       data: {
-        id: generateId(), appId: w.appId, granteeWorkerId: workerIds[i]!, name,
+        id: generateId(), appId: w.appId, granteeWorkerId: workerIds[i]!, name: NAME,
         grantedAt: new Date(Date.UTC(2026, 11, 1, 10, i)), ...(i === 1 ? { revokedAt: new Date(Date.UTC(2026, 11, 2)) } : {}),
       },
     });
@@ -83,14 +83,14 @@ beforeEach(async () => {
   }
 });
 
-describe('#7219 acceptance 1: a manager lists all three names, live and revoked', () => {
+describe('#7219 acceptance 1: a manager lists every row, live and revoked', () => {
   it('returns every row newest first with the total; limit 0 counts only; offset skips', async () => {
     const [a, b, c] = await seedRows();
     const all = await post(managerKey, null, LIST, { a: w.appId });
     expect(all.errors).toBeUndefined();
     expect(all.data.appWorkerGrants.total).toBe(3);
     expect(all.data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([c, b, a]);
-    expect(all.data.appWorkerGrants.items.map((i: any) => i.name)).toEqual(['APP_MEMBERS', 'WORKERS_STAFF', 'TICKER_SUBSCRIBE_WORKERS']);
+    expect(all.data.appWorkerGrants.items.map((i: any) => i.name)).toEqual(['TICKER_SUBSCRIBE_WORKERS', 'TICKER_SUBSCRIBE_WORKERS', 'TICKER_SUBSCRIBE_WORKERS']);
     expect(all.data.appWorkerGrants.items.map((i: any) => i.revokedAt !== null)).toEqual([false, true, false]);
     expect((await post(managerKey, null, LIST, { a: w.appId, l: 0 })).data.appWorkerGrants).toEqual({ total: 3, items: [] });
     const page = await post(managerKey, null, LIST, { a: w.appId, l: 1, o: 1 });
@@ -106,7 +106,7 @@ describe('#7219 acceptance 1: a manager lists all three names, live and revoked'
     const at = new Date(Date.UTC(2026, 11, 3));
     const ids: string[] = [];
     for (const i of [0, 1, 2]) {
-      ids.push((await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[i]!, name: NAMES[i]!, grantedAt: at } })).id);
+      ids.push((await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[i]!, name: NAME, grantedAt: at } })).id);
     }
     const r = await post(managerKey, null, LIST, { a: w.appId });
     expect(r.data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([...ids].sort().reverse());
@@ -117,7 +117,7 @@ describe('#7219 acceptance 1: a manager lists all three names, live and revoked'
   it('an App\'s URN names it as its id does, and another App\'s rows never appear', async () => {
     const ids = await seedRows();
     const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.app2Id, agentId: w.agentId, name: 'o', slug: `o-${generateId().slice(0, 6)}` } });
-    await db.appGrant.create({ data: { id: generateId(), appId: w.app2Id, granteeWorkerId: other.id, name: 'app.members' } });
+    await db.appGrant.create({ data: { id: generateId(), appId: w.app2Id, granteeWorkerId: other.id, name: NAME } });
     const urn = (await db.app.findUniqueOrThrow({ where: { id: w.appId } })).urn;
     const r = await post(managerKey, null, LIST, { a: urn });
     expect(r.data.appWorkerGrants.total).toBe(3);
@@ -125,26 +125,38 @@ describe('#7219 acceptance 1: a manager lists all three names, live and revoked'
   });
 });
 
-describe('#7219 acceptance 2: the filters narrow; a legacy row carries no field that says it allows anything', () => {
+describe('#7219 acceptance 2: the filters narrow; a row carries no field that says it allows anything', () => {
   it('name and state each narrow, and together', async () => {
-    const [, b] = await seedRows();
+    const [a, b, c] = await seedRows();
     const one = async (v: Record<string, unknown>) => (await post(managerKey, null, LIST, { a: w.appId, ...v })).data.appWorkerGrants;
-    expect((await one({ n: 'WORKERS_STAFF' })).items.map((i: any) => i.id)).toEqual([b]);
+    expect((await one({ n: 'TICKER_SUBSCRIBE_WORKERS' })).items.map((i: any) => i.id)).toEqual([c, b, a]);
     expect((await one({ s: 'REVOKED' })).items.map((i: any) => i.id)).toEqual([b]);
     const live = await one({ s: 'LIVE' });
     expect(live.total).toBe(2);
     expect(live.items.every((i: any) => i.revokedAt === null)).toBe(true);
-    expect(await one({ n: 'WORKERS_STAFF', s: 'LIVE' })).toEqual(EMPTY);
-    expect((await one({ n: 'APP_MEMBERS', s: 'LIVE' })).total).toBe(1);
+    expect((await one({ n: 'TICKER_SUBSCRIBE_WORKERS', s: 'LIVE' })).total).toBe(2);
+    expect((await one({ n: 'TICKER_SUBSCRIBE_WORKERS', s: 'REVOKED' })).items.map((i: any) => i.id)).toEqual([b]);
   });
 
-  it('a live WORKERS_STAFF row is listed, and AppGrant has no active or allows field', async () => {
-    await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[0]!, name: 'workers.staff' } });
-    const r = await post(managerKey, null, LIST, { a: w.appId, n: 'WORKERS_STAFF' });
+  it('a removed name is refused as an unknown enum value, never read as "no name filter" (#6242)', async () => {
+    await seedRows();
+    for (const n of ['WORKERS_STAFF', 'APP_MEMBERS']) {
+      const r = await post(managerKey, null, LIST, { a: w.appId, n });
+      expect(r.data, n).toBeUndefined();
+      // Over the real server a variable that fails coercion is concealed (formatError.ts, #5571); the exact words are pinned in
+      // appGrantNamesContract6242.test.ts.
+      expect(r.errors[0].message, n).toBe('Invalid GraphQL variable input.');
+      expect(r.errors[0].extensions, n).toMatchObject({ code: 'BAD_USER_INPUT', inputRefusal: 'VARIABLE_COERCION' });
+    }
+  });
+
+  it('a live row is listed, and AppGrant has no active or allows field', async () => {
+    await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[0]!, name: NAME } });
+    const r = await post(managerKey, null, LIST, { a: w.appId, n: 'TICKER_SUBSCRIBE_WORKERS' });
     expect(r.data.appWorkerGrants.items).toHaveLength(1);
     const t = await post(managerKey, null, '{ __type(name:"AppGrant"){ fields{ name } } }');
     const fields = t.data.__type.fields.map((f: any) => f.name);
-    // The exact set: a new field here (an "active" or "allows" one reads true for the legacy names) must be a deliberate change.
+    // The exact set: a new field here (an "active" or "allows" one) must be a deliberate change.
     expect([...fields].sort()).toEqual(['app', 'grantedAt', 'id', 'name', 'revokedAt', 'worker']);
   });
 });
@@ -172,13 +184,15 @@ describe('#7219 acceptance 3: everyone else gets the one empty page', () => {
 
 describe('#7219 acceptance 4: a row revoked between two reads is shown as revoked', () => {
   it('the second read carries revokedAt', async () => {
-    const [a] = await seedRows();
+    const [a, , c] = await seedRows();
+    const row = (r: any, id: string) => r.data.appWorkerGrants.items.find((i: any) => i.id === id);
     const before = await post(managerKey, null, LIST, { a: w.appId, n: 'TICKER_SUBSCRIBE_WORKERS' });
-    expect(before.data.appWorkerGrants.items[0]).toMatchObject({ id: a, revokedAt: null });
+    expect(row(before, a!)).toMatchObject({ id: a, revokedAt: null });
     await db.appGrant.update({ where: { id: a! }, data: { revokedAt: new Date() } });
     const after = await post(managerKey, null, LIST, { a: w.appId, n: 'TICKER_SUBSCRIBE_WORKERS' });
-    expect(after.data.appWorkerGrants.items[0].revokedAt).not.toBeNull();
-    expect((await post(managerKey, null, LIST, { a: w.appId, s: 'LIVE', n: 'TICKER_SUBSCRIBE_WORKERS' })).data.appWorkerGrants).toEqual(EMPTY);
+    expect(row(after, a!).revokedAt).not.toBeNull();
+    // Only the row that was revoked changed; the live one is still live.
+    expect((await post(managerKey, null, LIST, { a: w.appId, s: 'LIVE', n: 'TICKER_SUBSCRIBE_WORKERS' })).data.appWorkerGrants.items.map((i: any) => i.id)).toEqual([c]);
   });
 });
 
@@ -205,7 +219,7 @@ describe('#7219 the callers the HTTP door cannot send, judged on the resolver wi
     expect(await call(asManager, { limit: -1 })).toMatchObject({ total: 3, items: [] });
     expect((await call(asManager, { limit: 100000 })).items).toHaveLength(3);
     for (let i = 0; i < 205; i++) {
-      await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[0]!, name: 'app.members', revokedAt: new Date(), grantedAt: new Date(Date.UTC(2026, 10, 1, 0, 0, i)) } });
+      await db.appGrant.create({ data: { id: generateId(), appId: w.appId, granteeWorkerId: workerIds[0]!, name: NAME, revokedAt: new Date(), grantedAt: new Date(Date.UTC(2026, 10, 1, 0, 0, i)) } });
     }
     const capped = await call(asManager, { limit: 100000 });
     expect(capped.total).toBe(208);

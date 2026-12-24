@@ -1,5 +1,6 @@
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
+import { canReadSession } from '../../../lib/sessionSuperseded.js';
 import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '../../../lib/auth/workerRead.js';
@@ -3210,6 +3211,16 @@ export const workerFieldResolvers = {
       return (await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { lifecycleOverride: true } }))?.lifecycleOverride ?? null;
     },
     /**
+     * #6114 (slice 2 of #6106): the worker's own open-task limit (`setWorkerOpenTaskLimit`), null when it follows its
+     * Agent's. WORKING STATE, masked to null like lifecycleOverride. The limit that applies is the lesser of this and the
+     * Agent's (proj/lib/agentTasks/matcher.ts `effectiveOpenTaskLimit`).
+     */
+    openTaskLimit: async (worker: { id: string; appId: string; openTaskLimit?: number | null }, _: unknown, ctx: Context) => {
+      if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
+      if (worker.openTaskLimit !== undefined) return worker.openTaskLimit;
+      return (await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { openTaskLimit: true } }))?.openTaskLimit ?? null;
+    },
+    /**
      * The worker's URN (#991). See `resolveWorkerUrnField`.
      *
      * An identity scalar, ungated like `name`: it discloses the App's slug, and
@@ -3688,8 +3699,10 @@ export const workerFieldResolvers = {
         ? await ctx.db.node.findUnique({ where: { id: handoffRow.id } })
         : null;
       // #1054: the envelope's session id rides along (not in the SDL) for WorkerContinuity.handoffAuthor.
+      // `status` above is computed from the unmasked row; the object itself goes only to a caller who may read that session.
       return {
-        status, handoff, previousSession,
+        status, handoff,
+        previousSession: previousSession && await canReadSession(ctx, previousSession.id) ? previousSession : null,
         handoffWorkerId: worker.id,
         handoffEnvelopeSessionId: handoffRow ? handoffSessionId(handoffRow.data) : null,
       };
@@ -3726,7 +3739,8 @@ export const workerFieldResolvers = {
         : null;
       // sessionId is returned only for a session found among this worker's own non-deleted sessions (same
       // sanitization as previousSession): an unverified envelope id is never echoed as fact.
-      return { userHandle: user?.handle ?? null, sessionId: session?.id ?? null };
+      // The id goes only to a caller who may read that session (cor:acl:090:02).
+      return { userHandle: user?.handle ?? null, sessionId: session && await canReadSession(ctx, session.id) ? session.id : null };
     },
   },
 };

@@ -39,14 +39,22 @@ function sourceFiles(dir: string): string[] {
 
 /** Each relative import or re-export of a file: its target, from the repository root, and the names it binds. */
 function imports(file: string): Array<{ target: string; names: string[] }> {
-  const text = readFileSync(file, 'utf8');
+  return importsOf(readFileSync(file, 'utf8'), file);
+}
+
+function importsOf(text: string, file: string): Array<{ target: string; names: string[] }> {
   const out: Array<{ target: string; names: string[] }> = [];
   for (const m of text.matchAll(/(?:import|export)\s+(?:type\s+)?([^'";]*?)\s*from\s*['"](\.[^'"]+)['"]/g)) {
-    const names = [...m[1].matchAll(/([A-Za-z_$][\w$]*)(?:\s+as\s+[\w$]+)?/g)].map((n) => n[1]).filter((n) => n !== 'type');
+    // `export * from` and `import * as ns from` bind a whole module, so no name can be checked: marked like a dynamic import.
+    const names = /\*/.test(m[1]) ? ['<star>'] : [...m[1].matchAll(/([A-Za-z_$][\w$]*)(?:\s+as\s+[\w$]+)?/g)].map((n) => n[1]).filter((n) => n !== 'type' && n !== 'as');
     out.push({ target: relative(REPO, resolve(dirname(file), m[2])), names });
   }
   for (const m of text.matchAll(/import\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
     out.push({ target: relative(REPO, resolve(dirname(file), m[1])), names: ['<dynamic>'] });
+  }
+  // A side-effect import binds no name: `import './x.js';`.
+  for (const m of text.matchAll(/^\s*import\s*['"](\.[^'"]+)['"]/gm)) {
+    out.push({ target: relative(REPO, resolve(dirname(file), m[1])), names: ['<side-effect>'] });
   }
   return out;
 }
@@ -154,6 +162,12 @@ POST /auth/session x2
 GET /auth/me x2
 `.trim().split('\n');
 
+/**
+ * The ceremony pages of `core` (`/signing`) and `platform` (`/grant-signing`, `/grant-selection-signing`, `/secret-changes`,
+ * `/secret-reveal`) stand between `auth`'s mounts in the list below; they are not `auth`'s routes (#7697).
+ */
+const OTHER_MODULES_ROUTE = /^(GET|POST) \/(signing|grant-signing|grant-selection-signing|secret-changes|secret-reveal)\//;
+
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#6899 the composition reaches auth\'s jobs and routes only through auth\'s manifest', () => {
@@ -166,6 +180,31 @@ describe('#6899 the composition reaches auth\'s jobs and routes only through aut
     expect(hits).toEqual([]);
   });
 
+  it('reaches no file of auth through a dynamic, a side-effect or a star import or re-export, which bind no name to check', () => {
+    const hits = all.flatMap(({ file, imports: list }) =>
+      list.filter((i) => i.target.startsWith('src/modules/auth/') && i.names.some((n) => n === '<dynamic>' || n === '<side-effect>' || n === '<star>'))
+        .map((i) => `${file}: ${i.target}`));
+    expect(hits).toEqual([]);
+  });
+
+  it('the import scan sees every form: import, type import, export from, export * from, export * as, import * as, dynamic, side-effect', () => {
+    const forms = [
+      `import { mountOAuthRoutes } from './a.js';`,
+      `import type { T } from './b.js';`,
+      `export { startOauthClientGcLoop } from './c.js';`,
+      `export * from './d.js';`,
+      `export * as ns from './e.js';`,
+      `import * as all from './i.js';`,
+      `const m = await import('./f.js');`,
+      `import './g.js';`,
+      `import {\n  a,\n  b,\n} from './h.js';`,
+    ].join('\n');
+    const found = importsOf(forms, join(REPO, 'x.ts')).map((i) => `${i.target}:${i.names.join(',')}`).sort();
+    expect(found).toEqual([
+      'a.js:mountOAuthRoutes', 'b.js:T', 'c.js:startOauthClientGcLoop', 'd.js:<star>', 'e.js:<star>', 'f.js:<dynamic>', 'g.js:<side-effect>', 'h.js:a,b', 'i.js:<star>',
+    ]);
+  });
+
   it('imports auth\'s manifest only in the list of modules', () => {
     expect(all.filter((f) => f.imports.some((i) => i.target === 'src/modules/auth/module.js')).map((f) => f.file)).toEqual(['src/composition/modules.ts']);
   });
@@ -174,7 +213,7 @@ describe('#6899 the composition reaches auth\'s jobs and routes only through aut
     const server = readFileSync(join(COMPOSITION, 'server.ts'), 'utf8');
     const mounted = [...server.matchAll(/^ {2}moduleManifests\.auth\.routes\.(\w+)\(app\);$/gm)].map((m) => m[1]);
     expect(mounted).toEqual(Object.keys(moduleManifests.auth.routes));
-    expect(server.match(/of moduleManifests\.auth\.jobs\)/g)).toHaveLength(1);
+    expect(server.match(/startModuleJobs\('auth', moduleManifests\.auth\.jobs\)/g)).toHaveLength(1);
   });
 });
 
@@ -187,5 +226,18 @@ describe('#6899 the routes keep their order', () => {
     const to = layers.findIndex((l) => l.startsWith('GET /auth/me '));
     expect(from).toBeGreaterThan(-1);
     expect(layers.slice(from, to + 1)).toEqual(ORDER);
+  });
+
+  // Diagnostic, not a second pin: when the test above is red, this one says whether auth's own routes moved or only the
+  // ceremony pages of the other modules between them. It cannot fail alone.
+  it('auth\'s own routes, with the other modules\' ceremony pages left out, are the same in the same order', async () => {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+    vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
+    const layers = layersOf(await createServerOnCleanDb());
+    const from = layers.indexOf('use cookieParser');
+    const to = layers.findIndex((l) => l.startsWith('GET /auth/me '));
+    const ownOnly = (list: string[]) => list.filter((l) => !OTHER_MODULES_ROUTE.test(l));
+    expect(ownOnly(layers.slice(from, to + 1))).toEqual(ownOnly(ORDER));
+    expect(ORDER.filter((l) => OTHER_MODULES_ROUTE.test(l)).length).toBeGreaterThan(0);
   });
 });
