@@ -8,7 +8,8 @@
  *  3. HOST_DOWN availability changes nothing in either case (it is not a condition of the backstop);
  *  4. a long-quiet hand-started session is ended by the sole live registration once the worker is registered, and is
  *     still refused while another live host also registers the worker (`sessionRunsOn`, #4294 §10).
- * A new end path for a worker no host runs is out of scope (it would need Holger's ruling).
+ * Kit, the fixture's worker, stands in for Terry throughout. A new end path for a worker no host runs is not built here;
+ * it would need a ruling on the spec.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,16 +60,30 @@ describe('#6244 case 2 and 3: a worker no host runs (Terry), HOST_DOWN, 16 days 
     expect(await db.hostKeyUse.count({ where: { appKeyId: f.orca1.id, action: 'session', refusedCode: 'HOST_DOES_NOT_RUN_WORKER' } })).toBe(1);
   });
 
-  it('the same through a worker.end reported FAILED AGENT_ABSENT: the op stays failed, the session open', async () => {
+  /** A worker.end of Kit's session issued to orca1 and collected, then reported FAILED AGENT_ABSENT by orca1. */
+  const reportAgentAbsent = async () => {
     const opId = generateId();
     await db.hostOperation.create({
       data: { id: opId, appId: f.app.id, hostId: 'orca1', type: 'worker.end', args: { workerId: f.kit.id, sessionId: f.session.id }, workerId: f.kit.id, issuedBy: 'platform' },
     });
     await M.collectHostOperations({}, { appRef: f.app.id }, f.keyCtx(f.orca1));
+    return { opId, report: () => M.reportHostOperation({}, { input: { appRef: f.app.id, id: opId, outcome: 'FAILED', failureReason: 'AGENT_ABSENT' } }, f.keyCtx(f.orca1)) };
+  };
+
+  it('the same through a worker.end reported FAILED AGENT_ABSENT: the op stays failed, the session open (a positive control below ends it)', async () => {
+    const { opId, report } = await reportAgentAbsent();
     await f.register(f.orca1, { workers: [f.ada.id] });
-    const r = await M.reportHostOperation({}, { input: { appRef: f.app.id, id: opId, outcome: 'FAILED', failureReason: 'AGENT_ABSENT' } }, f.keyCtx(f.orca1));
-    expect(r).toMatchObject({ status: 'failed' });
+    expect(await report()).toMatchObject({ status: 'failed' });
     expect((await sessionOf()).endedAt).toBeNull();
+    expect((await db.hostOperation.findUniqueOrThrow({ where: { id: opId } })).status).toBe('failed');
+  });
+
+  it('control: the same report from a host that still registers Kit ends the session agent_absent and the op succeeds', async () => {
+    const { opId, report } = await reportAgentAbsent();
+    expect(await report()).toMatchObject({ status: 'succeeded' });
+    expect(await sessionOf()).toMatchObject({ endReason: 'agent_absent' });
+    expect((await sessionOf()).endedAt).not.toBeNull();
+    expect((await db.hostOperation.findUniqueOrThrow({ where: { id: opId } })).status).toBe('succeeded');
   });
 });
 
