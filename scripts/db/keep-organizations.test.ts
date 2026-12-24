@@ -2427,5 +2427,14 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
       }
     });
+
+    // #8359 item 3: an empty URN builds `()` patterns that match every value, so every kept row would count as a hit.
+    // `organizations.urn` cannot hold one today; the scan refuses it loudly instead of reading the copy.
+    it('an empty removed URN is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
+      ).rejects.toThrow('an empty URN');
+    });
   });
 });
