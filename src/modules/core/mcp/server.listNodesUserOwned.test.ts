@@ -1,5 +1,5 @@
 /**
- * spec 047 (#676 codex P1) — hadron_list_nodes must not leak another user's
+ * spec 047 (#676 codex P1) — amalit_list_nodes must not leak another user's
  * user-owned nodes to a platform ADMIN via the bare-parentRel path.
  *
  * getAccessibleMemoryIds returns `null` ("see all") for an ADMIN/OWNER. When a
@@ -43,14 +43,14 @@ beforeEach(async () => {
   await createDbNode(db, { memoryId: mem.id, loc: 'uosecret:child', name: 'TOP-SECRET-CHILD' });
 });
 
-describe('#676 — hadron_list_nodes user-owned leak (ADMIN + bare parentRel)', () => {
+describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', () => {
   it('does NOT list another user’s user-owned child nodes for a platform ADMIN', async () => {
     const adminAuth: AuthContext = { userId: adminId, roles: ['ADMIN'] };
     const srv = createTestableMcpServer(adminAuth);
     // Bare parentRel 'uosecret' resolves to the loc without pinning a memoryId
     // (the loc only exists in the user-owned memory), so the browse query is
     // otherwise unscoped for an ADMIN.
-    const text = await srv.callToolText('hadron_list_nodes', { parentRel: 'uosecret' });
+    const text = await srv.callToolText('amalit_list_nodes', { parentRel: 'uosecret' });
     expect(text).not.toContain('TOP-SECRET-CHILD');
   });
 
@@ -58,7 +58,7 @@ describe('#676 — hadron_list_nodes user-owned leak (ADMIN + bare parentRel)', 
     const adminAuth: AuthContext = { userId: adminId, roles: ['ADMIN'] };
     const srv = createTestableMcpServer(adminAuth);
     const mem = await db.memory.findUniqueOrThrow({ where: { id: userOwnedMemoryId }, select: { urn: true } });
-    const text = await srv.callToolText('hadron_list_nodes', { memoryUrn: mem.urn });
+    const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: mem.urn });
     expect(text).not.toContain('TOP-SECRET-CHILD');
   });
 
@@ -83,7 +83,7 @@ describe('#676 — hadron_list_nodes user-owned leak (ADMIN + bare parentRel)', 
     const text = await createTestableMcpServer({
       userId: adminId,
       roles: ['ADMIN'],
-    }).callToolText('hadron_list_nodes', { parentRel: 'strictowner' });
+    }).callToolText('amalit_list_nodes', { parentRel: 'strictowner' });
 
     expect(text).toContain('STRICT-OWNER-CHILD');
   });
@@ -124,7 +124,7 @@ describe('#676 — hadron_list_nodes user-owned leak (ADMIN + bare parentRel)', 
       userId: adminId,
       roles: ['ADMIN'],
       appId: appA.id,
-    }).callToolText('hadron_list_nodes', { parentRel: 'crossapp' });
+    }).callToolText('amalit_list_nodes', { parentRel: 'crossapp' });
 
     expect(text).not.toContain('CROSS-APP-SECRET');
   });
@@ -165,7 +165,7 @@ describe('#676 — hadron_list_nodes user-owned leak (ADMIN + bare parentRel)', 
     });
 
     const text = await createTestableMcpServer({ appId: app.id }).callToolText(
-      'hadron_list_nodes',
+      'amalit_list_nodes',
       { parentRel: 'foldsecret' },
     );
 

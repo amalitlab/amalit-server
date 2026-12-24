@@ -31,6 +31,7 @@
  * carries, stores or returns one: an operation names a worktree and a family.
  */
 
+import { effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../platform/lib/agentTasks/runSettings.js';
 import { afterWaits, anchorNow, coveringSignals, lockStopFence } from '../stopSignals/state.js';
@@ -46,7 +47,7 @@ import { ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, ASSIGNMENT_PR
 export const LAUNCH_GRANT_TTL_MS = 10 * 60_000;
 export const LAUNCH_GRANT_PREFIX = 'hlg_';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export const hashLaunchGrant = (raw: string): string => createHash('sha256').update(raw).digest('hex');
 
@@ -113,8 +114,8 @@ function profileArgs(p: LauncherProfile | null | undefined): Record<string, stri
  * session that reports while this start is decided is ordered with it. Pure resolution: `resolveStartSettings`.
  *
  * #4305: `taskRun`, when given (even `null`), is the task's settings the caller already read for its host choice and
- * is used as is, so the host and the args are decided from ONE read of the Agent's lifecycle (that column is not under
- * the worker row lock, and the transaction is READ COMMITTED). Omitted, it is read here.
+ * is used as is, so the host and the args are decided from ONE read of the worker's lifecycle (the Agent's column is not
+ * under the worker row lock, and the transaction is READ COMMITTED). Omitted, it is read here.
  */
 export async function startSettingsFor(
   tx: Prisma.TransactionClient, workerId: string, taskId: string | null, reg: { family: string; profile: LauncherProfile | null },
@@ -133,12 +134,13 @@ export async function startSettingsFor(
  * family, tier or model the match did not judge. The override is then simply not applied: the task's read shows it
  * beside the settings the run used, and it does not become the worker's last used.
  *
- * The lifecycle is the Agent's as it is when the start is issued, read in the start's transaction as the start's own
- * `lifecycle` argument is (insertWorkerStart).
+ * The lifecycle is the worker's effective one as it is when the start is issued (#6211: its own when it has one, else
+ * its Agent's; platform/lib/workerLifecycle.ts), read in the start's transaction as the start's own `lifecycle`
+ * argument is (insertWorkerStart).
  */
 export async function launchTaskSettings(tx: Prisma.TransactionClient, workerId: string, taskId: string): Promise<TaskRunSettings | null> {
   const [row] = await tx.$queryRaw<{ lifecycle: string }[]>`
-    SELECT ag.lifecycle::text AS lifecycle FROM workers w JOIN agents ag ON ag.id = w.agent_id WHERE w.id = ${workerId}`;
+    SELECT ${effectiveLifecycleSql('w', 'ag')} AS lifecycle FROM workers w JOIN agents ag ON ag.id = w.agent_id WHERE w.id = ${workerId}`;
   if (row?.lifecycle !== 'SHORT_LIVED') return null;
   return taskRunSettingsOf(await tx.agentTask.findUnique({ where: { id: taskId }, select: { runFamily: true, runModel: true, runTier: true, runEffort: true } }));
 }
@@ -223,7 +225,7 @@ export async function insertWorkerStart(
     appId: string; hostId: string; workerId: string; worktree: string; family: string; taskId: string | null;
     /**
      * #4230: the assignment's launcher profile (from {@link liveRegistrationsFor}); none under `host`. With a profile the
-     * start also carries the Agent's lifecycle, read here, in the start's own transaction, so the launcher needs no
+     * start also carries the worker's effective lifecycle (#6211: its own, else its Agent's), read here, in the start's own transaction, so the launcher needs no
      * second read that a lifecycle change could race (Peter #108323).
      */
     profile?: LauncherProfile | null;
@@ -247,7 +249,7 @@ export async function insertWorkerStart(
   let lifecycle: Record<string, string> = {};
   if (a.profile) {
     const [row] = await tx.$queryRaw<{ lifecycle: string }[]>`
-      SELECT ag.lifecycle::text AS lifecycle FROM workers w JOIN agents ag ON ag.id = w.agent_id WHERE w.id = ${a.workerId}`;
+      SELECT ${effectiveLifecycleSql('w', 'ag')} AS lifecycle FROM workers w JOIN agents ag ON ag.id = w.agent_id WHERE w.id = ${a.workerId}`;
     if (row) lifecycle = { lifecycle: row.lifecycle };
   }
   await tx.hostOperation.create({

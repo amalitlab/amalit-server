@@ -8,7 +8,7 @@ import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
  * the named node stranded every descendant at its original loc, leaving their
  * computed URNs pointing under a parent path that no longer exists (#768). This
  * helper is the ONE shared implementation both the GraphQL `moveNode` resolver
- * and the MCP `hadron_move_node` tool call, so the two surfaces can't drift.
+ * and the MCP `amalit_move_node` tool call, so the two surfaces can't drift.
  *
  * It gathers the subtree (`<source.loc>` and each `<source.loc>:…` descendant,
  * on `:` path boundaries), rebases every loc onto `destLoc`, writes a pre-move
@@ -85,7 +85,10 @@ import {
   type SnapshotSourceNode,
   type SnapshotEditor,
 } from './nodeRevisionSnapshot.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { OWN_READ_REFUSAL, readsInOwnRight } from './auth/ownRead.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../auth/lib/ownerLimits/nodes.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /** A node OUTSIDE the moving set already occupies a destination slot. */
 export class SubtreeMoveCollisionError extends Error {
@@ -126,6 +129,14 @@ export class CrossMemoryMoveUnsupportedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CrossMemoryMoveUnsupportedError';
+  }
+}
+
+/** hadron-internal#157: the caller does not read the source memory in their own right (`ownRead.ts`); GraphQL answers it FORBIDDEN. */
+export class MoveNeedsOwnReadError extends CrossMemoryMoveUnsupportedError {
+  constructor() {
+    super(OWN_READ_REFUSAL);
+    this.name = 'MoveNeedsOwnReadError';
   }
 }
 
@@ -203,7 +214,7 @@ export async function findHeldEdgeLocs(tx: Prisma.TransactionClient, memoryId: s
   for (let i = 0; i < bases.length; i += BASE_LOOKUP_CHUNK) {
     const chunk = bases.slice(i, i + BASE_LOOKUP_CHUNK);
     const rows = await tx.edge.findMany({
-      where: { memoryId, OR: [{ loc: { in: chunk } }, ...chunk.map((b) => ({ loc: { startsWith: `${b}:` } }))] },
+      where: { memoryId, OR: [{ loc: { in: chunk } }, ...chunk.map((b) => ({ loc: { startsWith: escapePrismaLikePattern(`${b}:`) } }))] },
       select: { loc: true },
     });
     for (const row of rows) held.add(row.loc);
@@ -316,7 +327,7 @@ export async function moveNodeSubtree(
      * Descendants' names are never rewritten — only their loc prefix changes.
      *
      * OFF by default, and both surfaces now leave it off unless the caller asks
-     * (#1017): a move changes an address, not a display title. `hadron_move_node`
+     * (#1017): a move changes an address, not a display title. `amalit_move_node`
      * used to pass `true` unconditionally, so the MCP and GraphQL surfaces of one
      * operation disagreed about whether `name` survives — it is now that tool's
      * opt-in `renameToLeaf` argument, and GraphQL `moveNode` still never sets it.
@@ -328,10 +339,11 @@ export async function moveNodeSubtree(
     authorizeLockedMemory?: (memoryId: string) => Promise<void>;
     /**
      * #1331 — the caller, for the role writer level of every moved node (judged on the
-     * LOCKED subtree, in the memory it leaves and the one it enters). Omitted only by
-     * server-authored callers.
+     * LOCKED subtree, in the memory it leaves and the one it enters), and, across memories, the caller who must read the
+     * source in their own right (hadron-internal#157). REQUIRED, so a new call site cannot skip both by omission: `null`
+     * only for a server-authored move, which acts for no caller.
      */
-    principal?: RoleWriterPrincipal;
+    principal: RoleWriterPrincipal | null;
     /**
      * #5015 (cor:acl:150:04) — the person whose act this move is, for the owner-limit refusal's form (null for an
      * unattended or impersonated caller). REQUIRED so a new caller states it. A move into a memory of ANOTHER owner adds
@@ -359,7 +371,7 @@ export async function moveNodeSubtree(
   // The subtree: the source node's descendants, on ':' path boundaries (so
   // `findings:auth` doesn't sweep in `findings:auth-v2`).
   const firstDescendants = await tx.node.findMany({
-    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
     select: { id: true },
   });
   // #1323 (@codex P1, PR #1339): every moved row is row-locked and its
@@ -370,13 +382,9 @@ export async function moveNodeSubtree(
   // the rows as they are under their locks, and a source that moved or a
   // descendant set that changed in the meantime refuses as a retryable move.
   const reconcileIds = [source.id, ...firstDescendants.map((d) => d.id)].sort();
-  // Take the complete Node set before the Memory fence. A merge fold holds
-  // Node locks before its Memory FOR SHARE fence; taking Memory first here
-  // deadlocks when each operation waits on the other's row.
-  for (const id of opts.planOnly ? [] : reconcileIds) {
-    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
-  }
-
+  // #1777 D1777-fence: the Memory rows come before the Node set (A -> C -> P -> M -> N), the order every writer
+  // now takes; the merge fold and relocate batches were flipped in the same change. The mode stays FOR NO KEY
+  // UPDATE (no upgrade later).
   // Reconciliation below can mint a NodeRevision. Fence the source flip before
   // that first history write, including same-memory moves; a cross-memory move
   // also holds the destination flag through the relocation. Take the lock mode
@@ -397,6 +405,20 @@ export async function moveNodeSubtree(
   for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
     await opts.authorizeLockedMemory?.(memoryId);
   }
+  // hadron-internal#157: a subtree that leaves its memory takes its content along. Asked here, once, for both move surfaces.
+  if (crossMemory && opts.principal && !(await readsInOwnRight(tx, opts.principal as AuthContext, srcMemoryId))) {
+    throw new MoveNeedsOwnReadError();
+  }
+
+  for (const id of opts.planOnly ? [] : reconcileIds) {
+    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
+  }
+  // #1777 D1777-fence (LOCAL F1): the node rows can be waited on; authority revoked during that wait still refuses.
+  if (!opts.planOnly) {
+    for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
+      await opts.authorizeLockedMemory?.(memoryId);
+    }
+  }
 
   for (const id of opts.planOnly ? [] : reconcileIds) {
     await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: srcMemoryId });
@@ -411,7 +433,7 @@ export async function moveNodeSubtree(
     throw new SubtreeMoveSourceChangedError(source.id);
   }
   const descendants = await tx.node.findMany({
-    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
   });
   const lockedIds = [source.id, ...descendants.map((d) => d.id)].sort();
   if (lockedIds.length !== reconcileIds.length || lockedIds.some((id, i) => id !== reconcileIds[i])) {

@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
+import { isTestDatabaseName } from '../../../shared/test/dbWorkers.js';
 
 /** Fixed ids, so the order of every sorted id list is the same in every run. */
 const id = (n: number): string => `6153${String(n).padStart(28, '0')}`;
@@ -184,7 +185,7 @@ export async function reverseRowOrder(): Promise<number> {
  */
 export async function withScans<T>(kind: 'sequential' | 'index', fn: () => Promise<T>): Promise<T> {
   const [{ name }] = await db.$queryRaw<Array<{ name: string }>>`SELECT current_database()::text AS name`;
-  if (!/^hadron_test\w*$/.test(name)) throw new Error('withScans changes a database default: a test database only');
+  if (!isTestDatabaseName(name)) throw new Error('withScans changes a database default: a test database only');
   const off = kind === 'sequential' ? ['enable_indexscan', 'enable_indexonlyscan', 'enable_bitmapscan'] : ['enable_seqscan'];
   try {
     for (const setting of off) await db.$executeRawUnsafe(`ALTER DATABASE "${name}" SET ${setting} = off`);

@@ -8,6 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
@@ -206,9 +207,7 @@ async function whileBlocking<T>(lockSql: string, params: unknown[], start: () =>
     let waited = false;
     for (let i = 0; i < 200 && !waited; i++) {
       await new Promise((res) => setTimeout(res, 25));
-      const [{ n }] = await query<{ n: bigint }>(`SELECT count(*) AS n FROM pg_stat_activity
-        WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, blockerPid);
-      waited = Number(n) > 0;
+      waited = (await lockWaitersBehind(db, blockerPid)).size > 0; // #8117: the waits-for closure, not one hop
     }
     expect(waited, 'the write under test waited on the blocker').toBe(true);
     await whileHeld(blocker);
@@ -401,9 +400,7 @@ describe('the request module: typed refusals before any write, the pins it recor
       let waited = false;
       for (let i = 0; i < 200 && !waited; i++) {
         await new Promise((res) => setTimeout(res, 25));
-        const [{ n }] = await query<{ n: bigint }>(`SELECT count(*) AS n FROM pg_stat_activity
-          WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, blockerPid);
-        waited = Number(n) > 0;
+        waited = (await lockWaitersBehind(db, blockerPid)).size > 0; // #8117: the waits-for closure, not one hop
       }
       expect(waited).toBe(true);
       await blocker.query('COMMIT');

@@ -2,6 +2,7 @@ import type { SessionType } from '../../../generated/prisma/index.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { getRequestKey } from './requestKeys.js';
 import { idleWindowMsFor, DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../shared/lib/sessionIdleWindow.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Types the TTL default ranges over — the same set the windows are keyed on. */
 const SESSION_TYPES_FOR_TTL: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'];
@@ -76,7 +77,7 @@ export function sessionKeyReleasedHint(): string {
   const hours = Math.round((ttlMs() / 3_600_000) * 10) / 10;
   return (
     `If this memory was unlocked earlier, its key was released after ${hours}h unused ` +
-    '(the key-cache TTL, a security setting); unlock it again with hadron_unlock_memory.'
+    '(the key-cache TTL, a security setting); unlock it again with amalit_unlock_memory.'
   );
 }
 
@@ -173,7 +174,7 @@ export class SessionKeyCache {
   }
 
   /**
-   * Release ONE memory's key from a session (spec 041 hadron_lock_memory)
+   * Release ONE memory's key from a session (spec 041 amalit_lock_memory)
    * without touching the session's other keys. Removes the key entirely
    * when this was the last holding session.
    */
@@ -264,6 +265,9 @@ export interface SessionKeySweepLoop {
   stop: () => void;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const SESSION_KEY_SWEEP_JOB = 'session-key-sweep';
+
 /**
  * Run the cache's TTL sweep on its OWN timer (#1120 review, Codex P2).
  *
@@ -300,11 +304,16 @@ export function startSessionKeySweepLoop(intervalMs?: number): SessionKeySweepLo
 
   const tick = () => {
     if (stopped) return;
-    const evicted = sessionKeyCache.sweepExpired();
-    if (evicted > 0) {
+    // #7100: the sweep is synchronous; runJobPass calls it at once, so the next tick is scheduled after it as before.
+    void runJobPass(SESSION_KEY_SWEEP_JOB, () => sessionKeyCache.sweepExpired(), { didWork: (evicted) => evicted > 0 }).then((evicted) => {
+      if (evicted > 0) {
+        // eslint-disable-next-line no-console
+        console.log(`[session-keys] evicted ${evicted} idle memory key(s)`);
+      }
+    }, (err: unknown) => {
       // eslint-disable-next-line no-console
-      console.log(`[session-keys] evicted ${evicted} idle memory key(s)`);
-    }
+      console.error('[session-keys] sweep failed:', err instanceof Error ? err.name : 'error');
+    });
     schedule();
   };
 

@@ -34,6 +34,8 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { githubId: 5230, githubUsername: 'mv5230', roles: ['ADMIN'] } })).id;
   const made = await createDbOrgAndGraph(db, { orgName: 'mv5230', graphName: 'src' });
   src = made.graph;
+  // Moving content out of a memory takes a read of it in the caller's own right (hadron-internal#157): a membership.
+  await db.orgMember.create({ data: { organizationId: made.org.id, userId, role: 'CONTRIBUTOR' } });
   dest = await resolvers.Mutation.createMemory({}, { orgRef: made.org.id, name: 'dest' }, ctx());
 }, CLEANUP_TIMEOUT);
 afterEach(() => {
@@ -177,7 +179,7 @@ describe('a move whose transaction expires', () => {
     moveNode: (id: string) => M.moveNode(null, { sourceRef: id, targetUrn: nodeUrn(dest, 'moved') }, ctx()),
     planNodeMove: (id: string) => M.planNodeMove(null, { sourceRef: id, targetUrn: nodeUrn(dest, 'moved') }, ctx()),
   };
-  const mcpMove = (target: string, overwrite = false) => createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+  const mcpMove = (target: string, overwrite = false) => createTestableMcpServer(auth()).callToolText('amalit_move_node', {
     urn: nodeUrn(src, 'big'), targetUrn: nodeUrn(dest, target), overwrite,
   });
 

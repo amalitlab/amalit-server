@@ -2,9 +2,13 @@ import { admitRateInTx } from './rateLimit/index.js';
 import type { RateIdentity } from './rateLimit/identity.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient, Role } from '../../../generated/prisma/index.js';
 import { resolveUserRef } from './entityRef/userRef.js';
 import type { AuthRequest } from './auth/authRequest.js';
+import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
+import { orgRoleAtLeast } from './auth/orgRole.js';
+import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
+import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
 /** Live (unexpired, unconsumed) proofs one requester may hold (cor:api:010:02, #1770 ruling). */
@@ -17,18 +21,63 @@ const denied = () => new GraphQLError('Both accounts must approve this merge aft
   { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
 /**
+ * amalit-server#8145, org support (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23, QYH A): is `actorUserId` an
+ * org ADMIN or OWNER of an org where BOTH accounts are live members? Every membership is read through
+ * {@link LIVE_ORG_MEMBERSHIP}, so a revoked membership (the actor's or either account's) or a deleted org never
+ * authorizes, and the actor's role is judged with {@link orgRoleAtLeast}, the ordering `requireOrgRole` uses.
+ */
+export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionClient, actorUserId: string,
+  sourceUserId: string, targetUserId: string): Promise<boolean> {
+  const rows = await db.orgMember.findMany({
+    where: { userId: { in: [actorUserId, sourceUserId, targetUserId] }, ...LIVE_ORG_MEMBERSHIP },
+    select: { organizationId: true, userId: true, role: true },
+  });
+  const orgs = new Map<string, Map<string, Role>>();
+  for (const r of rows) {
+    const members = orgs.get(r.organizationId) ?? new Map<string, Role>();
+    members.set(r.userId, r.role);
+    orgs.set(r.organizationId, members);
+  }
+  return [...orgs.values()].some(m => orgRoleAtLeast(m.get(actorUserId), 'ADMIN') && m.has(sourceUserId) && m.has(targetUserId));
+}
+
+/**
+ * amalit-server#8145 (cor:api:010:02 'Who May Call It'): may this live user start a merge of the ordered pair?
+ * Either account's holder (Holger's ruling relayed at #8945, option A); a platform ADMIN/OWNER as support; or an org
+ * admin as support ({@link isMergeOrgSupport}, QYH A). Execution asks the same of its starter (QYI A: only whoever
+ * started a merge executes it), so a starter who has since lost that standing cannot spend the proof.
+ */
+export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionClient, actor: { id: string; roles: Role[] },
+  sourceUserId: string, targetUserId: string): Promise<boolean> {
+  if (actor.id === sourceUserId || actor.id === targetUserId) return true;
+  if (actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) return true;
+  return isMergeOrgSupport(db, actor.id, sourceUserId, targetUserId);
+}
+
+/**
  * Begin an exact ordered-pair consent; only its SHA-256 digest is persisted.
  * Refuses `MERGE_CONSENT_LIMIT_REACHED`, writing nothing, when the requester
  * already holds {@link MERGE_CONSENT_LIVE_CAP} live proofs (cor:api:010:02).
+ *
+ * The requester is one {@link mayStartUserMerge} admits: either account's
+ * holder, a platform ADMIN/OWNER, or an org admin of an org both accounts are
+ * live members of (amalit-server#8145, cor:api:010:02 'Who May Call It').
+ * Judged again under the account locks, so a requester deleted or demoted
+ * before the lock is refused.
+ *
+ * `charged`: the caller already charged this attempt to CREDENTIALS before it
+ * resolved any ref (a requester who is no platform admin, #8292), so it is not
+ * charged a second time here.
  */
-export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string, rateIdentity: RateIdentity) {
+export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string,
+  rateIdentity: RateIdentity, { charged = false }: { charged?: boolean } = {}) {
   if (sourceUserId === targetUserId) throw denied();
   const proof = randomBytes(32).toString('hex');
   return db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${requestedBy}) ORDER BY id FOR SHARE`;
     const [source, target, actor] = await Promise.all([sourceUserId, targetUserId, requestedBy].map(id => tx.user.findUnique({ where: { id } })));
     if (!source || source.deletedAt || !target || target.deletedAt || !actor || actor.deletedAt ||
-      !actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) throw denied(); // Conceal invalid/deleted requester or parties with one refusal.
+      !(await mayStartUserMerge(tx, actor, sourceUserId, targetUserId))) throw denied(); // Conceal invalid/deleted requester or parties with one refusal.
     // #1770: serialize one requester's begins so the count below and the
     // insert act as one step; concurrent begins cannot pass the cap together.
     // Taken after the authorization refusal, so only an authorized requester
@@ -39,7 +88,7 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
     if (live >= MERGE_CONSENT_LIVE_CAP) throw new GraphQLError(
       `You already have ${MERGE_CONSENT_LIVE_CAP} merge requests waiting. Complete one or let it expire, then start another.`,
       { extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED', limit: MERGE_CONSENT_LIVE_CAP } });
-    await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
+    if (!charged) await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
     const expiresAt = new Date(now.getTime() + MERGE_CONSENT_TTL_MS);
     await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
       scope: SCOPE, createdAt: now, expiresAt } });
@@ -47,11 +96,21 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
   });
 }
 
-/** A signed login callback claim, not JWT issuance/refresh, proves re-authentication. */
+/**
+ * A signed login callback claim, not JWT issuance/refresh, proves re-authentication.
+ *
+ * amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
+ * impersonated session, or a session bound to a worker"): only a person acting as themselves approves, judged by the
+ * shared person gate as begin is since #8292. Every other principal (an API key, an App, an impersonation, a
+ * session-bound caller, a refused session binding, a worker credential, a bound or ambiguous MCP worker, a run
+ * principal) is refused FORBIDDEN, the spec's code for a caller who may not approve, before the proof is read.
+ * MERGE_CONSENT_REQUIRED stays the answer for a problem with the proof or the fresh login.
+ */
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
+  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId) throw forbiddenError();
+  await requirePersonAsThemselves(ctx, forbiddenError);
   const login = ctx.login;
-  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId ||
-    !login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
+  if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
   if (!hint || (ctx.userId !== hint.sourceUserId && ctx.userId !== hint.targetUserId)) throw denied();
@@ -139,6 +198,17 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
   // Re-apply the predicate at delete time, so a pass deletes nothing it did not select as eligible.
   const { count } = await db.userMergeConsent.deleteMany({ where: { ...eligible, id: { in: batch.map(r => r.id) } } });
   return count;
+}
+
+/**
+ * amalit-server#8145 (QYI A: only whoever started a merge executes it): the ordered pair of the consent `proof` names,
+ * if `requestedBy` started it, in any state; else null. Execution asks this before it resolves any account reference,
+ * so a caller holding no proof of its own learns nothing about the refs it names. Spending the proof still judges
+ * the approvals, the expiry and single use ({@link consumeUserMergeConsent}).
+ */
+export async function ownMergeConsentPair(db: PrismaClient, proof: string, requestedBy: string) {
+  return db.userMergeConsent.findFirst({ where: { proofHash: digest(proof), requestedBy, scope: SCOPE },
+    select: { sourceUserId: true, targetUserId: true } });
 }
 
 /** Read an approved proof without spending or extending it, before resolving any account references. */

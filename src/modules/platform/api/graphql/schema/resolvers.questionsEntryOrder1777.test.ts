@@ -20,6 +20,7 @@ import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index
 import { observeTransactionBackend, waitForAdvisoryWaiter, type AdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { isWaitingBehind, lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryStructures } from '../../../../core/lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
@@ -74,13 +75,14 @@ function holder(take: (tx: Prisma.TransactionClient) => Promise<void>) {
   return { ready, release, done, self };
 }
 
-/** Waits until a backend is blocked on an advisory key BY the holder: an unrelated waiter in the database cannot satisfy it. */
+/**
+ * Waits until a backend is blocked on an advisory key BY the holder: an unrelated waiter in the database cannot satisfy it.
+ * #8117: "by the holder" is the waits-for closure, so a waiter queued behind another waiter counts.
+ */
 async function waitingOn(holderPid: number, ms = 8000): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
-    const rows = await db.$queryRaw<Array<{ pid: number }>>`
-      SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT l.granted AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
-    if (rows.length) return true;
+    if ([...(await lockWaitersBehind(db, holderPid)).values()].some((w) => w.waitEvent === 'advisory')) return true;
     await setImmediate();
   }
   return false;
@@ -319,8 +321,7 @@ describe('#1777 D1777-entry: a question that moves between the plan check and it
     const waiting = await (async () => {
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline) {
-        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${moverPid.pid}::int = ANY(pg_blocking_pids(pid))`;
-        if (rows.length) return true;
+        if ((await lockWaitersBehind(db, moverPid.pid)).size > 0) return true; // #8117: closure, not one hop
         await setImmediate();
       }
       return false;
@@ -374,8 +375,7 @@ describe('#1777 D1777-entry: a whole-log move between the plan check and the log
     const doorPid = await observed.backendFor(raw);
     let blocked = false;
     for (const deadline = Date.now() + 8000; Date.now() < deadline && !blocked;) {
-      const [{ hit }] = await db.$queryRaw<Array<{ hit: boolean }>>`SELECT ${moverPid.pid}::int = ANY(pg_blocking_pids(${doorPid}::int)) AS hit`;
-      blocked = hit;
+      blocked = await isWaitingBehind(db, moverPid.pid, doorPid); // #8117: closure, not one hop
       if (!blocked) await new Promise((r) => setTimeout(r, 20));
     }
     move();
@@ -543,12 +543,11 @@ describe('#1777 D1777-entry: the askQuestion allocator retry', () => {
 // ─── Deadlock victim: the existing retryable refusal ─────────────────────────
 
 describe('#1777 D1777-entry: an outer owner chosen as the deadlock victim answers MEMORY_WRITE_CONFLICT', () => {
-  /** Waits until some backend is blocked by `holderPid`. */
+  /** Waits until some backend is blocked by `holderPid`, directly or queued behind another waiter (#8117). */
   async function blockedBy(holderPid: number, ms = 8000): Promise<boolean> {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
-      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-      if (rows.length) return true;
+      if ((await lockWaitersBehind(db, holderPid)).size > 0) return true;
       await setImmediate();
     }
     return false;

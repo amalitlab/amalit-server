@@ -59,6 +59,9 @@ beforeEach(async () => {
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(admin.id))).id;
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'A', urn: `${org.urn}:a` }, select: { id: true, urn: true } });
   await db.appMember.create({ data: { appId: app.id, userId: legacy.id, role: 'member' } });
+  // hadron-internal#139: a person's name reaches a reader who shares an organization with them (cor:acl:070:01); these pins
+  // are about the handle and the URN, so the owner shares the reader's organization.
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: legacy.id, role: 'READER' } });
   ada = await db.worker.create({
     data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Ada', slug: 'ada', heldByUserId: admin.id, heldAt: new Date() },
     select: { id: true },
@@ -99,7 +102,9 @@ describe('#5319 Ticker.owner names a person by handle and URN', () => {
   it('pin 3b: a person owner with no handle reads null handle and null urn', async () => {
     const stub = { user: { findUnique: async () => ({ id: 'u-none', name: 'No Handle', handle: null }) } };
     const owner = await (resolvers as any).Ticker.owner({ ownerWorkerId: null, ownerUserId: 'u-none' }, {}, { db: stub } as unknown as Context);
-    expect(owner).toEqual({ id: 'u-none', name: 'No Handle', handle: null, urn: null });
+    // The stub has only user.findUnique: with no caller user, canSeeUserPersonalFieldsMany answers before it queries anything.
+    // No caller user here, so the name is withheld (hadron-internal#139, cor:acl:070:01); this pin is about handle and urn.
+    expect(owner).toEqual({ id: 'u-none', name: null, handle: null, urn: null });
   });
 
   it('pin 4: Subscription.createdBy shares the projection: a person creator reads handle and URN, a worker creator handle null', async () => {

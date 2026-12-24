@@ -6,7 +6,7 @@
  * module and so cannot name a module's not-found error.
  */
 import { GraphQLError } from 'graphql';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../integrations/db/dbClient.js';
 import { AmbiguousUserRefError } from '../../lib/entityRef/errors.js';
 
 /** The ref `resolveRefArg` resolves: the trimmed `<label>Ref`, else the deprecated `<label>Id`. */
@@ -54,8 +54,8 @@ export function refArgResolvers(isEntityNotFound: (e: unknown) => boolean) {
    * silently narrowing them to raw-PK-only.
    */
   async function resolveRefArg(
-    db: PrismaClient,
-    resolve: (db: PrismaClient, ref: string) => Promise<{ id: string }>,
+    db: DbClient,
+    resolve: (db: DbClient, ref: string) => Promise<{ id: string }>,
     args: { ref?: string | null; id?: string | null; label: string },
   ): Promise<string> {
     const ref = args.ref?.trim();
@@ -83,8 +83,8 @@ export function refArgResolvers(isEntityNotFound: (e: unknown) => boolean) {
    * arg — the alias the paired form would name no longer exists to pass.
    */
   async function resolveRequiredRefArg(
-    db: PrismaClient,
-    resolve: (db: PrismaClient, ref: string) => Promise<{ id: string }>,
+    db: DbClient,
+    resolve: (db: DbClient, ref: string) => Promise<{ id: string }>,
     args: { ref?: string | null; label: string },
   ): Promise<string> {
     const chosen = args.ref?.trim();
@@ -98,8 +98,8 @@ export function refArgResolvers(isEntityNotFound: (e: unknown) => boolean) {
 
   /** The resolve-and-typed-miss core shared by the paired and collapsed ref forms. */
   async function resolveChosenRefArg(
-    db: PrismaClient,
-    resolve: (db: PrismaClient, ref: string) => Promise<{ id: string }>,
+    db: DbClient,
+    resolve: (db: DbClient, ref: string) => Promise<{ id: string }>,
     label: string,
     chosen: string,
   ): Promise<string> {

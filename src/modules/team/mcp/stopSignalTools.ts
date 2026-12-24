@@ -40,9 +40,9 @@ const M = resolverView<{
 }>()(stopSignalMutations);
 
 /** The write tools: gated by the caller-session gate. */
-export const STOP_SIGNAL_WRITE_TOOLS = ['hadron_stop_signal_set', 'hadron_stop_signal_lift'] as const;
+export const STOP_SIGNAL_WRITE_TOOLS = ['amalit_stop_signal_set', 'amalit_stop_signal_lift'] as const;
 /** The read tool: actor-neutral (listed in ACTOR_NEUTRAL_TOOLS), with its own optional session. */
-export const STOP_SIGNAL_READ_TOOLS = ['hadron_stop_signal_list'] as const;
+export const STOP_SIGNAL_READ_TOOLS = ['amalit_stop_signal_list'] as const;
 
 function textResult(text: string, isError = false) {
   return { ...(isError ? { isError: true as const } : {}), content: [{ type: 'text' as const, text }] };
@@ -83,7 +83,7 @@ export function renderSignal(s: StopSignalView, n: Names = NO_NAMES): string {
 }
 
 const SESSION_WRITE = z.string().optional().describe(
-  'A person: REQUIRED, a plain session (one bound to no worker; hadron_start_session with no worker). A worker\'s session ' +
+  'A person: REQUIRED, a plain session (one bound to no worker; amalit_start_session with no worker). A worker\'s session ' +
     'is refused: a worker does not set stop signals. A host key: omit it (a key carries no session).',
 );
 const SESSION_READ = z.string().optional().describe('Optional session id: read as that session\'s worker (the signals covering it).');
@@ -114,6 +114,7 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
@@ -134,11 +135,11 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
       }
     }
     if (!session) {
-      return textResult(`[session_required] ${tool}: pass session, a plain session (hadron_start_session with no worker). Nothing was written.`, true);
+      return textResult(`[session_required] ${tool}: pass session, a plain session (amalit_start_session with no worker). Nothing was written.`, true);
     }
     const valid = await validateSessionBinding(db, auth, session);
     if (!valid) {
-      return textResult(`[session_not_bound] ${tool}: session "${session}" is not one of your open sessions. Nothing was written. hadron_whoami lists yours.`, true);
+      return textResult(`[session_not_bound] ${tool}: session "${session}" is not one of your open sessions. Nothing was written. amalit_whoami lists yours.`, true);
     }
     try {
       return textResult(await runAsActor(valid.actor, () => call(ctx)));
@@ -161,32 +162,32 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
   }
 
   off(
-    'hadron_stop_signal_set',
+    'amalit_stop_signal_set',
     'Set a STOP SIGNAL on an App (cor:agt:090): PAUSE_DISPATCH stops assignment; PAUSE also stops ticks and stall time; ' +
       'HALT also tells the worker to save its work and write a hand-off now (typed as an ordinary notice into a verified-empty input; no interrupt key is sent). Scope WORKER (one worker), TEAM (a head and its whole reporting tree), APP (every worker of the App, one added later included, no target) or HOST (the workers a ' +
       'host registration lists). Whoever manages the App, any level and scope; a host key, a HALT on its own host only (never APP). ' +
       'Never replaces another signal. Refused with STOP_SIGNAL_UNAVAILABLE (R95, #2173/#2169) while a worker it would cover is on a lane no stop-notice consumer ' +
-      'has declared fresh (a consumer declares by polling hadron_due_wakes with accepts including STOP), because a stopped worker would not be told; lifting and listing still work.',
+      'has declared fresh (a consumer declares by polling amalit_due_wakes with accepts including STOP), because a stopped worker would not be told; lifting and listing still work.',
     SHAPE_HADRON_STOP_SIGNAL_SET,
-    async ({ session, ...input }) => write('hadron_stop_signal_set', session, async (ctx) => {
+    async ({ session, ...input }) => write('amalit_stop_signal_set', session, async (ctx) => {
       const s = await M.setTeamStopSignal({}, { input }, ctx);
       return renderSignal(s, await namesFor(db, input.appRef, [s]));
     }),
   );
 
   off(
-    'hadron_stop_signal_lift',
+    'amalit_stop_signal_lift',
     'Lift a stop signal (cor:agt:090:05). Lifting one never ends another; lifting one that already ended changes nothing ' +
       'and tells nobody again. Whoever manages the App, any; a host key, a HALT on its own host.',
     SHAPE_HADRON_STOP_SIGNAL_LIFT,
-    async ({ appRef: a, id, session }) => write('hadron_stop_signal_lift', session, async (ctx) => {
+    async ({ appRef: a, id, session }) => write('amalit_stop_signal_lift', session, async (ctx) => {
       const r = await M.liftTeamStopSignal({}, { appRef: a, id }, ctx);
       return `${r.changed ? 'lifted' : 'unchanged (already ended)'}\n${renderSignal(r.signal, await namesFor(db, a, [r.signal]))}`;
     }),
   );
 
   off(
-    'hadron_stop_signal_list',
+    'amalit_stop_signal_list',
     'List an App\'s stop signals (cor:agt:090:07), oldest set first. A person in the App sees all of them; a worker\'s ' +
       'session sees the live ones covering it; a host key sees its own host\'s.',
     SHAPE_HADRON_STOP_SIGNAL_LIST,

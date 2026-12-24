@@ -45,11 +45,11 @@ describe('#2947 provenance is recorded by every writer', () => {
     expect(await flag(equal.id)).toBe(true);
   });
 
-  it('MCP hadron_create_edge: the same rule', async () => {
+  it('MCP amalit_create_edge: the same rule', async () => {
     const a = await node(mem.id, 'a'); const c = await node(mem.id, 'c'); const d = await node(mem.id, 'd');
     const mcp = createTestableMcpServer({ userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
-    await mcp.callToolText('hadron_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'c'), name: 'uses' });
-    await mcp.callToolText('hadron_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'd'), name: 'uses', loc: 'a:uses:d' });
+    await mcp.callToolText('amalit_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'c'), name: 'uses' });
+    await mcp.callToolText('amalit_create_edge', { sourceUrn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'd'), name: 'uses', loc: 'a:uses:d' });
     expect(await flag((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: c.id } })).id)).toBe(false);
     expect(await flag((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: d.id } })).id)).toBe(true);
     void c; void d;
@@ -69,7 +69,7 @@ describe('#2947 provenance is recorded by every writer', () => {
     const authored = await resolvers.Mutation.createEdge(null, { sourceRef: a.id, targetRef: z.id, name: 'own', loc: 'authored-1' } as never, ctx()) as { id: string };
     expect(await flag(derived.id)).toBe(false);
     expect(await flag(authored.id)).toBe(true);
-    const clone = await cloneMemoryGraph(db, { ownerLimitCaller: null, sourceMemoryId: mem.id, name: 'clone', newUrn: `${mem.urn}-clone`, targetOrganizationId: (await db.memory.findUniqueOrThrow({ where: { id: mem.id } })).organizationId!, ownerUserId: null, groupOwnerUserId: null, actorId: mover.id, copierReadableMemoryIds: null });
+    const clone = await cloneMemoryGraph(db, { ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: mem.id, name: 'clone', newUrn: `${mem.urn}-clone`, targetOrganizationId: (await db.memory.findUniqueOrThrow({ where: { id: mem.id } })).organizationId!, ownerUserId: null, groupOwnerUserId: null, actorId: mover.id, copierReadableMemoryIds: null });
     const cloned = await db.edge.findMany({ where: { memoryId: clone.memoryId }, select: { name: true, locAuthored: true } });
     expect(cloned.sort((x, y) => (x.name ?? '').localeCompare(y.name ?? ''))).toEqual([{ name: 'own', locAuthored: true }, { name: 'uses', locAuthored: false }]);
     const raw = await db.edge.create({ data: { id: generateId(), memoryId: mem.id, sourceId: c.id, targetId: z.id, loc: 'unsaid', name: 'x' } });
@@ -116,11 +116,11 @@ describe('#2947 the move names the edge URNs it changed (GraphQL and MCP share o
     ]);
   });
 
-  it('MCP hadron_move_node says which edge URNs changed', async () => {
+  it('MCP amalit_move_node says which edge URNs changed', async () => {
     const a = await node(mem.id, 'a'); const c = await node(mem.id, 'c');
     await resolvers.Mutation.createEdge(null, { sourceRef: a.id, targetRef: c.id, name: 'uses' } as never, ctx());
     const mcp = createTestableMcpServer({ userId: mover.id, roles: ['ADMIN'], clientId: `user:${mover.id}` });
-    const text = await mcp.callToolText('hadron_move_node', { urn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'b') });
+    const text = await mcp.callToolText('amalit_move_node', { urn: nodeUrn(mem, 'a'), targetUrn: nodeUrn(mem, 'b') });
     expect(text).toContain('Edge URNs changed (1)');
     expect(text).toContain(`${safeEdgeUrnV2(mem.urn, 'a:uses:c')} -> ${safeEdgeUrnV2(mem.urn, 'b:uses:c')}`);
   });

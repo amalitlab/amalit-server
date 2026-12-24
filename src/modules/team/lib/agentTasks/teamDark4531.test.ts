@@ -74,6 +74,9 @@ beforeEach(async () => {
   await db.worker.updateMany({ where: { id: { in: [w.Liam.id, w.Tove.id] } }, data: { reportsToWorkerId: w.Cora.id } });
 });
 
+/** Pin every message to the fixture clock T0: `say()` stamps wall time, and a case that evaluates only a minute past its window must not depend on how long earlier tests took (#6830). */
+const pinMessagesToT0 = () => db.node.updateMany({ where: { messageChannelId: channel.id }, data: { createdAt: T0 } });
+
 async function say(body: string, mentions: string[]) {
   const enc = await getMemoryEncryptionInfo(db, channel.memoryId);
   return appendChatMessage(db, { id: channel.chatRootNodeId, memoryId: channel.memoryId, loc: channel.loc }, enc, async ({ tx, seq, msgNum }) =>
@@ -515,6 +518,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
   it('S10: an App at 10 minutes opens an episode at 10 minutes, and a default App does not', async () => {
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await stored()).toBe(1800);
     expect(await evaluate(after(11))).toEqual([]);
     await setWindow(600);
@@ -530,7 +534,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
     await setWindow(600);
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
-    await db.node.updateMany({ where: { messageChannelId: channel.id }, data: { createdAt: T0 } });
+    await pinMessagesToT0();
     expect(await evaluate(new Date(T0.getTime() + 600_000))).toEqual([]);
     expect(await evaluate(new Date(T0.getTime() + 601_000))).toHaveLength(1);
   });
@@ -539,6 +543,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
     await setWindow(7200);
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await evaluate(after(40))).toEqual([]);
     expect(await evaluate(after(125))).toHaveLength(1);
     expect((await health()).windowSeconds).toBe(7200);
@@ -589,6 +594,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
   it('lengthening the window during an open episode ends it as a recovery and a later silence raises a second alarm; shortening never ends one', async () => {
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await evaluate(after(40))).toHaveLength(1);
     await setWindow(600);
     expect(await evaluate(after(41))).toEqual([]);
@@ -610,6 +616,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
     expect(await stored()).toBe(900);
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await evaluate(after(16))).toHaveLength(1);
   });
 });

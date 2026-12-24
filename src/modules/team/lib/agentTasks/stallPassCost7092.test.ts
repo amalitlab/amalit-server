@@ -16,7 +16,7 @@ import type { Context } from '../../../../composition/api/graphql/schema/resolve
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
-import { computeDueWakes } from '../tickers/dueWakes.js';
+import { computeDueWakes, WAKE_SCAN_MAX_ROWS_PER_CHANNEL, WAKE_SCAN_ROWS_PER_CHANNEL } from '../tickers/dueWakes.js';
 import { evaluateDarkWorkers } from './darkWorker.js';
 import { evaluateTeamDark } from './teamDark.js';
 
@@ -53,20 +53,53 @@ async function makeChannel(appId: string, name: string) {
 const preview = (client: PrismaClient, app: App, workerIds: string[], scan?: { pageRows: number; maxRows: number; mentionSearch?: 'index' | 'walk' }) =>
   computeDueWakes({ ctx: { db: client, roles: [] } as unknown as Context, app, reader: { manager: true, userId: null }, requester: { userId: 'platform' }, workerIds, first: 200, now, preview: true, ...(scan ? { scan } : {}) });
 
-/** How many statements `run` sends to the database. */
+const MARKER_SQL = `SELECT 'statements-marker' AS tag`;
+/**
+ * How many statements `run` sends to the database. The engine reports a statement just after it answers, in the order the
+ * statements answered, so a marker statement sent once `run` is done is reported after every statement of `run`: the count
+ * is complete when the marker's report arrives (a signal, not a quiet wait of some length), and the marker is not counted
+ * (#8102 item 3). The marker is told apart by its text.
+ */
 async function statements(run: (client: PrismaClient) => Promise<unknown>): Promise<number> {
   const client = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
   let n = 0;
-  (client as any).$on('query', () => { n++; });
+  let reported!: () => void;
+  const markerReported = new Promise<void>((resolve) => { reported = resolve; });
+  (client as any).$on('query', (e: { query: string }) => {
+    if (e.query.includes(MARKER_SQL)) reported();
+    else n++;
+  });
   try {
     await run(client);
-    // The engine reports a statement just after it answers: wait until no more arrive, however slow the host is.
-    for (let seen = -1; seen !== n;) { seen = n; await new Promise((r) => setTimeout(r, 250)); }
+    await client.$queryRawUnsafe(MARKER_SQL);
+    await markerReported;
     return n;
   } finally {
     await client.$disconnect();
   }
 }
+
+describe('#8156 — the engine reports statements in the order they answered (what `statements` waits on)', () => {
+  it('reports slow statements sent together in answer order, not in send order', async () => {
+    // A pool wider than the statements, so all of them are in flight at once and the slowest is sent first.
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('connection_limit', '6');
+    const client = new PrismaClient({ datasourceUrl: url.toString(), log: [{ emit: 'event', level: 'query' }] });
+    const reported: string[] = [];
+    (client as any).$on('query', (e: { query: string }) => {
+      const tag = /order-probe-(\w+)/.exec(e.query)?.[1];
+      if (tag) reported.push(tag);
+    });
+    try {
+      const sent = [['slow', 0.6], ['middle', 0.3], ['fast', 0.05]] as const;
+      await Promise.all(sent.map(([tag, secs]) => client.$queryRawUnsafe(`SELECT pg_sleep(${secs})::text, 'order-probe-${tag}'`)));
+      await client.$queryRawUnsafe(MARKER_SQL);
+      expect(reported).toEqual(['fast', 'middle', 'slow']);
+    } finally {
+      await client.$disconnect();
+    }
+  });
+});
 
 describe('#7092 — statements do not follow the number of workers, nor the Apps nobody works in', () => {
   it('the due wakes of twelve workers take as many statements as those of two', async () => {
@@ -101,6 +134,15 @@ describe('#7092 — statements do not follow the number of workers, nor the Apps
     const raised = await evaluateTeamDark(db, now);
     expect(raised).toHaveLength(1);
     expect((await db.agentTeamEvent.findUniqueOrThrow({ where: { id: raised[0]! } })).payload).toMatchObject({ reason: 'wake-unacked', oldestWakeAgeSeconds: 90 * 60 });
+  });
+});
+
+describe('#8102 — the statement counter counts every statement of the run and nothing else', () => {
+  it('counts exactly the statements sent, one by one and at once, and not its own marker', async () => {
+    expect(await statements(async () => undefined)).toBe(0);
+    expect(await statements((c) => c.$queryRaw`SELECT 1`)).toBe(1);
+    expect(await statements(async (c) => { for (let i = 0; i < 5; i++) await c.$queryRaw`SELECT ${i}::int`; })).toBe(5);
+    expect(await statements((c) => Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => c.$queryRaw`SELECT ${i}::int`)))).toBe(8);
   });
 });
 
@@ -212,6 +254,56 @@ describe('#7092 — readers far behind do not hide the others\' mentions', () =>
       }
     }
   }, 30_000); // #7235: about 300 sequential writes and 24 preview reads ran 5079 ms under train 141's load (the 5 s default)
+
+  // #8102 item 1: the two `DISTINCT ON`s of the mention search (dueWakes.ts `searchMessages`).
+  // A message can reach one worker through two keys (its token and its id, both named) and can reach two workers; without the
+  // inner `DISTINCT ON (p.i, f.id)` the same message takes two of a worker's `perProbe` slots and pushes the next one out, and
+  // without the outer `DISTINCT ON (q.seq, q.id)` a message that reaches two workers is returned twice.
+  const named = (workerId: string, ...tokens: string[]) => ({ mentions: tokens, teamTagsVersion: 1, teamBroadcastWorkerIds: [workerId] });
+  async function post(channel: { id: string; memoryId: string }, data: object) {
+    await say(channel, [], ago(300));
+    await db.node.updateMany({ where: { messageChannelId: channel.id, seq: (await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).lastSeq! }, data: { data } });
+  }
+
+  it('a message that names a worker by token and by id is one message of its search, not two (inner DISTINCT ON)', async () => {
+    const { app, ids, channel } = await chat(1);
+    for (let i = 0; i < 4; i++) await say(channel, [], ago(400 - i)); // a first page of chatter, full at pageRows 2
+    for (let i = 0; i < 3; i++) await post(channel, named(ids[0]!, 'w0', 'w0'));
+    // One watcher, so `perProbe` is maxRows: two slots. Each of the three messages is found through two keys.
+    const wakes = (await preview(db as never, app, ids, { pageRows: 2, maxRows: 2 })).wakes;
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]).toMatchObject({ workerId: ids[0], wake: { unreadMentions: 2 } });
+  });
+
+  it('a message that names two workers is one message for each, not two (outer DISTINCT ON)', async () => {
+    const { app, ids, channel } = await chat(2);
+    for (let i = 0; i < 4; i++) await say(channel, [], ago(400 - i));
+    await post(channel, { mentions: ['w0', 'w1'] });
+    await post(channel, { mentions: ['w0', 'w1'] });
+    const wakes = (await preview(db as never, app, ids, { pageRows: 2, maxRows: 20 })).wakes;
+    expect(wakes.map((w) => w.workerId).sort()).toEqual([...ids].sort());
+    for (const w of wakes) expect(w.wake.unreadMentions, w.workerId).toBe(2);
+  });
+
+  // #8102 item 2: the limits a request really runs at, not only the small ones the other cases use.
+  it('the scan limits are 5,000 rows a page and 50,000 a channel', () => {
+    expect([WAKE_SCAN_ROWS_PER_CHANNEL, WAKE_SCAN_MAX_ROWS_PER_CHANNEL]).toEqual([5_000, 50_000]);
+  });
+
+  it('at 5,000 rows a page and 50,000 a channel, a mention behind a full first page is found, and the answer is the small limits\'', async () => {
+    const { app, ids, channel } = await chat(2);
+    const filler = Array.from({ length: WAKE_SCAN_ROWS_PER_CHANNEL + 100 }, (_, i) => ({ id: generateId(), memoryId: channel.memoryId, loc: `chats:team:messages:${i + 1}`, name: `${i + 1}`, nodeType: 'chat-message', messageChannelId: channel.id, seq: i + 1, data: { mentions: [] }, createdAt: ago(1_000 - i / 10) }));
+    await db.node.createMany({ data: filler as never });
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: filler.length } });
+    await say(channel, ['w0'], ago(45)); // behind more than a full page of chatter at 5,000
+    const real = { pageRows: WAKE_SCAN_ROWS_PER_CHANNEL, maxRows: WAKE_SCAN_MAX_ROWS_PER_CHANNEL };
+    const atReal = (await preview(db as never, app, ids, real)).wakes;
+    expect(atReal.map((w) => w.workerId)).toEqual([ids[0]]);
+    expect(atReal[0]).toMatchObject({ wake: { unreadMentions: 1 }, timing: { anchorAt: ago(45) } });
+    expect(await preview(db as never, app, ids)).toEqual(await preview(db as never, app, ids, real)); // the default is the real limits
+    const walked = (await preview(db as never, app, ids, { ...real, mentionSearch: 'walk' })).wakes;
+    expect(walked).toEqual(atReal);
+  }, 60_000);
 
   it('a read for a few workers and a read for many both search the mention keys, in one statement', async () => {
     const { app, ids, channel } = await chat(8);

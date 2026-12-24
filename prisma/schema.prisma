@@ -91,18 +91,6 @@ enum Role {
   BILLING
 }
 
-/// Per-App default role assigned to new members when no Agent
-/// `installation_policy.memberRoles` override applies. Free-form
-/// AppMember.role strings (validated against installation_policy) are
-/// distinct from this enum — the enum survives mainly for legacy
-/// App.role storage.
-enum AppMembershipRole {
-  OWNER
-  ADMIN
-  CONTRIBUTOR
-  READER
-}
-
 /// **Deprecated** in favor of App.surfaces (008-agent-installation
 /// R-4). Kept to avoid spurious portal churn; a follow-up cleanup
 /// spec will drop it.
@@ -983,7 +971,7 @@ model Memory {
   /// Free-form structured metadata for this memory — a client-defined
   /// JSON bag with no server-side semantics. Written via the GraphQL
   /// createMemory / updateMemory mutations; surfaced read-only over MCP
-  /// (hadron_list_memories renders it as a `data:` line). The MCP surface has
+  /// (amalit_list_memories renders it as a `data:` line). The MCP surface has
   /// no memory-mutation tool, so writes stay GraphQL-only. NULL when unset.
   data                 Json?
   /// #725 — opt-in per-memory PROPERTY SCHEMA (structured storage): the
@@ -1300,7 +1288,7 @@ model Asset {
   uploadedAt    DateTime        @default(now()) @map("uploaded_at")
   /// fk to User.id — who uploaded. NULL when the asset was created
   /// server-side by an app run with no on-behalf-of user
-  /// (hadron_store_file); the run id is recorded on the asset's
+  /// (amalit_store_file); the run id is recorded on the asset's
   /// reference node and in the audit log.
   uploadedBy    String?         @map("uploaded_by")
   /// Soft-delete marker. Janitor sweeps R2 object + hard-deletes
@@ -1452,7 +1440,7 @@ model Node {
   /// enforced at the API boundary (not as a DB CHECK — caps are
   /// validation, not invariants). Surfacing rules across MCP tools
   /// (find/read/list/validate), the `Source: abstract-fallback` marker
-  /// on `hadron_get_node` content-scope fallback, and the RAG-substrate
+  /// on `amalit_get_node` content-scope fallback, and the RAG-substrate
   /// motivation are documented in spec 031 (FR-005 + edge cases). That
   /// is the load-bearing reference; this comment is the cold-read
   /// pointer for someone scanning the schema.
@@ -1476,8 +1464,8 @@ model Node {
   /// checked against it; that reads as unverified, not as verified).
   /// NULL is a clean state only when the node has no abstract, or no
   /// content for the abstract to describe. Surfaced by
-  /// `hadron_get_node`'s `Source: abstract-stale` marker and
-  /// `hadron_validate`'s `[stale-abstract]` warning. System-managed:
+  /// `amalit_get_node`'s `Source: abstract-stale` marker and
+  /// `amalit_validate`'s `[stale-abstract]` warning. System-managed:
   /// never settable via GraphQL `NodeInput`.
   ///
   /// Until #1232 this said staleness required the value to be
@@ -1501,7 +1489,7 @@ model Node {
   embeddingAttempts   Int                 @default(0) @map("embedding_attempts")
   /// Passage chunks omitted by the per-node cap (#887); NULL when not truncated.
   embeddingTruncatedChunks Int? @map("embedding_truncated_chunks")
-  /// Last embed error (diagnosability; surfaced by hadron_validate).
+  /// Last embed error (diagnosability; surfaced by amalit_validate).
   embeddingError      String?             @map("embedding_error")
   /// Number of input tokens.
   tokens              Int?
@@ -1511,11 +1499,11 @@ model Node {
   properties          Json?
   /// Structured JSON on the node; used for template-variable
   /// resolution, user profiles, extracted facts, reference metadata.
-  /// Returned by `hadron_get_node`; written by `hadron_update_node`
-  /// (replaces the bag) or `hadron_update_node_data` (shallow merge).
+  /// Returned by `amalit_get_node`; written by `amalit_update_node`
+  /// (replaces the bag) or `amalit_update_node_data` (shallow merge).
   data                Json?
   /// Sort order among sibling nodes (lower values come first); used
-  /// by `hadron_get_next_node` and portal drag-and-drop reordering.
+  /// by `amalit_get_next_node` and portal drag-and-drop reordering.
   seq                 Int?
   /// #1430 paged attention: the owning Channel for chat-message transcript
   /// rows — stamped in the append transaction, providing a Channel-local
@@ -2122,6 +2110,12 @@ model Session {
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
+  /// #7987 (account usage S2; the draft account-use attribution rule, Holger's QWL answer A): the subscription account this
+  /// session runs on, as the label the host's collector uses (hrn:node:hadronmemory.com:specs:cor:agt:140:01: at most 64 bytes, no @, no control character).
+  /// Written once, by the start that creates the session, and never changed after: a resume neither overwrites nor fills it, so
+  /// every use of the session is attributed to its start account. Null when the start named none, and on every session from
+  /// before the column (no backfill).
+  accountLabel      String?           @map("account_label") @db.VarChar(64)
   /// #1709 (hrn:node:hadronmemory.com:specs:cor:agt:070:08; Holger via Vera #10773) — a host-launched session:
   /// the host that started it, the `worker.start` operation, the task it was
   /// launched for (none for a manager's start without one), and who issued the
@@ -2167,7 +2161,7 @@ model Session {
   /// never a credential and a pure App key (no user) cannot name a session by it. Null for a session with no user and
   /// for every row from before this column.
   handle            String?
-  /// #5857: the organization / scope this session selected through `hadron_set_active_org` / `_scope` on the sessionless
+  /// #5857: the organization / scope this session selected through `amalit_set_active_org` / `_scope` on the sessionless
   /// path (the session's App and memory are `appId` / `memoryId`). Plain pointers, re-authorized on every load like
   /// a stored client selection: a storage row is never a grant. Null when none was selected.
   selectedOrganizationId String?      @map("selected_organization_id")
@@ -2222,7 +2216,7 @@ model Session {
   /// #451: agent and memory deletes null these FKs (SET NULL); each needs its own leading index.
   @@index([agentId])
   @@index([memoryId])
-  /// #1016 — the "what am I driving?" read (`hadron_whoami`), which filters
+  /// #1016 — the "what am I driving?" read (`amalit_whoami`), which filters
   /// `userId` alone and orders by `startedAt`. `[appId, userId]` cannot serve
   /// it: Postgres will not seek on a composite index's SECOND column, so the
   /// planner fell back to the `[startedAt]` index and scanned the global
@@ -2558,6 +2552,12 @@ model Agent {
   /// float drift. Default 100 keeps the count rule as it was. Written by whoever manages the Agent, like `openTaskLimit`;
   /// `chk_agents_waiting_task_weight` keeps it from 10 (0.10) to 100 (1.00).
   waitingTaskWeightHundredths Int      @default(100) @map("waiting_task_weight_hundredths")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed, unminted): the weight
+  /// expression, a JSONLogic expression as text, judged per open task by the edge-condition engine against the platform's
+  /// own facts of the task and its own weight, never its `properties` (Holger, QWX A). Null (the default) is slice 1's
+  /// rule. Written by whoever manages the Agent, like `openTaskLimit`; read back only by them. Validated on write
+  /// (src/modules/proj/lib/agentTasks/taskWeight.ts); `chk_agents_weight_expression_length` keeps it to 2,000 characters.
+  weightExpression      String?         @map("weight_expression")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.
@@ -2755,9 +2755,10 @@ model AgentMemoryItem {
   /// the Agent can write to this memory.
   role      String    @default("read")
   /// #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09, hrn:node:hadronmemory.com:specs:cor:cht:020:01): the
-  /// retrieval mark. A server-owned chat turn of this Agent searches the marked memory as well as the chat's home
-  /// memory, read as the turn's principal. Set on attach or re-role, under the item's own gate; it limits and never
-  /// grants.
+  /// retrieval mark, false by default. When true, a chat turn that the server runs for this Agent searches this memory
+  /// too, besides the chat's home memory, and reads it as the person or key behind that turn. The mark only adds a
+  /// memory to the search; it never gives the turn access to a memory its principal cannot read. It is set when the
+  /// memory is attached or its role changes, under the item's own gate.
   retrieval Boolean   @default(false)
   createdAt DateTime  @default(now()) @map("created_at")
   createdBy String?   @map("created_by")
@@ -4300,9 +4301,6 @@ model App {
   /// in a follow-up cleanup spec (per 008 R-4); kept in place to
   /// avoid spurious portal churn.
   appType                           AppType              @default(WORKSTATION) @map("app_type")
-  /// Default member role applied when the Agent's
-  /// `installation_policy.memberRoles` doesn't apply.
-  role                              AppMembershipRole    @default(READER)
   description                       String?
   /// Tools this App's agent can access; default `[]`.
   agentTools                        String[]             @default([]) @map("agent_tools")
@@ -4496,7 +4494,7 @@ model App {
 ///   resolves the caller to the App. What the App may then read and write is decided by the access rules
 ///   (src/mcp/access-control.ts).
 /// - A key with `revokedAt` set no longer authenticates. `lastUsedAt` records the last use.
-/// - The CLI keeps the key in the `appKey` field of `.hadron/config.json`.
+/// - The CLI keeps the key in the `appKey` field of `.amalit/config.json` (or `.hadron/config.json`, which is still read).
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:05.
 model AppKey {
@@ -4988,6 +4986,21 @@ model Worker {
   /// a record of who acted, like `retiredBy`.
   leaveAloneBy     String?   @map("leave_alone_by")
   leaveAloneAt     DateTime? @map("leave_alone_at")
+  /// #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 and hrn:node:hadronmemory.com:specs:cor:agt:070:08, "A
+  /// worker's own lifecycle"; Holger QDU, 2026-12-07) — the worker's own lifecycle. Null (the default) follows its
+  /// Agent's `lifecycle`; set, it wins over the Agent's for this worker only. Every reader takes the EFFECTIVE value
+  /// (src/modules/platform/lib/workerLifecycle.ts: this column when set, else the Agent's): the desired state, the
+  /// session end and the agentless end, the start's run settings and args, the matcher's launch rule, the ticker
+  /// refusal and the due wakes. The context cap and reset-after-task keep following the Agent (Holger QDT, 2026-12-07:
+  /// "only whether it runs"). Set and cleared by whoever manages the App (`setWorkerLifecycle`), each change one
+  /// `worker.lifecycle-changed` team event.
+  lifecycleOverride     AgentLifecycle?        @map("lifecycle_override")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — the worker's own
+  /// open-task limit, which can only LOWER its Agent's (`Agent.openTaskLimit`): a write above the Agent's current limit is
+  /// refused. The limit that applies is the lesser of the two; a later lowering of the Agent's does not rewrite this. Null
+  /// (the default) follows the Agent. Set and cleared by whoever manages the App (`setWorkerOpenTaskLimit`).
+  /// `chk_workers_open_task_limit` keeps it from 1 to 100.
+  openTaskLimit         Int?                   @map("open_task_limit")
   /// #4291 (decisions 2 and 8) — the worker's record of its run settings: the family, model and effort its session last
   /// reported, one value each and no history. A REPORT, not a control: written only from a session's bind or report
   /// (src/lib/agentTasks/runSettings.ts `recordRunSettings`), never cleared by a null, kept when the worker unbinds. A
@@ -6391,7 +6404,7 @@ enum AppRunTriggerKind {
   WEBHOOK
   MANUAL
   INTEGRATION
-  /// Fan-out (plan-spawn): child + callback runs minted by hadron_spawn;
+  /// Fan-out (plan-spawn): child + callback runs minted by amalit_spawn;
   /// triggerId carries the parent run id.
   SPAWN
 }
@@ -6477,7 +6490,7 @@ model AppRun {
   /// aborted (it gets no `hops` element) still shows what it saw. The blocks seen by hop n are the last entry with
   /// hop <= n. Run progress, readable by the run read gate; deliberately NOT part of the immutable boot record.
   derivedLog           Json?             @map("derived_log")
-  /// PARENT-side fan-out state (plan-spawn D-SP-1): set by hadron_spawn —
+  /// PARENT-side fan-out state (plan-spawn D-SP-1): set by amalit_spawn —
   /// {processItem, itemKey, callback?, itemCallback?, total, dispatching?,
   /// callbackFiredAt?}. Its own column, NOT `data`: the parent's envelope
   /// checkpoint would clobber a mid-hop write there. callbackFiredAt is the
@@ -7094,14 +7107,14 @@ model McpSessionState {
   /// rename cannot strand it. The URN is resolved on read.
   memoryId       String? @map("memory_id")
   /// Spec 049 Phase 1 (D-2026-09-13-003) — the EXPLICITLY selected active
-  /// organization (`hadron_set_active_org`), or NULL if none. Distinct from
+  /// organization (`amalit_set_active_org`), or NULL if none. Distinct from
   /// the App's organization, which is derived from `appId` at read time and
   /// outranks this in the resolution ladder (`src/lib/auth/activeOrg.ts`).
   /// Re-authorized against current org membership on every read — a stored
   /// selection is a cache of a choice, never a grant.
   organizationId String? @map("organization_id")
   /// Spec 049 Phase 3 (D-2026-09-13-002) — the session's ACTIVE SCOPE
-  /// (`hadron_set_active_scope`): rung 2 of the search ladder, outranked only
+  /// (`amalit_set_active_scope`): rung 2 of the search ladder, outranked only
   /// by a scope named in the call. Re-authorized (readable) on every read.
   scopeId        String? @map("scope_id")
 
@@ -8097,6 +8110,12 @@ model AgentTask {
   /// cancelled or backlog child blocks it). Off for every existing row; set through the edit gate of
   /// hrn:node:hadronmemory.com:specs:cor:agt:050:09.
   finishWithChild      Boolean   @default(false) @map("finish_with_child")
+  /// #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — the task's own weight
+  /// (`AgentTask.weight`), in HUNDREDTHS (100 = 1.00): an input of the assignee's Agent's weight expression. Written only
+  /// by the task's current assignee while the task is open (`setAgentTaskWeight`). Any change of assignee resets it to
+  /// 100 (trg_agent_tasks_weight_reset_on_assignee): it was the previous assignee's own statement.
+  /// `chk_agent_tasks_weight_hundredths` keeps it from 10 to 10,000.
+  weightHundredths     Int       @default(100) @map("weight_hundredths")
   /// #4856 (Holger's ruling (a), 2026-11-30; refines hrn:node:hadronmemory.com:specs:cor:agt:050:08): the end conditions
   /// the task's owner states for it, each a stored word of src/lib/agentTasks/endConditions.ts (pr_frozen, seats_started;
   /// chk_agent_tasks_end_conditions). A finish is refused TASK_END_CONDITION_UNMET while one does not hold. Empty for every
@@ -9460,7 +9479,9 @@ model ResumeClaim {
 ///   included, ends it in its own transaction. After an account merge the merged-away person's is refused at its check,
 ///   because the session moved to the survivor and the credential did not.
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
-/// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
+/// - Accepted at the token step only while `WORKER_SESSION_CREDENTIAL_ENABLED` is on (#1880 S3; off by default). The first
+///   switch-on ends every credential issued before it (WorkerSessionCredentialSwitchOn). A dormant session's is refused and
+///   not ended.
 ///
 /// Background: #1880, #6369.
 model WorkerSessionCredential {
@@ -9494,6 +9515,22 @@ model WorkerSessionCredential {
   @@index([sessionId])
   @@index([workerId])
   @@map("worker_session_credentials")
+}
+
+/// The moment this platform first accepted worker session credentials (#1880 S3). ONE platform-wide row (id `platform`,
+/// a CHECK in prisma/worker-session-credential-invariants.sql), no relationships.
+///
+/// Behaviour: written once, by `recordCredentialSwitchOn` (src/modules/platform/lib/workerSessionCredential.ts), in the
+/// transaction that ends every credential issued before it. Meant to be kept: if the row is removed, the next process
+/// that starts or presents a credential with the switch on records a new one and ends every live credential. The row is
+/// held to its one id by a CHECK, and by nothing else (no trigger refuses an UPDATE or a DELETE; #7702 item 2 chose to say
+/// so rather than add one, so an operator can still reset it on purpose). A process that has already seen the row does not
+/// read it again, so a removal reaches it only at its next start.
+model WorkerSessionCredentialSwitchOn {
+  id        String   @id
+  firstOnAt DateTime @map("first_on_at")
+
+  @@map("worker_session_credential_switch_on")
 }
 
 /// A single-use proof that a host hands to the agent it starts, so that the agent can open an ordinary worker
@@ -9689,16 +9726,20 @@ model HostKeyUse {
   /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
   /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
   /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there) |
-  /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null).
+  /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null). |
+  /// `call` (#7866: an answered root field of a GraphQL request that no door recorded, written by the central recorder at the request settle; `count` null, never refused).
   action       String
-  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every distinct action one GraphQL request took, first
-  /// use first; `action` is the first of them. Null on a row written before #6234, or outside a GraphQL request (an MCP
-  /// tool call, a direct call): such a row reads as its one `action`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every distinct action one GraphQL request took, first use
+  /// first; `action` is the first of them. The column is a nullable list of text (`text[]`); Prisma has no optional list,
+  /// so this line reads `String[]`. It is NULL on a row written before #6234 and on a use outside a GraphQL request (an
+  /// MCP tool call, a direct call); an empty list is never stored. A reader takes a NULL list as the row's one `action`.
   actions      String[]
   operationId  String?  @map("operation_id")
-  /// #6234 (Peter, team chat #193317, on QEG A): every operation one GraphQL request's root fields named, in root-field
-  /// order, no repeats; `operationId` is the first. Null when the use named none, on a row written before #6234, or outside
-  /// a GraphQL request: such a row reads as its one `operationId`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every operation one GraphQL request's root fields named, in
+  /// root-field order, no repeats; `operationId` is the first. Like `actions`, a nullable list of text (`text[]`) that
+  /// this line reads as `String[]`. It is NULL when the use named no operation, on a row written before #6234, and on a
+  /// use outside a GraphQL request; an empty list is never stored. A reader takes a NULL list as the row's one
+  /// `operationId`, or as no operation when that is NULL too.
   operationIds String[] @map("operation_ids")
   count        Int?
   /// #1881 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Holger #10849): the refusal's code when the call
@@ -10452,9 +10493,8 @@ model AgentTaskStopHold {
 /// Behaviour:
 /// - `name` comes from a closed list (CHECK `chk_app_grants_shape`, prisma/ticker-invariants.sql):
 ///   `ticker.subscribe-workers` lets the worker subscribe other workers to tickers, and lets its `@all` and
-///   `@team` mentions wake everyone at once when a person is behind its session; `workers.staff` lets the
-///   worker's session use the staffing calls, and `app.members` the member calls, without a per-call
-///   instruction from its holder. In each case the holder must still have the right.
+///   `@team` mentions wake everyone at once when a person is behind its session; the holder must still have the
+///   right. (`workers.staff` and `app.members` were names here until #6242; they are signed Grant actions only.)
 /// - There is at most one live row per App, worker and name (partial index `app_grants_live_uniq`). A row is
 ///   live while `revokedAt` is null; revoking keeps the row.
 /// - Only whoever manages the App gives or revokes a grant, and giving is done by a person as themselves. A
@@ -11589,13 +11629,17 @@ model GrantEvent {
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
   /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
-  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event, on a use no door described,
+  /// and on a USE event whose note a manager blanked (then `detail_blanked_at` and `detail_blanked_by_user_id` are set).
   detail       String?
-  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHB and QHM answer A): when whoever manages the App blanked this USE
-  /// event's note (database clock), and who. Both NULL, or both set on a USE event whose detail is NULL (chk_grant_events_shape);
-  /// set once, by the one UPDATE hadron_append_only_grant_event admits, and never changed again. The blanker carries no foreign
-  /// key, like the other actor ids of this sealed history.
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): when whoever manages the App blanked this USE event's note, by
+  /// the database clock; NULL while the note stands. Set together with `detail_blanked_by_user_id` (both NULL, or both set
+  /// on a USE event whose `detail` is NULL: chk_grant_events_shape), by the one UPDATE hadron_append_only_grant_event
+  /// admits, and never changed again.
   detailBlankedAt       DateTime? @map("detail_blanked_at") @db.Timestamp(3)
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): the id of the person who blanked this USE event's note; NULL
+  /// while the note stands. It carries no foreign key, like the other actor ids of this sealed history, and the API shows
+  /// it to a manager of the App only.
   detailBlankedByUserId String?   @map("detail_blanked_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -11786,11 +11830,16 @@ model WakeCeilingEpisode {
   @@map("wake_ceiling_episodes")
 }
 
-/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, a server that lacks a
-/// recorded module refuses, and one that has a module not recorded yet adds it. Nothing removes a row today: removing a
-/// module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
+/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, before any route or
+/// job exists, a server compares the names of the modules it has with these rows. If a row names a module this server does
+/// not have, it refuses to start and changes nothing (MissingInstalledModulesError, src/modules/auth/lib/installedModules.ts):
+/// that module's data would be unprotected. Otherwise it adds a row for each of its modules not recorded yet. Nothing removes
+/// a row today: removing a module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in
+/// `src/composition/modules.ts`.
 model InstalledModule {
+  /// The module's name, one of `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
   name        String   @id
+  /// When the row was added: the first start of a server that has this module.
   installedAt DateTime @default(now()) @map("installed_at")
 
   @@map("installed_modules")

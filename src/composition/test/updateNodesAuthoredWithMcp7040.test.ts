@@ -1,4 +1,4 @@
-/** #7040 — `hadron_update_nodes` takes the batch's one `authoredWith` and hands it to the `updateNodes` door. */
+/** #7040 — `amalit_update_nodes` takes the batch's one `authoredWith` and hands it to the `updateNodes` door. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -20,10 +20,10 @@ beforeEach(async () => {
   memoryId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'mcp7040.example:mem', name: 'mem', class: 'knowledge' } })).id;
 });
 
-describe('hadron_update_nodes authoredWith (#7040)', () => {
+describe('amalit_update_nodes authoredWith (#7040)', () => {
   it('passes the claim through: it is recorded on every node it writes', async () => {
     const a = await mk('a');
-    const text = await mcp().callToolText('hadron_update_nodes', {
+    const text = await mcp().callToolText('amalit_update_nodes', {
       urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith: { task: 'none', reason: 'triage by hand' },
     });
     expect(text).toContain('1 updated');
@@ -32,7 +32,7 @@ describe('hadron_update_nodes authoredWith (#7040)', () => {
 
   it('a claim the door refuses refuses the whole call and writes nothing', async () => {
     const a = await mk('a');
-    const text = await mcp().callToolText('hadron_update_nodes', {
+    const text = await mcp().callToolText('amalit_update_nodes', {
       urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith: { task: generateId(), revision: 1 },
     });
     expect(text).not.toContain('updated,');
@@ -43,7 +43,7 @@ describe('hadron_update_nodes authoredWith (#7040)', () => {
   // #7267 item 3 — clients branch on the code, so it is pinned beside the message.
   it('the refusal carries the TASK_USED_NOT_IN_LIST code, not only its message', async () => {
     await mk('a');
-    const res = await mcp().callTool('hadron_update_nodes', {
+    const res = await mcp().callTool('amalit_update_nodes', {
       urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith: { task: generateId(), revision: 1 },
     }) as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error?: { code?: string } } };
     expect(res.isError).toBe(true);
@@ -52,15 +52,15 @@ describe('hadron_update_nodes authoredWith (#7040)', () => {
   });
 
   // #7267 item 5 — a NUL byte in the claim is the caller's malformed text: a typed refusal on both tools, nothing written.
-  // `hadron_update_nodes` answers an error result naming the fault; `hadron_update_node` throws the resolver's BAD_USER_INPUT.
+  // `amalit_update_nodes` answers an error result naming the fault; `amalit_update_node` throws the resolver's BAD_USER_INPUT.
   const NUL_CLAIMS = [
     [{ task: 'none', reason: 'triage\u0000' }, 'authoredWith.reason'],
     [{ task: 'x\u0000y', revision: 1 }, 'authoredWith.task'],
   ] as const;
 
-  it.each(NUL_CLAIMS)('hadron_update_nodes refuses a NUL byte in %j as a shape fault, naming %s', async (authoredWith, field) => {
+  it.each(NUL_CLAIMS)('amalit_update_nodes refuses a NUL byte in %j as a shape fault, naming %s', async (authoredWith, field) => {
     const a = await mk('a');
-    const res = await mcp().callTool('hadron_update_nodes', {
+    const res = await mcp().callTool('amalit_update_nodes', {
       urns: [urn('a')], nodeType: 'info', reason: 'retype', authoredWith,
     }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(res.isError).toBe(true);
@@ -68,9 +68,9 @@ describe('hadron_update_nodes authoredWith (#7040)', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('note');
   });
 
-  it.each(NUL_CLAIMS)('hadron_update_node refuses a NUL byte in %j with BAD_USER_INPUT (%s)', async (authoredWith) => {
+  it.each(NUL_CLAIMS)('amalit_update_node refuses a NUL byte in %j with BAD_USER_INPUT (%s)', async (authoredWith) => {
     const a = await mk('a');
-    await expect(mcp().callTool('hadron_update_node', { urn: urn('a'), content: 'changed', reason: 'edit', authoredWith }))
+    await expect(mcp().callTool('amalit_update_node', { urn: urn('a'), content: 'changed', reason: 'edit', authoredWith }))
       .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
   });

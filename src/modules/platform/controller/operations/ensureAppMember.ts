@@ -202,7 +202,7 @@ export async function ensureAppMember(
   // A transaction-scoped lock needs a transaction: run in the caller's, or
   // open one.
   if ('$transaction' in db && typeof db.$transaction === 'function') {
-    return (db as PrismaClient).$transaction((tx) => admit(tx), ctx.createOnly ? { isolationLevel: 'ReadCommitted' } : undefined);
+    return db.$transaction((tx) => admit(tx), ctx.createOnly ? { isolationLevel: 'ReadCommitted' } : undefined);
   }
   return admit(db as Prisma.TransactionClient);
 }

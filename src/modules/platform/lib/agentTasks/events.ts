@@ -831,6 +831,28 @@ export async function appendLeaveAloneChangedEvent(
   });
 }
 
+/**
+ * #6211 (cor:agt:050:10 and cor:agt:070:08, "A worker's own lifecycle"): one `worker.lifecycle-changed` event per
+ * change of a worker's own lifecycle, in the write's own transaction. The old and the new value only (null: the worker
+ * follows its Agent), never a reason text (cor:agt:050:11, ids only). A write that changes nothing records none.
+ */
+export async function appendWorkerLifecycleChangedEvent(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; actor: EventActor; workerId: string; from: string | null; to: string | null },
+): Promise<void> {
+  await tx.agentTeamEvent.create({
+    data: {
+      appId: args.appId,
+      type: 'worker.lifecycle-changed',
+      actorUserId: args.actor.userId,
+      actorWorkerId: args.actor.workerId,
+      actorAgentId: args.actor.agentId,
+      subjectWorkerId: args.workerId,
+      payload: { from: args.from, to: args.to },
+    },
+  });
+}
+
 /** #4224 (S3 of #4229): one `team.sweep-mode-changed` event per change of the App's sweep mode: from and to. */
 export async function appendSweepModeChangedEvent(
   tx: Prisma.TransactionClient,
@@ -938,6 +960,10 @@ export type ManagerAct =
   | 'app.ticker-settings' | 'app.delivery-settings' | 'team.pause' | 'team.resume' | 'wake.read'
   // #4224 (S3 of #4229): the leave-alone marker and the App's sweep mode.
   | 'worker.leave-alone' | 'app.sweep-mode'
+  // #6211: a worker's own lifecycle.
+  | 'worker.lifecycle'
+  // #6114: a worker's own open-task limit.
+  | 'worker.open-task-limit'
   // #4222: the host-setup doors (which workers a host runs, and the App's switch for it).
   | 'host-setup.assign' | 'host-setup.unassign' | 'host-setup.source'
   // #5259: a host's settings (joining and removing a host are person-only, so they record no instructed act).

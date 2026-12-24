@@ -62,8 +62,8 @@ const mcpUrn = (loc: string): string => {
 const runTask = async (loc: string, ctx: Context): Promise<string> =>
   (await resolvers.Mutation.runTask({}, { nodeRef: `hrn:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, ctx)) as string;
 const renders = [
-  ['hadron_run_action', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('hadron_run_action', { urn: mcpUrn(loc), args: { subject: 'x' } })],
-  ['hadron_run_task (render path)', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('hadron_run_task', { urn: mcpUrn(loc), args: { subject: 'x' } })],
+  ['amalit_run_action', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('amalit_run_action', { urn: mcpUrn(loc), args: { subject: 'x' } })],
+  ['amalit_run_task (render path)', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('amalit_run_task', { urn: mcpUrn(loc), args: { subject: 'x' } })],
   ['renderRunNode', async (loc: string) => (await resolvers.Query.renderRunNode({}, { nodeRef: `hrn:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, callerCtx())) as string],
   ['runTask without appRef (render)', (loc: string) => runTask(loc, callerCtx())],
 ] as const;
@@ -208,7 +208,7 @@ describe('#4689 the guards a foreign follow keeps (cor:dmo:150:05, hadron-intern
   // Readable, unreadable and missing cost the same lookups, so the lookup limit is no existence oracle: at every bound
   // the three either all resolve or all refuse, on a render and on an execution.
   const surfaces = [
-    ['render (hadron_run_action)', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('hadron_run_action', { urn: mcpUrn(loc), args: { subject: 'x' } })],
+    ['render (amalit_run_action)', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('amalit_run_action', { urn: mcpUrn(loc), args: { subject: 'x' } })],
     ['execution (run principal)', (loc: string) => runTask(loc, principalCtx(true)).catch((e: { message: string; extensions?: { code?: string } }) => `refused: ${e.extensions?.code} ${e.message}`)],
   ] as const;
   it.each(surfaces)('%s: at every lookup bound a readable, an unreadable and a missing foreign target refuse alike', async (_name, call) => {

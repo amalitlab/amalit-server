@@ -3,7 +3,6 @@
  * The manager arm preserves the existing Agent ownership gate.
  * Caps report existing writes; callers use presence for record admission.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { getAppMemoryCandidates, participantSystemMemoryFolds } from './appIdFold.js';
@@ -12,9 +11,10 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
 import { installMemoryAudience } from './installMemory.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
 import type { GrantPrincipal, SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function systemMemoryReadGrants(
-  db: PrismaClient,
+  db: DbClient,
   principal: GrantPrincipal,
   memoryId: string,
   batch?: SystemMemoryGrantBatch,
@@ -127,7 +127,7 @@ export async function systemMemoryReadGrants(
  * with NO read cap: the record is findable and deletable, never readable.
  */
 async function installMemoryGrants(
-  db: PrismaClient,
+  db: DbClient,
   principal: { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null },
   memory: { id: string; class: string; appId: string | null; installOfAgentId: string | null; isInstallMemory: boolean; organizationId: string | null; ownerUserId: string | null },
 ): Promise<GrantWithCaps[]> {

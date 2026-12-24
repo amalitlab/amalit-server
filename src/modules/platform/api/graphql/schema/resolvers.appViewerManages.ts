@@ -11,6 +11,7 @@
 
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
+import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 export { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesAppBatch } from '../../../lib/auth/appManagement.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -44,7 +45,9 @@ async function evaluate(ctx: Context, cache: ViewerManagesCache, ids: string[]):
     .then((u) => (u && !u.deletedAt ? { roles: u.roles as string[] } : null)));
   const result = new Map<string, boolean>(ids.map((id) => [id, false]));
   if (!actor) return result;
-  const caller = { db: ctx.db, userId: ctx.userId, impersonation: ctx.impersonation, roles: actor.roles };
+  // #7701 item 3 (#1880 QMD): the copy carries the worker credential, and the platform roles read again from the user row
+  // are the HOLDER's, which a credential (or an impersonated session) never carries.
+  const caller = { db: ctx.db, userId: ctx.userId, impersonation: ctx.impersonation, workerCredential: ctx.workerCredential, roles: carriesNoPlatformRole(ctx) ? [] : actor.roles };
   for (let i = 0; i < ids.length; i += APP_CHUNK) {
     // Fresh identity, ownership and liveness: not a projection the caller supplied.
     const apps = await ctx.db.app.findMany({

@@ -1,5 +1,5 @@
 /**
- * #725 — the objectType collection facet on the MCP hadron_find_nodes tool.
+ * #725 — the objectType collection facet on the MCP amalit_find_nodes tool.
  * (MCP write of objectType arrives with the schema/validation phase; here we
  * pin the read/filter surface agents use to list a collection.)
  */
@@ -15,7 +15,7 @@ let adminId: string;
 let memUrn: string;
 let memId: string;
 const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('hadron_find_nodes', args);
+const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('amalit_find_nodes', args);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -34,7 +34,7 @@ beforeEach(async () => {
   await mk('plain', null);
 });
 
-describe('hadron_find_nodes — objectType facet (#725)', () => {
+describe('amalit_find_nodes — objectType facet (#725)', () => {
   it('survey/browse filters to a single collection', async () => {
     const text = await call({ query: '*', memoryUrn: memUrn, objectType: 'competitor' });
     expect(text).toContain('c.letta');

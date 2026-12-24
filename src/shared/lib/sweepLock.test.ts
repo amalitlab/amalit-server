@@ -14,7 +14,9 @@ import { Client } from 'pg';
 import { PrismaClient } from '../../generated/prisma/index.js';
 import { db } from '../integrations/db/client.js';
 import { sweepLockKey, withSweepLock } from './sweepLock.js';
+import { newWorkScope, runInWorkScope } from './telemetry/workScope.js';
 import { runAnonymousCleanupTick } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
+import { scratchDbName } from '../test/dbWorkers.js';
 
 function deferred() {
   let resolve!: () => void;
@@ -114,7 +116,7 @@ describe('withSweepLock (#445)', () => {
 
   it('counts only this database: the same name held in another database is neither counted nor a candidate to terminate', async () => {
     const key = sweepLockKey('test-other-database');
-    const other = `hadron_sweeplock445_${process.pid}_${Date.now()}`;
+    const other = scratchDbName('sweeplock');
     await db.$executeRawUnsafe(`CREATE DATABASE "${other}"`);
     const url = new URL(process.env.DATABASE_URL!);
     url.pathname = `/${other}`;
@@ -186,6 +188,35 @@ describe('withSweepLock (#445)', () => {
       process.env.DATABASE_URL = real;
       logged.mockRestore();
     }
+  });
+
+  it('#8039: a lock that cannot be taken marks the enclosing job pass failed; a lock held elsewhere does not', async () => {
+    const real = process.env.DATABASE_URL;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failed = newWorkScope('job');
+    try {
+      process.env.DATABASE_URL = 'postgresql://nobody@127.0.0.1:1/none';
+      expect(await runInWorkScope(failed, () => withSweepLock('test-connect-fail-8039', async () => {}))).toEqual({ ran: false });
+    } finally {
+      if (real === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = real;
+      logged.mockRestore();
+    }
+    // The connection's error code, never undefined (ok) or lock_held: the pass is written as failed (#7100).
+    expect(failed.outcome).toBe('ECONNREFUSED');
+
+    const held = deferred();
+    const release = deferred();
+    const holder = withSweepLock('test-held-8039', async () => { held.resolve(); await release.promise; });
+    await held.promise;
+    const skipped = newWorkScope('job');
+    try {
+      expect(await runInWorkScope(skipped, () => withSweepLock('test-held-8039', async () => {}))).toEqual({ ran: false });
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    expect(skipped.outcome).toBeNull();
   });
 
   it('skips this tick, and returns, when the connection stalls with no answer (bounded connect)', async () => {

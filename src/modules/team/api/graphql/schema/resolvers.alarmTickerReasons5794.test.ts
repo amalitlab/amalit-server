@@ -37,6 +37,17 @@ async function expectBadInput(p: Promise<unknown>, text?: RegExp) {
   }
 }
 
+/**
+ * #6511: the github ids this file gives its users, distinct BY CONSTRUCTION. Each slot draws from a band of its own (the
+ * admin's 500 ids, then 1,000 for each numbered user), so no two slots can collide whatever the draws are; the random part
+ * only keeps a leftover row of an earlier run from colliding with a new one.
+ */
+const ADMIN_BAND = { first: 5_794_000, width: 500 } as const;
+const USER_BAND_FIRST = 5_794_500;
+const USER_BAND_WIDTH = 1_000;
+const adminGithubId = (): number => ADMIN_BAND.first + Math.floor(Math.random() * ADMIN_BAND.width);
+const userGithubId = (n: number): number => USER_BAND_FIRST + n * USER_BAND_WIDTH + Math.floor(Math.random() * USER_BAND_WIDTH);
+
 let org: { id: string; urn: string };
 let admin: { id: string };
 let teamAgent: { id: string };
@@ -47,7 +58,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   org = await db.organization.create({ data: { id: generateId(), name: 'at-org', urn: `at-org-${suffix}.com` } });
-  admin = await db.user.create({ data: { id: generateId(), githubId: 5_794_000 + Math.floor(Math.random() * 100_000), githubUsername: `at-${suffix}`, roles: ['READER'] }, select: { id: true } });
+  admin = await db.user.create({ data: { id: generateId(), githubId: adminGithubId(), githubUsername: `at-${suffix}`, roles: ['READER'] }, select: { id: true } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   teamAgent = { id: (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(admin.id))).id };
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
@@ -157,7 +168,7 @@ describe('update: partial updates preserve the other partition', () => {
 
 describe('adding an alarm reason is a wider edit (cor:agt:080:20; Rook SEC10 P3-2 on #5836)', () => {
   it('a non-manager owner cannot add an alarm reason to a ticker another holder\'s worker is subscribed to', async () => {
-    const mkUser = (n: number) => db.user.create({ data: { id: generateId(), githubId: 5_794_500 + n + Math.floor(Math.random() * 1000), githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
+    const mkUser = (n: number) => db.user.create({ data: { id: generateId(), githubId: userGithubId(n), githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
     const [owner, other] = [await mkUser(1), await mkUser(2)];
     await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
     await db.appMember.create({ data: { appId: app.id, userId: other.id, role: 'member' } });
@@ -223,11 +234,32 @@ describe('MCP parity: the tools take alarmReasons and pass them to the same reso
     expect(mcpTickerInput({ alarmReasons: [] })).toEqual({ alarmReasons: [] });
   });
 
-  it('hadron_ticker_create / _update and the template tools declare alarmReasons', () => {
+  it('amalit_ticker_create / _update and the template tools declare alarmReasons', () => {
     const src = readFileSync(new URL('../../../mcp/tickerTools.ts', import.meta.url), 'utf8');
     for (const shape of ['SHAPE_HADRON_TICKER_CREATE', 'SHAPE_HADRON_TICKER_UPDATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE', 'SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE']) {
       const body = src.slice(src.indexOf(`const ${shape} = {`));
       expect(body.slice(0, body.indexOf('\n};'))).toContain('alarmReasons');
+    }
+  });
+});
+
+describe('the github ids of this file never collide (#6511)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // Every id a slot can draw, over a grid of Math.random values fine enough to reach every integer of the widest range.
+  const everyId = (draw: () => number): Set<number> => {
+    let next = 0;
+    vi.spyOn(Math, 'random').mockImplementation(() => next);
+    const ids = new Set<number>();
+    for (let i = 0; i < 100_000; i++) { next = (i + 0.5) / 100_000; ids.add(draw()); }
+    return ids;
+  };
+
+  it('the admin and users 1 and 2 can never be given the same github id, whatever Math.random returns', () => {
+    const slots = { admin: everyId(adminGithubId), user1: everyId(() => userGithubId(1)), user2: everyId(() => userGithubId(2)) };
+    const names = Object.keys(slots) as (keyof typeof slots)[];
+    for (const [x, a] of names.entries()) for (const b of names.slice(x + 1)) {
+      expect([...slots[a]].filter((id) => slots[b].has(id)), `${a} and ${b}`).toEqual([]);
     }
   });
 });

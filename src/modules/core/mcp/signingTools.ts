@@ -10,6 +10,7 @@ import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { signingFieldResolvers, signingMutations, signingQueries } from '../api/graphql/schema/resolvers.signing.js';
 import { commentErrorText } from './commentTools.js';
@@ -48,20 +49,21 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
     // Riana #1864 P2-1: the presented hdr_user_ key, so the shared authorized
     // transaction re-checks it is still unrevoked at the write.
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
   });
 
   server.tool(
-    'hadron_request_signature',
-    'Ask for a node\'s current content to be signed by a person with a passkey (cor:dmo:130:03). Any reader of the node may ask; agents never sign. The request pins the current revision and ends exactly once: completed, declined, expired, stale (the title, abstract or content changed) or withdrawn. Read the outcome with hadron_get_signing_request; a node read\'s "Signatures:" line shows signatures. The result carries the ceremony link: hand it to the person who should sign, copied verbatim, never composed. Refused on encrypted memories and comment nodes.',
+    'amalit_request_signature',
+    'Ask for a node\'s current content to be signed by a person with a passkey (cor:dmo:130:03). Any reader of the node may ask; agents never sign. The request pins the current revision and ends exactly once: completed, declined, expired, stale (the title, abstract or content changed) or withdrawn. Read the outcome with amalit_get_signing_request; a node read\'s "Signatures:" line shows signatures. The result carries the ceremony link: hand it to the person who should sign, copied verbatim, never composed. Refused on encrypted memories and comment nodes.',
     SHAPE_HADRON_REQUEST_SIGNATURE,
     async ({ nodeRef, expectedRevision, signer }) => {
       const ctx = ctxOf();
@@ -75,7 +77,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_get_signing_request',
+    'amalit_get_signing_request',
     'Read a signing request\'s state and, once completed, its signature (cor:dmo:130:03). Visible to the node\'s readers; an unknown id and one you cannot read look the same.',
     SHAPE_HADRON_GET_SIGNING_REQUEST,
     async ({ id }) => {
@@ -91,7 +93,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_withdraw_signing_request',
+    'amalit_withdraw_signing_request',
     'Withdraw an open signing request. Only the account that asked, from any of its sessions or workers (#10397).',
     SHAPE_HADRON_WITHDRAW_SIGNING_REQUEST,
     async ({ id }) => {

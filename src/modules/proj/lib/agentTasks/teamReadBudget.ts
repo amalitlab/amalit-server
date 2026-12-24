@@ -37,7 +37,8 @@
  * through the classifier below.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import { isPrismaPoolWaitFault } from '../../../auth/lib/authStoreBusy.js';
 
 /** The interactive team-read transaction's total budget (ms). #4455: 5 s; every client's own timeout is longer. */
@@ -78,12 +79,12 @@ export const TEAM_READ_TX_MAX_WAIT_MS = 2_000;
  * only the statement cap is set (the CASE's feature-detect). Postgres arms `transaction_timeout` from the moment it is
  * set (probed on PG 17.12, #5351), so the backstop counts from the moment this runs, not from the transaction's start.
  *
- * The budgeted run reads (`withRosterAppRead`'s run arm and `hadron_team_snapshot`) apply it as the transaction's FIRST
+ * The budgeted run reads (`withRosterAppRead`'s run arm and `amalit_team_snapshot`) apply it as the transaction's FIRST
  * statement (`beforeAnchors`, #6014), so it also bounds the wait on the App's authority anchors and the
  * `runMayReadTeam` gate, not only what follows them.
  *
  * Callers: the roster, composition and utilization read (`withRosterAppRead`, #4476) and the run team-snapshot read
- * (`hadron_team_snapshot`, #5351). A cancel surfaces in the shapes {@link isPrismaBusyExhaustion} classifies.
+ * (`amalit_team_snapshot`, #5351). A cancel surfaces in the shapes {@link isPrismaBusyExhaustion} classifies.
  */
 export async function applyTeamReadStatementBudget(tx: Pick<Prisma.TransactionClient, '$queryRaw'>): Promise<void> {
   await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(TEAM_READ_TX_TIMEOUT_MS)}, true) AS statement_timeout,
@@ -168,13 +169,13 @@ export function busyReason(error: unknown): TeamReadBusyReason {
  * budget; `.cause` keeps the true cause inspectable.
  */
 export function isPrismaBusyExhaustion(error: unknown): error is Prisma.PrismaClientKnownRequestError | Prisma.PrismaClientUnknownRequestError {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+  if (error instanceof prismaRuntime.PrismaClientKnownRequestError) {
     return error.code === 'P2028' || error.code === 'P2024' || isRawStatementCancel(error);
   }
   // A cancelled MODEL statement (findMany and friends) is the other cancel shape: Prisma 6.x
   // surfaces it as an UnknownRequestError with NO structured fields — the SQLSTATE exists only in
   // the engine's machine-rendered Debug of the Postgres error (probed live, #4482 BLIND P2-2).
-  return error instanceof Prisma.PrismaClientUnknownRequestError && isModelStatementCancel(error);
+  return error instanceof prismaRuntime.PrismaClientUnknownRequestError && isModelStatementCancel(error);
 }
 
 /** #4476: the driver's own SQLSTATEs for a cancel at the read's budget: 57014 is

@@ -1,13 +1,14 @@
 /**
  * #5390 — a chatbot Agent's conversation, stage and prompt nodes get their missing container parents (`conversations`,
  * `prompts`, `prompts:<name>`) in the same write, through every server write path (GraphQL createNode, MCP
- * hadron_create_node and hadron_create_parent_node; the Git sync has its own file), the skeleton gains the two roots, and
+ * amalit_create_node and amalit_create_parent_node; the Git sync has its own file), the skeleton gains the two roots, and
  * the retrofit adds only what is missing. Pins: families only, Agent system memories only, option B, never overwrite or
  * revive, idempotent, counted at the owner limit, and a depth-1 parent never becomes a conversation.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
@@ -29,14 +30,13 @@ const liveLocs = async (memoryId: string) =>
 const nodeAt = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc } });
 
 /**
- * #5435 item 1: resolve once some backend is blocked by `pid` (pg_blocking_pids, a lock wait on the held transaction);
+ * #5435 item 1: resolve once some backend is blocked by `pid` (directly or queued behind another waiter, #8117);
  * throw after `timeoutMs`, so a write that never reaches the conflict fails the pin instead of passing vacuously.
  */
 async function waitUntilBlockedBy(pid: number, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const [row] = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-    if (row!.n > 0) return;
+    if ((await lockWaitersBehind(db, pid)).size > 0) return; // #8117: the waits-for closure, not one hop
     if (Date.now() > deadline) throw new Error(`#5435: no backend waited on the held insert (pid ${pid}) within ${timeoutMs} ms`);
     await new Promise((r) => setTimeout(r, 25));
   }
@@ -163,24 +163,24 @@ describe('#5390 GraphQL createNode (the portal\'s Conversation Editor and wizard
 });
 
 describe('#5390 MCP writers', () => {
-  it('hadron_create_node adds the parents, as GraphQL does', async () => {
+  it('amalit_create_node adds the parents, as GraphQL does', async () => {
     const a = await bareAgent('mcp');
-    const out = await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
+    const out = await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
     expect(out).not.toMatch(/denied|refus|error/i);
-    await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${a.urn}:conversations:welcome`, name: 'welcome', nodeType: 'system' });
+    await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${a.urn}:conversations:welcome`, name: 'welcome', nodeType: 'system' });
     expect(await liveLocs(a.memoryId)).toEqual(['conversations', 'conversations:welcome', 'prompts', 'prompts:welcome', 'prompts:welcome:greet']);
   });
 
-  it('hadron_create_parent_node at `prompts:<name>` adds `prompts`', async () => {
+  it('amalit_create_parent_node at `prompts:<name>` adds `prompts`', async () => {
     const a = await bareAgent('mcp-parent');
-    const out = await mcp().callToolText('hadron_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome`, name: 'welcome' });
+    const out = await mcp().callToolText('amalit_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome`, name: 'welcome' });
     expect(out).not.toMatch(/denied|refus|error/i);
     expect(await liveLocs(a.memoryId)).toEqual(['prompts', 'prompts:welcome']);
   });
 
   it('a container another write is inserting without its key does not fail this write (LOCAL P3 at e7219623)', async () => {
     const a = await bareAgent('race');
-    // hadron_create_parent_node at a root loc takes no key of its own, so its insert of `prompts` can be in flight while
+    // amalit_create_parent_node at a root loc takes no key of its own, so its insert of `prompts` can be in flight while
     // a prompt write (holding `prompts` as an ancestor key) decides that container is missing.
     let commit!: () => void;
     const gate = new Promise<void>((r) => { commit = r; });

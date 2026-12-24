@@ -50,7 +50,7 @@ beforeEach(async () => {
   // Apostrophe in a value — proves the bound RHS is safely parameterized.
   await mkNode('insight.e', { properties: { sourceKind: "o'brien & co" } });
   // data-column node.
-  await mkNode('flow.x', { properties: {}, data: { tools: ['web_search', 'hadron_find_nodes'] } });
+  await mkNode('flow.x', { properties: {}, data: { tools: ['web_search', 'amalit_find_nodes'] } });
 });
 
 describe('nodeWhere — executes against Postgres', () => {

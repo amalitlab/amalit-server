@@ -14,11 +14,11 @@
  * re-issuing a post-push CHECK with its own definition changes nothing, re-issuing it with an altered
  * definition is reported by name, and a re-indented function body is reported as reformatted.
  */
-import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { baseTestDbUrl, maintenanceUrl, quoteDbIdent, withDbName } from '../../../shared/test/dbWorkers.js';
+import { baseTestDbUrl, maintenanceUrl, quoteDbIdent, withDbName, scratchDbName } from '../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../shared/test/schemaTemplate.js';
 import { buildTestSchema } from '../../../shared/test/schemaTemplate.js';
 import { diff, snapshot, type Snapshot } from '../../../shared/test/catalogSnapshot.js';
 
@@ -42,7 +42,7 @@ async function closeScratch(client: Client | undefined, admin: Client | undefine
   }
 }
 
-const scratch = `hadron_test_parity434_${process.pid}_${randomBytes(4).toString('hex')}`;
+const scratch = scratchDbName('parity434');
 let admin: Client;
 let client: Client;
 let fresh: Snapshot;
@@ -51,7 +51,7 @@ describe('#434 the template catalog comparator (fresh template, rolled-back cont
   beforeAll(async () => {
     admin = new Client({ connectionString: maintenanceUrl() });
     await admin.connect();
-    await admin.query(`CREATE DATABASE ${quoteDbIdent(scratch)} TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE ${quoteDbIdent(scratch)} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     const url = withDbName(baseTestDbUrl(), scratch);
     await buildTestSchema(url);
     client = new Client({ connectionString: url });

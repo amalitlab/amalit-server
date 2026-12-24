@@ -138,6 +138,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { accountLabelOrThrow } from '../../../lib/accountLabel.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
@@ -146,6 +147,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
+import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { OrganizationNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { getProjectBaseUrl } from '../../../../../shared/lib/baseUrl.js';
@@ -156,6 +158,7 @@ import {
 } from '../../../integrations/mailboxConnect.js';
 import { refusalText } from '../../../../../shared/lib/refEcho.js';
 import { mintSessionHandle } from '../../../lib/sessionHandle.js';
+import { resolveNamedSessionOutcome } from '../../../lib/requestSessionBinding.js';
 
 /** `ConnectionProvider` enum value -> the emailClient provider key a connect flow is mounted under (#2897). */
 const CONNECTION_PROVIDER_KEYS: Record<string, string> = {
@@ -208,7 +211,7 @@ async function lockSessionAppActive(tx: Prisma.TransactionClient, appId: string)
  * Write a worker session's closing handoff (#1029).
  *
  * The agent supplies prose; this owns the ADDRESS — which is the whole reason
- * it is server-side rather than a `hadron_create_node` call the client
+ * it is server-side rather than an `amalit_create_node` call the client
  * composes. Three things would otherwise be re-derived by every client (MCP,
  * CLI, portal): which memory, the `handoffs` parent, and the lexically-ordered
  * loc. That is #1028's finding — domain logic accreting on clients because the
@@ -299,7 +302,7 @@ export function startSessionAppRefRefusal(
 
 /**
  * #6070 — the ONE judge of an App reference on a session start, shared by `startSession(appRef)` and the MCP
- * `hadron_start_session(app)` argument so the two doors cannot drift (cor:acl:020:01 step 0: a reference in the call
+ * `amalit_start_session(app)` argument so the two doors cannot drift (cor:acl:020:01 step 0: a reference in the call
  * outranks connection state, re-authorized through the participation gate as the caller stands now). Resolves the ref,
  * judges standing, then state (#4836), and returns the App's id; every refusal is thrown before anything is written.
  * A ref the caller cannot reach (missing, deleted, unreachable, malformed, another App than an App key's own) is the
@@ -916,6 +919,8 @@ type ResumeSessionInput = {
   /** #4291: refreshed on an open session it resumes, recorded on one it starts. */
   effort?: string | null;
   transcriptPath?: string | null;
+  /** #7987: recorded on a session the redemption starts; an open session it resumes keeps its start label. */
+  accountLabel?: string | null;
   /**
    * #3822: the worker the caller expects to recover (the CLI worktree's last-bound worker). #5163: a reference, an id
    * or a worker URN (cor:api:140:01).
@@ -1020,7 +1025,7 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
     throw e;
   });
   const app = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-  return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx as Context, app));
+  return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx, app));
 }
 
 export const sessionMutations = {
@@ -1123,6 +1128,8 @@ export const sessionMutations = {
       // from the model, then the tool. Refused before anything is written when
       // given in a shape no family has; a matching input, never authorization.
       refuseBlankModel(input.llmModel);
+      // #7987: the account the session runs on, judged here with the other start inputs, before anything is written.
+      const accountLabel = accountLabelOrThrow(input.accountLabel);
       let family: string | null = null;
       if (input.family != null && input.family.trim() !== '') {
         family = normalizeFamily(input.family);
@@ -1256,7 +1263,7 @@ export const sessionMutations = {
         // An id or a `hrn:worker:…` URN NAMES ITS OWN App — that is the whole
         // reason the URN form exists, and both the tool description and
         // `tasks:start-worker-session-desktop` promise it needs no
-        // `hadron_set_active_app` first. But `appId` may already hold the MCP
+        // `amalit_set_active_app` first. But `appId` may already hold the MCP
         // active-App SELECTION, which any earlier bind in another App silently
         // re-points — so a worker following the documented path, from a
         // connection that has ever touched a second App, was refused on account
@@ -1903,7 +1910,7 @@ export const sessionMutations = {
         // the bind waited). An agent-only bind also resolves its boot prompt here, so one that cannot be served binds
         // nothing (cor:agt:040:10).
         if (agentBindGate && agentId) {
-          const txCtx = await liveTxContext(ctx, tx) as Context;
+          const txCtx = await liveTxContext(ctx, tx);
           if (workerId) await requireAgentBindable(txCtx, agentId, appId, workerRef ?? agentId);
           else await readAgentBindBriefing(txCtx, { agentId, appId, llmModel: input.llmModel ?? null, ref: agentRef ?? agentId });
         }
@@ -1940,6 +1947,8 @@ export const sessionMutations = {
           host: input.host,
           tool: input.tool,
           family,
+          // #7987: written once, here; nothing after the start changes it (a resume neither overwrites nor fills it).
+          accountLabel,
           // #1709 (cor:agt:070:08): the launch, recorded on the session; the hold is unchanged.
           ...(launch ? {
             launchHostId: launch.grant.hostId,
@@ -1981,7 +1990,7 @@ export const sessionMutations = {
               // Platform roles as the user row holds them now (held FOR SHARE
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
-              const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
+              const roles = me && !me.deletedAt && !carriesNoPlatformRole(ctx) ? (me.roles as Context['roles']) : [];
               if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
@@ -2104,7 +2113,7 @@ export const sessionMutations = {
     endSession: async (
       _: unknown,
       {
-        id,
+        id: named,
         summary,
         handoff,
         inputTokens,
@@ -2115,6 +2124,9 @@ export const sessionMutations = {
       }: { id: string; summary?: string; handoff?: string; inputTokens?: number; outputTokens?: number; turnCount?: number; errorCount?: number; resumeClaim?: boolean | null },
       ctx: Context,
     ) => {
+      // #7757 (ruling QVB): the id may be the session's handle, resolved by the one order (id first) among the caller's own
+      // open sessions; a name that resolves to nothing stays as given and meets the gate below as it always did.
+      const id = (await resolveNamedSessionOutcome(ctx.db, ctx, named)).binding?.sessionId ?? named;
       // #931: same write gate as updateSession — this was previously ungated,
       // so any authenticated principal holding a session id could end it and
       // overwrite its summary (and free another driver's persona, since
@@ -2206,6 +2218,9 @@ export const sessionMutations = {
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
+      // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
+      // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
+      const accountLabel = accountLabelOrThrow(given.accountLabel);
       // #3822: likewise a blank expected worker refuses before any read. Null or omitted means no narrowing.
       const expectedRef = given.expectedWorkerRef == null ? null : given.expectedWorkerRef.trim();
       if (expectedRef === '') {
@@ -2364,6 +2379,7 @@ export const sessionMutations = {
             family: given.family ?? undefined,
             effort: given.effort ?? undefined,
             transcriptPath: given.transcriptPath ?? undefined,
+            accountLabel: accountLabel ?? undefined,
           } as SessionInput,
         }, ctx);
         await ctx.db.resumeClaim.update({ where: { id: c.id }, data: { resumedSessionId: started.id } });
@@ -2440,7 +2456,7 @@ export const sessionMutations = {
           await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${event.sessionId} FOR SHARE`;
           const session = await tx.session.findUnique({
             where: { id: event.sessionId },
-            select: { userId: true, appId: true, deletedAt: true, launchOperationId: true },
+            select: { id: true, userId: true, appId: true, deletedAt: true, launchOperationId: true },
           });
           if (session && !session.deletedAt && ownsSession(ctx, session)) sessionId = event.sessionId;
         }
@@ -3728,7 +3744,7 @@ export const sessionMutations = {
       // fully-qualified node URN), resolved by the shared `resolveNodeRef`
       // (spec 007) exactly like every other `<object>Ref` arg. The loose
       // `task`/`memory` hint-matching + candidate-listing UX lives in the MCP
-      // `hadron_run_task` tool (spec cor:api:060), which resolves to a concrete
+      // `amalit_run_task` tool (spec cor:api:060), which resolves to a concrete
       // node before delegating here — the GraphQL surface takes a definite ref.
       const ref = typeof nodeRef === 'string' ? nodeRef.trim() : '';
       // Normalize inputs defensively.
@@ -3749,6 +3765,7 @@ export const sessionMutations = {
         roles: ctx.roles,
         organizationId: ctx.organizationId,
         impersonation: ctx.impersonation,
+        workerCredential: ctx.workerCredential,
       };
 
       const loadAndRender = async (targetNodeUrn: string) => {
@@ -3891,8 +3908,8 @@ export const sessionMutations = {
       // path, so the two modes stay in lockstep. Without `appRef`, behavior is
       // unchanged — the rendered prompt is returned for an LLM agent to run.
       // #317 — required task-argument validation (spec cor:dmo:060:11, v1). The one
-      // enforcement point for GraphQL, the CLI and MCP `hadron_run_task` in EXECUTE mode
-      // (appRef, which delegates here). MCP render mode and `hadron_run_action` build their
+      // enforcement point for GraphQL, the CLI and MCP `amalit_run_task` in EXECUTE mode
+      // (appRef, which delegates here). MCP render mode and `amalit_run_action` build their
       // own bundle and are out of scope by the #317 gate. Judged AFTER
       // the caller's read access: a task the caller cannot read (or that does not
       // exist) is skipped here and answers exactly what it answered before, so the

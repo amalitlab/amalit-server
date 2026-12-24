@@ -8,7 +8,7 @@
  *
  *   GraphQL (map to the existing typed conflict):  createNode reviving a tombstone, mergeNodes deleting its source,
  *                                                  moveNode onto the slug loc, restoreNode.
- *   MCP (retry the whole transaction):             hadron_move_node overwriting the root page, hadron_create_node reviving it.
+ *   MCP (retry the whole transaction):             amalit_move_node overwriting the root page, amalit_create_node reviving it.
  *
  * The cycle is #5798's, forced, not hoped for: holder B (its own connection) takes the memory row FOR SHARE and keeps
  * its transaction open; the door writes the slug-loc row and its trigger's `UPDATE memories` waits on B (observed through
@@ -18,8 +18,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
@@ -86,10 +88,7 @@ async function holdMemoryForShare(): Promise<{ client: Client; pid: number }> {
 /** Wait until some backend is blocked by `holderPid` (the door reaching the trigger's UPDATE), never a sleep. */
 async function waitUntilBlockedBy(holderPid: number): Promise<void> {
   for (let i = 0; i < 400; i++) {
-    const [row] = await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_stat_activity a
-      WHERE a.datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(a.pid))`;
-    if (Number(row!.n) > 0) return;
+    if ((await lockWaitersBehind(db, holderPid)).size > 0) return; // #8117: the waits-for closure, not one hop
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`no backend was ever blocked by holder pid ${holderPid}`);
@@ -137,13 +136,27 @@ describe('#5855 GraphQL doors map a trigger deadlock to their typed conflict', (
     expect(await flagOf()).toBeNull();
   });
 
-  it('moveNode onto the slug loc answers MEMORY_WRITE_CONFLICT; the node stays where it was and the flag stays', async () => {
+  // #1777 D1777-fence: the subtree move now takes the memory row BEFORE its node rows, so the forced cycle below (the
+  // door holding the node row while it waits on B's share lock) can no longer form on this door: B's update of the node
+  // row waits on nothing the door holds. The mapping is still the net under any ordering we have not found, so the
+  // victim is injected: the first transaction aborts with the 40P01 Prisma reports for a raw statement.
+  it('moveNode onto the slug loc answers MEMORY_WRITE_CONFLICT when its transaction is the deadlock victim; the node stays where it was', async () => {
     const rootId = await tombstonedRoot();
     await db.node.delete({ where: { id: rootId } }); // no row at the slug loc; the flag stays set
     expect(await flagOf()).not.toBeNull();
     const mover = await createDbNode(db, { id: generateId(), loc: 'elsewhere', memoryId, name: 'elsewhere' });
-    const answer = await raceDoor(mover.id, () =>
-      M.moveNode!({}, { sourceRef: mover.id, targetUrn: `${memoryUrn}:${SLUG}` }, ctx()));
+    const victimDb = new Proxy(db, {
+      get(target, key) {
+        if (key === '$transaction') {
+          return () => Promise.reject(new Prisma.PrismaClientKnownRequestError('deadlock detected', { code: 'P2010', clientVersion: 'test', meta: { code: '40P01' } }));
+        }
+        const value = Reflect.get(target, key, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as Context['db'];
+    const answer = await Promise.allSettled([
+      M.moveNode!({}, { sourceRef: mover.id, targetUrn: `${memoryUrn}:${SLUG}` }, { ...ctx(), db: victimDb }),
+    ]).then(([r]) => r!);
     expectTypedConflict(answer, 'MEMORY_WRITE_CONFLICT');
     expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe('elsewhere');
     expect(await flagOf()).not.toBeNull();
@@ -168,11 +181,11 @@ function expectToolSucceeded(answer: PromiseSettledResult<unknown>): void {
 }
 
 describe('#5855 MCP doors retry a trigger deadlock; both writers complete', () => {
-  it('hadron_move_node overwriting the root page: the mover lands at the slug loc, the occupant is evicted, the flag ends clear', async () => {
+  it('amalit_move_node overwriting the root page: the mover lands at the slug loc, the occupant is evicted, the flag ends clear', async () => {
     const rootId = await liveRoot();
     const mover = await createDbNode(db, { id: generateId(), loc: 'elsewhere', memoryId, name: 'elsewhere' });
     const answer = await raceDoor(rootId, () =>
-      mcp().callTool('hadron_move_node', { urn: `${memoryUrn}:elsewhere`, targetUrn: `${memoryUrn}:${SLUG}`, overwrite: true }));
+      mcp().callTool('amalit_move_node', { urn: `${memoryUrn}:elsewhere`, targetUrn: `${memoryUrn}:${SLUG}`, overwrite: true }));
     expectToolSucceeded(answer);
     expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe(SLUG);
     const evicted = await db.node.findUniqueOrThrow({ where: { id: rootId } });
@@ -181,10 +194,10 @@ describe('#5855 MCP doors retry a trigger deadlock; both writers complete', () =
     expect(await flagOf()).toBeNull(); // captured by the eviction, cleared by the mover landing, in one transaction
   });
 
-  it('hadron_create_node reviving the root page tombstone: the root page is live and the flag cleared', async () => {
+  it('amalit_create_node reviving the root page tombstone: the root page is live and the flag cleared', async () => {
     const rootId = await tombstonedRoot();
     const answer = await raceDoor(rootId, () =>
-      mcp().callTool('hadron_create_node', { urn: `${memoryUrn}:${SLUG}`, name: 'root' }));
+      mcp().callTool('amalit_create_node', { urn: `${memoryUrn}:${SLUG}`, name: 'root' }));
     expectToolSucceeded(answer);
     expect((await db.node.findUniqueOrThrow({ where: { id: rootId } })).deletedAt).toBeNull();
     expect(await flagOf()).toBeNull();

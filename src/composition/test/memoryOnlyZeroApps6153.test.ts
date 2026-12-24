@@ -213,25 +213,25 @@ describe('#6153 an organization with zero Apps uses memory', () => {
     expect(session).toEqual(expect.any(String));
     await mcp(O, { jsonrpc: '2.0', method: 'notifications/initialized' }, session);
 
-    const whoami = await tool(O, session, 'hadron_whoami', {});
+    const whoami = await tool(O, session, 'amalit_whoami', {});
     expect(whoami).toContain('signed in as: @mo-owner — orgs: hrn:org:memonly.example (Memory Only Co)');
     expect(whoami).toContain('You have no open sessions.');
-    const memories = await tool(O, session, 'hadron_list_memories', {});
+    const memories = await tool(O, session, 'amalit_list_memories', {});
     for (const urn of ['hrn:mem:memonly.example:docs', 'hrn:mem:memonly.example:notes', 'hrn:mem:mo-owner:mine']) expect(memories).toContain(urn);
 
-    expect(await tool(O, session, 'hadron_create_node', { urn: nodeUrn('guides:mcp'), name: 'Via MCP', content: 'Written through the MCP door.' })).toContain(`Node saved: ${nodeUrn('guides:mcp')}`);
-    expect(await tool(O, session, 'hadron_get_node', { urn: nodeUrn('guides:mcp') })).toContain('Written through the MCP door.');
-    const found = await tool(O, session, 'hadron_find_nodes', { query: 'lever', memoryUrn: made.docs!.urn });
+    expect(await tool(O, session, 'amalit_create_node', { urn: nodeUrn('guides:mcp'), name: 'Via MCP', content: 'Written through the MCP door.' })).toContain(`Node saved: ${nodeUrn('guides:mcp')}`);
+    expect(await tool(O, session, 'amalit_get_node', { urn: nodeUrn('guides:mcp') })).toContain('Written through the MCP door.');
+    const found = await tool(O, session, 'amalit_find_nodes', { query: 'lever', memoryUrn: made.docs!.urn });
     expect(found).toContain('Found 1 node(s)');
     expect(found).toContain(nodeUrn('guides:install'));
-    const tree = await tool(O, session, 'hadron_list_nodes', { memoryUrn: made.docs!.urn });
+    const tree = await tool(O, session, 'amalit_list_nodes', { memoryUrn: made.docs!.urn });
     // The listing shows the top level: install, maintain, faq and mcp are the four children.
     expect(tree).toContain(`${nodeUrn('guides')} — Guides [info] (4 children)`);
 
     // A stranger's connection reads nothing of it.
     const strangerInit = await mcp(keys.outsider, { jsonrpc: '2.0', id: rpcId++, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'memory-only-6153', version: '1' } } });
     await mcp(keys.outsider, { jsonrpc: '2.0', method: 'notifications/initialized' }, strangerInit.session!);
-    const refused = await mcp(keys.outsider, { jsonrpc: '2.0', id: rpcId++, method: 'tools/call', params: { name: 'hadron_get_node', arguments: { urn: nodeUrn('guides:mcp') } } }, strangerInit.session!);
+    const refused = await mcp(keys.outsider, { jsonrpc: '2.0', id: rpcId++, method: 'tools/call', params: { name: 'amalit_get_node', arguments: { urn: nodeUrn('guides:mcp') } } }, strangerInit.session!);
     const refusedText = (refused.json?.result?.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n');
     expect(refused.json?.result?.isError).toBe(true);
     expect(refusedText).not.toContain('Written through the MCP door.');

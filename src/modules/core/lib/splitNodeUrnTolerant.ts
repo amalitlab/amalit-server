@@ -9,7 +9,7 @@
  * rows predate the loc charset validation, and reads are how anyone discovers
  * them.
  *
- * Straight through the library, `hadron_get_node("org::mem::evil#@example.com")`
+ * Straight through the library, `amalit_get_node("org::mem::evil#@example.com")`
  * stopped decomposing and threw out of the tool — so the one row you most need
  * to look at became the one row you cannot read, and therefore cannot fix. That
  * is a read surface losing a capability to a dependency bump
@@ -79,7 +79,7 @@ export function splitNodeUrnTolerant(
  *
  * urn-lib-js 0.0.15 made `splitNodeUrn` strip `#data` and report it separately.
  * Every caller that destructures only `{ memoryUrn, loc }` therefore stopped
- * missing and started resolving THE PARENT — and on `hadron_delete_node` that
+ * missing and started resolving THE PARENT — and on `amalit_delete_node` that
  * turns a safe not-found into deleting the whole node, when the caller asked to
  * address only its data (PR #1088 review, Codex P1). Before the bump the same
  * input looked up a literal `…#data` loc and found nothing.
@@ -111,4 +111,28 @@ export function splitWholeNodeUrn(input: string): NodeLikeUrnParts {
   const refusal = nodeFragmentRefusal(input, parts.fragment);
   if (refusal) throw new UrnNotQualifiedError(refusal);
   return parts;
+}
+
+/**
+ * The node address a READ of `<node URN>#data` falls back to: the same URN without `#data`, or null when the ref names no
+ * `#data` fragment (a PK, a URN without a fragment, an unregistered fragment the tolerant split folds back into the loc).
+ *
+ * #6641 (ruling QLZ A, Holger 2026-12-15: "Return the node everywhere, and keep doing so after data has its own addresses";
+ * hrn:node:hadronmemory.com:specs:cor:api:040:01, hrn:node:hadronmemory.com:specs:cor:urn:010:04): a read tries the ref as
+ * given first, since a stored loc can literally end in `#data` (PR #1088 review, Codex P2), and only then this parent.
+ *
+ * For reads only. It is deliberately not part of the shared `resolveNodeRef`, which writes use too: an operation that acts
+ * on the whole node refuses a fragment (`nodeFragmentRefusal`) and must never be pointed at the parent through this.
+ *
+ * A ref the tolerant split refuses has no parent address (null): the read of the ref as given reports it, so nothing is
+ * swallowed here that the caller would otherwise see.
+ */
+export function dataFragmentParentRef(ref: string): string | null {
+  let fragment: string | undefined;
+  try {
+    ({ fragment } = splitNodeUrnTolerant(ref));
+  } catch {
+    return null;
+  }
+  return fragment === 'data' ? ref.slice(0, ref.lastIndexOf('#')) : null;
 }

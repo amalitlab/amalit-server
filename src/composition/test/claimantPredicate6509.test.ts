@@ -4,8 +4,8 @@
  * of them, and "reads a claimant" is whatever the single read admits for that claimant and that caller, never a per-door choice.
  *
  * The four sites, for the same pure App key and the same refs:
- *   MCP `hadron_get_nodes` (memory group and moved-node fallback), GraphQL `nodeBatch(refs:)`, GraphQL `node(ref:)`,
- *   MCP `hadron_get_node` (the reference door, already settled by #5891).
+ *   MCP `amalit_get_nodes` (memory group and moved-node fallback), GraphQL `nodeBatch(refs:)`, GraphQL `node(ref:)`,
+ *   MCP `amalit_get_node` (the reference door, already settled by #5891).
  * Claimants are [foreign, X]: the foreign one the key cannot read, X varies:
  *   memory claimants (two live memories hold the legacy address): whole read, branch-only grant, PUBLIC knowledge, unreadable;
  *   node claimants (a moved-node alias names two nodes): whole read, a branch grant containing the node, a branch elsewhere in the
@@ -42,8 +42,8 @@ async function gql(query: string, variables: Record<string, unknown>) {
 /** What a door answers for `ref` (with `readable` alongside in the batch forms): the raw text, for byte comparison. */
 async function ask(door: Door, ref: string, readable: string): Promise<string> {
   try {
-    if (door === 'mcpBatch') return JSON.stringify(await mcp().callToolText('hadron_get_nodes', { refs: [ref, readable] }));
-    if (door === 'mcpNode') return JSON.stringify(await mcp().callToolText('hadron_get_node', { urn: ref }));
+    if (door === 'mcpBatch') return JSON.stringify(await mcp().callToolText('amalit_get_nodes', { refs: [ref, readable] }));
+    if (door === 'mcpNode') return JSON.stringify(await mcp().callToolText('amalit_get_node', { urn: ref }));
     if (door === 'gqlBatch') {
       return JSON.stringify(await gql('query($refs: [ID!]) { nodeBatch(refs: $refs) { nodes { id content } unavailable } }', { refs: [ref, readable] }));
     }
@@ -154,8 +154,8 @@ beforeEach(async () => {
   await nodeCase('branch-sibling-prefix', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, { target: 'docs2' });
   // A moved node with ONE claimant is not ambiguous: it is read through, or concealed, by the single read's own gate.
   await nodeCase('moved-whole', 'read', (x) => activeGrant({ memory: x.id }).then(() => undefined), false, { single: true });
-  // Read ADMISSION by a branch is not what #6509 decides: GraphQL node(ref:), GraphQL nodeBatch (#7037), MCP hadron_get_nodes and, since
-  // #7034, MCP hadron_get_node all serve a moved node inside the branch.
+  // Read ADMISSION by a branch is not what #6509 decides: GraphQL node(ref:), GraphQL nodeBatch (#7037), MCP amalit_get_nodes and, since
+  // #7034, MCP amalit_get_node all serve a moved node inside the branch.
   await nodeCase('moved-branch-inside', 'read', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false,
     { single: true });
   await nodeCase('moved-branch-outside', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined), false, { single: true });
@@ -247,11 +247,11 @@ describe('#7302: an off-shape text classifies as error on every door', () => {
   /** One synthetic MCP tool-error text and one GraphQL error-with-miss text per door. */
   const offShape: Record<Door, Record<string, string>> = {
     mcpBatch: {
-      'MCP tool-error text': JSON.stringify('Error: hadron_get_nodes failed: internal fault'),
+      'MCP tool-error text': JSON.stringify('Error: amalit_get_nodes failed: internal fault'),
       'GraphQL error-with-miss text': `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`,
     },
     mcpNode: {
-      'MCP tool-error text': JSON.stringify('Error: hadron_get_node failed: internal fault'),
+      'MCP tool-error text': JSON.stringify('Error: amalit_get_node failed: internal fault'),
       'GraphQL error-with-miss text': `{"data":{"node":null},"errors":[{"message":"boom"}]}`,
     },
     gqlBatch: {

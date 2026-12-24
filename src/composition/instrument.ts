@@ -21,10 +21,15 @@
 // option is missing it reads SENTRY_TRACES_SAMPLE_RATE itself, so a value
 // rejected below would come back in.
 //
-// #7099: OpenTelemetry starts first, and only when OTEL_EXPORTER_OTLP_ENDPOINT is set and OTEL_SDK_DISABLED is not
+// #7099: OpenTelemetry (traces, and since slice 3c metrics) starts first, and only when OTEL_EXPORTER_OTLP_ENDPOINT is set and OTEL_SDK_DISABLED is not
 // `true`; otherwise none of it is imported. It registers nothing global (otel.ts): Sentry below keeps its own setup,
 // unchanged, and neither receives the other's spans. A malformed setting refuses boot without echoing its value; a
 // failure to start leaves telemetry off with the reason logged, and Sentry starts as always.
+//
+// #7100: AMALIT_TRACE_PRISMA_ENGINE=on (off by default, for a short diagnosis) adds the Prisma engine's own spans, with
+// no statement text (prismaEngine.ts). It is the one global telemetry sets, and only when switched on: Prisma's own
+// tracing helper slot. It needs telemetry on, logs one line when on, and with telemetry on refuses boot together with
+// Sentry tracing, since both would trace Prisma through that one slot (with telemetry off it has no effect, so nothing clashes).
 import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import {
@@ -33,21 +38,8 @@ import {
   scrubSentryTransaction,
 } from '../shared/lib/sentryScrubber.js';
 import { readOtelSettings } from '../shared/lib/telemetry/otelSettings.js';
-
-const otel = readOtelSettings();
-if (otel.on) {
-  try {
-    const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
-    startTelemetry({ ratio: otel.ratio });
-    // Never the endpoint or the headers.
-    console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always)`);
-  } catch (err) {
-    // Telemetry yields: the server and Sentry start without it. Only the error's name, never its message.
-    console.error(`[telemetry] OpenTelemetry could not start and stays off (${err instanceof Error ? err.name : 'error'})`);
-  }
-} else if (process.env.NODE_ENV !== 'test') {
-  console.log('[telemetry] OpenTelemetry traces off');
-}
+import { installPrismaEngineTracing, readPrismaEngineTracing } from '../shared/lib/telemetry/prismaEngine.js';
+import { SERVICE_NAME } from '../shared/lib/serviceName.js';
 
 const dsn = process.env.SENTRY_DSN?.trim();
 const environment =
@@ -59,10 +51,47 @@ const configuredRate = Number(rateSetting);
 const tracesSampleRate =
   configuredRate > 0 && configuredRate <= 1 ? configuredRate : null;
 
+const otel = readOtelSettings();
+// #7100: opt-in engine tracing. Read even with telemetry off, so a malformed value always refuses boot (never echoed).
+const engineTracing = readPrismaEngineTracing();
+// Prisma takes one tracing helper. Sentry's, installed when its tracing is on, would silently lose its database spans to
+// this one, so the two are never on together: refuse boot rather than pick one.
+if (engineTracing && otel.on && dsn && tracesSampleRate !== null) {
+  throw new Error('AMALIT_TRACE_PRISMA_ENGINE=on and Sentry tracing (SENTRY_TRACES_SAMPLE_RATE) cannot both be on: both trace Prisma through its one helper.');
+}
+if (otel.on) {
+  // Engine tracing feeds telemetry's spans: when telemetry could not start, it is not installed, so no statement waits
+  // for engine spans that nothing would export.
+  let started = false;
+  try {
+    const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
+    startTelemetry({ ratio: otel.ratio, dbSpans: otel.dbSpans });
+    started = true;
+    // Never the endpoint or the headers.
+    console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always); metrics every 60 s`);
+  } catch (err) {
+    // Telemetry yields: the server and Sentry start without it. Only the error's name, never its message.
+    console.error(`[telemetry] OpenTelemetry could not start and stays off (${err instanceof Error ? err.name : 'error'})`);
+  }
+  if (engineTracing && started) {
+    // Its own try (BLIND F4): telemetry is on whether or not this install works. Before the database client starts its
+    // engine, which reads the helper when it is made.
+    try {
+      installPrismaEngineTracing();
+      console.log('[telemetry] Prisma engine tracing on (AMALIT_TRACE_PRISMA_ENGINE): every statement waits for its engine spans; for a short diagnosis only');
+    } catch (err) {
+      console.error(`[telemetry] Prisma engine tracing could not be installed and stays off (${err instanceof Error ? err.name : 'error'})`);
+    }
+  }
+} else {
+  if (process.env.NODE_ENV !== 'test') console.log('[telemetry] OpenTelemetry traces and metrics off');
+  if (engineTracing) console.log('[telemetry] AMALIT_TRACE_PRISMA_ENGINE=on has no effect: OpenTelemetry is off');
+}
+
 if (dsn) {
   const client = Sentry.init({
     dsn,
-    initialScope: { tags: { service: 'hadron-server' } },
+    initialScope: { tags: { service: SERVICE_NAME } },
     environment,
     release: process.env.SENTRY_RELEASE || undefined,
     // The SDK's type leaves null out, but its own checks are `!= null`; instrument.test.ts pins that through the real init.

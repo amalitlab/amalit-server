@@ -19,7 +19,7 @@
  * Behind PASSKEY_SIGNING_ENABLED with the rest of signing (deploymentSchema's removal set).
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { signingReadCall, signingWriteCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
@@ -33,6 +33,7 @@ import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
 } from '../../../lib/signing/grantRequests.js';
 import { effectiveRequestState, type SigningRequester } from '../../../../core/lib/signing/requests.js';
+import { gatedRequester } from '../../../../core/api/graphql/schema/actorRefGate.js';
 import { grantSigningCeremonyUrl, grantSelectionSigningCeremonyUrl } from '../../../../auth/lib/signing/ceremonyUrl.js';
 import {
   createGrantSelectionInTransaction, normalizeSelectionRefs, withdrawGrantSelectionInTransaction,
@@ -84,7 +85,7 @@ type Reach = {
  * them (the worker arm above answers for every worker session), an App key, a run or an impersonated session
  * (`resolveGrantPerson`). A grant with no read client row gains no reader, so no other grant kind is widened.
  */
-async function readableGrantReach(ctx: Context, grantId: string, locks?: Prisma.TransactionClient): Promise<Reach | null> {
+async function readableGrantReach(ctx: ContextBase, grantId: string, locks?: Prisma.TransactionClient): Promise<Reach | null> {
   const reader = await resolveGrantReader(ctx);
   if (reader) {
     const grant = await getGrantForWorker(ctx.db, reader, grantId);
@@ -134,7 +135,7 @@ type GrantSigningSelectionRow = {
  * The App and the one reach a caller has over EVERY grant of a selection, or null: one unreadable item, or two Apps, is null (one
  * shape for unknown and unreadable, so a selection is never partly visible). `locks` is the transaction, as for one grant.
  */
-async function readableSelectionReach(ctx: Context, grantIds: readonly string[], locks?: Prisma.TransactionClient): Promise<Reach | null> {
+async function readableSelectionReach(ctx: ContextBase, grantIds: readonly string[], locks?: Prisma.TransactionClient): Promise<Reach | null> {
   let first: Reach | null = null;
   for (const id of grantIds) {
     const reach = await readableGrantReach(ctx, id, locks);
@@ -298,7 +299,7 @@ export const grantSigningFieldResolvers = {
   GrantSigningRequest: {
     state: (r: GrantSigningRequestRow) => effectiveState(r).toUpperCase(),
     endedAt: (r: GrantSigningRequestRow) => (effectiveState(r) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt),
-    requestedBy: (r: GrantSigningRequestRow) => ({
+    requestedBy: (r: GrantSigningRequestRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     // An item of a selection signs on its selection's page, never on a one-grant page of its own.
@@ -307,7 +308,7 @@ export const grantSigningFieldResolvers = {
   GrantSigningSelection: {
     state: (r: GrantSigningSelectionRow) => selectionEffectiveState(r).toUpperCase(),
     endedAt: (r: GrantSigningSelectionRow) => (selectionEffectiveState(r) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt),
-    requestedBy: (r: GrantSigningSelectionRow) => ({
+    requestedBy: (r: GrantSigningSelectionRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     ceremonyUrl: (r: GrantSigningSelectionRow) => grantSelectionSigningCeremonyUrl(r.id),

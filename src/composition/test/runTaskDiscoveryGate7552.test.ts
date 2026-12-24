@@ -1,5 +1,5 @@
 /**
- * #7552 (follow-up of #6958 / #7533; cor:acl:010:01, cor:dmo:050:13): `hadron_run_task`'s memory discovery skips its second row
+ * #7552 (follow-up of #6958 / #7533; cor:acl:010:01, cor:dmo:050:13): `amalit_run_task`'s memory discovery skips its second row
  * gate for a platform admin, on the same test (`isPlatformAdmin`) that gives `getAccessibleMemoryIds` its admin branch, because
  * that branch has already judged every candidate with the row gate. This pins what the skip must never change:
  *
@@ -9,7 +9,7 @@
  * - a caller who is not a platform admin keeps the second gate: their own personal memory that belongs to another App than the
  *   selected one is not named by discovery.
  *
- * A memory is "named" when `hadron_run_task` given its URN as the `memory` hint goes past memory resolution; an unreadable one
+ * A memory is "named" when `amalit_run_task` given its URN as the `memory` hint goes past memory resolution; an unreadable one
  * answers `No memory matches` (or `No memories you can read` to a caller with none), as does one that does not exist (cor:api:140:03).
  * Also pinned: a `shareRoles` map handed to `filterReadableMemoryIds` that misses a live share denies that share (fails closed).
  */
@@ -19,6 +19,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import type { WholeLiveShares } from '../../modules/core/lib/memoryShareEnd.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -42,11 +43,11 @@ const personal = (owner: User, extra: Record<string, unknown> = {}) => {
     select: { id: true, urn: true },
   });
 };
-/** What `hadron_run_task` says once the memory is resolved and the task is not found: the task hint, echoed back. */
+/** What `amalit_run_task` says once the memory is resolved and the task is not found: the task hint, echoed back. */
 const TASK_MISS = 'no-such-task-7552';
 /** Does discovery name this memory for this caller? Any answer that is neither a named refusal nor the task miss is a failure of the probe. */
 async function named(auth: AuthContext, memory: { urn: string }): Promise<boolean> {
-  const text = await mcp(auth).callToolText('hadron_run_task', { memory: memory.urn, task: TASK_MISS });
+  const text = await mcp(auth).callToolText('amalit_run_task', { memory: memory.urn, task: TASK_MISS });
   if (NOT_NAMED.some((refusal) => text.includes(refusal))) return false;
   expect(text, `the answer for ${memory.urn} is neither a refusal nor a task miss`).toContain(TASK_MISS);
   return true;
@@ -87,7 +88,7 @@ beforeAll(async () => {
   });
 }, 120_000);
 
-describe('#7552 an admin\'s hadron_run_task discovery is the row gate\'s answer', () => {
+describe('#7552 an admin\'s amalit_run_task discovery is the row gate\'s answer', () => {
   it('leaves out another person\'s personal memory and the instructions of an Agent the admin does not manage', async () => {
     const admin = authOf(pat);
     expect(await named(admin, othersPersonal), 'another person\'s personal memory').toBe(false);
@@ -131,14 +132,17 @@ describe('#7552 a caller who is not a platform admin keeps the second row gate',
   }, 60_000);
 });
 
+// #7726: this case hands the gate a set that is NOT the whole live set, on purpose, so the brand is asserted by hand.
+const assumeWholeForTest = (roles: ReadonlyMap<string, string>) => roles as unknown as WholeLiveShares;
+
 describe('#7552 filterReadableMemoryIds fails closed on a share set that misses a live share', () => {
   it('denies a shared memory the handed-in shareRoles does not hold, and admits it when the set holds it', async () => {
     const reader = await user('rita');
     const shared = await personal(ana);
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: reader.id, grantorId: ana.id, role: 'reader' } });
     const auth = authOf(reader);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: new Map() })]).toEqual([]);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: new Map([[shared.id, 'reader']]) })]).toEqual([shared.id]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map()) })]).toEqual([]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map([[shared.id, 'reader']])) })]).toEqual([shared.id]);
     expect([...await filterReadableMemoryIds(db, auth, [shared.id])]).toEqual([shared.id]);
   }, 60_000);
 });

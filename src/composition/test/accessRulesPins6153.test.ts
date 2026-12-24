@@ -116,7 +116,7 @@ describe('a legacy strict owner\'s row (no app_id) under a run of its App', () =
 });
 
 describe('a legacy strict owner\'s row under the owner\'s own App selection (a direct owner: no subscription asked)', () => {
-  // A user key with a selected App, as `hadron_set_active_app` pins it: the owner themself, so only the install is asked.
+  // A user key with a selected App, as `amalit_set_active_app` pins it: the owner themself, so only the install is asked.
   const selected = () => ({ ...userAuth(w.owner!), apiKeyId: generateId(), appId: w.app! }) as AuthContext;
   const expected = { legacy: true, 'legacy:not-installed': false, 'legacy:no-sub': true };
 
@@ -172,9 +172,9 @@ describe('inside a transaction, each check reads that transaction\'s rows', () =
   });
 
   // #6715 (QMT A, QMX A): turned round. A platform admin no longer writes a person-owned definition at all (the pin that
-  // stood here); what reads the transaction's rows for a platform admin now is `definitionManagers.definitions`: an
-  // org-owned system row no live Agent points at is nobody's instructions and the platform role writes it, until an Agent
-  // is pointed at it in the same transaction.
+  // stood here); what reads the transaction's rows for a platform admin now is
+  // `definitionManagers.liveAgentDefinitionMemoryIds`: an org-owned system row no live Agent points at is nobody's
+  // instructions and the platform role writes it, until an Agent is pointed at it in the same transaction.
   it('an org-owned row no Agent points at: an Agent pointed at it in the transaction takes the platform admin\'s write away (MCP and GraphQL)', async () => {
     const id = w['sys:org']!;
     const padmin = userAuth(w.padmin!, ['ADMIN']);

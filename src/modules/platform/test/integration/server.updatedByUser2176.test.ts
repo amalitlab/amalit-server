@@ -113,10 +113,10 @@ describe('GraphQL: the stamp, the revision and the wire agree', () => {
 });
 
 describe('MCP: single calls and concurrent batches record the user', () => {
-  it('hadron_update_node records the connection\'s user', async () => {
+  it('amalit_update_node records the connection\'s user', async () => {
     await seed('m1');
     const { call } = await mcp();
-    await call('hadron_update_node', { urn: nodeUrn('m1'), name: 'via mcp' });
+    await call('amalit_update_node', { urn: nodeUrn('m1'), name: 'via mcp' });
     expect((await stamp('m1')).updatedByUserId).toBe(user.id);
   });
 
@@ -125,7 +125,7 @@ describe('MCP: single calls and concurrent batches record the user', () => {
     for (let round = 0; round < 5; round++) {
       const locs = ['a', 'b', 'c'].map((s) => `batch-${round}-${s}`);
       for (const l of locs) await seed(l);
-      await batch(locs.map((l) => ({ name: 'hadron_update_node', args: { urn: nodeUrn(l), name: `${l}!` } })));
+      await batch(locs.map((l) => ({ name: 'amalit_update_node', args: { urn: nodeUrn(l), name: `${l}!` } })));
       for (const l of locs) expect((await stamp(l)).updatedByUserId, l).toBe(user.id);
     }
   });

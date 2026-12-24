@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import type { Client } from 'pg';
+import { defaultTestDbUrl } from './defaultTestDbUrl.js';
 
 /**
  * Per-worker test-database plumbing so the vitest suite can run files in
@@ -84,9 +85,9 @@ export function testMaxWorkers(raw: string | undefined): number | undefined {
   return n;
 }
 
-/** The template DB URL (CI/dev override via TEST_DATABASE_URL). */
+/** The template DB URL: `TEST_DATABASE_URL`, else the socket URL where the socket exists, else TCP (#8236, `defaultTestDbUrl`). */
 export function baseTestDbUrl(): string {
-  return process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test';
+  return defaultTestDbUrl();
 }
 
 /** Rewrite only the database name (last path segment) of a pg connection string. */
@@ -96,8 +97,54 @@ export function withDbName(url: string, dbName: string): string {
   return u.toString();
 }
 
+/**
+ * A connection string with every query parameter dropped except `host` (#8334). A test that hands a URL to a bare
+ * `pg.Client`, to `psql` or to `prisma db push` clears what only the pool or Prisma reads (`connection_limit`,
+ * `application_name`, `options`); clearing the whole query string also drops `?host=`, and the socket-form URL
+ * (`postgresql://holger@localhost/hadron_test?host=/var/run/postgresql`, #8236) then connects over TCP, where the
+ * role has no trust line and the connection fails with SASL.
+ */
+export function withHostOnly(url: string): string {
+  const u = new URL(url);
+  const host = u.searchParams.get('host');
+  u.search = '';
+  if (host !== null) u.searchParams.set('host', host);
+  return u.toString();
+}
+
+/**
+ * libpq's PG* variables for a postgres URL (#4978, moved here from `mirrorObligations430.test.ts` by #8334), for a test
+ * that runs `psql`. The user, password and database come from the URL; the query string is not read, except `host`:
+ * on the socket-form URL (`?host=/var/run/postgresql`, #8236) `PGHOST` is that socket directory, not the `localhost`
+ * of the authority, which would send `psql` over TCP, where the role has no trust line.
+ */
+export function psqlEnvFromUrl(raw: string): Record<string, string> {
+  const u = new URL(raw);
+  const out: Record<string, string> = {};
+  const host = u.searchParams.get('host') || decodeURIComponent(u.hostname);
+  if (host) out.PGHOST = host;
+  // The port is read from the authority only. On the socket-form URL a non-default port still belongs there
+  // (`postgresql://holger@localhost:5433/db?host=/var/run/postgresql`): libpq names the socket file `.s.PGSQL.<port>`.
+  if (u.port) out.PGPORT = u.port;
+  if (u.username) out.PGUSER = decodeURIComponent(u.username);
+  if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
+  const dbName = decodeURIComponent(u.pathname.replace(/^\//, ''));
+  if (dbName) out.PGDATABASE = dbName;
+  return out;
+}
+
 export function baseDbName(url = baseTestDbUrl()): string {
   return new URL(url).pathname.replace(/^\//, '');
+}
+
+/**
+ * #8028: whether `name` is a test database: one of the two test bases, `hadron_test` (local development, hosted CI)
+ * and `hadron_train_test` (the merge train's role, scripts/merge-train.md, "The test database role"), or a database
+ * named under one of them (`<base>_...`: a worker's clone, a schema template, a scratch database). The one place a
+ * guard that refuses to touch anything else (a fixture that seeds, a helper that changes a database default) asks.
+ */
+export function isTestDatabaseName(name: string): boolean {
+  return /^hadron_(?:train_)?test(?:_|$)/.test(name);
 }
 
 /**
@@ -212,6 +259,19 @@ export function workerDbName(
 }
 
 /**
+ * #8028: the name of a scratch database a test creates for itself (a migration replay, a decoy, a probe):
+ * `<base>_x<tag>_<8 hex>`, under the base test database (short enough that a schema template built on it as a base,
+ * `<name>_s<16 hex>_build`, still fits 63 bytes). The merge train's role is admitted by pg_hba only to its base
+ * and the databases named under it (scripts/merge-train.md, "The test database role"), so a scratch database named
+ * otherwise is refused there. The worker-clone and schema-template parsers do not match the `_x` form, so the orphan
+ * sweep never takes one. A test that builds one from empty uses `emptyTemplate()` (schemaTemplate.ts), not `template0`.
+ */
+export function scratchDbName(tag: string, base = baseDbName()): string {
+  if (!/^[a-z0-9]{1,12}$/.test(tag)) throw new Error(`scratchDbName: the tag must be 1-12 lower-case letters or digits, got: ${tag}`);
+  return assertFitsIdentifier(`${base}_x${tag}_${randomBytes(4).toString('hex')}`, base);
+}
+
+/**
  * Advisory-lock key serializing TEMPLATE provisioning across concurrent runs
  * (#1091).
  *
@@ -267,8 +327,8 @@ export function runTemplateUrl(runId: string, base = baseDbName()): string {
  * machine assumption. Remote DBs remain unsupported.
  */
 export function isLocalDbHost(url = baseTestDbUrl()): boolean {
-  const host = new URL(url).hostname;
-  return (
+  const u = new URL(url);
+  const isLocalName = (host: string): boolean => (
     host === '' ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
@@ -276,6 +336,20 @@ export function isLocalDbHost(url = baseTestDbUrl()): boolean {
     host === '::1' ||
     host.endsWith('.localhost')
   );
+  if (!isLocalName(u.hostname)) return false;
+  // libpq reads the target from a service entry too (`service`, `servicefile`); the merge train refuses them, and so does this.
+  if (u.searchParams.has('service') || u.searchParams.has('servicefile')) return false;
+  // #8236: a `host=` (or `hostaddr=`) parameter replaces the URL's host for node-postgres and libpq, so
+  // `postgresql://holger@localhost/db?host=db.example` connects to db.example, and a comma-separated value is a LIST of hosts. Every
+  // element must be a socket directory (an absolute path) or a local name; an empty value falls back to the URL's own host, already judged.
+  for (const key of ['host', 'hostaddr']) {
+    for (const value of u.searchParams.getAll(key)) {
+      for (const h of value.split(',')) {
+        if (h !== '' && !h.startsWith('/') && !isLocalName(h)) return false;
+      }
+    }
+  }
+  return true;
 }
 
 /** Postgres NAMEDATALEN - 1. Longer identifiers are TRUNCATED, not rejected. */

@@ -56,10 +56,12 @@ const send = (c: Context, chatId: string, extra: Record<string, unknown> = {}) =
 const respond = (c: Context, chatId: string, toolResponse: Record<string, unknown> = { message: 'ok', onTrack: true }) =>
   M.processChatResponse({}, { chatId, toolResponse }, c);
 /** Every row a turn could touch, compared whole: a count alone passes an update to an existing row (#7051 blind review). */
-const writes = async () => ({
+const writes = async (...alsoMemoryIds: string[]) => ({
   nodes: await db.node.count(),
   revisions: await db.nodeRevision.count(),
   rows: JSON.stringify(await db.node.findMany({ where: { memoryId: sharedHome }, orderBy: { id: 'asc' } })),
+  // Other memories a case plants rows in (#7765): a count passes an in-place update there too.
+  otherRows: JSON.stringify(await db.node.findMany({ where: { memoryId: { in: alsoMemoryIds } }, orderBy: { id: 'asc' } })),
 });
 const messagesOf = (chatId: string) =>
   db.node.findMany({ where: { loc: { startsWith: `${chatId}:messages:` }, memoryId: sharedHome }, orderBy: { seq: 'asc' } }); // loc-scope-ok: scoped to the shared home just above
@@ -475,13 +477,13 @@ describe('#7426 pins the #7206 seats deferred', () => {
     const personal = await mkMemory({ class: 'personal', userId: ann, appId: app.id, userMemoryOfAgentId: agent.id, createdBy: ann });
     const onPersonal = await plantChat(personal.id, 'mismatch');
     await db.node.updateMany({ where: { loc: sharedChat, memoryId: sharedHome }, data: { data: { scope: 'private', userId: ann, conversationName: 'flow', stageName: 'step' } as never } });
-    const before = await writes();
+    const before = await writes(personal.id);
     for (const chatId of [onPersonal, sharedChat]) {
       for (const call of [() => send(asUser(ann), chatId), () => respond(asUser(ann), chatId)]) {
         expect((await refusal(call())).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
       }
     }
-    expect(await writes()).toEqual(before);
+    expect(await writes(personal.id)).toEqual(before);
   });
 
   it('a chat re-stamped between the admission and the write is refused as CHAT_NOT_FOUND, and nothing is written', async () => {

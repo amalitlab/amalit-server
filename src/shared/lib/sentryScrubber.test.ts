@@ -25,7 +25,12 @@ describe('scrubSentryEvent', () => {
     ['x-hadron-operation-key', 'former-operation-secret', 'former-operation-secret'],
   ])('#4534: %s never reaches Sentry (the scrubber is an allow-list, this pins it under both names)', (name, value, secret) => {
     const event = { request: { headers: { [name]: value, 'x-amalit-session': 'sess-1' } } } as unknown as ErrorEvent;
-    expect(JSON.stringify(scrubSentryEvent(event))).not.toContain(secret);
+    const scrubbed = scrubSentryEvent(event);
+    expect(JSON.stringify(scrubbed)).not.toContain(secret);
+    // `x-amalit-session` rides along in every event above on purpose: the allow-list keeps the method and nothing else, so the
+    // session header is dropped with the rest, under its current name as under the former `x-hadron-session` (#7745 F7).
+    expect(JSON.stringify(scrubbed)).not.toContain('sess-1');
+    expect(scrubbed.request).toEqual({});
   });
 
   afterEach(async () => {
@@ -38,7 +43,7 @@ describe('scrubSentryEvent', () => {
 
     Sentry.init({
       dsn: 'https://public@example.com/1',
-      initialScope: { tags: { service: 'hadron-server' } },
+      initialScope: { tags: { service: 'amalit-server' } },
       integrations: (defaults) =>
         defaults.filter((integration) => integration.name !== 'ContextLines'),
       beforeSend(event) {
@@ -110,7 +115,7 @@ describe('scrubSentryEvent', () => {
       }),
     );
     expect(before[0]?.tags).toMatchObject({
-      service: 'hadron-server',
+      service: 'amalit-server',
       graphql_operation: 'operation-tag-secret',
     });
     expect(JSON.stringify(before[0]?.exception)).toContain(
@@ -124,7 +129,7 @@ describe('scrubSentryEvent', () => {
     expect(sent[0]?.request).toEqual({
       method: 'POST',
     });
-    expect(sent[0]?.tags).toEqual({ service: 'hadron-server' });
+    expect(sent[0]?.tags).toEqual({ service: 'amalit-server' });
     expect(sent[0]?.exception).toEqual({ values: [{ type: 'Error' }] });
 
     const serialized = JSON.stringify(sent[0]);

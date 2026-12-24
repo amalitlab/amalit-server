@@ -18,7 +18,7 @@ import { resolveAppInstallation, listAppInstallations } from '../../../../platfo
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, pageArgs, requireReadableAgent, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, pageArgs, requireReadableAgent, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { agentBaseChains } from '../../../../platform/lib/agentBase.js';
@@ -47,7 +47,7 @@ type Entry = { code: string; taskLoc: string | null; link: Link; loc: string };
 const emptyPage = (): ActionRegisterIndexPage => ({ entries: [], total: 0, hasMore: false });
 
 /** One installed-or-live-cast predicate for both asking paths (#3359, ruling 0120 A). */
-async function requireAskingAgentInApp(c: Context, appId: string, id: string, ref: string): Promise<void> {
+async function requireAskingAgentInApp(c: ContextBase, appId: string, id: string, ref: string): Promise<void> {
   const [installed, cast] = await Promise.all([
     resolveAppInstallation(c.db,appId,id),
     c.db.worker.findFirst({ where: { appId, agentId: id, retiredAt: null }, select: { id: true } }),
@@ -62,7 +62,7 @@ async function requireAskingAgentInApp(c: Context, appId: string, id: string, re
  * URN, never its raw id. No Agent and no ref remains BAD_USER_INPUT.
  * Exported for #5284's agentInstructions, which asks in an App by the same rule.
  */
-export async function askingAgentId(c: Context, appId: string, agentRef: string | null | undefined): Promise<string> {
+export async function askingAgentId(c: ContextBase, appId: string, agentRef: string | null | undefined): Promise<string> {
   if (agentRef == null) {
     const own = currentActor().agentId;
     if (!own) {
@@ -72,7 +72,7 @@ export async function askingAgentId(c: Context, appId: string, agentRef: string 
     }
     const row = await c.db.agent.findUnique({
       where: { id: own },
-      select: { urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
+      select: { id: true, urn: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
     });
     // A stale actor with no row has no URN to emit; never expose its internal id.
     const ref = row ? emitEntityUrnV2('agent', row.urn) : 'implicit asking Agent';
@@ -82,7 +82,7 @@ export async function askingAgentId(c: Context, appId: string, agentRef: string 
   }
   const { id } = await resolveAgentRef(c.db, agentRef);
   const row = await c.db.agent.findUnique({
-    where: { id }, select: { visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
+    where: { id }, select: { id: true, visibility: true, deletedAt: true, organizationId: true, ownerUserId: true },
   });
   await requireReadableAgent(c, row, agentRef);
   await requireAskingAgentInApp(c, appId, id, agentRef);
@@ -124,7 +124,7 @@ function eventCodeUrnOf(agentUrn: string, code: string): string | null {
   try { return emitEventCodeUrnV2(agentUrn, code); } catch { return null; }
 }
 
-export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: Context, args: Args): Promise<ActionRegisterIndexPage> {
+export async function loadActionRegisterIndex(tx: Prisma.TransactionClient, c: ContextBase, args: Args): Promise<ActionRegisterIndexPage> {
   // The App audience gate first (registerRoleCandidates'): nothing is read for a refused App.
   const { app } = await resolveParticipatedApp(c, args.appRef);
   const askingId = await askingAgentId(c, app.id, args.agentRef);

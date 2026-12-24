@@ -12,12 +12,13 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 
 import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
-import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, passesAgentManageGate, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
+import { loadRosterPeople, type RosterPersonTask } from '../../../lib/agentTasks/rosterPeople.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
@@ -40,14 +41,14 @@ type StoredWorkerTerminal = Prisma.JsonValue;
 const toGqlWord = (s: string): string => s.toUpperCase().replace(/-/g, '_');
 
 /** Shared projected rows. Person and run reads use RepeatableRead; run reads also hold live authority anchors through projection. */
-export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {
   // #5810 (cor:agt:070:07): an App key is refused the roster family (resolveParticipatedApp), and that refusal is a use of a host key.
   const key = appKeyCaller(ctx);
   // #5988: the key is refused before any projection, so the counter (one roster view, or a list) is never reached today.
-  return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
+  return key ? recordedKeyCall(ctx.db, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
 }
 
-async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {
     if (isRunPrincipal(ctx) && !ctx.userId) {
       // #5387: a run's roster-family read gets the person path's statement budget (#4476). Before this the run arm ran
       // in inRunTeamReadTx (Prisma's 20 s interactive timeout) with no statement bound, and a Prisma timeout does not
@@ -117,11 +118,11 @@ async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx:
     }
 }
 
-async function readTeamRoster(ctx: Context, appRef: string) {
-  return withRosterAppRead(ctx, appRef, projectTeamRoster);
+async function readTeamRoster(ctx: Context, appRef: string, opts: { people?: boolean } = {}) {
+  return withRosterAppRead(ctx, appRef, (readCtx, app) => projectTeamRoster(readCtx, app, opts.people === true));
 }
 
-async function projectTeamRoster(readCtx: Context, app: TaskApp) {
+async function projectTeamRoster(readCtx: ContextBase, app: TaskApp, withPeople = false) {
   const tx = readCtx.db;
   const asOf = new Date();
   const [entries, checks] = await Promise.all([
@@ -138,9 +139,17 @@ async function projectTeamRoster(readCtx: Context, app: TaskApp) {
   const pauses = new Map(settings.map((s) => [s.workerId, s.pausedUntil]));
   const workingStateVisible = workerIds.length > 0 && await maySeeWorkerInternals(readCtx, app.id);
   const { holders, terminals } = await loadRosterWorkingState(readCtx, tx, workerIds, workingStateVisible);
+  // #7038: the people of the report are the App's tasks, so the same gate as `currentTask` decides; a reader who fails it
+  // costs no query and gets no count (null), so the answer discloses nothing.
+  const people = withPeople && canReadTasks
+    ? await loadRosterPeople(tx, app, asOf, (ids) => canSeeUserPersonalFieldsMany(readCtx, ids))
+    : null;
   return {
     appId: app.id,
     asOf,
+    people: people?.people ?? [],
+    peopleTotal: people?.peopleTotal ?? null,
+    peopleTruncated: people?.peopleTruncated ?? false,
     workers: entries.map((e): RosterRow => ({ ...e, appId: app.id, teamPlacement: workingStateVisible ? e.teamPlacement : null, appUrn: app.urn, checkStatus: checks.get(e.workerId) ?? null,
       pausedUntil: pauses.get(e.workerId) ?? null, currentTask: tasks.get(e.workerId) ?? null,
       heldBy: holders.get(e.workerId)?.heldBy ?? null, heldAt: holders.get(e.workerId)?.heldAt ?? null,
@@ -164,15 +173,30 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
     const asOf = new Date();
     const state = (await loadWorkerWorkStates(c.db, app.id, asOf, { bySession: true })).find((w) => w.id === found.id);
     if (!state) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+    // #6114 (draft rule 6): the expression TEXT only for whoever manages the Agent it comes from (updateAgent's gate, on the
+    // caller's own identity, never through the App's gate): a team member who reads the load does not read the rule.
+    // Everything else here is a fact of a task in this App, and this door's gate (withReadableApp, cor:agt:050:21 / :23) is
+    // the App's task-read gate itself (`withReadableTask` admits exactly the same callers to each of these tasks), so every
+    // reader of the load may read each task it lists, its weight and the inputs it was judged on included.
+    const hasWeightExpression = state.weighing.expression !== null || state.weighing.expressionInvalid === true;
+    let weightExpression: string | null = null;
+    if (hasWeightExpression) {
+      const agent = await c.db.agent.findUnique({ where: { id: state.weighingAgentId }, select: { organizationId: true, ownerUserId: true, weightExpression: true } });
+      if (agent?.weightExpression && (await passesAgentManageGate(c, agent))) weightExpression = agent.weightExpression;
+    }
     return {
       appId: app.id, workerId: found.id, asOf,
-      openTaskLimit: state.openTaskLimit, waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE,
+      openTaskLimit: state.openTaskLimit, agentOpenTaskLimit: state.agentOpenTaskLimit, workerOpenTaskLimit: state.workerOpenTaskLimit,
+      waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE, hasWeightExpression, weightExpression,
       load: state.openTaskLoadHundredths / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
       hasRoom: underOpenTaskLimit(state),
       // The rows the load was summed from, so the breakdown cannot disagree with the total.
       tasks: state.openTasks.map((t) => ({
         taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
-        reason: t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        reason: t.status === 'started' && t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        taskWeight: t.taskWeightHundredths / WEIGHT_SCALE,
+        basis: t.weighing.basis, expressionResult: t.weighing.expressionResult, fallbackReason: t.weighing.fallbackReason,
+        inputs: t.weighing.inputs.map((i) => ({ name: i.name, value: JSON.stringify(i.value ?? null) })),
       })),
     };
   });
@@ -180,7 +204,7 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
 
 export const agentTaskMatchingQueries = {
   teamWorkerLoad: (_: unknown, { appRef, workerRef }: { appRef: string; workerRef: string }, ctx: Context) => readTeamWorkerLoad(ctx, appRef, workerRef),
-  teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef),
+  teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef, { people: true }),
   teamComposition: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const roster = await readTeamRoster(ctx, appRef);
     return { appId: roster.appId, asOf: roster.asOf, lanes: groupComposition(roster.workers) };
@@ -202,7 +226,7 @@ export type RosterHolder = { id: string; handle: string | null; name: string | n
  * User row (findings:broadening-read-gate-leaks-nested-objects).
  */
 async function loadRosterWorkingState(
-  readCtx: Context,
+  readCtx: ContextBase,
   tx: Prisma.TransactionClient,
   workerIds: string[],
   workingStateVisible: boolean,
@@ -250,6 +274,7 @@ export async function rosterModelGroups(row: { appId: string; model: string | nu
 
 export const agentTaskMatchingFieldResolvers = {
   TeamRosterTaskSummary: { status: (r: RosterTaskSummary) => toGqlWord(r.status) },
+  TeamRosterPersonTask: { id: (t: RosterPersonTask) => t.taskId, status: (t: RosterPersonTask) => toGqlWord(t.status) },
   TeamRosterEntry: {
     modelGroups: (r: RosterRow, _: unknown, ctx: Context, info?: { operation?: { operation?: string } }) =>
       rosterModelGroups(r, ctx, info?.operation?.operation === 'query'),

@@ -12,6 +12,9 @@ import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersona
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { authNeeds } from '../needs.js';
+import { carriesNoPlatformRole } from '../lib/auth/platformRole.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -42,8 +45,12 @@ export interface AuthContext {
    * this binding result for BOTH principal shapes before each dispatch under
    * its request lock. Session-sensitive tools use mcpRequestSessionContext,
    * preserving initialization refusal without changing retained attribution.
+   *
+   * `headerRefused` (#7757) is a SUBSET of `refused`: the request's session HEADER named a session that cannot be
+   * resolved, so a write of the request is refused (a tool call that names a resolvable session in its own argument
+   * answers for itself). `refused` alone can also come from other bindings and does not refuse writes by itself.
    */
-  requestSession?: { sessionId?: string; refused: boolean };
+  requestSession?: { sessionId?: string; refused: boolean; headerRefused?: boolean };
   // Current User-row roles for ordinary user principals. HTTP auth resolves
   // them per request; an existing MCP transport refreshes them before every
   // request because its AuthContext otherwise outlives the credential check.
@@ -84,6 +91,14 @@ export interface AuthContext {
    * plugin); /mcp rejects it at session init.
    */
   impersonation?: ImpersonationContext;
+  /**
+   * #1880 (S3): set ONLY when the request authenticated with a worker session's credential (`hdr_wsc_`). The one field
+   * every rule about such a caller keys on. Beside it `userId` is the worker's HOLDER, `appId` and `organizationId` the
+   * session's App (a selection, never an App key's authority), `sessionId` this session, and `roles` is `[]`: a platform
+   * role is the person's and is not lent to a worker, so a site that re-reads the roles of the user row asks
+   * `carriesNoPlatformRole` (`lib/auth/platformRole.ts`) first. No `apiKeyId`, `signInId` or `signInCredential`: it is not the person's login.
+   */
+  workerCredential?: Readonly<{ id: string; sessionId: string; workerId: string }>;
 }
 
 // App Keys use a distinct prefix so the middleware can route them without
@@ -95,6 +110,11 @@ export const APP_KEY_PREFIX = 'hdr_app_';
 // /token endpoint. Same SHA-256 hashing primitive as AppKey; resolves to
 // a User instead of an App. The raw key is `hdr_user_<64 hex chars>`.
 export const USER_API_KEY_PREFIX = 'hdr_user_';
+
+// Worker session credentials (#1880): one worker session's own credential, issued by `platform` at the bind and judged
+// by it on every presentation (`auth/needs.ts`, `checkWorkerSessionCredential`). The prefix is here because the token
+// step tells the kinds apart by it. The raw value is `hdr_wsc_<64 hex chars>`.
+export const WORKER_SESSION_CREDENTIAL_PREFIX = 'hdr_wsc_';
 
 /** OAuth scope names supported by the authorization server. */
 export const SUPPORTED_OAUTH_SCOPES = ['mcp', 'account'] as const;
@@ -198,11 +218,11 @@ export type CredentialStatus = 'authenticated' | 'refused' | 'anonymous' | 'unav
 
 // Resolve the CREDENTIAL of an incoming request (the session a request names is bound above `auth`:
 // `platform/lib/requestSessionBinding.ts`, which also holds `resolveAuthContext`, the two steps in turn; #6153).
-// JWTs (contain dots) → OAuth user; `hdr_app_` → App; `hdr_user_` → User.
+// JWTs (contain dots) → OAuth user; `hdr_app_` → App; `hdr_user_` → User; `hdr_wsc_` → one worker session.
 //
 // **Bearer-token-only by design.** Spec 025 FR-007 sets a server-domain
 // `amalit_token` cookie via the GitHub OAuth callback's Option-C path
-// (see src/server.ts /auth/github/callback). That cookie exists so the
+// (see src/modules/auth/api/providerSignInRoutes.ts, /auth/github/callback). That cookie exists so the
 // AS-domain /oauth/authorize consent screen (Phase 2) can authenticate
 // the user. It is **NOT** an alternative auth source for /mcp or
 // /graphql. This middleware MUST NOT learn to accept cookies — doing so
@@ -265,6 +285,9 @@ async function resolveAuthContextInner(
     ctx = await resolveKeyCredentialLookup(() => resolveAppKey(token, db));
   } else if (token.startsWith(USER_API_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveUserApiKey(token, db));
+  } else if (token.startsWith(WORKER_SESSION_CREDENTIAL_PREFIX)) {
+    // #1880: decided by its prefix and never tried as another kind, so an ended one is refused, not retried.
+    ctx = await resolveKeyCredentialLookup(() => resolveWorkerSessionCredential(token, db));
   } else if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
     // JWTs have the form header.payload.signature — three base64url segments.
     ctx = await resolveJwt(token, db);
@@ -277,6 +300,30 @@ async function resolveAuthContextInner(
     ? 'authenticated'
     : incompleteChecks.has(ctx) ? 'unavailable' : 'refused';
   return { auth: ctx, credentialStatus };
+}
+
+/**
+ * #1880 (S3): a worker session's credential. Whether it is live, and whether this deployment accepts it at all, is
+ * `platform`'s answer. Every other answer is `{}`, so an unknown, an ended and a not yet accepted one read the same.
+ */
+async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Promise<AuthContext> {
+  const check = await authNeeds.use('checkWorkerSessionCredential')(db, raw);
+  if (!check.live) {
+    // #7701 item 10 (the #1880 gate's condition 6): why a credential is not live is logged, for the operator; the caller's
+    // answer stays the same for every reason. The reason is a closed word; the credential itself is never logged. A value
+    // no credential has (`unknown`) is not logged: anyone can present one, as often as they like (blind P3 at 98212232).
+    if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
+    return {};
+  }
+  const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
+  return {
+    userId: holderUserId,
+    appId,
+    organizationId: organizationId ?? undefined,
+    sessionId,
+    roles: [],
+    workerCredential: Object.freeze({ id, sessionId, workerId }),
+  };
 }
 
 async function resolveAppKey(
@@ -336,11 +383,12 @@ function validatedUserRoles(roles: readonly string[]): NonNullable<AuthContext['
  * JWT claims and an MCP transport's AuthContext are both snapshots. The user
  * row is the authority for role-sensitive work, so long-lived surfaces call
  * this at their request boundary instead of trusting either snapshot.
- * Impersonation is deliberately never upgraded through the target user's row.
+ * Impersonation is deliberately never upgraded through the target user's row, nor a worker session's credential
+ * through its holder's (#1880).
  */
 export async function getCurrentUserRoles(
-  db: PrismaClient,
-  auth: Pick<AuthContext, 'userId' | 'impersonation'>,
+  db: DbClient,
+  auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<NonNullable<AuthContext['roles']> | null> {
   if (!auth.userId || auth.impersonation) return [];
   const user = await db.user.findFirst({
@@ -351,12 +399,13 @@ export async function getCurrentUserRoles(
   // roles. Long-lived MCP transports retain the authenticated identity fields,
   // so collapsing a deleted user to [] would leave that identity usable by
   // every non-role-based tool after account deletion.
-  return user ? validatedUserRoles(user.roles) : null;
+  if (!user) return null;
+  return carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles);
 }
 
 export async function hasCurrentPlatformAdminRole(
   db: PrismaClient,
-  auth: Pick<AuthContext, 'userId' | 'impersonation'>,
+  auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<boolean> {
   const roles = await getCurrentUserRoles(db, auth);
   return roles?.includes('ADMIN') === true || roles?.includes('OWNER') === true;

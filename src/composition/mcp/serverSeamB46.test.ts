@@ -31,55 +31,55 @@ const FAMILIES: Record<string, Family> = {
   '../../modules/core/mcp/scopeTools.ts': {
     register: 'registerScopeTools',
     tools: {
-      hadron_list_scopes: 'server.tool',
-      hadron_create_scope: 'server.tool',
-      hadron_update_scope: 'server.tool',
-      hadron_delete_scope: 'server.tool',
-      hadron_scope_explain: 'server.tool',
+      amalit_list_scopes: 'server.tool',
+      amalit_create_scope: 'server.tool',
+      amalit_update_scope: 'server.tool',
+      amalit_delete_scope: 'server.tool',
+      amalit_scope_explain: 'server.tool',
     },
   },
   '../../modules/core/mcp/recoveryTools.ts': {
     register: 'registerRecoveryTools',
     tools: {
-      hadron_list_recovery_nodes: 'server.tool',
-      hadron_list_recovery_edges: 'server.tool',
-      hadron_get_recovery_node: 'server.tool',
-      hadron_restore_node: 'server.tool',
+      amalit_list_recovery_nodes: 'server.tool',
+      amalit_list_recovery_edges: 'server.tool',
+      amalit_get_recovery_node: 'server.tool',
+      amalit_restore_node: 'server.tool',
     },
   },
   'channelTools.ts': {
     register: 'registerChannelTools',
-    tools: { hadron_list_channels: 'off', hadron_create_channel: 'off' },
+    tools: { amalit_list_channels: 'off', amalit_create_channel: 'off' },
   },
   'registerTools.ts': {
     register: 'registerChatRegisterTools',
-    tools: { hadron_register_list: 'off', hadron_register_add: 'off', hadron_register_remove: 'off' },
+    tools: { amalit_register_list: 'off', amalit_register_add: 'off', amalit_register_remove: 'off' },
   },
   '../../modules/core/mcp/objectTools.ts': {
     register: 'registerObjectTools',
     tools: {
-      hadron_create_object: 'server.tool',
-      hadron_get_object: 'server.tool',
-      hadron_update_object: 'server.tool',
-      hadron_delete_object: 'server.tool',
-      hadron_find_objects: 'server.tool',
+      amalit_create_object: 'server.tool',
+      amalit_get_object: 'server.tool',
+      amalit_update_object: 'server.tool',
+      amalit_delete_object: 'server.tool',
+      amalit_find_objects: 'server.tool',
     },
   },
   'runTools.ts': {
     register: 'registerRunTools',
-    tools: { hadron_run_action: 'server.tool', hadron_get_run: 'server.tool', hadron_run_task: 'server.tool' },
+    tools: { amalit_run_action: 'server.tool', amalit_get_run: 'server.tool', amalit_run_task: 'server.tool' },
   },
   '../../modules/core/mcp/validateTools.ts': {
     register: 'registerValidateTools',
-    tools: { hadron_validate: 'server.tool', hadron_check_node_schema: 'server.tool' },
+    tools: { amalit_validate: 'server.tool', amalit_check_node_schema: 'server.tool' },
   },
   'syncGraphTool.ts': {
     register: 'registerSyncGraphTool',
-    tools: { hadron_sync_graph: 'server.tool' },
+    tools: { amalit_sync_graph: 'server.tool' },
   },
   '../../modules/core/mcp/edgeTools.ts': {
     register: 'registerEdgeTools',
-    tools: { hadron_create_edge: 'server.tool', hadron_update_edge: 'server.tool', hadron_delete_edge: 'server.tool' },
+    tools: { amalit_create_edge: 'server.tool', amalit_update_edge: 'server.tool', amalit_delete_edge: 'server.tool' },
   },
 };
 
@@ -180,16 +180,16 @@ describe('hadron-server#46 seam B', () => {
   });
 
   it('a duplicate registration fails the pin whatever its quote style (negative fixture)', () => {
-    const single = registrationsInSource('f.ts', "server.tool('hadron_get_object', 'd', {}, async () => 1);");
-    const double = registrationsInSource('f.ts', 'server.tool("hadron_get_object", "d", {}, async () => 1);');
-    const tmpl = registrationsInSource('f.ts', 'off(`hadron_get_object`, "d", {}, async () => 1);');
-    expect(single).toEqual([{ name: 'hadron_get_object', via: 'server.tool' }]);
+    const single = registrationsInSource('f.ts', "server.tool('amalit_get_object', 'd', {}, async () => 1);");
+    const double = registrationsInSource('f.ts', 'server.tool("amalit_get_object", "d", {}, async () => 1);');
+    const tmpl = registrationsInSource('f.ts', 'off(`amalit_get_object`, "d", {}, async () => 1);');
+    expect(single).toEqual([{ name: 'amalit_get_object', via: 'server.tool' }]);
     expect(double).toEqual(single);
-    expect(tmpl).toEqual([{ name: 'hadron_get_object', via: 'off' }]);
+    expect(tmpl).toEqual([{ name: 'amalit_get_object', via: 'off' }]);
     // The real check, applied to the fixture: the family's own registration plus a double-quoted copy is two, not one.
-    const real = registrationsOf('../../modules/core/mcp/objectTools.ts').filter((r) => r.name === 'hadron_get_object');
+    const real = registrationsOf('../../modules/core/mcp/objectTools.ts').filter((r) => r.name === 'amalit_get_object');
     expect(real).toHaveLength(1);
-    expect([...real, ...double].filter((r) => r.name === 'hadron_get_object')).toHaveLength(2);
+    expect([...real, ...double].filter((r) => r.name === 'amalit_get_object')).toHaveLength(2);
   });
 
   it('each family registration function is called exactly once: in server.ts, or in core\'s list of groups', () => {

@@ -9,6 +9,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { derivedEdgeLocForUpsert } from './edgeLocLookup.js';
 import pg from 'pg';
 import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { scratchDbName } from '../../../shared/test/dbWorkers.js';
 
 const NAME = 'a😀b';
 const MIGRATED = 'root:a-b:leaf';
@@ -51,7 +52,7 @@ async function waitForRowLockWaiter() {
  * blocked until `release()`. A barrier that counts any row-lock waiter in the cluster releases on either.
  */
 async function startDecoyWaiters() {
-  const otherName = `edgelock_decoy_${generateId().replace(/\W/g, '').slice(0, 16).toLowerCase()}`;
+  const otherName = scratchDbName('edgelock');
   const url = new URL(process.env.DATABASE_URL!);
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await admin.connect();
@@ -186,7 +187,7 @@ describe('lock order against moveNodeSubtree (#4718)', () => {
       moverHoldsNodes();
       // Go on once the writer has committed, or is blocked on a lock this transaction holds (a cycle then closes below).
       await Promise.race([writerCommitted, waitForRowLockWaiter().catch(() => undefined)]);
-      await moveNodeSubtree(tx, { ownerLimitCaller: null, source: sourceRow, destLoc: 'moved', destMemoryId: dest.id, editor: { userId: user.id } });
+      await moveNodeSubtree(tx, { ownerLimitCaller: null, principal: null, source: sourceRow, destLoc: 'moved', destMemoryId: dest.id, editor: { userId: user.id } });
     }, { timeout: 15_000 });
 
     await nodesHeld;
@@ -245,7 +246,7 @@ describe('KNOWN, ACCEPTED: a writer key-sharing two edges against a mover re-key
     const args = (t: typeof t1) => ({ memoryId: graph.id, sourceId: source.id, targetId: t.id, sourceLoc: 'root', targetLoc: t.loc, name: NAME });
     const sourceRow = await db.node.findUniqueOrThrow({ where: { id: source.id } });
     const move = (tx: Parameters<typeof moveNodeSubtree>[0]) =>
-      moveNodeSubtree(tx, { ownerLimitCaller: null, source: sourceRow, destLoc: 'moved', destMemoryId: dest.id, editor: { userId: user.id } });
+      moveNodeSubtree(tx, { ownerLimitCaller: null, principal: null, source: sourceRow, destLoc: 'moved', destMemoryId: dest.id, editor: { userId: user.id } });
 
     let moverHolds!: () => void;
     const moverHoldsNodes = new Promise<void>((r) => { moverHolds = r; });

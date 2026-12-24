@@ -7,13 +7,13 @@ import { deserializeTags } from '../../../../../shared/integrations/db/provider.
 import {
   type Context,
   requireRole,
-  granteeShareAccess,
   canReadMemoryRecord,
   MEMORY_RECORD_GATE_SELECT,
   pageArgs,
   pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  accessibleMemoryIdsAmong,
   shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
@@ -29,6 +29,7 @@ import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
@@ -44,7 +45,7 @@ function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
 }
 
 /**
- * #5736: one node against its memory's schema, for GraphQL `checkNodeSchema` and MCP `hadron_check_node_schema` (one
+ * #5736: one node against its memory's schema, for GraphQL `checkNodeSchema` and MCP `amalit_check_node_schema` (one
  * function, so the surfaces cannot drift). The gate is `validateMemory`'s node-content gate on the node's memory,
  * reached through `resolveNodeRefForCaller`; a missing, deleted and unreadable node are the one `NODE_NOT_FOUND`, judged
  * before any schema work. A branch-only grantee is refused: the branch route is not in the per-memory reach set.
@@ -87,7 +88,7 @@ export const memoryQueries = {
 
     /**
      * #819 — the memory health audit, previously MCP-only. Runs the SAME
-     * checks as `hadron_validate` via the shared `validateMemoryNodes`, so the
+     * checks as `amalit_validate` via the shared `validateMemoryNodes`, so the
      * two surfaces cannot drift on what "healthy" means.
      *
      * Typed findings rather than the tool's prose: a caller has to be able to
@@ -269,7 +270,17 @@ export const memoryQueries = {
         ? { class: { in: [...classSet] as any } }
         : { class: { not: 'system' as const } };
 
-      const page = async (where: Record<string, unknown>) => {
+      const page = async (listed: Record<string, unknown>) => {
+        // #1880 (S4): a worker session's credential lists only what the register's `sessionCredentialReach` leaves it,
+        // narrowed BEFORE paging, so totals and offsets never count a memory it may not reach.
+        // Cost (#7999 item 9, accepted as P3): the rule is asked about the holder's WHOLE listable id set before the page is cut, so
+        // the work grows with the holder's reach, not with the page. A `where` fragment from the rule would narrow in the query
+        // instead, and needs a wider register contract (`sessionCredentialReach`); until then correct totals cost this read.
+        let where = listed;
+        if (credentialIsNarrowed(ctx)) {
+          const candidates = (await ctx.db.memory.findMany({ where: listed, select: { id: true } })).map((m) => m.id);
+          where = { AND: [listed, { id: { in: await narrowToCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
+        }
         const [total, items] = await Promise.all([
           ctx.db.memory.count({ where }),
           take === 0
@@ -429,8 +440,9 @@ export const memoryQueries = {
       // 023-app-shape Phase 2b: App-key callers get the union of their
       // installed Agents' memoryItems (App↔Agent is N:M via AppAgent). The
       // union is assembled in memory — App memory sets are small — then
-      // class-filtered, sorted, and page-sliced with an exact total.
-      if (ctx.appId) {
+      // class-filtered, sorted, and page-sliced with an exact total. #1880: not a worker session's credential, whose App id is
+      // no key; it lists as its holder does in that session, below.
+      if (ctx.appId && !ctx.workerCredential) {
         // #6153 S5: the memories of the App's installed, licensed Agents' items in a role that grants the App its memory, the
         // register's `appIdReach.keyListing`; null when the App is missing, deleted or uninstalled.
         const app = await memoryAccessRules().appIdReach.keyListing({ db: ctx.db, appId: ctx.appId, include: MEMORY_INCLUDE });
@@ -470,7 +482,7 @@ export const memoryQueries = {
         }
         // #5272 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line), #5321: plus every memory the App's read grants let
         // this key read, judged at this call by the reads' own judge (`readGrantReach.reach`), so a revoked or lapsed grant leaves the
-        // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `hadron_list_memories` does).
+        // list when it stops allowing, and an App with no installed Agent still lists them (as MCP's `amalit_list_memories` does).
         // An attachment adds nothing (cor:dmo:060:22). The judge decides the reach, so the Agent-item exclusions above are not
         // re-applied; the filters the caller chose and the record gate are, as for an Agent item. Empty for any caller but a pure key.
         const linkedIds = [...(await (recordBatch.grantReach ??= memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx })))]
@@ -618,7 +630,7 @@ export const memoryQueries = {
                   // the whole of the reported bug: `hrn:mem:holger:holgers-gear`
                   // is `knowledge`-class with `organization_id` NULL and
                   // `owner_user_id` set, so it was readable by URN, returned by
-                  // `hadron_list_memories`, and missing from the portal's list —
+                  // `amalit_list_memories`, and missing from the portal's list —
                   // reachable only by direct link. cor:api:120:03 makes
                   // "default = accessible set" durable, so the omission was a
                   // spec violation, not a missing capability; nothing about the
@@ -808,11 +820,19 @@ export const memoryQueries = {
       // the graph consistent and total accurate, without changing delete
       // semantics. (A cross-memory edge's target may still fall outside this
       // memory's node page — that legitimate dangling is dropped client-side.)
+      // A row carries the raw id of its target, so a cross-memory edge is listed only when the caller may also read the
+      // target's memory: the rule Edge.target applies (#781), asked of the shared read gate for the memories named here.
+      const targetMemories = await ctx.db.node.findMany({
+        where: { deletedAt: null, incomingEdges: { some: { memoryId: resolvedId, deletedAt: null } } },
+        distinct: ['memoryId'],
+        select: { memoryId: true },
+      });
+      const readable = await accessibleMemoryIdsAmong(ctx, targetMemories.map((n) => n.memoryId).filter((id) => id !== resolvedId));
       const where = {
         memoryId: resolvedId,
         deletedAt: null,
         source: { deletedAt: null },
-        target: { deletedAt: null },
+        target: { deletedAt: null, memoryId: { in: [resolvedId, ...readable] } },
       };
       const [total, edges] = await Promise.all([
         ctx.db.edge.count({ where }),

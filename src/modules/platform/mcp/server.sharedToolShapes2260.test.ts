@@ -11,26 +11,28 @@
  * `vm.runInNewContext('gc')`), so no runner flag is required. Run alone with:
  *   pnpm vitest run src/mcp/server.sharedToolShapes2260.test.ts
  * Regenerate the golden (only when a tool's wire surface is meant to change) with UPDATE_TOOL_GOLDEN=1.
- * Pinned from 92ff99df; #2249 amended exactly three entries (hadron_task_create / _assign / _reassign), whose text states the
- * closeSessionWhenDone default. #863 amended exactly two (hadron_run_action / hadron_run_task), whose text states what
- * the render returns since it is the prompt runTask executes. #909 (a) amended exactly two (hadron_create_node / hadron_update_node), whose
+ * Pinned from 92ff99df; #2249 amended exactly three entries (amalit_task_create / _assign / _reassign), whose text states the
+ * closeSessionWhenDone default. #863 amended exactly two (amalit_run_action / amalit_run_task), whose text states what
+ * the render returns since it is the prompt runTask executes. #909 (a) amended exactly two (amalit_create_node / amalit_update_node), whose
  * nodeType text now prints the canonical list from src/lib/nodeTypes.ts and the four platform kinds.
- * #4967 amended exactly one (hadron_update_node), whose abstractStillAccurate / appendContent / prependContent text states
+ * #4967 amended exactly one (amalit_update_node), whose abstractStillAccurate / appendContent / prependContent text states
  * the join-under-lock concurrency and that an append is not idempotent.
- * #5408 amended exactly one (hadron_get_instructions): its stale-mapping sentence now states the phrase arm, and its
+ * #5408 amended exactly one (amalit_get_instructions): its stale-mapping sentence now states the phrase arm, and its
  * phrase/eventCode bounds are interpolated from MAX_QUERY_CHARS / MAX_ATOM_LEN (1 to N, blank refused). The SDK 2.x upgrade
  * (#2605 step 1, @modelcontextprotocol/server 2.4.0) amended EVERY entry, for two reasons only, measured by diffing
  * `tools/list` under 1.32.0 and 2.4.0 for the same principal: each tool's `inputSchema.$schema` is now JSON Schema 2020-12
  * (was draft-07), and the tool-level `execution: { taskSupport: 'forbidden' }` is no longer emitted. Names, order,
  * descriptions, properties, `required` and `additionalProperties` are unchanged.
- * #5280 amended exactly two (hadron_list_recovery_edges / hadron_list_questions): `edgeIds` and `assigneeId` now say they take
+ * #5280 amended exactly two (amalit_list_recovery_edges / amalit_list_questions): `edgeIds` and `assigneeId` now say they take
  * an id or a URN.
- * #6116 amended exactly one (hadron_get_nodes): its description says the refusal names the FIRST bad ref of either kind by its
+ * #6116 amended exactly one (amalit_get_nodes): its description says the refusal names the FIRST bad ref of either kind by its
  * position, and no longer promises an unqualified-only batch has none.
- * #7381 amended exactly six (hadron_create_edge / _create_node / _end_session / _start_session / _update_edge / _update_node): their
+ * #7381 amended exactly six (amalit_create_edge / _create_node / _end_session / _start_session / _update_edge / _update_node): their
  * description text names the CLI command `amalit` (was `hadron`, renamed in amalit-cli v2.0.0). Tool names are unchanged.
- * #7430 amended exactly two (hadron_start_session / hadron_whoami): start takes `agent` and binds a worker again, and whoami names an
+ * #7430 amended exactly two (amalit_start_session / amalit_whoami): start takes `agent` and binds a worker again, and whoami names an
  * agent-only row.
+ * #7587 amended exactly one (amalit_list_apps): its description names `.amalit/config.json` first and `.hadron/config.json` as the
+ * fallback (was `.hadron/config.json` alone).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -100,7 +102,7 @@ describe('#2260 wire surface is unchanged', () => {
     const names = async (auth: Record<string, unknown>) => (await surface(auth)).map((t) => t.name);
     const user = await names(VARIANTS.user.auth);
     const app = await names(VARIANTS.appKeyOnly.auth);
-    for (const t of ['hadron_team_attention', 'hadron_team_attention_page', 'hadron_team_attention_switchover', 'hadron_team_chat_mark_read']) {
+    for (const t of ['amalit_team_attention', 'amalit_team_attention_page', 'amalit_team_attention_switchover', 'amalit_team_chat_mark_read']) {
       expect(user).not.toContain(t);
       expect(app).not.toContain(t);
     }
@@ -201,8 +203,8 @@ describe('#2260 per-session state stays per-session', () => {
     try {
       const text = (r: unknown) => ((r as { content: Array<{ text: string }> }).content[0]?.text ?? '');
       const [ta, tb] = await Promise.all([
-        ca.callTool({ name: 'hadron_list_apps', arguments: {} }),
-        cb.callTool({ name: 'hadron_list_apps', arguments: {} }),
+        ca.callTool({ name: 'amalit_list_apps', arguments: {} }),
+        cb.callTool({ name: 'amalit_list_apps', arguments: {} }),
       ]);
       expect(text(ta)).toContain('alpha-app');
       expect(text(ta)).not.toContain('beta-app');
@@ -248,9 +250,9 @@ describe('#2260 per-session state stays per-session', () => {
     await b.connect(rb); await cb.connect(lb);
     try {
       for (const c of [ca, cb, ca]) {
-        await c.callTool({ name: 'hadron_whoami', arguments: {} });
-        await c.callTool({ name: 'hadron_find_nodes', arguments: { query: 'x', limit: 3 } });
-        await c.callTool({ name: 'hadron_search', arguments: { query: 'x' } });
+        await c.callTool({ name: 'amalit_whoami', arguments: {} });
+        await c.callTool({ name: 'amalit_find_nodes', arguments: { query: 'x', limit: 3 } });
+        await c.callTool({ name: 'amalit_search', arguments: { query: 'x' } });
       }
     } finally {
       await ca.close(); await cb.close(); await a.close(); await b.close();

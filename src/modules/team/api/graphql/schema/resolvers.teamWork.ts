@@ -509,7 +509,7 @@ async function resolveWorkSession(
     //
     // What this cost, and what was fixed instead: a worker recorded two
     // milestones against a reaped binding, got clean receipts, and had no way
-    // to know — so `hadron_record_work` now SAYS the session has ended while
+    // to know — so `amalit_record_work` now SAYS the session has ended while
     // still keeping the record. The answer was the missing signal, never a
     // refusal.
     if (worker.retiredAt) {
@@ -852,7 +852,7 @@ export const teamWorkMutations = {
     nodesUsed(ctx.db, 'write', { id: recordId, loc, memoryId: root.memoryId }, ctx);
 
     // #3078 (cor:agt:020:11 r1, cor:api:240): an accepted record of ANY kind is the worker driving its session, as MCP
-    // hadron_record_work's heartbeatSession already counts it. Only AFTER the record committed, so every refusal above
+    // amalit_record_work's heartbeatSession already counts it. Only AFTER the record committed, so every refusal above
     // (impersonation and a removed caller in requireTeamWorkAccess, the session write gate in resolveWorkSession) has
     // already stopped the act. Only when the caller IS the session's attributed user: the write gate's platform-admin
     // branch admits recording against another user's worker session, and that is not driving it (MCP scopes its touch to

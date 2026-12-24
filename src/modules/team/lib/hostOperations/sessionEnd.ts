@@ -20,11 +20,11 @@
  *
  * #4223 (S2 of #4229) — A SHORT-LIVED WORKER (cor:agt:050:10's short-lived paragraph, Proposed; Holger's G7 ruling,
  * hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:team-on-orca-decisions, log 2026-11-15 15:10). For a
- * worker whose Agent's lifecycle is SHORT_LIVED, `closeSessionWhenDone` is not read. While any other task assigned to
+ * worker whose lifecycle is SHORT_LIVED (#6211: its own lifecycle when it has one, else its Agent's), `closeSessionWhenDone` is not read. While any other task assigned to
  * it is pending or started, one waiting on its child tasks included, nothing is asked: it stays up with its context
  * (no parking). When the LAST such task finishes or is cancelled, it is asked exactly as above, and the same grace and
  * the same `worker.end` follow. A worker marked leave-alone (`Worker.leaveAlone`, #4224) keeps the ordinary rule, so
- * a marked worker is never ended by its Agent's lifecycle. LONG_LIVED, the default, is unchanged.
+ * a marked worker is never ended by its lifecycle. LONG_LIVED, the default, is unchanged.
  *
  * REASSIGNED AWAY (Peter, team chat #108497; one Proposed sentence in 050:10): a short-lived worker whose last open
  * task is reassigned to someone else is asked the same way, by the reassignment's transaction, with the FORMER
@@ -58,6 +58,7 @@ import { HOST_LAPSE_CHECK_INS_DEFAULT, lockAppHostLapse } from '../agentTasks/ho
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
+import { effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { SESSION_END_GRACE_DEFAULT_MINUTES, SESSION_END_GRACE_MAX_MINUTES, SESSION_END_GRACE_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 /**
@@ -71,7 +72,7 @@ export const SESSION_END_REQUESTED_EVENT = 'task.session-end-requested';
 /** How a task left its worker assignee without ending: reassigned, handed back, or rejected (#6054). */
 export type SessionEndCause = 'reassigned' | 'handed-back' | 'rejected';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The App's grace in minutes: its stall schedule's, or the default. */
 export async function sessionEndGraceMinutes(db: Db, appId: string): Promise<number> {
@@ -80,15 +81,21 @@ export async function sessionEndGraceMinutes(db: Db, appId: string): Promise<num
 }
 
 /**
- * #4223: is the worker's Agent SHORT_LIVED, and is the worker marked leave-alone? The Agent is the one its open
+ * #4223: is the worker SHORT_LIVED, and is the worker marked leave-alone? The Agent is the one its open
  * session was bound under (#2458; the live worker row's when it has none), held FOR SHARE like the context reset
  * holds `resetContextAfterTask`, so a lifecycle change either committed first or waits for this task write.
+ *
+ * #6211 (cor:agt:050:10, "A worker's own lifecycle"): the lifecycle is the worker's own when it has one, else that
+ * Agent's (platform/lib/workerLifecycle.ts). Both are read in this one statement. The worker row is not locked here:
+ * `setWorkerLifecycle` writes it under its own FOR UPDATE, so a change that commits after this read is simply later
+ * than this task write, the same as if it had been made a moment after; it ends no session by itself.
+ * Also the agentless end's reader (agentlessEnd.ts), so the two never judge one worker differently.
  */
 export async function workerLifecycle(
   tx: Prisma.TransactionClient, workerId: string,
 ): Promise<{ shortLived: boolean; leaveAlone: boolean }> {
   const [row] = await tx.$queryRaw<{ lifecycle: string; leaveAlone: boolean }[]>`
-    SELECT a.lifecycle::text AS lifecycle, w.leave_alone AS "leaveAlone" FROM workers w
+    SELECT ${effectiveLifecycleSql('w', 'a')} AS lifecycle, w.leave_alone AS "leaveAlone" FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = COALESCE(os.agent_id, w.agent_id) WHERE w.id = ${workerId} FOR SHARE OF a`;
   return { shortLived: row?.lifecycle === 'SHORT_LIVED', leaveAlone: row?.leaveAlone ?? false };
@@ -179,7 +186,7 @@ export async function requestSessionEnd(
 
 export type SessionEndResolution = 'ended' | 'end-issued' | 'no-live-host' | 'withdrawn';
 
-/** Does the short-lived rule govern this worker's session (#4223): its Agent is SHORT_LIVED and it is not leave-alone? */
+/** Does the short-lived rule govern this worker's session (#4223): it is SHORT_LIVED (#6211: its own lifecycle, else its Agent's) and it is not leave-alone? */
 async function endsByLifecycle(tx: Prisma.TransactionClient, workerId: string): Promise<boolean> {
   const { shortLived, leaveAlone } = await workerLifecycle(tx, workerId);
   return shortLived && !leaveAlone;

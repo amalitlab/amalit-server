@@ -268,7 +268,7 @@ describe('the write doors: generic GraphQL, MCP and the run tool path share the 
   });
   const driver = (a: string) => principalOf(a, { userId: user.platform!, roles: ['ADMIN'], db }) as Context;
   const mcpCreate = (p: Record<string, unknown>, loc: string) =>
-    createTestableMcpServer(p as never).callToolText('hadron_create_node', {
+    createTestableMcpServer(p as never).callToolText('amalit_create_node', {
       urn: `hrn:node:${org.urn}:mem:${loc}`, name: loc, content: 'x', role: 'vault',
     });
 
@@ -281,7 +281,7 @@ describe('the write doors: generic GraphQL, MCP and the run tool path share the 
     expect(await exists('run-no')).toBe(false);
   });
 
-  it('MCP hadron_create_node: the same split, and the refusal is the typed writer-level text', async () => {
+  it('MCP amalit_create_node: the same split, and the refusal is the typed writer-level text', async () => {
     const pub = await appWithWriteAccess(org.id, vendorOrg.id);
     const ven = await appWithWriteAccess(vendorOrg.id, org.id);
     expect(await mcpCreate(driver(ven) as never, 'm-no')).toContain('[role_writer_level_required]');
@@ -292,9 +292,9 @@ describe('the write doors: generic GraphQL, MCP and the run tool path share the 
 
   it('MCP, a person: a contributor writes and a reader is refused (OWNER is not ALL)', async () => {
     const mcpAs = (who: string) => createTestableMcpServer({ userId: user[who]!, roles: [] as never, clientId: `user:${user[who]}` });
-    expect(await mcpAs('contrib').callToolText('hadron_create_node', { urn: `hrn:node:${org.urn}:mem:mc`, name: 'mc', content: 'x', role: 'vault' }))
+    expect(await mcpAs('contrib').callToolText('amalit_create_node', { urn: `hrn:node:${org.urn}:mem:mc`, name: 'mc', content: 'x', role: 'vault' }))
       .not.toContain('role_writer');
-    expect(await mcpAs('reader').callToolText('hadron_create_node', { urn: `hrn:node:${org.urn}:mem:mr`, name: 'mr', content: 'x', role: 'vault' }))
+    expect(await mcpAs('reader').callToolText('amalit_create_node', { urn: `hrn:node:${org.urn}:mem:mr`, name: 'mr', content: 'x', role: 'vault' }))
       .not.toContain('role_writers_unsupported');
     expect(await exists('mr')).toBe(false);
   });
@@ -492,7 +492,7 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
   }, 30_000);
 });
 
-describe('the live headless path: hadron_update_node under the real run principal (Peter, #125592)', () => {
+describe('the live headless path: amalit_update_node under the real run principal (Peter, #125592)', () => {
   const ENTRY = () => `${org.urn}:mem:flow:entry`;
 
   /** The App's own team space (class app) with an OWNER-role rule: the one org memory a userless run reads by itself. */
@@ -520,7 +520,7 @@ describe('the live headless path: hadron_update_node under the real run principa
     // The production dispatch of a script node's declared tool call (no model needed): callScript -> admitAndExecuteTool.
     try {
       await makeProdRunDeps(db).callScript!(run as never, {
-        tool: 'hadron_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
+        tool: 'amalit_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
       } as never, { onToolCall: async () => true, log: vi.fn(), nodeUrn: ENTRY() } as never);
       return { code: 'OK', message: '' };
     } catch (e) {
@@ -541,7 +541,7 @@ describe('the live headless path: hadron_update_node under the real run principa
       },
     });
     try {
-      await makeProdRunDeps(db).callScript!(run as never, { tool: 'hadron_read_node', args: { urn: `hrn:node:${target.urn}:${loc}` } } as never,
+      await makeProdRunDeps(db).callScript!(run as never, { tool: 'amalit_read_node', args: { urn: `hrn:node:${target.urn}:${loc}` } } as never,
         { onToolCall: async () => true, log: vi.fn(), nodeUrn: ENTRY() } as never);
       return 'OK';
     } catch (e) {

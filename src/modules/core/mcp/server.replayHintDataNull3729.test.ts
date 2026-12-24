@@ -2,10 +2,10 @@
  * #3729 — the replay-hint helper must not route a generic `data: null` update
  * to a governed door whose registered schema cannot accept it.
  *
- * Since #3721 the generic `hadron_update_node` schema takes `data: null`
+ * Since #3721 the generic `amalit_update_node` schema takes `data: null`
  * (clears the bag). The task/review update doors (`governedDoorArgs.data`)
  * take an OPTIONAL OBJECT and never null, so a refusal that says "Over MCP,
- * use hadron_update_task" for a `data: null` write sends the reader to a door
+ * use amalit_update_task" for a `data: null` write sends the reader to a door
  * that will refuse the same argument. `mcpDoorCanReplay` already treats
  * `content: null` / `abstract: null` as non-replayable for exactly this
  * reason; `data: null` must join them. Helper-eligibility fix only — no
@@ -87,7 +87,7 @@ describe('MCP replay hint vs data:null (#3729)', () => {
     it('create: a present data:null is not replayable either (unit coverage only)', () => {
       // Reachability distinction (#3729 issue): the generic CREATE schema
       // still refuses data:null BEFORE the callback, so this arm cannot be
-      // reached from hadron_create_node; it pins the helper's own contract.
+      // reached from amalit_create_node; it pins the helper's own contract.
       expect(mcpDoorCanReplay({ name: 'n', data: null }, 'task', 'create')).toBe(false);
       expect(mcpDoorCanReplay({ name: 'n', data: null }, 'review', 'create')).toBe(false);
     });
@@ -106,11 +106,11 @@ describe('MCP replay hint vs data:null (#3729)', () => {
   describe('registered schemas (doors and generic tools)', () => {
     it('task/review update doors still REJECT data:null and still accept an object', () => {
       const client = createTestableMcpServer(auth());
-      expect(() => client.toolParamSchema('hadron_update_task', 'data').parse(null)).toThrow();
-      expect(() => client.toolParamSchema('hadron_update_review', 'data').parse(null)).toThrow();
+      expect(() => client.toolParamSchema('amalit_update_task', 'data').parse(null)).toThrow();
+      expect(() => client.toolParamSchema('amalit_update_review', 'data').parse(null)).toThrow();
       // Control: the same doors still take a record.
-      expect(client.toolParamSchema('hadron_update_task', 'data').parse({ stage: 1 })).toEqual({ stage: 1 });
-      expect(client.toolParamSchema('hadron_update_review', 'data').parse({ stage: 1 })).toEqual({ stage: 1 });
+      expect(client.toolParamSchema('amalit_update_task', 'data').parse({ stage: 1 })).toEqual({ stage: 1 });
+      expect(client.toolParamSchema('amalit_update_review', 'data').parse({ stage: 1 })).toEqual({ stage: 1 });
     });
 
     it('#3754 parity: every governed field whose null the generic update accepts but a door rejects is NOT replayable as null (derived from the registered schemas)', () => {
@@ -124,9 +124,9 @@ describe('MCP replay hint vs data:null (#3729)', () => {
         }
       };
       // A null the generic update schema refuses never reaches the helper, so only these fields can be replayed wrongly.
-      const reachable = GOVERNED_MCP_DOOR_FIELDS.filter((f) => takesNull('hadron_update_node', f) === true);
+      const reachable = GOVERNED_MCP_DOOR_FIELDS.filter((f) => takesNull('amalit_update_node', f) === true);
       expect(reachable.length, 'the derivation found no nullable generic field: the pin would be vacuous').toBeGreaterThan(0);
-      for (const [kind, door] of [['task', 'hadron_update_task'], ['review', 'hadron_update_review']] as const) {
+      for (const [kind, door] of [['task', 'amalit_update_task'], ['review', 'amalit_update_review']] as const) {
         for (const field of reachable) {
           const doorTakes = takesNull(door, field);
           if (doorTakes === 'absent') continue; // a door that does not carry the field is refused by the field-list check instead
@@ -137,8 +137,8 @@ describe('MCP replay hint vs data:null (#3729)', () => {
 
     it('generic update accepts data:null (#3721) while generic create still refuses it', () => {
       const client = createTestableMcpServer(auth());
-      expect(client.toolParamSchema('hadron_update_node', 'data').parse(null)).toBe(null);
-      expect(() => client.toolParamSchema('hadron_create_node', 'data').parse(null)).toThrow();
+      expect(client.toolParamSchema('amalit_update_node', 'data').parse(null)).toBe(null);
+      expect(() => client.toolParamSchema('amalit_create_node', 'data').parse(null)).toThrow();
     });
   });
 
@@ -147,16 +147,16 @@ describe('MCP replay hint vs data:null (#3729)', () => {
       const node = await seed('rh3729:task', { isRunnable: true, data: { stage: 1 } });
       const before = await snapshot(node.id);
       const client = createTestableMcpServer(auth());
-      const text = await client.callToolText('hadron_update_node', {
+      const text = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         data: null,
       });
       // The governed refusal itself remains: admission and the door gate are
       // untouched (§10 / acceptance 2).
       expect(text).toMatch(/^\[role_governed\]/);
-      // The misleading route: hadron_update_task cannot accept data:null, so
+      // The misleading route: amalit_update_task cannot accept data:null, so
       // it must not be named. The honest answer is the no-route wording.
-      expect(text).not.toContain('hadron_update_task');
+      expect(text).not.toContain('amalit_update_task');
       expect(text).toContain('There is no route to suggest');
       expect(await snapshot(node.id)).toEqual(before);
     });
@@ -165,12 +165,12 @@ describe('MCP replay hint vs data:null (#3729)', () => {
       const node = await seed('rh3729:review', { role: 'review', data: { stage: 2 } });
       const before = await snapshot(node.id);
       const client = createTestableMcpServer(auth());
-      const text = await client.callToolText('hadron_update_node', {
+      const text = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         data: null,
       });
       expect(text).toMatch(/^\[role_governed\]/);
-      expect(text).not.toContain('hadron_update_review');
+      expect(text).not.toContain('amalit_update_review');
       expect(text).toContain('There is no route to suggest');
       expect(await snapshot(node.id)).toEqual(before);
     });
@@ -178,46 +178,46 @@ describe('MCP replay hint vs data:null (#3729)', () => {
     it('controls: record data and omitted data still earn the door hint; content:null still earns none', async () => {
       const node = await seed('rh3729:task2', { isRunnable: true });
       const client = createTestableMcpServer(auth());
-      const withRecord = await client.callToolText('hadron_update_node', {
+      const withRecord = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         data: { k: 'v' },
       });
       expect(withRecord).toMatch(/^\[role_governed\]/);
-      expect(withRecord).toContain('hadron_update_task');
-      const omittedData = await client.callToolText('hadron_update_node', {
+      expect(withRecord).toContain('amalit_update_task');
+      const omittedData = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         content: 'new body',
       });
       expect(omittedData).toMatch(/^\[role_governed\]/);
-      expect(omittedData).toContain('hadron_update_task');
-      const nullContent = await client.callToolText('hadron_update_node', {
+      expect(omittedData).toContain('amalit_update_task');
+      const nullContent = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         content: null,
       });
       expect(nullContent).toMatch(/^\[role_governed\]/);
-      expect(nullContent).not.toContain('hadron_update_task');
+      expect(nullContent).not.toContain('amalit_update_task');
     });
 
     it('#3754 review controls: record data and omitted data still earn the review door hint; content:null still earns none', async () => {
       const node = await seed('rh3729:review2', { role: 'review' });
       const client = createTestableMcpServer(auth());
-      const withRecord = await client.callToolText('hadron_update_node', { urn: urnFor(node.loc), data: { k: 'v' } });
+      const withRecord = await client.callToolText('amalit_update_node', { urn: urnFor(node.loc), data: { k: 'v' } });
       expect(withRecord).toMatch(/^\[role_governed\]/);
-      expect(withRecord).toContain('hadron_update_review');
-      const omittedData = await client.callToolText('hadron_update_node', { urn: urnFor(node.loc), content: 'new body' });
+      expect(withRecord).toContain('amalit_update_review');
+      const omittedData = await client.callToolText('amalit_update_node', { urn: urnFor(node.loc), content: 'new body' });
       expect(omittedData).toMatch(/^\[role_governed\]/);
-      expect(omittedData).toContain('hadron_update_review');
-      const nullContent = await client.callToolText('hadron_update_node', { urn: urnFor(node.loc), content: null });
+      expect(omittedData).toContain('amalit_update_review');
+      const nullContent = await client.callToolText('amalit_update_node', { urn: urnFor(node.loc), content: null });
       expect(nullContent).toMatch(/^\[role_governed\]/);
-      expect(nullContent).not.toContain('hadron_update_review');
+      expect(nullContent).not.toContain('amalit_update_review');
     });
 
     it('missing target: data:null still reads as plain not-found (no new entity-existence signal)', async () => {
       const client = createTestableMcpServer(auth());
       const missing = urnFor('rh3729:missing');
-      const text = await client.callToolText('hadron_update_node', { urn: missing, data: null });
+      const text = await client.callToolText('amalit_update_node', { urn: missing, data: null });
       // #3754 item 3: the WHOLE refusal equals a non-null write's to the same missing URN, so any extra leaked text fails.
-      const control = await client.callToolText('hadron_update_node', { urn: missing, content: 'x' });
+      const control = await client.callToolText('amalit_update_node', { urn: missing, content: 'x' });
       expect(text).toContain('Node not found');
       expect(text).toBe(control);
     });
@@ -227,7 +227,7 @@ describe('MCP replay hint vs data:null (#3729)', () => {
       // and nothing is refused. (It seeds an ungoverned row; it does not run a retirement workflow.)
       const node = await seed('rh3729:retired', { isRunnable: false, data: { stage: 3 } });
       const client = createTestableMcpServer(auth());
-      const text = await client.callToolText('hadron_update_node', {
+      const text = await client.callToolText('amalit_update_node', {
         urn: urnFor(node.loc),
         data: null,
       });

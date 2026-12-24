@@ -43,7 +43,7 @@ describe('#7304 the server starts the process line and flushes it at shutdown', 
         const timer = setTimeout(() => { child.kill('SIGKILL'); fail(new Error(`no exit: ${out.slice(-800)}`)); }, 60_000);
         const onData = (d: unknown) => {
           out += String(d);
-          if (!signalled && out.includes('hadron-server listening on')) { signalled = true; child.kill('SIGTERM'); }
+          if (!signalled && out.includes('amalit-server listening on')) { signalled = true; child.kill('SIGTERM'); }
         };
         child.stdout.on('data', onData);
         child.stderr.on('data', onData);

@@ -15,12 +15,13 @@ import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
 import { countsForOwnerOf, type CountsForRow } from '../../../auth/lib/ownerLimits/countsFor.js';
 import { checkAssetBytesHeadroom, lockMemoryOwner } from '../../lib/asset/ownerBytes.js';
-import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { OwnerRef } from '../../../auth/lib/owner.js';
 import { beginAssetUploadV2 } from './beginAssetUpload.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
 import { restoreAsset } from './restoreAsset.js';
+const isAdminFor = isOrgAdminForCaller({});
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 vi.mock('../../integrations/objectstore/index.js', () => ({
@@ -193,7 +194,7 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
     expect(await used({ organizationId: orgId })).toBe(0n);
   });
 
-  it('the early check (begin and hadron_store_file) judges the user', async () => {
+  it('the early check (begin and amalit_store_file) judges the user', async () => {
     await cap({ organizationId: orgId });
     await expect(checkAssetBytesHeadroom(db, pm, 10 * KB, { userId: u })).resolves.toBeUndefined();
     await cap({ userId: u });

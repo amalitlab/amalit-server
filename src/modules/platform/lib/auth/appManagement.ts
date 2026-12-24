@@ -31,6 +31,7 @@ import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { sessionCredentialAppsReached } from './sessionCredentialReach.js';
 
 /**
  * #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:acl:010:01): which acts of
@@ -90,13 +91,19 @@ export type AppManagerAct = keyof typeof PLATFORM_ADMIN_ACTS;
  */
 const PLATFORM_ADMIN_NOT_ON_ORG_APP: ReadonlySet<AppManagerAct> = new Set<AppManagerAct>(['key-issue', 'self-admission']);
 
-/** The caller fields this predicate reads — a structural slice of the GraphQL Context. */
+/**
+ * The caller fields this predicate reads — a structural slice of the GraphQL Context. `workerCredential` is a worker
+ * session's credential (#1880): with it, the caller manages only Apps of the owner of the credential's own App
+ * ({@link credentialAppsReached}). A context built by hand from the caller's keeps it (a spread does); one that leaves
+ * it out judges another person (a grant's issuer) and says so where it is built.
+ */
 export type AppManagerCaller = {
-  db: Pick<PrismaClient, 'orgMember' | 'appMember'>;
+  db: Pick<PrismaClient, 'orgMember' | 'appMember' | 'workerSessionCredential' | 'app'>;
   userId?: string;
   impersonation?: unknown;
   roles?: readonly string[];
   clientId?: string | null;
+  workerCredential?: Readonly<{ id: string }>;
 };
 
 /** The caller fields the identity-only part of the predicate reads. */
@@ -173,15 +180,33 @@ function planManagesApp(caller: ManagerIdentity, app: ManagedApp, act: AppManage
 }
 
 /**
+ * hadron-internal#190 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QWK A): the Apps of `apps` a caller with a worker
+ * session's credential may manage at all: those of the organization (or person) that owns the credential's own App,
+ * whatever its holder manages. Every App for any other caller. Asked by {@link managesApp} and {@link managesAppBatch}
+ * after the identity fold and before any membership read, so every door that asks them, and every door added later,
+ * is bounded without a check of its own. It only takes away: an App it keeps is still judged by the arms below.
+ * The credential's row is read on every call (`sessionCredentialAppsReached`), never memoized on the caller, so a
+ * credential caller costs one more read per {@link managesApp} call: judge many Apps with {@link managesAppBatch}, which
+ * reads it once. A row that is gone reaches no App, its own included.
+ */
+async function credentialAppsReached<A extends ManagedApp>(ctx: AppManagerCaller, apps: readonly A[]): Promise<readonly A[]> {
+  if (!ctx.workerCredential || apps.length === 0) return apps;
+  return sessionCredentialAppsReached(ctx.db, ctx.workerCredential.id, apps);
+}
+
+/**
  * Does the caller manage this App (cor:acl:010:01, #7790)? Pass a transaction
  * client in `ctx.db` to evaluate under the caller's transaction (#1713 review,
  * Diego P2-A); the task writes also hold the caller's AppMember row FOR SHARE
  * there, so a demotion can't commit between this check and the write.
  * `act` names what the caller is about to do; it decides only how far a platform admin's role reaches (#1734, #7044).
+ * A worker session's credential manages only Apps of its own App's owner ({@link credentialAppsReached}).
  */
 export async function managesApp(ctx: AppManagerCaller, app: ManagedApp, act?: AppManagerAct): Promise<boolean> {
   const plan = planManagesApp(ctx, app, act);
-  if (typeof plan === 'boolean') return plan;
+  if (plan === false) return false;
+  if ((await credentialAppsReached(ctx, [app])).length === 0) return false;
+  if (plan === true) return true;
   if (plan.orgId !== null) {
     const admin = await ctx.db.orgMember.findFirst({
       where: {
@@ -210,7 +235,13 @@ export async function managesApp(ctx: AppManagerCaller, app: ManagedApp, act?: A
 export async function managesAppBatch(ctx: AppManagerCaller, apps: readonly ManagedApp[], act?: AppManagerAct): Promise<Map<string, boolean>> {
   const result = new Map<string, boolean>();
   const pending: Array<{ app: ManagedApp; orgId: string | null }> = [];
+  // The credential's bound, as in managesApp: one read of its row for the whole batch.
+  const reached = new Set((await credentialAppsReached(ctx, apps)).map((app) => app.id));
   for (const app of apps) {
+    if (!reached.has(app.id)) {
+      result.set(app.id, false);
+      continue;
+    }
     const plan = planManagesApp(ctx, app, act);
     if (typeof plan === 'boolean') result.set(app.id, plan);
     else pending.push({ app, orgId: plan.orgId });

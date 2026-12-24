@@ -6,6 +6,7 @@ import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess, requireCallerIdentity } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
+import { gatedRequester } from './actorRefGate.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -140,13 +141,15 @@ export const signingMutations = {
     }
   }),
 
-  /** #1632 — withdraw an open request: only the account that asked (#10024, #10397). */
+  /** #1632 — withdraw an open request: only the account that asked (#10024, #10397); a worker session's credential, only its own worker's (#1880). */
   withdrawSigningRequest: (_: unknown, { id }: { id: string }, ctx: Context) => signingWriteCall(ctx, async () => {
     refuseImpersonation(ctx);
     await refuseHostKeySigningRequest(ctx); // #6256: before the request lookup
     const row = await readableRequest(ctx, id);
     if (!row) throw requestNotFound(id);
-    const caller = { userId: ctx.userId ?? null, appId: !ctx.userId && ctx.appKeyId ? ctx.appId ?? null : null };
+    const caller = {
+      userId: ctx.userId ?? null, appId: !ctx.userId && ctx.appKeyId ? ctx.appId ?? null : null, onlyWorkerId: ctx.workerCredential?.workerId,
+    };
     try {
       return await withAuthorizedMemoryTx(
         ctx, row.memoryId, [],
@@ -260,7 +263,8 @@ export const signingFieldResolvers = {
       effectiveRequestState(r, new Date()) === 'expired' && r.state === 'open' ? r.expiresAt : r.endedAt,
     namedSigner: (r: SigningRequestRow, _: unknown, ctx: Context) =>
       r.namedSignerId ? resolveRevisionEditor(ctx, [r.namedSignerId]) : null,
-    requestedBy: (r: SigningRequestRow) => ({
+    // Recorded in full, shown part by part, each as far as that part's own read admits the caller (cor:dmo:130:03).
+    requestedBy: (r: SigningRequestRow, _: unknown, ctx: Context) => gatedRequester(ctx, {
       userId: r.requesterUserId, appId: r.requesterAppId, workerId: r.requesterWorkerId, sessionId: r.requesterSessionId,
     }),
     signature: (r: SigningRequestRow, _: unknown, ctx: Context) => signingFieldReadCall(ctx, async () => {

@@ -8,6 +8,7 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -495,7 +496,7 @@ const nodeFields = {
     revision: resolveNodeRevision,
     tags: (node: { tags: string | string[] }) => deserializeTags(node.tags),
     // The referenced asset for a `reference` node carrying data.asset
-    // (createAssetReferenceNode / hadron_store_file). Resolves the soft
+    // (createAssetReferenceNode / amalit_store_file). Resolves the soft
     // pointer and returns null when it dangles — there is no FK behind
     // data.asset.id (cor:dmo:060:10 reserves the schema-level link), so
     // the asset can be gone or soft-deleted while the node survives.
@@ -989,6 +990,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.subscriptions ?? await orgSubscriptionsOf(ctx, org.id);
       const readable = await filterReadableMemoryRecords(ctx, rows.map(row => row.memory));
       const readableIds = new Set(readable.map(memory => memory.id));
@@ -1000,6 +1002,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.memories ?? await orgMemoriesOf(ctx, org.id);
       return filterReadableMemoryRecords(ctx, rows);
     },

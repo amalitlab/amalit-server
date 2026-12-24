@@ -26,6 +26,7 @@ import { typeDefs } from './schema/typeDefs.js';
 import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { amalitListEstimator } from './admissionComplexity.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
+import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 let appId: string;
 let key: string;
@@ -107,7 +108,7 @@ describe('controls: nothing else is loosened', () => {
 
 describe('drift guard: admission sizes appNodesPage by the resolver\'s pageArgs', () => {
   const schema = buildSchema(typeDefs);
-  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 }, FULL_ADMISSION_TABLES);
   const cost = (limit: string) => getComplexity({
     schema, query: parse(`{ appNodesPage(appRef: "a"${limit}) { items { id } } }`), variables: {},
     estimators: [est, simpleEstimator({ defaultComplexity: 1 })],

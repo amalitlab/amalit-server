@@ -2,12 +2,12 @@
  * #6958 items 1 and 2 (the follow-ups of #6352's MCP share arm; cor:acl:010:01, cor:acl:010:02, cor:dmo:060:08): what the
  * MCP share gates cost, pinned by what they send, and that batching them changes no answer.
  *
- * - `hadron_list_memories` gives each share its level in one batch: the share rows and the grantee's memberships are read
+ * - `amalit_list_memories` gives each share its level in one batch: the share rows and the grantee's memberships are read
  *   once, so the call costs the same at any number of shares (it asked the write gate once per share).
  * - `getAccessibleMemoryIds` (a person's and a platform admin's) and `readableSharedMemoryIds` read the caller's share rows
  *   once per call and pass them on (they read them, then read them again in the batch gate, then once more per share).
  * - The answers are the point gates' answers, an ended share included: it is read with the others and admits nobody.
- * - `hadron_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
+ * - `amalit_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
  *
  * The world grows in equal units: each unit is an owner with a free-standing personal memory shared `writer`, an
  * org-owned one shared `reader`, one whose `writer` share has ended, and one whose grantee left the organization. Each
@@ -15,7 +15,7 @@
  * calls (QueryCount3638) and as Prisma operations in a work scope for the MCP tool (#7097), which runs on the shared client.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { PrismaClient } from '../../generated/prisma/index.js';
+import { PrismaClient, type MemoryShareRole } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -23,8 +23,9 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
 import { QueryCount3638 } from '../../shared/test/diagnostics/queryCount3638.js';
 import {
-  canReadMemory, canWriteToMemory, getAccessibleMemoryIds, readableSharedMemoryIds,
+  canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds, readableSharedMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
+import { findLiveMemoryShares, type WholeLiveShares } from '../../modules/core/lib/memoryShareEnd.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 
 const UNITS = 3;
@@ -32,6 +33,15 @@ const loggedClient = () => new PrismaClient({ datasourceUrl: process.env.DATABAS
 let logged: ReturnType<typeof loggedClient>;
 const counter = new QueryCount3638();
 const sqlSeen: string[] = [];
+/**
+ * #8324: Prisma's connection pool checks a connection that has sat idle with a bare `SELECT 1` before it hands it out (seen
+ * now and then after a 2 s pause, on most calls after 11 s, and on 13 of 300 back-to-back calls under full CPU load). The
+ * gates never send it, so it is not counted: a pass that met one counted a statement the other did not (`{all: 21}` against
+ * `{all: 20}` on the person path).
+ */
+const POOL_CHECK = /^\s*SELECT 1\s*$/i;
+/** #8324: each measured call's statements, by pass and measure, so a mismatch names the statement that differs. */
+const passSql: Record<string, string[]> = {};
 
 let orgId: string;
 let grantee: string, adminGrantee: string;
@@ -63,12 +73,25 @@ async function grow(): Promise<void> {
 }
 
 /** The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares. */
-async function sent(f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
+async function sent(label: string, f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
   await f();
   sqlSeen.length = 0;
   counter.begin();
   await f();
-  return { all: counter.end().sqlCount, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+  const all = counter.end().sqlCount;
+  passSql[label] = [...sqlSeen];
+  return { all, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+}
+
+/** #8324: the statements one pass of a measure sent and the other did not (a bind list of any length reads as one). */
+function sqlDiff(measure: string): { onlySmall: string[]; onlyLarge: string[] } {
+  const shape = (q: string) => q.replace(/\$\d+(?:\s*,\s*\$\d+)*/g, '$n');
+  const minus = (a: string[], b: string[]) => {
+    const left = b.map(shape);
+    return a.map(shape).filter((q) => { const i = left.indexOf(q); if (i < 0) return true; left.splice(i, 1); return false; });
+  };
+  const small = passSql[`small.${measure}`] ?? [], large = passSql[`large.${measure}`] ?? [];
+  return { onlySmall: minus(small, large), onlyLarge: minus(large, small) };
 }
 
 /** The Prisma operations one MCP tool call sends, counted in a work scope as the request line counts them. */
@@ -80,14 +103,14 @@ async function toolOps(auth: AuthContext, tool: string, args: Record<string, unk
   return scope.dbOps;
 }
 
-async function costs() {
+async function costs(pass: 'small' | 'large') {
   const person = signIn(grantee), admin = signIn(adminGrantee, ['ADMIN']);
   return {
-    listMemories: await toolOps(person, 'hadron_list_memories', {}),
-    adminListMemories: await toolOps(admin, 'hadron_list_memories', {}),
-    accessible: await sent(() => getAccessibleMemoryIds(logged as never, person)),
-    adminAccessible: await sent(() => getAccessibleMemoryIds(logged as never, admin)),
-    shared: await sent(() => readableSharedMemoryIds(logged as never, person)),
+    listMemories: await toolOps(person, 'amalit_list_memories', {}),
+    adminListMemories: await toolOps(admin, 'amalit_list_memories', {}),
+    accessible: await sent(`${pass}.accessible`, () => getAccessibleMemoryIds(logged as never, person)),
+    adminAccessible: await sent(`${pass}.adminAccessible`, () => getAccessibleMemoryIds(logged as never, admin)),
+    shared: await sent(`${pass}.shared`, () => readableSharedMemoryIds(logged as never, person)),
   };
 }
 
@@ -113,7 +136,10 @@ function listedLevels(text: string): Map<string, string> {
 beforeAll(async () => {
   await cleanDb(db);
   logged = loggedClient();
-  logged.$on('query', (e) => { counter.record(e.query); sqlSeen.push(e.query); });
+  logged.$on('query', (e) => {
+    if (POOL_CHECK.test(e.query)) return;
+    counter.record(e.query); sqlSeen.push(e.query);
+  });
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org6958.example' } })).id;
   grantee = (await db.user.create({ data: { handle: 'grantee6958' } })).id;
   adminGrantee = (await db.user.create({ data: { handle: 'admin6958', roles: ['ADMIN'] as never } })).id;
@@ -121,17 +147,18 @@ beforeAll(async () => {
 }, 600_000);
 
 describe('#6958 the MCP share gates read the shares once and cost the same at any number of shares', () => {
-  it('hadron_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
+  it('amalit_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
     for (let i = 0; i < UNITS; i++) await grow();
-    const small = await costs();
+    const small = await costs('small');
     for (let i = 0; i < UNITS; i++) await grow();
-    const large = await costs();
+    const large = await costs('large');
     const why = JSON.stringify({ small, large });
     expect(large.listMemories, why).toBe(small.listMemories);
     expect(large.adminListMemories, why).toBe(small.adminListMemories);
-    expect(large.accessible, why).toEqual(small.accessible);
-    expect(large.adminAccessible, why).toEqual(small.adminAccessible);
-    expect(large.shared, why).toEqual(small.shared);
+    const whySql = (measure: string) => JSON.stringify({ small, large, ...sqlDiff(measure) });
+    expect(large.accessible, whySql('accessible')).toEqual(small.accessible);
+    expect(large.adminAccessible, whySql('adminAccessible')).toEqual(small.adminAccessible);
+    expect(large.shared, whySql('shared')).toEqual(small.shared);
     // The caller's share rows are read once per call, and passed on.
     expect(large.accessible.shares, why).toBe(1);
     expect(large.adminAccessible.shares, why).toBe(1);
@@ -139,20 +166,27 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     await logged.$disconnect();
   }, 600_000);
 
-  it('a platform admin\'s hadron_run_task discovery gates the accessible set once', async () => {
+  it('a platform admin\'s amalit_run_task discovery gates the accessible set once', async () => {
     expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
     const admin = signIn(adminGrantee, ['ADMIN']);
     const mcp = createTestableMcpServer(admin);
     const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
-    expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
+    expect(await mcp.callToolText('amalit_run_task', hint)).toContain('No memory matches');
     // #7552: only the reads of `memories` are counted, so an unrelated added read (a node, a key, a session) does not break the pin,
-    // while a second row gate or a skipped load does. Beyond the accessible set: its rows' names and the admin's own personal and
-    // private rows, two loads, no second gate.
+    // while a second row gate or a skipped load does. #7726: every read method of the memory model is watched, so a gate that reads
+    // with `findFirst`, `findUnique` or `count` is counted too; raw SQL (`$queryRaw`), a `$transaction` client and another model's `include` are not. Beyond the accessible set: its rows' names
+    // and the admin's own personal and private rows, two loads, no second gate.
+    const readMethods = ['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'] as const;
     const memoryReads = async (f: () => Promise<unknown>) => {
-      const spy = vi.spyOn(db.memory, 'findMany');
-      try { await f(); return spy.mock.calls.length; } finally { spy.mockRestore(); }
+      const spies: Array<ReturnType<typeof vi.spyOn>> = [];
+      try {
+        // The cast only satisfies spyOn's overloads: every name here is a read method of the model delegate.
+        for (const method of readMethods) spies.push(vi.spyOn(db.memory, method as 'findMany'));
+        await f();
+        return spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+      } finally { for (const spy of spies) spy.mockRestore(); }
     };
-    const discovery = await memoryReads(() => mcp.callToolText('hadron_run_task', hint));
+    const discovery = await memoryReads(() => mcp.callToolText('amalit_run_task', hint));
     const accessible = await memoryReads(() => getAccessibleMemoryIds(db, admin));
     expect(accessible, 'the accessible set reads memories').toBeGreaterThan(0);
     expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
@@ -168,7 +202,7 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
       for (const m of writers) expect(expected.get(m.urn), m.urn).toBe('read-write');
       for (const m of readers) expect(expected.get(m.urn), m.urn).toBe('read-only');
       for (const m of [...ended, ...departed]) expect(expected.has(m.urn), m.urn).toBe(false);
-      const listed = await createTestableMcpServer(auth).callToolText('hadron_list_memories', {});
+      const listed = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {});
       expect(listedLevels(listed)).toEqual(expected);
       const byId = new Map([...writers, ...readers, ...ended, ...departed].map((m) => [m.id, m.urn]));
       const accessible = (await getAccessibleMemoryIds(db, auth)).filter((id) => byId.has(id)).map((id) => byId.get(id)).sort();
@@ -177,4 +211,25 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
       expect(shared).toEqual([...expected.keys()].sort());
     }, 120_000,
   );
+});
+
+// #7726: the `shareRoles` a row gate is handed must hold the caller's whole live set (a row with no entry is judged to have no
+// share). The type pins the callers: only `findLiveMemoryShares(db, userId)` yields the whole set, so a map read for chosen
+// memories, or a hand-built one, fails `tsc` where a caller passes it. `@ts-expect-error` turns red when the type admits it.
+describe('#7726 shareRoles is the whole live set, by type', () => {
+  it('a partial or hand-built map is not accepted by the row gate', () => {
+    // Never run: only the types matter, and `tsc` is the check.
+    const _types = async () => {
+      const whole: WholeLiveShares = await findLiveMemoryShares(db, grantee);
+      // @ts-expect-error a map read for chosen memories is not the whole set
+      const partial: WholeLiveShares = await findLiveMemoryShares(db, grantee, ['m1']);
+      const options = (o: NonNullable<Parameters<typeof filterReadableMemoryIds>[3]>) => o;
+      options({ shareRoles: whole });
+      const handBuilt = new Map<string, MemoryShareRole>([['m1', 'reader']]);
+      // @ts-expect-error a hand-built map is not the whole set (the map itself is valid: the brand is the only error)
+      options({ shareRoles: handBuilt });
+      return partial;
+    };
+    expect(_types).toBeTypeOf('function');
+  });
 });

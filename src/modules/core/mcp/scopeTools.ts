@@ -12,8 +12,9 @@ import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, type Context } from '
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusalResult } from './toolError.js';
-import { ownerKindByColumn } from '../lib/ownerKinds.js';
+import { OwnerKindMissingError, ownerKindByColumn } from '../lib/ownerKinds.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
+import { log } from '../../../shared/lib/log/index.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
@@ -21,6 +22,67 @@ import {
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
 } from './coreToolShapes.js';
+
+/**
+ * The URNs of the distinct owners a page names, a removed owner's included, through the kind the module above registered
+ * (#7499: `core` does not read the App and Agent tables). One call per distinct owner, not one batch: the kinds read with
+ * `findUnique`, which Prisma combines into about one SQL statement per kind however many owners the page has (pinned in
+ * `scopeOwnerUrns7755.test.ts`, with the control that `findFirst` would not be). A column no kind claims throws
+ * {@link OwnerKindMissingError} rather than leave the owner's id where its URN belongs (#7755); the list's own gates drop such
+ * a scope before it gets here, so this is a wiring fault, reached by no caller. Exported so a test can reach that throw.
+ */
+export async function ownerUrns(db: PrismaClient, column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
+  const ids = [...new Set(refs.filter((x): x is string => !!x))];
+  if (ids.length === 0) return new Map();
+  const kind = ownerKindByColumn(column);
+  if (!kind) throw new OwnerKindMissingError(column);
+  const urns = await Promise.all(ids.map((id) => kind.urnOf({ db, id, includeRemoved: true })));
+  return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
+}
+
+/**
+ * The classes of error a line may name (#6462, BLIND F1): the language's own and Prisma's. A class is named only when it is
+ * on this list, so a name that merely looks like an identifier (a scope's name, an id, a token a message-bearing error took
+ * as its `name`) is never written; anything else is `Error`.
+ */
+const LOGGABLE_ERROR_CLASSES: ReadonlySet<string> = new Set([
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError',
+  'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientInitializationError',
+  'PrismaClientValidationError', 'PrismaClientRustPanicError',
+]);
+
+/**
+ * What a render failure after a committed scope write says about itself, and nothing else (#6462): the class of the error,
+ * if it is on {@link LOGGABLE_ERROR_CLASSES} (otherwise `Error`; `non_error` for a thrown non-error) and, for a Prisma
+ * error, its code (`P` and four digits, from `code`, or from `errorCode` where an initialization error keeps it). Never the
+ * message, the stack, the scope's name or id, a memory's id or URN, or the caller: those can hold a tenant's text, and
+ * `requestId` (added by the logger from the request, server-minted) already ties the line to the request that failed. It never
+ * throws: a name or code that is not a string, or a getter that throws, reads as if it were absent (BLIND F2).
+ */
+export function renderFailureFields(e: unknown): { errorClass: string; code?: string } {
+  try {
+    if (!(e instanceof Error)) return { errorClass: 'non_error' };
+    const name: unknown = e.name;
+    const errorClass = typeof name === 'string' && LOGGABLE_ERROR_CLASSES.has(name) ? name : 'Error';
+    for (const key of ['code', 'errorCode'] as const) {
+      const code: unknown = (e as unknown as Record<string, unknown>)[key];
+      if (typeof code === 'string' && /^P\d{4}$/.test(code)) return { errorClass, code };
+    }
+    return { errorClass };
+  } catch {
+    return { errorClass: 'Error' };
+  }
+}
+
+/**
+ * The one signal of the #6129 fallback: the write committed, the response is the scope id only, and an operator can see it
+ * happened. It never throws either: the response of a committed write must not turn into an error because a line could not be made.
+ */
+function noteRenderFailure(tool: 'amalit_create_scope' | 'amalit_update_scope', e: unknown): void {
+  try {
+    log.warn({ event: 'scope.render_failed', tool, ...renderFailureFields(e) }, 'a committed scope could not be rendered; the call returned its id only');
+  } catch { /* a logger that fails is not the caller's failure */ }
+}
 
 export function registerScopeTools(
   server: McpServer,
@@ -36,22 +98,11 @@ export function registerScopeTools(
   type ScopeRow = { id: string; name: string; description: string | null; organizationId: string | null; agentId: string | null; appId: string | null };
 
   /**
-   * The URNs of the distinct owners a page names, a removed owner's included, through the kind the module above registered
-   * (#7499: `core` does not read the App and Agent tables). One read per distinct owner.
-   */
-  async function ownerUrns(column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
-    const kind = ownerKindByColumn(column);
-    const ids = [...new Set(refs.filter((x): x is string => !!x))];
-    const urns = await Promise.all(ids.map((id) => kind?.urnOf({ db, id, includeRemoved: true }) ?? null));
-    return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
-  }
-
-  /**
    * A PAGE of scopes rendered for the caller — owner, id, readable memories in
-   * order, hidden count — in few queries whatever the page size:
-   * one for the join rows (live memories only), one for their memories, one for the
-   * organizations and one per distinct App or Agent that owns one, and the accessible set computed ONCE (Copilot on PR #1160: the
-   * per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
+   * order, hidden count — in few SQL statements whatever the page size:
+   * one for the join rows (live memories only), one for their memories, one for the organizations, and one per kind of
+   * owner for the Apps and the Agents (a call per distinct owner, which Prisma combines: see `ownerUrns`), and the accessible
+   * set computed ONCE (Copilot on PR #1160: the per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
    */
   async function renderScopes(ctx: Context, scopes: ScopeRow[]): Promise<string[]> {
     if (scopes.length === 0) return [];
@@ -68,8 +119,8 @@ export function registerScopeTools(
       // gap, `feedback:memory-access-gate-parity`).
       gqlAccessibleMemoryIds(ctx),
       db.organization.findMany({ where: { id: { in: scopes.map((s) => s.organizationId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      ownerUrns('agentId', scopes.map((s) => s.agentId)),
-      ownerUrns('appId', scopes.map((s) => s.appId)),
+      ownerUrns(db, 'agentId', scopes.map((s) => s.agentId)),
+      ownerUrns(db, 'appId', scopes.map((s) => s.appId)),
     ]);
     const readable = new Set(accessible);
     const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: agents, app: apps };
@@ -93,7 +144,7 @@ export function registerScopeTools(
   const renderScope = async (ctx: Context, s: ScopeRow): Promise<string> => (await renderScopes(ctx, [s]))[0];
 
   server.tool(
-    'hadron_list_scopes',
+    'amalit_list_scopes',
     'List the named search scopes ("lenses", spec 049) you may read — an ORDERED memory list with exactly one owner (organization | Agent | App). With no filter, lists the active App\'s resolution CONTEXT: the App\'s own scopes, its installed Agents\', and its organization\'s — what a bare scope name resolves against there (App › Agent › organization, never unioned). A scope never grants: each shows only the memories YOU may read, plus a count of the rest. Names `global` and `app` are the ladder\'s built-in views, not scopes.',
     SHAPE_HADRON_LIST_SCOPES,
     async ({ app, ownerType, ownerRef, name, limit, offset }) => {
@@ -105,7 +156,7 @@ export function registerScopeTools(
         if (page.items.length === 0) {
           return textResult(
             page.total === 0
-              ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with hadron_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
+              ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with amalit_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
               : `${page.total} scope(s), none on this page.`,
           );
         }
@@ -118,7 +169,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_create_scope',
+    'amalit_create_scope',
     'Create a named search scope (spec 049): an ORDERED list of memories owned by exactly one of an organization, an Agent, or an App. Pass one owner ref, or none to own it by the active App. Every memory must be one you can read (an unreadable one reads as "no match"). Names: 1–64 of [a-z0-9_-], unique per owner; `global` and `app` are reserved. Auth: organization CONTRIBUTOR+; App / Agent ADMIN of the owning org or the owner of a user-owned one.',
     SHAPE_HADRON_CREATE_SCOPE,
     async ({ name, memoryUrns, description, organizationRef, agentRef, appRef }) => {
@@ -127,12 +178,13 @@ export function registerScopeTools(
         const ctx = scopeCtx();
         const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
         if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
-          return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
+          return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with amalit_set_active_app first.');
         }
         const scope = await scopeMutations.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
         try {
-          return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with hadron_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
-        } catch {
+          return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with amalit_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
+        } catch (renderError) {
+          noteRenderFailure('amalit_create_scope', renderError);
           return textResult(`Created. Scope id ${scope.id}.`);
         }
       } catch (e) {
@@ -142,8 +194,8 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_update_scope',
-    'Update a scope you may write (auth as hadron_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
+    'amalit_update_scope',
+    'Update a scope you may write (auth as amalit_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
     SHAPE_HADRON_UPDATE_SCOPE,
     async ({ scope, name, description, memoryUrns }) => {
       if (!auth.userId) return refusalResult('Not authenticated.');
@@ -152,7 +204,8 @@ export function registerScopeTools(
         const updated = await scopeMutations.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
         try {
           return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
-        } catch {
+        } catch (renderError) {
+          noteRenderFailure('amalit_update_scope', renderError);
           return textResult(`Updated. Scope id ${updated.id}.`);
         }
       } catch (e) {
@@ -162,7 +215,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_delete_scope',
+    'amalit_delete_scope',
     'Soft-delete a scope you may write; its name is free again at once. Deleting a scope attaches or detaches nothing — it was only ever a lens.',
     SHAPE_HADRON_DELETE_SCOPE,
     async ({ scope }) => {
@@ -177,7 +230,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_scope_explain',
+    'amalit_scope_explain',
     'Explain what a scope resolves to FOR YOU (spec 049): the readable memories in scope order, how many were dropped for access (a count — a lens never grants and never names what you cannot read), which owner tier won when resolved by NAME in an App\'s context (App › Agent › organization, never unioned; two installed Agents each owning the name is ambiguous and you choose by id), the scopes it shadowed, and — with `loc` — which memory would win for that address.',
     SHAPE_HADRON_SCOPE_EXPLAIN,
     async ({ scope, name, app, loc }) => {

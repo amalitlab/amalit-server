@@ -173,7 +173,7 @@ export const authTypeDefs = `#graphql
     email: String
     "Avatar image URL (#2574, hrn:node:hadronmemory.com:specs:cor:acl:070:01). Identity tier: visible to any signed-in viewer."
     avatarUrl: String
-    "Platform roles; an empty list is returned to viewers without personal-field access."
+    "Platform roles; an empty list is returned to viewers without personal-field access, and to a worker session's credential on its holder's own row (it acts with no platform role)."
     roles: [Role!]!
     maxReferrals: Int
   }
@@ -359,6 +359,12 @@ export const authTypeDefs = `#graphql
     id: ID!
     adminUser: User!
     targetUser: User!
+    """
+    The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02, Proposed).
+    A caller who can no longer read it (the audit actor or the impersonated target after leaving it) gets a closed projection: id, urn, name,
+    createdAt, updatedAt and listedOnMarketplace. The audit actor named this organization when starting the session, so the record keeps
+    saying which one it was. Every other field of Organization is empty or an error for that caller (the members list is an error), never the organization's own data.
+    """
     organization: Organization!
     reason: String
     createdAt: DateTime!
@@ -414,6 +420,7 @@ export const authTypeDefs = `#graphql
     githubInstallationId: Int
     githubAppId: String
     hasGithubAppPrivateKey: Boolean!
+    "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
     createdAt: DateTime!
     updatedAt: DateTime!
@@ -794,15 +801,21 @@ export const authTypeDefs = `#graphql
     revoked inside the merge, and none moves to the surviving account, so
     issue the surviving account a fresh key if it needs one
     (hrn:node:hadronmemory.com:specs:cor:api:010:02).
-    Requires platform administration, both accounts' consent proof, and an
-    unbound user JWT; API keys, Apps, impersonation and session-bound callers
-    cannot authorize a merge. The platform-role and missing-proof checks run
-    before the credential-shape check. The resulting merge is global;
-    organization administration does not authorize account consolidation. Both accounts must
-    approve the exact ordered pair after fresh login, within 15 minutes.
-    The proof is single-use, consumed atomically before transfers, and recorded
-    with the merge. Invalid or missing proof refuses MERGE_CONSENT_REQUIRED.
-    There is no administrator substitute or recovery path.
+    Only whoever started the merge (beginMergeUsersConsent) executes it, with
+    no platform role, once both accounts approved, and only while it still
+    may start it: an org-support starter who lost its org role, or whose org
+    one account has left, refuses FORBIDDEN. Only a person acting as
+    themselves, through an unbound user JWT: API keys, Apps, impersonation,
+    session-bound callers, worker credentials and run principals refuse
+    FORBIDDEN, before the proof is read. A caller who did not start this
+    proof, and the starter naming a pair that is not the proof's, refuse
+    MERGE_CONSENT_REQUIRED before any account is looked up, so no ref error
+    tells whether an account exists. Both accounts must approve the exact
+    ordered pair after fresh login, within 15 minutes; no administrator
+    approves for either. The proof is single-use, consumed atomically before
+    transfers, and recorded with the merge. Invalid or missing proof refuses
+    MERGE_CONSENT_REQUIRED. There is no administrator substitute or recovery
+    path.
 
     Records the merge (#1715). User ids stored inside decisions and decision
     logs are never rewritten, since they are authenticated; readers follow
@@ -816,9 +829,9 @@ export const authTypeDefs = `#graphql
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging.
     """
     mergeUsers(input: MergeUsersInput!): User!
-    "A platform admin using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; API keys, Apps, impersonation and session-bound callers refuse FORBIDDEN. Returns its opaque proof once."
+    "Either account's holder, or as support a platform admin or an org ADMIN or OWNER of an organization where both accounts are live members, using an unbound user JWT begins an exact ordered-pair, full-consolidation consent, valid for 15 minutes; no platform role is required (hrn:node:hadronmemory.com:specs:cor:api:010:02). Only a person acting as themselves may begin; any other principal (API keys, Apps, impersonation, session-bound callers) refuses FORBIDDEN. A revoked membership or a deleted organization never counts. Any other person (an org admin of an org only one account belongs to, an org member), and a ref that names no live account for a caller who is not a platform admin, refuse FORBIDDEN too. Every attempt that passes that person gate by a caller who is not a platform admin is charged to the CREDENTIALS rate class before any ref resolves, refused or not; while that class is ENFORCING, it answers RATE_LIMITED once the budget is spent (in LOG_ONLY mode the charge is only counted). Returns its opaque proof once, bound to the caller: only the caller executes it (mergeUsers), and org administration approves nothing."
     beginMergeUsersConsent(source: String!, target: String!): UserMergeConsentRequest!
-    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). API keys, Apps, impersonation and any session-bound caller cannot approve. Source and target name the exact ordered pair. No admin substitute."
+    "Each account approves with its own JWT from a verified login at or after consent creation (millisecond resolution). Only a person acting as themselves may approve; any other principal refuses FORBIDDEN, before the proof is read (hrn:node:hadronmemory.com:specs:cor:api:010:02). A missing, stale or mismatched login or proof refuses MERGE_CONSENT_REQUIRED. Source and target name the exact ordered pair. No admin substitute."
     approveMergeUsersConsent(proof: String!, source: String!, target: String!): Boolean!
     """
     Delete a user account (self-serve account deletion, Apple 5.1.1(v) /
@@ -855,9 +868,11 @@ export const authTypeDefs = `#graphql
     are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
-    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
+    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
+    reached today. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     The sole-owner block is judged again when the page completes.
     """
@@ -906,16 +921,18 @@ export const authTypeDefs = `#graphql
     Accepts the entity's ID or URN.
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01), judged after the org-admin gate.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, an invitation with memberRole OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
-    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
+    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
+    reached today. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserInvitation(orgRef: ID!, memberRole: Role!, name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
@@ -923,7 +940,7 @@ export const authTypeDefs = `#graphql
     Platform invite — no org association, just onboards a new user
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01).
     """
     inviteUser(name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
@@ -947,9 +964,11 @@ export const authTypeDefs = `#graphql
     are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
-    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
+    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
+    reached today. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     addOrgMember(
@@ -960,15 +979,17 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). An organization ADMIN who is also a platform admin may change their own role, but cannot raise it to OWNER through the platform role.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). For such a caller with no membership of the organization at all, FORBIDDEN is the answer, not NOT_FOUND: the refusal comes before the membership is looked up. An organization ADMIN or OWNER who is also a platform admin may change their own role as any organization ADMIN or OWNER may, except that their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
-    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
-    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY,
+    as every mutation of an impersonated session is, before this door runs; the reason IMPERSONATION is a backstop that is not
+    reached today. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     updateOrgMember(

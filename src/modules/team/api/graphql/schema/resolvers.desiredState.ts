@@ -18,6 +18,7 @@
  * instruction (cor:dmo:050:12), like the team pause. No App key writes either.
  */
 
+import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import type { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
@@ -30,9 +31,10 @@ import { writeInApp } from '../../../../platform/api/graphql/schema/taskWriteTx.
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
+import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, appendWorkerLifecycleChangedEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
+import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
-import { loadHostDesiredState, SWEEP_MODES, type SweepMode } from '../../../lib/desiredState/desiredState.js';
+import { AGENT_LIFECYCLES, loadHostDesiredState, SWEEP_MODES, type AgentLifecycle, type SweepMode } from '../../../lib/desiredState/desiredState.js';
 
 /** The longest leave-alone reason, after trimming. */
 export const LEAVE_ALONE_REASON_MAX = 500;
@@ -74,6 +76,18 @@ type LeaveAloneInput = {
   worker: string; appRef?: string | null; leaveAlone: boolean; reason?: string | null;
   /** #6429: on a clear, the `at` of the mark the caller means to remove. */
   expectedLeaveAloneAt?: string | Date | null;
+};
+
+type WorkerLifecycleInput = {
+  worker: string; appRef?: string | null;
+  /** #6211: the worker's own lifecycle; null clears it (the worker follows its Agent again). Required: never omitted. */
+  lifecycle?: string | null;
+};
+
+type WorkerOpenTaskLimitInput = {
+  worker: string; appRef?: string | null;
+  /** #6114: the worker's own lower open-task limit, 1 to 100; null clears it (the worker follows its Agent). Required. */
+  openTaskLimit?: number | null;
 };
 
 export const desiredStateMutations = {
@@ -144,6 +158,106 @@ export const desiredStateMutations = {
       await recordInstructedManagerAct(tx, fresh.id, actor, 'worker.leave-alone', { workerId });
       return view(next);
     });
+  },
+
+  /**
+   * #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 and hrn:node:hadronmemory.com:specs:cor:agt:070:08, "A
+   * worker's own lifecycle"; Holger QDU, 2026-12-07) — set or clear a worker's own lifecycle: whoever manages the App,
+   * through the same door as the leave-alone marker (`actorManagesApp`, the held worker's instruction included). Set, it
+   * wins over the Agent's for this worker only; cleared (null), the worker follows its Agent again
+   * (platform/lib/workerLifecycle.ts holds the one rule every reader takes). A change writes the column and one
+   * `worker.lifecycle-changed` event (old and new value); a call that changes nothing writes and records nothing.
+   * Every refusal is judged before the write, in the leave-alone order: input, then WORKER_NOT_FOUND (also for a caller
+   * who is not a participant: the same answer as leave-alone's), then WORKER_LIFECYCLE_NOT_PERMITTED (the code alone, the
+   * shape of WORKER_LEAVE_ALONE_NOT_PERMITTED), then WORKER_RETIRED. The write itself starts, stops and ends nothing:
+   * the host's next desired-state read, the next task end and the next start act on the new value.
+   * The context cap and reset-after-task keep following the Agent (Holger QDT, 2026-12-07).
+   */
+  setWorkerLifecycle: async (
+    _: unknown,
+    { input, instruction }: { input: WorkerLifecycleInput; instruction?: ActInstruction | null },
+    ctx: Context,
+  ) => {
+    if (!input || input.lifecycle === undefined) throw badInput('input.lifecycle is required: LONG_LIVED, SHORT_LIVED, or null to clear it.');
+    if (input.lifecycle !== null && !(AGENT_LIFECYCLES as readonly string[]).includes(input.lifecycle)) {
+      throw badInput(`input.lifecycle is one of ${AGENT_LIFECYCLES.join(', ')}, or null to clear it.`);
+    }
+    const to = input.lifecycle as AgentLifecycle | null;
+    const resolved = await resolveAvailabilityWorker(ctx, input.worker, input.appRef);
+    const { workerId, app } = resolved;
+    const actor = withInstruction(resolved.actor, instruction);
+    requireWritable(ctx, app);
+    return inTaskWriteTx(ctx, app, actor, () => workerNotFound(input.worker), async (tx, txCtx, fresh) => {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
+        throw taskError('WORKER_LIFECYCLE_NOT_PERMITTED', 'Only whoever manages this App sets a worker\'s own lifecycle or clears it.');
+      }
+      // The row this write changes, locked last: two writers of one worker's lifecycle serialize, and each judges what the
+      // other left. The Agent's lifecycle is read only for the answer.
+      const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; own: AgentLifecycle | null; agent: AgentLifecycle }[]>`
+        SELECT w.app_id AS "appId", w.retired_at AS "retiredAt", w.lifecycle_override AS own, a.lifecycle AS agent
+        FROM workers w JOIN agents a ON a.id = w.agent_id
+        WHERE w.id = ${workerId} FOR UPDATE OF w`;
+      if (!w || w.appId !== fresh.id) throw workerNotFound(input.worker);
+      if (w.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
+      const view = (own: AgentLifecycle | null) => ({ workerId, lifecycleOverride: own, lifecycle: effectiveLifecycle(own, w.agent), agentLifecycle: w.agent });
+      if (w.own === to) return view(w.own);
+      await tx.worker.update({ where: { id: workerId }, data: { lifecycleOverride: to } });
+      await appendWorkerLifecycleChangedEvent(tx, { appId: fresh.id, actor: eventActor(txCtx.userId), workerId, from: w.own, to });
+      await recordInstructedManagerAct(tx, fresh.id, actor, 'worker.lifecycle', { workerId });
+      return view(to);
+    });
+  },
+
+  /**
+   * #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed) — set or clear a worker's
+   * own open-task limit: whoever manages the App, through the same door as `setWorkerLifecycle` (`actorManagesApp`, the
+   * held worker's instruction included). It can only LOWER the limit: a value above the limit of the worker's Agent as it
+   * stands now is BAD_USER_INPUT, judged on the Agent row read FOR SHARE in this transaction (an `updateAgent` that
+   * changes the limit waits on it, or is seen). The limit that applies is the lesser of the two (the matcher reads both),
+   * so lowering the Agent's later needs no rewrite here. Refusals in `setWorkerLifecycle`'s order: input, WORKER_NOT_FOUND
+   * (also for a non-participant), WORKER_OPEN_TASK_LIMIT_NOT_PERMITTED, WORKER_RETIRED, then the Agent's ceiling. A call
+   * that changes nothing writes nothing. The write takes no task from a worker: it only changes further matches.
+   */
+  setWorkerOpenTaskLimit: async (
+    _: unknown,
+    { input, instruction }: { input: WorkerOpenTaskLimitInput; instruction?: ActInstruction | null },
+    ctx: Context,
+  ) => {
+    if (!input || input.openTaskLimit === undefined) throw badInput('input.openTaskLimit is required: a whole number from 1 to 100, or null to clear it.');
+    const to = input.openTaskLimit;
+    if (to !== null && (typeof to !== 'number' || !Number.isSafeInteger(to) || to < 1 || to > 100)) {
+      throw badInput('input.openTaskLimit is a whole number from 1 to 100, or null to clear it.');
+    }
+    const resolved = await resolveAvailabilityWorker(ctx, input.worker, input.appRef);
+    const { workerId, app } = resolved;
+    const actor = withInstruction(resolved.actor, instruction);
+    requireWritable(ctx, app);
+    const result = await inTaskWriteTx(ctx, app, actor, () => workerNotFound(input.worker), async (tx, txCtx, fresh) => {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
+        throw taskError('WORKER_OPEN_TASK_LIMIT_NOT_PERMITTED', 'Only whoever manages this App sets a worker\'s own open-task limit or clears it.');
+      }
+      // One statement reads and locks both rows, so every value judged below is the locked one (security review P2: a
+      // read taken before the lock let a concurrent writer's change go unseen, and a clear reported done was dropped).
+      // The worker row FOR UPDATE: two writers of one worker serialize, and a blocked read returns the committed row. The
+      // Agent row FOR SHARE: an updateAgent of its limit is ordered with this judgement. As setWorkerLifecycle reads.
+      const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; own: number | null; agentLimit: number }[]>`
+        SELECT w.app_id AS "appId", w.retired_at AS "retiredAt", w.open_task_limit AS own, a.open_task_limit AS "agentLimit"
+        FROM workers w JOIN agents a ON a.id = w.agent_id
+        WHERE w.id = ${workerId} FOR UPDATE OF w FOR SHARE OF a`;
+      if (!w || w.appId !== fresh.id) throw workerNotFound(input.worker);
+      if (w.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
+      if (to !== null && to > w.agentLimit) {
+        throw badInput(`input.openTaskLimit can only lower the limit of the worker's Agent, which is ${w.agentLimit}.`);
+      }
+      const view = (own: number | null) => ({ workerId, workerOpenTaskLimit: own, agentOpenTaskLimit: w.agentLimit, openTaskLimit: own === null ? w.agentLimit : Math.min(own, w.agentLimit) });
+      if (w.own === to) return view(w.own);
+      await tx.worker.update({ where: { id: workerId }, data: { openTaskLimit: to } });
+      await recordInstructedManagerAct(tx, fresh.id, actor, 'worker.open-task-limit', { workerId });
+      return view(to);
+    });
+    // A cleared or raised own limit can make room for queued work.
+    await matchAfterChange(ctx.db, app.id);
+    return result;
   },
 
   /**

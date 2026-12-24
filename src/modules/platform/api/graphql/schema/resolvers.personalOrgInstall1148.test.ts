@@ -13,6 +13,9 @@ import { participantSystemMemoryFolds, getAppMemoryAccess } from '../../../lib/a
 import { requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import type { Request } from 'express';
+import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
+import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey, resolveCredentialContextWithStatus } from '../../../../auth/middleware/auth.js';
 const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }
@@ -315,4 +318,158 @@ it('fresh chat serving preserves PUBLIC and own-Agent controls outside the perso
  const own=await mutation.createAgent({}, {name:'Own control'},context());
  await serveAgentBootPrompt(db,own.id,'OWN CONTROL');
  expect((await serveChatPrompt(db,own,null,null,context())).text).toContain('OWN CONTROL');
+});
+
+// ---- #8318: pins for the survivors of the retained-install refusal guards. Each case below runs against its mutant (guard
+// removed or weakened) and is red there; the table is on the pull request. Cases the file already pins are cited, not copied.
+
+// Item 1. :276-284 ends the OWNER licence with the individual still a member, so a licence-only guard passes it. This one keeps
+// the licence and takes the individual's membership away: a platform admin passes the Agent gate and is outside the organisation.
+it('the App-scoped chat serve refuses a platform admin outside the Agent organisation while the owner licence holds',async()=>{
+ await seedChatConversation();
+ const adminId=(await db.user.create({data:{id:generateId(),handle:'platform-admin',roles:['ADMIN']}})).id;
+ const agent=await db.agent.findUniqueOrThrow({where:{id:agentId}});
+ const admin:Context={db,userId:adminId,roles:['ADMIN']};
+ expect(await isAgentInstalledAndLicensed(db,appId,agentId)).toBe(true);
+ expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:adminId}})).toBeNull();
+ // The admin reaches the Agent itself (no App named), so the refusal below is the App guard's and not the Agent gate's.
+ expect((await serveChatPrompt(db,agent,null,null,admin)).text).toContain('PRIVATE ORG CHAT SENTINEL');
+ await expect(serveChatPrompt(db,agent,appId,null,admin)).rejects.toMatchObject({code:'AGENT_NOT_FOUND'});
+ await db.orgMember.create({data:{organizationId:orgId,userId:adminId,role:'READER'}});
+ expect((await serveChatPrompt(db,agent,appId,null,admin)).text).toContain('PRIVATE ORG CHAT SENTINEL');
+});
+
+// Item 2. :132 pins the owner's own refusal (the licence code). The same owner reached as an impersonated caller or as a run is
+// answered like any stranger: the licence code would tell that caller the install exists.
+for(const [who,extra] of [['an impersonated owner',{impersonation:{orgId:'impersonated-org'}}],['a run principal acting for the owner',{clientId:'run:retained8318'}]] as const) it(`startChat answers ${who} of a retained install with the concealed refusal`,async()=>{
+ await seedChatConversation();
+ await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
+ const before=await db.node.count();
+ // The App is named by the credential (`appId`), not by `appRef`: an impersonated caller's own personal App is not among the
+ // Apps `participantAppWhere` lists, so `appRef` would end at that earlier fence and the marker would never be tested.
+ await expect(mutation.startChat({},{agentRef:agentId,scope:'private' as const},{...context(),...extra,appId} as Context)).rejects.toMatchObject({code:'AGENT_NOT_FOUND'});
+ expect(await db.node.count()).toBe(before);
+ // Control: the same credential without either marker gets the licence code, so the answers above are the markers' and not the fixture's.
+ await expect(mutation.startChat({},{agentRef:agentId,scope:'private' as const},{...context(),appId})).rejects.toMatchObject({extensions:{code:'BOOT_PROMPT_INSTALL_LICENSE_INACTIVE'}});
+});
+
+// Item 3. :219/:287 conceal the name on chat and bind; :259 pins only the CODE of a cast or preview refusal.
+for(const door of ['cast','preview'] as const) it(`a ${door} refusal of a retained install names no Agent`,async()=>{
+ await db.agent.update({where:{id:agentId},data:{personaRole:'researcher',name:'UNREADABLE CAST NAME',visibility:'PERSONAL'}});
+ const args={appRef:appId,agentRef:agentId,name:'RefusedCast'};
+ const error=await (door==='cast'?mutation.castWorker({},args,context()):(resolvers.Query as any).castWorkerPreview({},args,context())).then(()=>null,(e:any)=>e);
+ expect(error).toMatchObject({extensions:{code:'BOOT_PROMPT_INSTALL_LICENSE_INACTIVE',surface:'bind',agentName:''}});
+ expect(JSON.stringify(error)).not.toContain('UNREADABLE CAST NAME');
+ expect(await db.worker.count({where:{appId}})).toBe(0);
+});
+// An Agent the boot prompt includes from is refused as the compile refuses it (BOOT_PROMPT_GRANT_REQUIRED), never with the
+// install code and never naming either Agent.
+async function includeFromLibrary(name:string){
+ const memory=await db.memory.create({data:{class:'system',organizationId:orgId,name:`${name} system`,urn:`publisher1148.test:${name.toLowerCase()}-system`}});
+ const library=await db.agent.create({data:{id:generateId(),organizationId:orgId,name,urn:`publisher1148.test:${name.toLowerCase()}`,visibility:'ORGANIZATION',systemMemoryId:memory.id}});
+ const main=await db.agent.findUniqueOrThrow({where:{id:agentId}});
+ const mainMemory=present(main.systemMemoryId,'the Agent system memory');
+ const text=await db.node.create({data:{id:generateId(),memoryId:memory.id,loc:`policies:p:${generateId()}`,name:'p',content:'library text'}});
+ const source=await db.node.create({data:{id:generateId(),memoryId:mainMemory,loc:`boot:source:${generateId()}`,name:'src',content:'src',role:'boot-prompt'}});
+ const compiled=await db.node.create({data:{id:generateId(),memoryId:mainMemory,loc:`boot:compiled:${generateId()}`,name:'c',content:'compiled',role:'prompt.boot.compiled',nodeType:'system'}});
+ const occ=(order:number,nodeId:string,kind:string,parent:number|null,depth:number)=>({order,depth,parent,kind,nodeId,revNo:1,hash:sha256Hex(nodeId),selection:{rev:null,approved:false,signed:false}});
+ const occurrences=[occ(0,source.id,'source',null,0),occ(1,text.id,'include',0,1)];
+ await db.compiledPromptRevision.create({data:{compiledNodeId:compiled.id,compiledRevNo:1,contentHash:sha256Hex('compiled'),targetKind:'AGENT',targetAgentId:agentId,provenance:{version:1,occurrences},occurrenceCount:occurrences.length}});
+ await db.agent.update({where:{id:agentId},data:{personaRole:'researcher',bootPromptNodeId:compiled.id,bootPromptUrn:`${main.urn}:boot:compiled`}});
+ return library;
+}
+it('a cast refuses an included Agent the owner holds no licence for with the grant code, naming neither Agent',async()=>{
+ const library=await includeFromLibrary('IncludedLibrary8318');
+ await db.agent.update({where:{id:library.id},data:{name:'UNREADABLE INCLUDED NAME'}});
+ const args={appRef:appId,agentRef:agentId,name:'IncludeCast'};
+ const error=await mutation.castWorker({},args,context()).then(()=>null,(e:any)=>e);
+ expect(error).toMatchObject({extensions:{code:'BOOT_PROMPT_GRANT_REQUIRED'}});
+ expect(JSON.stringify(error)).not.toContain('UNREADABLE INCLUDED NAME');
+ expect(JSON.stringify(error)).not.toContain('INSTALL_LICENSE');
+ expect(await db.worker.count({where:{appId}})).toBe(0);
+ // Control: once the owner holds the included Agent's licence the same cast goes through, so the refusal was the licence's.
+ await db.agentSubscription.create({data:{userId:ownerId,agentId:library.id,activatedAt:new Date('2020-01-01')}});
+ expect(await mutation.castWorker({},args,context())).toMatchObject({name:'IncludeCast'});
+ expect(await db.worker.count({where:{appId}})).toBe(1);
+});
+
+// Item 4. The credentials below are the ones the middleware builds from a real key, not a hand-made context (:301-307).
+async function through(raw:string):Promise<Context>{
+ const {auth}=await resolveCredentialContextWithStatus({headers:{authorization:`Bearer ${raw}`}} as Request,db);
+ return {...auth,db} as Context;
+}
+async function personalAppKey():Promise<string>{
+ const raw=`${APP_KEY_PREFIX}${generateId()}${generateId()}`;
+ await db.appKey.create({data:{id:generateId(),appId,keyHash:hashAppKey(raw),keyPreview:raw.slice(-4)}});
+ return raw;
+}
+const NO_ANONYMOUS_CHAT='A user-owned App has no anonymous chats';
+it('a personal App key is refused as an unknown Agent once the owner licence ends, and only then',async()=>{
+ await seedChatConversation();
+ const key=await through(await personalAppKey());
+ expect(key.appId).toBe(appId);
+ expect(key.userId).toBeUndefined();
+ expect(key.appKeyId).toBeDefined();
+ const args={agentRef:agentId,scope:'private' as const};
+ // Licence holds: the key is admitted past the Agent gate and stops at the personal App's own rule, a different answer from the refusal.
+ await expect(mutation.startChat({},args,key)).rejects.toThrow(NO_ANONYMOUS_CHAT);
+ await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
+ const before=await db.node.count();
+ await expect(mutation.startChat({},args,key)).rejects.toMatchObject({code:'AGENT_NOT_FOUND'});
+ expect(await db.node.count()).toBe(before);
+});
+it('a personal App key still reaches a PUBLIC Agent after the owner leaves the organisation',async()=>{
+ await seedChatConversation();
+ await db.agent.update({where:{id:agentId},data:{visibility:'PUBLIC'}});
+ await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
+ const key=await through(await personalAppKey());
+ await expect(mutation.startChat({},{agentRef:agentId,scope:'private'},key)).rejects.toThrow(NO_ANONYMOUS_CHAT);
+});
+it('the owner, signed in with a user key, completes a chat on the retained install while the licence holds',async()=>{
+ await seedChatConversation();
+ const raw=(await mintUserApiKey(db,{userId:ownerId,label:null,createdBy:ownerId,issuedVia:'test'})).rawKey;
+ const owner=await through(raw);
+ expect(owner).toMatchObject({userId:ownerId});
+ const started=await mutation.startChat({},{agentRef:agentId,scope:'private',appRef:appId},owner);
+ expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ expect((await mutation.sendChatMessage({},{chatId:started.chatId,userMessage:'Completed turn'},owner)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ const chat=await chatNodeByLocOrThrow(db,started.chatId);
+ expect(await db.memory.count({where:{id:chat.memoryId,appId}})).toBe(1);
+ // The same door after the licence ends is the refusal of :132, on the same credential, so the two answers differ by the licence alone.
+ await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{deletedAt:new Date()}});
+ await expect(mutation.startChat({},{agentRef:agentId,scope:'private',appRef:appId},owner)).rejects.toMatchObject({extensions:{code:'BOOT_PROMPT_INSTALL_LICENSE_INACTIVE'}});
+});
+
+// #8319 (N2, from #3631/#3626): a later turn of a SHARED chat of an ORGANIZATION App, after the participant loses App membership
+// (the Agent's organisation membership stays). Today's outcome is the typed FORBIDDEN from the chat's host write check
+// (`requireChatHostWrite`), before anything is written: no user message, no node, and no organization text in the error.
+// Pin only; whether this should be the concealed AGENT_NOT_FOUND is the refusal policy of #8321, not decided here.
+it('a later shared chat turn after App membership loss is refused FORBIDDEN, persists nothing and returns no org text (#8319)',async()=>{
+ await seedChatConversation();
+ const orgApp=await db.app.create({data:{id:generateId(),organizationId:orgId,name:'Org App',urn:'publisher1148.test:orgapp'}});
+ await db.appAgent.create({data:{appId:orgApp.id,agentId}});
+ await db.orgMember.create({data:{organizationId:orgId,userId:outsiderId,role:'READER'}});
+ await db.appMember.create({data:{appId:orgApp.id,userId:outsiderId,role:'member'}});
+ const caller={...context(outsiderId),appId:orgApp.id};
+ const started=await mutation.startChat({}, {agentRef: agentId,scope:'shared'},caller);
+ expect(started.systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ // A chat message is a node of the chat's memory at `<chatId>:messages:<n>` (sendChatMessage's msgLoc), so the message count is the
+ // real store; the control turn must grow it, or a refused turn that persisted nothing would prove nothing.
+ const chatMemoryId=(await chatNodeByLocOrThrow(db,started.chatId)).memoryId;
+ const messages=()=>db.node.count({where:{memoryId:chatMemoryId,loc:{startsWith:`${started.chatId}:messages:`}}});
+ const beforeControl=await messages();
+ expect((await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Member control'},caller)).systemMessage).toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBeGreaterThan(beforeControl);
+ await db.appMember.deleteMany({where:{appId:orgApp.id,userId:outsiderId}});
+ expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:outsiderId,deletedAt:null}})).not.toBeNull();
+ const nodes=await db.node.count();
+ const kept=await messages();
+ const refused=await mutation.sendChatMessage({}, {chatId:started.chatId,userMessage:'Continue'},caller).then(()=>null,(error:unknown)=>error);
+ expect(refused).toMatchObject({extensions:{code:'FORBIDDEN'}});
+ // Three views of the error: its enumerable tree (extensions included), its own (non-enumerable) fields, and its message. A replacer
+ // array alone would filter every nested key, extensions' content among them, so it is never the only check.
+ for(const seen of [JSON.stringify(refused),JSON.stringify(refused,Object.getOwnPropertyNames(refused)),String((refused as Error).message)]) expect(seen).not.toContain('PRIVATE ORG CHAT SENTINEL');
+ expect(await messages()).toBe(kept);
+ expect(await db.node.count()).toBe(nodes);
+ expect(await db.node.count({where:{content:'Continue'}})).toBe(0);
 });

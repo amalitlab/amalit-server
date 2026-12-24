@@ -1,4 +1,5 @@
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
+import { admitRate } from '../../../lib/rateLimit/index.js';
 // orgMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -10,7 +11,7 @@ import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/us
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import {
   normalizeHandle,
   normalizeHandleOrNull,
@@ -19,7 +20,9 @@ import {
 import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
-import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
+import {
+  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair,
+} from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
   SoleOrgOwnerError,
@@ -41,7 +44,7 @@ import {
   Prisma,
   type Role,
 } from '../../../../../generated/prisma/index.js';
-import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { AuthRequest, AuthRequestBase } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole, withoutPlatformRole } from '../../../lib/auth/platformRole.js';
 import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
@@ -108,7 +111,7 @@ async function namesCaller(db: AuthRequest['db'], userRef: string, userId: strin
  * neither does a non-member or an ex-member: each is judged by the role gate, as before. The last-owner guard is the
  * write's, not this gate's.
  */
-async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> {
+async function mayLeaveOnOwn(ctx: AuthRequestBase, orgId: string): Promise<boolean> {
   const notInPerson = new Error('not a person acting as themselves');
   let userId: string;
   try {
@@ -130,12 +133,12 @@ async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> 
  * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer. Lowering one's own role
  * is refused too, as raising it is: the rule is about touching one's own membership through the platform role, not its direction.
  */
-async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequest, orgId: string, userId: string | null | undefined): Promise<void> {
+async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequestBase, orgId: string, userId: string | null | undefined): Promise<void> {
   if (userId && userId === ctx.userId && (await managesOrgOnlyByPlatformRole(ctx, orgId))) throw authorizationDenied();
 }
 
 /** The gate of `removeOrgMember`, asked before the transaction and again inside it. `self` is the caller's own id when the ref names them. */
-async function requireRemovalStanding(ctx: AuthRequest, orgId: string, self: string | null): Promise<void> {
+async function requireRemovalStanding(ctx: AuthRequestBase, orgId: string, self: string | null): Promise<void> {
   if (self && (await mayLeaveOnOwn(ctx, orgId))) return;
   await requireOrgRole(ctx, orgId, 'ADMIN');
 }
@@ -273,35 +276,85 @@ export const orgMutations = {
       return user;
     },
 
+    /**
+     * amalit-server#8145 (cor:api:010:02 'Who May Call It', Holger's ruling relayed at #8945, option A): either
+     * account's holder starts the consent, with no platform role; a platform admin still may, as support; and so may
+     * an org ADMIN or OWNER of an org where both accounts are live members (QYH A, `isMergeOrgSupport`). Org
+     * administration authorizes nothing else: a one-sided org admin and an org member refuse as an unrelated caller
+     * does. Only an unbound person credential starts one: API keys (OAuth ones included), Apps, impersonation and
+     * session-bound callers refuse FORBIDDEN, as before.
+     *
+     * A caller who is no platform admin learns nothing about the refs: a ref that names no live account and a pair
+     * the caller may not start refuse with the same FORBIDDEN, before anything is written. A platform admin keeps
+     * the ref errors it saw on main.
+     *
+     * #8292 BLIND P2: such a caller may still name itself and any ref, and a proof against FORBIDDEN tells whether
+     * that ref names an account. So every attempt it makes is charged to CREDENTIALS before a ref resolves: a miss
+     * costs what a hit costs, and once the budget is spent both answer RATE_LIMITED. What stays is a probe bounded by
+     * that budget (and only while the class is ENFORCING), the same bound the sign-in paths carry.
+     */
     beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
-      requireRole(ctx, 'ADMIN');
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-      const [s, t] = await Promise.all([resolveUserRef(ctx.db, source), resolveUserRef(ctx.db, target)]);
-      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, ctx.limiterIdentity ?? transportRateIdentity(ctx));
+      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
+      // #8292 BLIND F5: account merge is a person-only act (cor:api:010:02): the shared person gate also refuses a
+      // refused session binding, a worker credential, a bound or ambiguous MCP worker and a run principal.
+      await requirePersonAsThemselves(ctx, forbiddenError);
+      const callerIsPlatformAdmin = isPlatformAdmin(ctx);
+      const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
+      if (!callerIsPlatformAdmin) await admitRate(ctx.db, 'CREDENTIALS', rateIdentity);
+      let s: { id: string }, t: { id: string };
+      try {
+        [s, t] = await Promise.all([resolveUserRef(ctx.db, source), resolveUserRef(ctx.db, target)]);
+      } catch (e) {
+        if (callerIsPlatformAdmin || !(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError ||
+          e instanceof AmbiguousUserRefError)) throw e;
+        throw forbiddenError();
+      }
+      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id && !(await isMergeOrgSupport(ctx.db, ctx.userId, s.id, t.id)))
+        throw forbiddenError();
+      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, rateIdentity, { charged: !callerIsPlatformAdmin });
     },
 
     approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
       approveUserMergeConsent(ctx, proof, source, target),
 
+    /**
+     * amalit-server#8145 (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23, QYI A): only whoever started a merge
+     * executes it, once both accounts approved, with no platform role (#1642's platform-admin gate is gone). Only an
+     * unbound person credential executes, through the shared person gate, as for begin (#8292 BLIND F5).
+     *
+     * The proof is judged before any ref resolves: a caller who did not start this proof (no proof, an unknown one,
+     * or another requester's) is refused MERGE_CONSENT_REQUIRED, the refusal a proof for a different requester always
+     * got, and learns nothing about the refs it names. The starter naming a pair that is not the proof's gets the
+     * same refusal, whether or not the refs name accounts. `mergeUsers` then re-judges the starter's standing and
+     * spends the proof under the account locks.
+     */
     mergeUsers: async (
       _: unknown,
       { input }: { input: { source: string; target: string; consentProof?: string } },
       ctx: AuthRequest,
     ) => {
-      // #1642: platform administration plus both accounts' fresh-login consent.
-      // Gate before resolving either account so denied callers learn no refs.
-      requireRole(ctx, 'ADMIN');
+      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
+      await requirePersonAsThemselves(ctx, forbiddenError);
       if (!input.consentProof) throw new GraphQLError('Both accounts must consent before merging.', { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-      const [{ id: sourceUserId }, { id: targetUserId }] = await Promise.all([
-        resolveUserRef(ctx.db, input.source),
-        resolveUserRef(ctx.db, input.target),
-      ]);
+      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, ctx.userId);
+      if (!pair) throw mergeConsentRequired();
+      let sourceUserId: string, targetUserId: string;
+      try {
+        [{ id: sourceUserId }, { id: targetUserId }] = await Promise.all([
+          resolveUserRef(ctx.db, input.source),
+          resolveUserRef(ctx.db, input.target),
+        ]);
+      } catch (e) {
+        if (e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError ||
+          e instanceof AmbiguousUserRefError) throw mergeConsentRequired();
+        throw e;
+      }
       if (sourceUserId === targetUserId) {
         throw new GraphQLError('mergeUsers: source and target are the same user.', {
           extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: sourceUserId },
         });
       }
+      if (sourceUserId !== pair.sourceUserId || targetUserId !== pair.targetUserId) throw mergeConsentRequired();
       return mergeUsers(ctx.db, {
         sourceUserId,
         targetUserId,
@@ -948,7 +1001,8 @@ export const orgMutations = {
         // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
         // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
         // #7261 (cor:acl:010:01, QLY A): a caller changing their OWN role is judged as the person they are, not through the
-        // platform role, so an organization ADMIN who is also a platform admin cannot raise themselves to OWNER.
+        // platform role: their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise
+        // themselves to OWNER and an OWNER may step down, unless they are the last owner (the guard below).
         if (role === 'OWNER' || existingRole === 'OWNER') {
           await requireOrgRole(resolvedUserId === ctx.userId ? withoutPlatformRole(txCtx) : txCtx, resolvedOrgId, 'OWNER');
         }

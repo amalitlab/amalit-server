@@ -9,12 +9,16 @@ import { keyEverHeldHostOperate, recordHostKeyUseApart } from './hostKeyNeeds.js
  * Selecting an App as a user grants no App-key authority; admin roles grant no
  * attribution bypass. Lifecycle checks belong to the caller, so late usage on
  * an owned ended session can be recorded without binding or reviving it.
+ *
+ * #1880 (S3): a worker session's credential owns that ONE session, not the holder's others: its holder is the same person
+ * as another worker's, so the user alone cannot tell them apart. `id` is required for that reason.
  */
 export function ownsSession(
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown },
-  session: { userId: string | null; appId: string | null; launchOperationId?: string | null },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
+  session: { id: string; userId: string | null; appId: string | null; launchOperationId?: string | null },
 ): boolean {
   if (principal.impersonation) return false;
+  if (principal.workerCredential && session.id !== principal.workerCredential.sessionId) return false;
   if (principal.userId) return session.userId === principal.userId;
   // #1709 (Rook #10734, Holger's ruling A): a host-launched session is its holder's alone. No App key owns it, so none
   // binds it, attributes usage to it or keeps it live: not the host key that started it, nor another key of the App.
@@ -25,7 +29,7 @@ export function ownsSession(
 /**
  * May a PURE App principal WRITE this session of its own App: update it, end it, or record work against it?
  * The App branch of the session write gate, shared by GraphQL `requireSessionWriteAccess` and MCP
- * `hadron_end_session` so the two surfaces cannot drift (#931 and #1934 both found them apart).
+ * `amalit_end_session` so the two surfaces cannot drift (#931 and #1934 both found them apart).
  *
  * cor:agt:070:04, a host key never drives the session it starts, where "drives" is ANY session write (Ada's ruling,
  * team chat #11486). So, beyond the same-App requirement (#932):
@@ -61,7 +65,7 @@ export async function appPrincipalMayWriteSession(
 /**
  * #1969 (cor:agt:070:07: every call the platform refuses a host key is recorded) — the session write gate's App branch
  * WITH its use record, the one call both surfaces make: GraphQL `requireSessionWriteAccess` (updateSession, endSession,
- * and the gate's other callers) and MCP `hadron_end_session`. So a refusal is recorded once, at one site, whichever
+ * and the gate's other callers) and MCP `amalit_end_session`. So a refusal is recorded once, at one site, whichever
  * surface refused it.
  *
  * The DECISION is `appPrincipalMayWriteSession`'s alone and is taken first; the record is written afterwards, apart

@@ -8,11 +8,14 @@
  * THE RULE (epic #4229 definitions; decisions G7 and G10 in
  * hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:team-on-orca-decisions):
  *
- * - A worker of a LONG_LIVED Agent should run.
- * - A worker of a SHORT_LIVED Agent should run while it is the assignee of any pending or started task, including
+ * - A worker whose lifecycle is LONG_LIVED should run.
+ * - A worker whose lifecycle is SHORT_LIVED should run while it is the assignee of any pending or started task, including
  *   one waiting on its child tasks (cor:agt:050:04): it stays up with its context and is woken by their events
  *   (Holger's G7 ruling, decision log 2026-11-15 15:10, which replaced the earlier default of parking it).
  *   Otherwise it is stopped.
+ * - #6211 (cor:agt:050:10 and cor:agt:070:08, "A worker's own lifecycle"): the lifecycle is the worker's own when it
+ *   has one (`Worker.lifecycleOverride`), else its Agent's (platform/lib/workerLifecycle.ts). Everything below still
+ *   wins over it.
  * - These always win over the lifecycle, in this order: retired; halted or paused by a stop signal (cor:agt:090; a
  *   `pause-dispatch` signal stops assignment only and changes nothing here); a team pause (cor:agt:100:04,
  *   `App.teamPausedAt`); a context reset in progress (cor:agt:050:27, the `resetting` availability mark).
@@ -28,7 +31,8 @@
  * Pure reads. Nothing here starts, stops or changes anything.
  */
 
-import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
+import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { loadDeliverySettings } from '../tickers/deliverySettings.js';
@@ -36,7 +40,7 @@ import { loadHostAssignments, loadHostSetupSource } from '../hostOperations/assi
 import { coveringSignals, strongestLevel, type StopLevel } from '../stopSignals/state.js';
 import { selectRows } from './selectRows.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The schema's enums (prisma/schema.prisma) are the one definition; these lists are read from the generated client. */
 export type AgentLifecycle = AgentLifecycleEnum;
@@ -187,7 +191,7 @@ export async function loadHostDesiredState(
   const [workers, tasks, covering, marks, sessions, pauses, lastActivity] = await Promise.all([
     db.worker.findMany({
       where: { id: { in: ids }, appId },
-      select: { id: true, name: true, retiredAt: true, leaveAlone: true, agent: { select: { lifecycle: true } } },
+      select: { id: true, name: true, retiredAt: true, leaveAlone: true, lifecycleOverride: true, agent: { select: { lifecycle: true } } },
     }),
     // Per assignee: its open tasks. One waiting on its children counts (G7: the worker is not parked).
     db.$queryRaw<{ workerId: string; open: number }[]>(Prisma.sql`
@@ -222,10 +226,12 @@ export async function loadHostDesiredState(
   const rows: WorkerDesiredState[] = workers.map((w) => {
     const setup = setupOf.get(w.id)!;
     const t = taskOf.get(w.id);
+    // #6211: the worker's own lifecycle when set, else its Agent's; the row reports the same value the verdict used.
+    const lifecycle = effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle);
     return {
       workerId: w.id,
       name: w.name,
-      lifecycle: w.agent.lifecycle,
+      lifecycle,
       ...decideDesiredState({
         sweepMode: app.sweepMode,
         leaveAlone: w.leaveAlone,
@@ -233,7 +239,7 @@ export async function loadHostDesiredState(
         stopLevel: strongestLevel(covering.get(w.id) ?? []),
         teamPaused: app.teamPausedAt !== null,
         resetting: resetting.has(w.id),
-        lifecycle: w.agent.lifecycle,
+        lifecycle,
         openTasks: t?.open ?? 0,
       }),
       openSessionId: sessionOf.get(w.id) ?? null,

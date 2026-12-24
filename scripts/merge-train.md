@@ -31,7 +31,7 @@ which have no shebang and are not meant to be started on their own.
 |---|---|---|
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. A NOT_READY drop names every HELD code and its detail; a PR held only for `MERGEABILITY_UNKNOWN` is read again up to 3 times, 5 s apart, before it is dropped, and drops as HEAD_MOVED if its head moved meanwhile (#6651). | Push. `build --push` is refused. |
-| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
+| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, inside the execution boundary (refused if it cannot be established), reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
@@ -135,6 +135,23 @@ receipt, and the result's flags), `scripts/merge-train5907.test.ts` (record: the
 `scripts/merge-train6044.test.ts` (push: a historical or diagnostic build receipt with an otherwise green result,
 refused in each mode before any other command runs; the gap hadron-server#6042, Bradley's audit, F2, named).
 
+### Legacy receipts, and what `--verify-only` waits for (#5976 slice B)
+
+- **A receipt or result written before the flags existed is refused, not read as non-diagnostic.** A build receipt without `historical`
+  and `diagnostic` as booleans fails `readBuildState` (`build receipt is incomplete or invalid`); a test result without
+  `diagnostic: false` fails `push` (`not a full green result`) and `record`. A missing flag is not proof that a batch is safe to
+  push, and no provenance of a legacy batch can be established from the file, so the limitation is: **rebuild and retest such a
+  batch; it cannot be pushed or recorded from its old files.** A push receipt that carries a `diagnostic` or `historical` key
+  with any value (`true`, `"true"`, `1`, `false`, `null`) is refused by `record` too (`pushTrain` never writes either, #8001).
+- **`--verify-only` keeps a valid receipt.** When `merge-train-push.json` already holds a verified receipt of exactly this repository,
+  base, head and verified PRs, `--verify-only` re-verifies on GitHub and returns that receipt unchanged (its real `pushedAt`,
+  `pushExitCode` and `pushWarning` stay). Any other file is replaced by the recovered receipt (`pushedAtSource:
+  github-merged-at`).
+- **`--verify-only` on a batch that is not on `origin/main` says so at once** (`this batch was never published`), with no wait. A
+  failed fetch or ancestry read (an exit other than git's "not an ancestor") and a PR or issue GitHub has not yet updated are
+  waited for, in the same bounded ladder, and never repeat a push. After our own `--push`, a head the first read cannot see is
+  still waited for, because the remote may lag.
+
 ### Why `--historical` requires `--no-push`
 
 `build` never pushes, with or without the flag. `--no-push` on a historical build is a required acknowledgement typed
@@ -167,12 +184,12 @@ what is in it; `--force` deletes it with no further check.
 - **Receipts are deleted with it.** They live in the worktree's git directory, which `git worktree remove` deletes.
   Removing the worktree before `record` has finished loses the evidence `record` and `push --verify-only` need, and
   no command rebuilds it once the PRs are merged.
-- **Do not run `test` again on a batch whose push was attempted.** `test` refuses the retest, with "a push of this batch
+- **Do not run `test` again on a batch whose push was attempted.** `test` (`testCommand` in `scripts/merge-train-test.mjs`) refuses the retest, with "a push of this batch
   was attempted or finished", and leaves the green result untouched, so `record` and `push --verify-only` can still read
-  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks at two files in the batch's git
-  directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and the
-  push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one
-  makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
+  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks (`pushEvidence`, same file) at two files in the
+  batch's git directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and
+  the push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes, in
+  `pushTrain` in `scripts/merge-train-push.mjs`). Either one makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
   carrying no repository and batch head); the message then names that file instead. Keep a copy of such a file before
   you remove or replace it, because it may be the only evidence.
 
@@ -208,6 +225,228 @@ what is in it; `--force` deletes it with no further check.
 - **Remove only what you created.** The scripts never touch a worktree they did not make, and neither should the
   operator: another worker's worktree is theirs.
 
+## The execution boundary (hadron-server#5976 item 4)
+
+`test` runs the batch's own code: `pnpm install` with every lifecycle script of the lockfile, `prisma generate`, the
+typecheck and Vitest, which load the batch's config, setup files and tests. None of it runs with the operator around
+it. Each of those commands runs inside bubblewrap (`/usr/bin/bwrap`, the sandbox decided on 2026-12-22, decision QWM);
+the slot wrappers (`tsc-slot`, `test-slot`) stay outside and start the sandbox. Inside:
+
+| | What the batch gets |
+|---|---|
+| Namespaces | its own user, PID, IPC and UTS namespaces and no capabilities (`--cap-drop ALL`); it dies with `test` and cannot see or signal other processes. No seccomp filter beyond bubblewrap's own |
+| `HOME` | `/home/sandbox`, an empty tmpfs: the operator's HOME is not mounted (no `~/.gitconfig` or credential helper, no gh token, no `~/.aws`, no agent account directories, no dotfiles) |
+| `/run`, `/tmp` | `/run` is an empty tmpfs (no `/run/user` sockets); `/tmp` and `TMPDIR` are the run's own directory under the train's `TMPDIR`, removed with the run |
+| Read-only | `/usr`, `/etc`, the Node runtime, Corepack's cache, the train scripts' directory, the repository's common git directory, and the worktree's own `.git` file, bound over the writable worktree |
+| Writable | the worktree under test (not its `.git`) and the run directory, which holds the run's own pnpm store |
+| Environment | an allow-list: locale and time zone from the operator, then only what the runner sets (`DATABASE_URL`, `TMPDIR`, the `AMALIT_TEST_*` settings, `NODE_OPTIONS` for the typecheck) and the fork count `test-slot` adds; no token, no `SSH_AUTH_SOCK`, no proxy or registry settings (an install that needs them fails rather than inheriting them); `GIT_CONFIG_NOSYSTEM=1` |
+
+**The `.git` file is read-only** because every git the operator runs later in that worktree follows it: the clean-tree
+check after each run, the diagnostic rebuilds and their cleanup, and `push`. A batch that could rewrite it would point
+them at a git directory of its own, with a `core.fsmonitor` or `core.sshCommand` that then runs as the operator, or
+with a forged result file. Every git the train itself runs also carries `core.fsmonitor=false` and
+`core.untrackedCache=false` as command-line configuration, which outranks every file (the boundary's own `git rev-parse`
+of the git directory included), and the clean-tree check does not enter submodules, so it refuses a tree that has a
+gitlink or a `.gitmodules` (the repository uses none).
+
+**The pnpm store is the run's own** (`<run directory>/pnpm-store`): a store the batch can write must never be one an
+install outside the sandbox links from, or a lifecycle script could plant code that a later install runs as the
+operator. The cost is a cold install from the registry on every run. Within one run the batch and its diagnostic
+subsets share the store; those subsets are the same batch's PRs. The consequence is that a subset's result can be
+skewed by what an earlier subset of the same run left in that store, so a bisect's attribution to one PR is a hint,
+not a proof; rerun the suspect PR alone before you drop it. The result's `culprit.note` says so beside the PR number.
+
+**Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason (`no
+execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds is the
+operator's HOME, a direct entry of it (such as `~/.local`), which would hand on every sibling there, or a directory that
+contains HOME, or a path whose real path is the real path of a direct entry of HOME (HOME entries that are links out; each bound path is judged in both spellings, as written and as its real path after symbolic links, against
+both spellings of HOME, since bubblewrap binds what a link leads to); the probe does not run (user
+namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's HOME (other than the
+directories a bind passes through), an environment variable outside the allow-list, a HOME other than the sandbox's, or
+a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
+remote or `url.*` URL with userinfo, a `core.sshCommand` or `core.askPass`) in the configuration the worktree reads; the
+probe cannot read that configuration at all; or `TEST_DATABASE_URL` (which becomes the batch's `DATABASE_URL`) carries a
+password or a key (`password`, `sslpassword`, `passfile`, `sslkey`) or names a host other than this one, or a parameter
+through which libpq could (`host`, `hostaddr`, `service`, `servicefile`), or any query parameter but
+`application_name`, `connect_timeout`, `connection_limit` and `sslmode` (another one, such as `user` or `options`,
+could change the role between the check and the batch), or names no role, or names a role or database that is not a
+plain name (lower-case letters, digits, underscores: `psql` would read a database name holding `=` as a connection
+string, and connect as another role); or that role reaches beyond the test databases (hadron-server#8028): `test`
+connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
+any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
+any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
+read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
+URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
+value. A host without a working bubblewrap therefore stops testing until it has one.
+
+**Residual access.** What the batch can still reach, by design or because the boundary does not cover it:
+
+- **The network namespace**, shared with the host: the package registry and the test Postgres need it. With it come
+  every service listening on loopback, every abstract-namespace unix socket of the host (D-Bus, agents), and on a cloud
+  host its instance-metadata endpoint.
+- **The local Postgres, as the role in `TEST_DATABASE_URL`** (hadron-server#8028). `test` refuses that role when it,
+  or a role it can become, is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member of any
+  role (`pg_execute_server_program`, `pg_read_all_data`, `pg_signal_backend`, `pg_monitor` and the rest among them),
+  or holds a grant on a server parameter beyond the host step's `SET` on `session_replication_role`. Through that role
+  the batch runs no program and reads or writes no file on the server. What it keeps through it is what the role has:
+  on orca1 `hadron_train` (see "The test database role"), which pg_hba admits only to `postgres` and its own
+  `hadron_train_test*` databases, and which may create databases there, cloned from its own or from any database marked
+  as a template (`template0`, `template1`, `hadron_train_empty`, and a template another tool left). It can still read
+  what any role may read in `postgres` (the catalog: other databases' and roles' names), take connections and memory
+  from the cluster, and hold a transaction open long enough to time out another suite on it.
+- **The local Postgres, as any other role pg_hba admits from loopback without a password.** The check bounds the role
+  the URL names; the batch can open a connection of its own, as any role, and it carries no password (no `PG*`
+  variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
+  loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
+  cluster's OS user through it. Closing that is a host change (`holger` moves to `peer` on the unix socket, which the
+  sandbox cannot reach, and the workspaces' URLs to socket URLs: Holger, QYB) followed by a check that refuses while any
+  role but the train's is admitted from loopback without a password: hadron-server#8236. Until then #8028 stays open.
+- **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
+  `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
+  fails as `pnpm install failed`; orca1's is a plain file.
+- **The batch writes its own Vitest report.** `test` reads it as a regular file only (no link, no FIFO, at most 512 MB
+  counted in the bytes read, not the size the file reports), but its content is the batch's word: a PASS attests the
+  head, the clean tree and a report from code that could not reach the operator, not that the batch's tests are honest.
+  That is what the reviews are for.
+- **A preparation failure's reason is partly the batch's text.** When install, generate or the typecheck fails, the
+  result's `reason` ends with the last 1000 characters of the command's output, scrubbed of credentials and escapes
+  (`merge-train-diagnostic.mjs`) but otherwise as the batch printed it, and that reason goes on into the receipts. A
+  batch can therefore place text there (markdown, an @mention) that appears under the train's identity: read it as
+  the batch's words, not the train's.
+- **The repository's git directory**, read-only: every object in it, including objects fetched from any other remote
+  of that repository, and its configuration (the probe refuses only the credential settings above).
+- **The other batches' worktrees under `TMPDIR` are not mounted**, but the worktree under test is writable; `test`
+  still checks the head and the clean tree before and after every run.
+- **`build` is outside the boundary.** It only runs git, but git runs the operator's hooks: with a relative
+  `core.hooksPath` a merge hook can come from the batch's own tree (see "Git hooks and commit signing"), and it would
+  run as the operator. hadron-server installs no hooks; keep `core.hooksPath` unset or absolute on a train host.
+- **`push`** uses the operator's credential by design, and runs no code of the batch; the `.git` it reads is the one
+  the batch could not change.
+
+Pinned by `scripts/merge-train5976-boundary.test.ts` with synthetic sentinels only. The test that runs a batch through
+the real sandbox skips, visibly, on a host where the boundary cannot be established (GitHub's runners); a train host
+sets `AMALIT_REQUIRE_BOUNDARY=1` so that it fails there instead.
+
+### The test database role (hadron-server#8028)
+
+The batch's `DATABASE_URL` role is its whole reach into the cluster, so a train host gives it a role of its own that
+reaches only the test databases. Creating it is a **host step**: it needs its own register row, and the host manager
+runs it, not the operator. On orca1, as the cluster's superuser (`sudo -u postgres psql -v ON_ERROR_STOP=1`):
+
+```sql
+CREATE ROLE hadron_train LOGIN NOSUPERUSER NOCREATEROLE CREATEDB NOREPLICATION NOBYPASSRLS;
+-- The suite's base database: only read; every run builds its schema templates and clones beside it (hadron_train_test_*).
+CREATE DATABASE hadron_train_test OWNER hadron_train TEMPLATE template0 ENCODING 'UTF8' LOCALE 'en_US.UTF-8';
+-- The empty database the schema templates are built from: pgvector is not a trusted extension, so the role cannot create it.
+CREATE DATABASE hadron_train_empty TEMPLATE template0 ENCODING 'UTF8' LOCALE 'en_US.UTF-8';
+\connect hadron_train_empty
+CREATE EXTENSION vector;
+\connect postgres
+ALTER DATABASE hadron_train_empty WITH IS_TEMPLATE true ALLOW_CONNECTIONS false;
+-- Tests that load fixtures with triggers off (SET session_replication_role = replica); it affects only the role's own sessions.
+GRANT SET ON PARAMETER session_replication_role TO hadron_train;
+```
+
+and in `pg_hba.conf`, **above** every line that could match it (the first matching line wins), then
+`SELECT pg_reload_conf();`:
+
+```
+host  postgres,hadron_train_test,"/^hadron_train_test_"  hadron_train  127.0.0.1/32  trust
+host  postgres,hadron_train_test,"/^hadron_train_test_"  hadron_train  ::1/128       trust
+host  all  hadron_train  all  reject
+local all  hadron_train       reject
+```
+
+`trust` on loopback, because `test` refuses a password in the URL (the batch would read it); the regular expression
+needs PostgreSQL 16 or later. The role needs `postgres` too: `CREATE DATABASE ... TEMPLATE` runs from a database other
+than its source. Then the operator unsets any `TEST_DATABASE_URL` that names another role, so `test` uses the default
+(`postgresql://hadron_train@localhost:5432/hadron_train_test`, empty template `hadron_train_empty`). `test` checks the
+role on every run (see "Refuses" above) and stops the train until it holds.
+
+What the suite needs of the role, measured on a disposable cluster (hadron-server#8028, issue comment 7993137957):
+`CREATEDB` for its clones, the empty template for pgvector, and `SET session_replication_role` for the fixtures that
+load with triggers off. A test that creates a database of its own names it with `scratchDbName` (`<base>_x<tag>_<hex>`,
+`src/shared/test/dbWorkers.ts`), so the one pg_hba pattern admits it, and builds it from `emptyTemplate()` where it
+needs pgvector; `src/shared/test/scratchDatabases8028.test.ts` fails on a file that does not. The few tests that need a
+superuser or CREATEROLE skip under this role, visibly, and run in hosted CI, whose role is a superuser: they are listed
+in `ROLE_SKIPS` (`src/shared/test/roleCapabilities.ts`), and the same test fails on a skip that is not listed there.
+
+## Before you remove a lock, a receipt or a worktree: prove it is yours and that nothing is running (hadron-server#5976)
+
+Read this before deleting anything the table above says "the operator" removes. A leftover lock blocks the batch, but a
+lock removed from under a live run lets two runs write into one worktree, and a receipt removed early cannot be rebuilt.
+
+**Where a stopped run leaves things**, in the order `test` does them (`testCommand`) and `push` (`pushTrain`):
+
+1. **Before the lock.** `test` and `push` first read the build receipt (`readBuildState`): the worktree must be absolute,
+   git must find its git directory, the receipt must be readable and valid, and it must name this worktree (compared by
+   real path, so a symlinked path to the same directory is accepted and a symlink to another worktree is not). A failure
+   here has written nothing and left no lock. Nothing to clean: fix the cause and run again.
+2. **The lock exists, no result written yet.** `test` takes `merge-train-test.lock` in the git directory, then checks the
+   push evidence, then writes `suite: ERROR`, `reason: test setup in progress` over any earlier result. The old PASS is
+   gone from that moment, by design. A failure after this point (a bad `TMPDIR`, no `--operator` on a live batch) is
+   caught: the lock is removed in a `finally`, and the result stays `ERROR`.
+3. **A killed process.** Only a process that was killed (or lost its host) skips that `finally`. It leaves the lock, and
+   possibly `test setup in progress`, a report directory `$TMPDIR/mtr-XXXXXX` and bisect worktrees. No result is ever
+   half PASS: a PASS is written only at the end, atomically. **Never treat an old PASS as current:** `push` reads the
+   result for this exact repository, base, head, PRs and heads, requires the head and a clean tree, and refuses
+   anything else.
+
+**Ownership, then quiescence, then remove.** All three, in this order:
+
+- **Ownership.** The lock is an empty directory made with mode 0700; it records no pid. So establish ownership from the
+  outside: the worktree must be the one in the build receipt of **your own** batch (`jq -r .worktree` of
+  `merge-train-build.json` in `git -C <worktree> rev-parse --absolute-git-dir`, compared with `realpath`), and the lock's
+  owner must be you (`stat -c '%U %w' <lock>` with GNU stat, as on orca1; on macOS or FreeBSD `stat -f '%Su %SB' <lock>`;
+  if the birth time prints `0` or `-`, use the modification time, `%y` or `%Sm`: your OS user, and a creation time inside a
+  run you started). A lock in another operator's worktree is theirs: ask them, never remove it.
+- **Quiescence.** No process of the batch may still run. One rule, in two parts:
+  1. **Nothing runs that you can see.** Both of these print nothing for this worktree, twice, a minute apart:
+     ```
+     ps -eo pid,user,args | grep -E 'merge-train(-test|-push)?\.mjs' | grep -v grep   # every user's processes; read each line for your worktree path
+     n=0; for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || { n=$((n+1)); continue; }; case "$c" in "$W"|"$W"/*) echo "${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")";; esac; done; echo "unreadable processes: $n"
+     ```
+     (`W` is the worktree's real path.) The second command also finds the children (`pnpm`, `vitest`, `tsc`, `git`,
+     `test-slot` and `tsc-slot` wrappers), which keep the worktree as their working directory. Your own shell sitting in the
+     worktree shows up too: leave it first.
+  2. **Nothing else could be running there.** The count of unreadable processes is other OS users' (or all of them, on a host
+     that mounts `/proc` with `hidepid`), and is normally not zero on a shared host: it is not part of the rule. What
+     covers them is that they cannot be inside a directory they cannot enter: `stat -c '%U %a' <worktree>` must print you as
+     the owner and a mode with no group or other access (`700`, `750` with no other user in the group, ...). If the
+     worktree is open to a group or to others, a process you cannot read cannot be ruled out: ask the host owner before you
+     remove anything.
+
+  If anything is running, wait for it or stop it yourself if it is yours; do not clean around a live run.
+- **Remove.** `rmdir <lock>`, not `rm -r`: it deletes an empty directory and refuses a lock that holds anything. The report
+  directory `$TMPDIR/mtr-XXXXXX` of a dead run is **not** empty, and since the execution boundary it is also the
+  sandbox's `/tmp`: it holds `vitest.json`, `vitest.json.unhandled`, the run's own `pnpm-store/` and whatever the batch
+  left in its `/tmp`, so `rmdir` refuses it and its contents cannot be listed in advance. Remove it only when it is a
+  direct child of your own `TMPDIR`, named `mtr-` and six characters, owned by you (`stat -c %U`) and created during the
+  run you are cleaning up after (quiescence above), with `rm -rf -- <dir>`; a directory that fails any of these is not
+  the train's, so leave it. The batch may have left entries `rm` cannot remove (a directory without write permission,
+  as pnpm's content-addressed store has): when `rm -rf` reports `Permission denied`, run `chmod -R u+rwX -- <dir>` on
+  that same directory, which you have just checked is yours (a directory itself, not a symlink: `stat -c %U` without
+  `-L`, and `[ ! -L <dir> ]`; `chmod -R` does not follow symlinks while it walks), and remove it again; never `sudo`,
+  and never `chmod` or remove anything outside it. A
+  bisect worktree (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is
+  removed with `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked
+  files, and `--force` is for a worktree you have looked at.
+
+Then run the step again. Do not edit or delete `merge-train-test.json`, `merge-train-push.json` or
+`merge-train-push-attempt.json` to get past a refusal: the push receipts are evidence (see "Do not run `test` again on a
+batch whose push was attempted"), and the test result is rewritten by the next `test`.
+
+### A git command that waits for a person
+
+`build`, `test` (which rebuilds subsets) and `push` run `git fetch` and, for `push --push`, `git push` against `origin`. On
+a terminal, git asks for a credential it does not have (`Username for 'https://...':`) and waits for you. With no terminal
+it fails at once (`could not read Username ... No such device or address`, exit 128). The scripts set nothing for this: it
+is the operator's environment. To make a step fail instead of wait, start it with `GIT_TERMINAL_PROMPT=0`: git then never
+asks and stops with `terminal prompts disabled` (exit 128; checked against a local HTTP server that answers 401). For ssh
+remotes add `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`. A credential helper or an ssh agent still supplies what it holds;
+only the question is refused. The credential that `push --push` uses is the operator's own, under the grant named above.
+
 ## Git hooks and commit signing
 
 A linked worktree shares the repository's git configuration (`commit.gpgsign` and its signing settings,
@@ -229,7 +468,7 @@ Observed with git 2.47.3 in a scratch repository, one configuration per row, and
 | `commit.gpgsign = true`, signer works | `build`'s `git merge` | The merge commits are signed. Nothing in the train checks signatures. The `main` ruleset (25457960) requires none: its rules are deletion, non-fast-forward, pull request, required status checks and merge queue, as read with `gh api repos/hadron-memory/hadron-server/rulesets/25457960` when this was written. Re-read it before relying on this. |
 | `commit.gpgsign = true`, signer fails (no agent, missing key) | `build`'s `git merge` | The same as a failing hook: `MERGE_HEAD` set, nothing unmerged, `build` stops and names the worktree. |
 | A hook that leaves an untracked, non-ignored file in the worktree | any | `test` and `push` refuse, because the tree is no longer the clean built head (both errors start `worktree differs from`). |
-| `pre-push` failing | `push --push` | Nothing reaches `main`. `push` checks the remote, finds the head not there, and stops with `PUSH OUTCOME UNCONFIRMED ... do not blindly retry`. |
+| `pre-push` failing | `push --push` | Nothing reaches `main`. `push` checks the remote, finds the head not there, and stops with `PUSH NOT PUBLISHED` (a fresh, successful read of `origin/main` lacks the tested head; no receipt, the attempt marker stays). If that read fails, or git's ancestry answer is anything but "not an ancestor", it stops with `PUSH OUTCOME UNCONFIRMED ... do not blindly retry` instead (#5976). |
 
 `build` drops a PR as a conflict only when its merge stopped with `MERGE_HEAD` set and git lists unmerged files
 (`git diff --name-only --diff-filter=U`); any other failed merge stops the build. In the rows above a failing hook or
@@ -290,6 +529,37 @@ In full, `build` and `test` refuse a `TMPDIR` (`checkTmpdir`) that:
 The platform matrix and the filesystem property were decided in hadron-server#6043 (documentation only; the
 investigation, with the macOS and FreeBSD limits, is on that issue).
 
+## Host setup: the test database, the slots and the fork count (hadron-server#5976)
+
+What `test` assumes of the host, read from `runBuiltSuite` in `scripts/merge-train-test.mjs` (the code is right if this
+file disagrees):
+
+| Setting | What `test` does | What it means for you |
+|---|---|---|
+| Test database | Every step runs with `DATABASE_URL` and `TEST_DATABASE_URL` (which `vitest.config.ts` and the harness read) set to `$TEST_DATABASE_URL`, or, when that is unset, to `postgresql://hadron_train@localhost:5432/hadron_train_test`, and with `AMALIT_TEST_EMPTY_TEMPLATE` set to `$TEST_EMPTY_TEMPLATE`, or `hadron_train_empty`. `test` refuses a role that reaches beyond the test databases (see "The test database role"). | The default is **orca1's**: the train's own role `hadron_train` on `localhost:5432`, base database `hadron_train_test`, which the host step creates. It is not portable. On another host set `TEST_DATABASE_URL` (and `TEST_EMPTY_TEMPLATE`) for `test`. The suite clones its own per-schema databases beside the base (`hadron_train_test_*`), so the train never writes into the dev database, nor into the templates other checkouts build for `hadron_test` (`vitest.config.ts` keeps `holger`'s `hadron_test` for local runs). |
+| `tsc-slot` | A **full** run (no failing-file rerun) typechecks with `tsc-slot run -- pnpm tsc --noEmit`, with `--max-old-space-size=8192` added to `NODE_OPTIONS`. It does this with or without `--test-slot`. | `tsc-slot` is a host command (`~/.local/bin/tsc-slot` on orca1) that waits for one of the host's typecheck slots. It must be on `PATH`: if it is not, the step fails as `tsc-slot run failed` and names the spawn error. If no slot frees within its wait (900 s by default) it exits 75 and the step fails the same way. |
+| `--test-slot` | The suite and the failing-file reruns run as `test-slot run -- pnpm vitest run ...`. The result records `testSlot: true`. | `test-slot` waits for one of the host's full-suite slots and for the host load to allow it, and clamps the fork count to 4. With `--test-slot`, `--workers` must be 1 to 4 (`workers must be 1–12, or 1–4 with test-slot`). If no slot frees in time it exits 75 with no report and `test` says `test-slot timed out; no suite ran`. |
+| `--workers <1-12>` | Sets `AMALIT_TEST_MAX_WORKERS`; the default is 12. The suite also runs with `AMALIT_TEST_PARALLEL=1` and `AMALIT_TEST_SLOW=1`, so the slow tests run too. | **The 12-fork default is the merge-train operator's explicit grant for a train, not a host-wide grant.** Anyone else's full suite on orca1 uses `--workers 4 --test-slot`, and the operator confirms its current host-load grant before running 12 (the header of `merge-train.mjs`). Nothing in the script checks the grant. |
+
+Which results can be pushed: `push` accepts only a result with `maxWorkers: 12` and `testSlot: false`. A run under
+`--test-slot`, or with fewer workers, is a real result for the batch, but `push` refuses it. So a train that is going
+to be pushed is tested at 12 forks without `--test-slot`, which is why that run needs the operator's grant.
+
+## Filtering the suite by file (what the rerun relies on)
+
+`test` reruns each failing file once by giving its repository-relative path to Vitest as a filter:
+`pnpm vitest run src/a.test.ts`. A Vitest filter is a **substring of the test file's path**, not an exact name and not
+a test name. So:
+
+- `pnpm vitest run merge-train590` runs every test file whose path contains `merge-train590`: `scripts/merge-train5903.test.ts`,
+  `5904`, `5905`, `5906`, `5907` and `5907-integration`, not only the one you had in mind. A filter such as `src/a`
+  selects every file under any path that contains it.
+- A rerun of `src/a.test.ts` can therefore also run another file whose path contains that string
+  (`lib/src/a.test.ts`). `test` accepts such an extra file in the rerun's report and still requires a record for each
+  file it asked for (see the rerun boundary in `merge-train5976a.test.ts`).
+- A filter never selects by test name (`-t` is another option, and `test` does not pass it). To run one test by
+  hand, give the file path and then `-t '<part of the test name>'`.
+
 ## The repository rename
 
 `amalitlab/hadron-server` became `amalitlab/amalit-server` on 2026-12-21 (#4534). The scripts read both names, because what
@@ -309,5 +579,5 @@ was recorded before the rename keeps the old one. `scripts/merge-train-repo.mjs`
 
 `scripts/merge-train5903.test.ts` (list), `5904` (build and scratch), `5905` (test and bisect), `5906` (push),
 `5907` and `5907-integration` (record), `5976a` (the test step's attribution and rerun boundary), `6011` (unhandled
-errors in the suite), `6179` (record's worker identity) and `6180` (record's lock). The JSDoc on each exported function states its own
+errors in the suite), `6179` (record's worker identity), `6180` (record's lock) and `5976c` (the diagnostics' redaction and bound, the preparation failures, the symlinked worktree and the untracked-file refusal, and this file's host-setup facts). The JSDoc on each exported function states its own
 contract; `build`'s return shape and the `DROP` reasons are documented at their definitions in `merge-train.mjs`.

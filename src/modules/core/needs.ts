@@ -15,6 +15,7 @@
  * | `beforeMemoryRemoved` | A memory's row is about to be hard-deleted or soft-deleted, directly or by its owner's cascade: does a module above hold it? | `platform` (a memory that contains a question) | **Refused.** The slot is required: the server does not start, and every removal of a memory throws. |
  * | `beforeMemoryReconfigured` | A memory is about to be given a Git mirror, or to be encrypted: does a module above hold it against that change? | `platform` (a memory that contains a question log) | **Refused.** The slot is required: the server does not start, and the two doors that ask throw. |
  * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family, the question family, the message family and the chat-root family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
+ * | `actorGates` | May this caller read the worker, or the session, that a projection names (a node's author, a comment's author, who asked for a signature)? (see "Who may read the worker and the session behind a named actor" below) | `platform` (the worker's profile read and the session read) | **Left out.** The slot is optional: with no filler every worker and session answers no, and the field or id is null (the Agent and the App are `core`'s own and still answer). |
  *
  * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of hadron-server#6273):
  * `cor:dmo:140:04` refuses destroying a memory that holds a question log on every path, and no rule says a server
@@ -277,6 +278,7 @@
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
+ * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms); its `agentsReached` (an Agent, by its owner or a live install in an App of that owner, hadron-internal#203) narrows the Agent read predicate (`agentRowReadable`, after its READER arm; PUBLIC unchanged) |
  * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
@@ -329,8 +331,8 @@
  *   takes the authority locks of the row `FOR SHARE` before it decides; on the pooled client it takes none, and its
  *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
- *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
- *   transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
+ *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first`, `allFirst` and `definition` lock
+ *   on the transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
  *   and `readGrantReach.reachesAnyone` only read, and `systemRecordAudience.batch` reads nothing.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
@@ -570,7 +572,7 @@
  *
  * ## What a task create adds for the Agent side (a record; optional)
  *
- * The task door's create (`createTaskNode`, and MCP `hadron_create_task`, which calls it) takes two extras in the same
+ * The task door's create (`createTaskNode`, and MCP `amalit_create_task`, which calls it) takes two extras in the same
  * call (#4864): `index`, which lists the new task in an Agent's task list (an edge to the node the Agent's
  * `tasksIndexRef` names, written with the node in the write's one transaction, cor:dmo:050:15), and `skill`, which
  * switches on the task's skill export (an enabled `exports.claudeSkill` block, judged by the skill lint). Both are the
@@ -648,7 +650,7 @@
  *
  * ## Where a write that names an App's install memory runs (a record; optional)
  *
- * `createNode` and `updateNode` (and MCP `hadron_create_node` / `hadron_update_node`, which call them) take
+ * `createNode` and `updateNode` (and MCP `amalit_create_node` / `amalit_update_node`, which call them) take
  * `install: { appRef, agentRef }` in place of `memoryRef`: the write goes into the App's install memory of that Agent,
  * the memory an App's manager customises the Agent in (#2044, cor:agt:040:06). Everything about that memory is the
  * App/Agent side's: who may write it (the App's participant and manager gates), the authority it is written under (the
@@ -686,7 +688,7 @@ import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { AuthContext } from '../auth/middleware/auth.js';
 import type { MembershipReads } from '../auth/lib/auth/liveMemberships.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
-import type { Context } from './api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
 import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
@@ -694,6 +696,7 @@ import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
 import type { ClientErrorMapping } from './lib/clientErrorMapping.js';
 import type { ToolRefusalResult } from './mcp/toolError.js';
+import type { DbClient } from '../../shared/integrations/db/dbClient.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -715,11 +718,12 @@ export type OwnerWrittenOp = 'create' | 'update' | 'delete' | 'move' | 'merge' |
 
 /**
  * What a generic door is about to do to a kept record, or at an address a record reserves. `core` names the
- * operation; the family words its refusal.
+ * operation; the family words its refusal. #7499 PR 4: `rename` (a same-address move that re-derives a record's name)
+ * and `overwrite` (a move that evicts a record from the address it takes), for the MCP move.
  */
 export type KeptRecordOp =
   | 'create' | 'move' | 'delete' | 'merge' | 'extract' | 'extract-and-move'
-  | 'edit-history' | 'delete-revision' | 'clear-history';
+  | 'edit-history' | 'delete-revision' | 'clear-history' | 'rename' | 'overwrite';
 
 /** The nodes of a family that only the owner's own operation writes. */
 export interface OwnerWrittenNodes {
@@ -931,7 +935,24 @@ export interface UrnKind {
 
 /** One question to a rule. `db` is the client the gate holds: the request's, or the transaction the gate runs in. */
 export interface AccessAsk {
-  db: PrismaClient;
+  db: DbClient;
+}
+
+/** hadron-internal#202: an App as `sessionCredentialReach.appsReached` judges it: its id and its owner. */
+export interface CredentialReachApp {
+  id: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
+}
+
+/**
+ * hadron-internal#203: an Agent as `sessionCredentialReach.agentsReached` judges it: its id (an install names it) and its
+ * owner. The stored row the gate read, never request input.
+ */
+export interface CredentialReachAgent {
+  id: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
 }
 
 /** The caller as the gate holds it (`auth`'s context, or the GraphQL request's); a rule reads only these fields. */
@@ -1098,8 +1119,12 @@ export interface MemoryAccessRules {
      * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these
      * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
      * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
+     *
+     * Input: the ids of `system` rows (its one caller, `agentDefinitionIds`, passes no other class; the memory-only record
+     * returns every id it is given, which is only right for that reason). Result: the subset a live Agent points at;
+     * ownership and tenant play no part.
      */
-    definitions(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
+    liveAgentDefinitionMemoryIds(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under
@@ -1125,7 +1150,7 @@ export interface MemoryAccessRules {
      * Write and delete: the audience under the writer's fence, with the GraphQL request context (`ctx.db` is the client;
      * see "Client" above for the locks, `installWritePreflight` and `installWritePreview`).
      */
-    fencedAudience(ask: { ctx: Context; row: InstalledRow }): Promise<InstalledRowAudience>;
+    fencedAudience(ask: { ctx: ContextBase; row: InstalledRow }): Promise<InstalledRowAudience>;
     /** Read set: the installed rows this caller reads the content of (those in `onlyIds`, when given). */
     readable(ask: AccessAsk & { caller: InstalledRowCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
     /** List set: the installed rows whose record a listing shows this caller. */
@@ -1188,6 +1213,31 @@ export interface MemoryAccessRules {
     writes(ask: AccessAsk & { appId: string; sessionId: string; caller: AuthContext; memoryId: string }): Promise<boolean>;
   };
   /**
+   * #1880 (S4): what a worker session's credential may reach (QMG A): what its holder may reach in the organization or
+   * person that owns the worker's App, plus PUBLIC knowledge to read; never the holder's personal or private memories,
+   * and never a write to another worker's working memory. NARROWS: asked only for a caller with `workerCredential`,
+   * after the holder's own gates; a memory it leaves out is refused there, and it never admits one. The App and the
+   * holder come from the credential's row, never from the request.
+   */
+  sessionCredentialReach: AccessRuleKey<'any-row', readonly ['read', 'write', 'list', 'record'], 'narrows'> & {
+    /** Synchronous: is the rule asked for this caller at all? A no leaves every gate's answer as it is. */
+    appliesTo(caller: AuthContext): boolean;
+    /** The ids of `memoryIds` the caller may keep for `operation` (a point check asks with one id); asked only where `appliesTo`. */
+    allows(ask: AccessAsk & { caller: AuthContext; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
+    /**
+     * hadron-internal#202: the ids of `apps` the caller may keep on an App read (a point check asks with one App), judged
+     * by each App's owner (its organization, or its person) against the owner of the credential's own App; asked only
+     * where `appliesTo`. NARROWS like `allows`: an App it leaves out is refused, and it never admits one.
+     */
+    appsReached(ask: AccessAsk & { caller: AuthContext; apps: readonly CredentialReachApp[] }): Promise<ReadonlySet<string>>;
+    /**
+     * hadron-internal#203: the ids of `agents` the caller may keep on an Agent read (a point check asks with one Agent): an
+     * Agent of the owner of the credential's own App, or one installed in a live App of that owner. Asked only where
+     * `appliesTo`, and only for an Agent the holder's own gate admitted that is not PUBLIC. NARROWS like `allows`.
+     */
+    agentsReached(ask: AccessAsk & { caller: AuthContext; agents: readonly CredentialReachAgent[] }): Promise<ReadonlySet<string>>;
+  };
+  /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach
    * is read at the place it is asked; a branch admits the nodes under it only where the gate asks the detail.
    */
@@ -1245,11 +1295,18 @@ export interface MemoryAccessRules {
    */
   writeAuthorityLocks: {
     /** One memory: the first statements of the transaction, before any memory, node or loc row. */
-    first(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryId: string }): Promise<void>;
+    first: (ask: { tx: Prisma.TransactionClient; ctx: ContextBase; memoryId: string }) => Promise<void>;
     /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
-    allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    allFirst: (ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }) => Promise<void>;
+    /**
+     * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
+     * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
+     * anchors and locks, which those writes never took. Nothing for any other memory. #7499 PR 4: a move names both its
+     * ends, and their authorities are taken in one acquisition, in the one global order (never one call per end).
+     */
+    definition: (ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }) => Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
-    anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
+    anchors: (ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }) => Promise<AuthorityAnchor[]>;
   };
 }
 
@@ -1286,7 +1343,7 @@ export interface OwnerKindScopes {
   /** updateScope, deleteScope: may the caller manage this owner? A removed owner is no. */
   manages(ask: { ctx: Context; id: string }): Promise<boolean>;
   /** May the caller read a scope this owner owns? A removed owner is no. */
-  reads(ask: { ctx: Context; id: string }): Promise<boolean>;
+  reads(ask: { ctx: ContextBase; id: string }): Promise<boolean>;
   /**
    * The scopes of the kind's owners this caller (a user) may read, as a filter over scopes; null: none. With
    * `platformAdmin`: every scope of the kind that a platform administrator lists.
@@ -1299,7 +1356,7 @@ export interface OwnerKindScopes {
 /** What a kind answers about templates its owners own. */
 export interface OwnerKindTemplates {
   /** May the caller manage this owner? Reads with `ask.ctx.db`: a transaction client in the write's recheck. */
-  manages(ask: { ctx: Context; id: string }): Promise<boolean>;
+  manages(ask: { ctx: ContextBase; id: string }): Promise<boolean>;
   /**
    * Inside the create's transaction: share-lock the owner's row (and what its liveness rests on) and say whether it is
    * live. The ONE member that takes locks (`FOR SHARE`, on `ask.tx`); it writes nothing. Asked after the organization's
@@ -1316,11 +1373,11 @@ export interface OwnerKindContext {
    * What it brings for this caller: for a user, when the caller may read it; with no user, when it is the caller's own
    * `appId`. Null when not, and when it is removed: the same null. Reads with `ask.ctx.db`.
    */
-  of(ask: { ctx: Context; id: string }): Promise<OwnerContext | null>;
+  of(ask: { ctx: ContextBase; id: string }): Promise<OwnerContext | null>;
   /** The memories it lists for the built-in `app` view, in order; none when it is removed. Not intersected with access. */
-  listedMemories(ask: { db: PrismaClient; id: string }): Promise<string[]>;
+  listedMemories(ask: { db: DbClient; id: string }): Promise<string[]>;
   /** Its organization, a removed row's included; null for a person's and for a missing row. */
-  organizationOf(ask: { db: PrismaClient; id: string }): Promise<string | null>;
+  organizationOf(ask: { db: DbClient; id: string }): Promise<string | null>;
 }
 
 /** A kind of owner of a scope or a template that a module above `core` registers. */
@@ -1336,9 +1393,9 @@ export interface OwnerKind {
    * A reference to an owner of the kind, with no gate. A reference that names nothing throws only what
    * `refNamesNothing(e, { ambiguousNamesNothing: true })` recognises; anything else is a fault.
    */
-  resolve(ask: { db: PrismaClient; ref: string }): Promise<{ id: string }>;
+  resolve(ask: { db: DbClient; ref: string }): Promise<{ id: string }>;
   /** The owner's URN, or null when there is none; a removed owner's only with `includeRemoved`. */
-  urnOf(ask: { db: PrismaClient; id: string; includeRemoved: boolean }): Promise<string | null>;
+  urnOf(ask: { db: DbClient; id: string; includeRemoved: boolean }): Promise<string | null>;
   /** Present when the kind may own a scope. */
   readonly scope?: OwnerKindScopes;
   /** Present when the kind may own a template. */
@@ -1427,14 +1484,14 @@ export interface AppRowActs {
    * is the check's answer). And once by the read side (`Asset.canManagePublicLink`, the request's `ctx`, no
    * `instruction`: a worker is then never admitted). Reads with `ctx.db`; takes no lock; writes nothing.
    */
-  admit(ask: { ctx: Context; app: ActingApp; instruction?: ActInstruction | null; expected?: ActAdmission }): Promise<ActAdmission | null>;
+  admit(ask: { ctx: ContextBase; app: ActingApp; instruction?: ActInstruction | null; expected?: ActAdmission }): Promise<ActAdmission | null>;
   /**
    * In the transaction's check, under the anchors (the App, the memory, their owners, the caller) and after `core`
    * locked the caller's user row, organization member row and group member row `FOR SHARE` and read the App row: lock
    * the rows `admit` decides on for `ctx`'s user `FOR SHARE` on `tx`, to the commit, so a demotion that committed first
    * is seen and one arriving later waits. Takes those locks only; writes nothing; answers nothing.
    */
-  lockDecidingRows(ask: { tx: Prisma.TransactionClient; ctx: Context; app: ActingApp }): Promise<void>;
+  lockDecidingRows(ask: { tx: Prisma.TransactionClient; ctx: ContextBase; app: ActingApp }): Promise<void>;
   /**
    * When the first admission is an instructed worker: right after the anchors and the memory's `FOR SHARE` recheck,
    * before any other row lock of the door, take the worker's assignment lock on `tx` (a transaction-scoped advisory
@@ -1456,6 +1513,33 @@ export interface AppRowActs {
    * instructed act (who acted, on whose instruction, the act; ids only), and nothing for a person's act. Takes no lock.
    */
   recordAct(ask: { tx: Prisma.TransactionClient; appId: string; admission: ActAdmission; act: AppRowAct }): Promise<void>;
+}
+
+// ── Who may read the worker and the session behind a named actor ──
+
+/** The App row of a worker, as `core` read it for the gate: the columns the worker's profile read judges on. */
+export interface ActorGateApp {
+  id: string;
+  name: string;
+  urn: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
+  uninstalledAt: Date | null;
+  deletedAt: Date | null;
+}
+
+/**
+ * The reads a module above owns that a name or an id in a `core` projection must answer to: the worker's profile
+ * read and the session read. `core` names an actor (a node's author, a comment's author, who asked for a signature) and
+ * a field that names an entity shows it only as far as that entity's own read admits this caller. The Agent and the App
+ * are `core`'s own; the worker and the session are not, so `core` asks. Without a filler every worker and session
+ * answers no: the name is left out. Both read with `ctx.db`, take no lock and write nothing.
+ */
+export interface ActorGates {
+  /** Whether `ctx` may read the profile of a worker of `app` (the worker profile tier). Judged on the App row given. */
+  workerReadable(ctx: Context, app: ActorGateApp): Promise<boolean>;
+  /** Whether `ctx` may read the session `sessionId`: the session read's one predicate, a missing session reads as no. */
+  sessionReadable(ctx: ContextBase, sessionId: string): Promise<boolean>;
 }
 
 /** A memory's Git fields as a caller is about to write them. A key left out is not written; null clears the field. */
@@ -1547,7 +1631,7 @@ export type TaskSkillExportInput = { name: string; description: string };
 /** What the task door's create asks the Agent side for: see "What a task create adds for the Agent side" above. */
 export interface TaskCreateExtras {
   /** The inline edge that lists a task created in `memoryId` in the Agent's task list: its target node and its name. */
-  indexEdge(ctx: Context, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
+  indexEdge(ctx: ContextBase, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
   /** The properties to store once the skill export is switched on: the caller's bag with an enabled block merged in. */
   withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
 }
@@ -1577,7 +1661,7 @@ export interface InstallTargetWrites {
   withInstallMemory<T>(
     ctx: Context,
     target: InstallTarget,
-    work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+    work: (tx: Prisma.TransactionClient, txCtx: ContextBase, memory: { id: string }) => Promise<T>,
     options: { create: boolean },
   ): Promise<T>;
 }
@@ -1598,7 +1682,7 @@ export interface CoreNeeds {
 
   // Effects: see "What follows `core`'s own work" above.
   /** Nodes a caller read or wrote, on the outer client, after the work; not awaited, returns at once, never throws. */
-  nodesUsed: Several<(db: PrismaClient, use: NodeUse, nodes: readonly NodeRef[], user: NodeUser) => void>;
+  nodesUsed: Several<(db: DbClient, use: NodeUse, nodes: readonly NodeRef[], user: NodeUser) => void>;
   /** A committed move, on the outer client, after the commit; its promise is not awaited and must never reject. */
   nodesMoved: Several<(db: PrismaClient, move: NodesMoved) => Promise<void>>;
   /** One node's embedding spend, after its marker cleared; awaited, and must resolve (its answer is not read). */
@@ -1616,7 +1700,7 @@ export interface CoreNeeds {
 
   // An answer: see "Which data fields everyone in a memory shares" above.
   /** The flat `data` fields the definition behind `memory` declares shared by everyone; awaited. Default: none. */
-  sharedDataFields: (db: PrismaClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
+  sharedDataFields: (db: DbClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
 
   // An answer the gate asks: see "Who may read or write a memory" above.
   /** The access rules a module above answers for `core`'s memory gate. Answers at once; read wherever the gate asks a rule. */
@@ -1662,6 +1746,9 @@ export interface CoreNeeds {
   // An optional record: see "Where a write that names an App's install memory runs" above.
   /** The App/Agent side's runner of a write into an App's install memory, or null. Answers at once. Default: null (the doors refuse `install`). */
   installTarget: () => InstallTargetWrites | null;
+  // An optional record: see "Who may read the worker and the session behind a named actor" above.
+  /** The worker profile read and the session read, for a projection that names an actor. Answers at once. Default: none (a worker and a session are left out). */
+  actorGates: () => ActorGates | null;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1692,4 +1779,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
   agentListsTask: { required: true },
   installTarget: { otherwise: () => null },
+  actorGates: { otherwise: () => null },
 });

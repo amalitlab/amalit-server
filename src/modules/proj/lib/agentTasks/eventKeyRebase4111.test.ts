@@ -28,6 +28,9 @@ import {
   withAppendOnlyTriggerOff,
 } from './eventKeyRebase.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { suiteRoleCapabilities } from '../../../../shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -484,7 +487,8 @@ describe('#4111 R12: the named-trigger exception (A2, T1-T5, L1)', { timeout: 60
     expect(await triggerImage()).toEqual(triggers);
   });
 
-  it.each([
+  // it.for, not it.each: its body gets the test context, to skip one row (#8028).
+  it.for([
     ['a payload change in the backfill (T1)', (s: string) => s.replace(`SET "tx_id" = '0'::xid8`, `SET "tx_id" = '0'::xid8, "payload" = '{}'::jsonb`), /T1/],
     ['DISABLE TRIGGER ALL (T3)', (s: string) => s.replaceAll('TRIGGER "agent_team_event_append_only"', 'TRIGGER ALL'), /T3/],
     [
@@ -496,7 +500,10 @@ describe('#4111 R12: the named-trigger exception (A2, T1-T5, L1)', { timeout: 60
       /T3/,
     ],
     ['no writer-excluding lock (T2)', (s: string) => s.replace('LOCK TABLE "agent_team_events" IN ACCESS EXCLUSIVE MODE;', ''), /T2/],
-  ])('T5 mutant: %s aborts the migration with a complete rollback', async (_what, mutate, msg) => {
+  ] as const)('T5 mutant: %s aborts the migration with a complete rollback', async ([what, mutate, msg], ctx) => {
+    // #8028: DISABLE TRIGGER ALL takes the foreign keys' system triggers too, which only a superuser may: under the merge
+    // train's role this row skips, visibly; it runs locally and in hosted CI, whose role is a superuser.
+    if (what.startsWith('DISABLE TRIGGER ALL') && !caps.superuser) ctx.skip();
     await legacyNullColumn();
     const mutated = mutate(NOT_NULL_SQL);
     expect(mutated).not.toBe(NOT_NULL_SQL);

@@ -2,6 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/references.js';
+import { parseTaskWeight, WEIGHT_SCALE } from '../../../../platform/lib/agentTasks/taskWeight.js';
 import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
@@ -27,8 +28,8 @@ export {
   type TaskApp, type TaskActor, type ManagerInstruction,
 };
 // #7497: the task write transaction lives in platform; the names proj's own callers import from here keep their path.
-import { inTaskWriteTx, type RunCreator, type KeyCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
-export { inTaskWriteTx, type RunCreator, type KeyCreator };
+import { inTaskWriteTx, type RunCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
+export { inTaskWriteTx, type RunCreator };
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
@@ -57,12 +58,12 @@ export { inTaskWriteTx, type RunCreator, type KeyCreator };
 // validate is refused rather than silently acting as its human driver.
 //
 // THE WRITE REFUSALS LIVE IN PLATFORM (#6881, #7498): `requireWritable` (the impersonation refusal, the uninstalled-App
-// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts, not
-// in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer covers
-// the task writes here: a guard removed from the gate is caught by the behavioural pins in
-// resolvers.impersonatedTaskWrite7498.test.ts, which call the resolvers directly, not by a search of this file. Two
-// exceptions: the first layer of `actorManagesApp` is pinned alone in platform's actorManagesAppImpersonation7498.test.ts
-// (here it hides behind `managesApp`), and the same line in `admitOnHolderRight` is not pinned (#7818).
+// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts,
+// not in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer
+// covers the task writes here. A guard removed from the gate is caught by the behavioural pins that call the resolvers and
+// the gate directly (resolvers.impersonatedTaskWrite7498.test.ts), not by a search of this file. Each layer of
+// `actorManagesApp` has its own pin; the first two sit in platform's actorManagesAppImpersonation7498.test.ts, because
+// here they hide behind `managesApp`.
 //
 // EVERY WRITE RE-GATES INSIDE ITS TRANSACTION (#1713 review, Diego P2-A):
 // `inTaskWriteTx` runs under `withAuthorizedTx`, taking SHARED authority
@@ -116,9 +117,9 @@ import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
 } from '../../../../platform/lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
-import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
@@ -180,6 +181,7 @@ import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, refe
 import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { emitTaskWarnings, readAssigneeFacts, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import type { GraphQLResolveInfo } from 'graphql';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 // ── Limits ────────────────────────────────────────────────────────────────
 
@@ -242,10 +244,10 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
 export const MAX_OWNER_WALK_DEPTH = 32;
 /**
  * #6577: the coded refusal for a parent chain the rejection cannot follow to the end (a loop, too many levels, or a parent that
- * is gone). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
+ * not in the App). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
  */
 const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
-  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. The task's parent links need repair by an App admin; nothing was changed.`, { taskId: taskRef });
+  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. No API changes a task's parent, so the links need repair in the database by the server operator; nothing was changed.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -328,11 +330,11 @@ export { runMayReadTeam };
 
 /** The callback projection stays under shared authority anchors in one coherent view; later GraphQL fields re-gate separately. */
 export async function inRunTeamReadTx<T>(
-  ctx: Context, appId: string, onGone: () => T, body: (c: Context, app: TaskApp) => Promise<T>,
+  ctx: Context, appId: string, onGone: () => T, body: (c: ContextBase, app: TaskApp) => Promise<T>,
   /**
    * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
    * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
-   * `hadron_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
+   * `amalit_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
    * interactive timeout does not cancel an in-flight lock statement. Unset changes nothing.
    */
   beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
@@ -351,7 +353,7 @@ async function inKeyReadTx<T>(
   ctx: Context,
   appId: string,
   onGone: () => T,
-  body: (txCtx: Context, app: TaskApp) => Promise<T>,
+  body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,
   timeoutMs?: number,
   /** #4224: one repeatable-read snapshot for the whole read (see `withReadableApp`'s `coherent`). */
   coherent = false,
@@ -367,7 +369,7 @@ async function inAnchoredAppTx<T>(
   ctx: Context,
   appId: string,
   onGone: () => T,
-  body: (txCtx: Context, app: TaskApp) => Promise<T>,
+  body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,
   coherentRunRead = false,
   timeoutMs?: number,
   beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
@@ -417,7 +419,7 @@ async function inAnchoredAppTx<T>(
  * worker set is derived for a key without a host: such a key is refused, never given an "unregistered" set.
  * READ-ONLY by construction: it yields no `TaskActor`, so every write still refuses the key.
  */
-async function hostKeyTickerReader(ctx: Context, app: TaskApp): Promise<string | null> {
+async function hostKeyTickerReader(ctx: ContextBase, app: TaskApp): Promise<string | null> {
   const key = appKeyCaller(ctx);
   if (!key || app.deletedAt || app.id !== key.appId) return null;
   if (app.organizationId) {
@@ -439,7 +441,7 @@ export async function inHostKeyTickerReadTx<T>(
   ctx: Context,
   appId: string,
   onGone: () => T,
-  body: (txCtx: Context, app: TaskApp, hostId: string) => Promise<T>,
+  body: (txCtx: ContextBase, app: TaskApp, hostId: string) => Promise<T>,
 ): Promise<T> {
   return inAnchoredAppTx(ctx, appId, onGone, async (txCtx, app) => {
     const hostId = await hostKeyTickerReader(txCtx, app);
@@ -451,7 +453,7 @@ export async function inHostKeyTickerReadTx<T>(
 export async function withHostKeyTickerApp<T>(
   ctx: Context,
   appRef: string,
-  body: (txCtx: Context, app: TaskApp, hostId: string) => Promise<T>,
+  body: (txCtx: ContextBase, app: TaskApp, hostId: string) => Promise<T>,
 ): Promise<T> {
   const key = appKeyCaller(ctx);
   let appId: string;
@@ -470,7 +472,7 @@ export async function withHostKeyTickerApp<T>(
  * Xanthos #70403: a user-backed run keeps its existing person arm, actor and non-task management behavior.
  */
 export async function withReadableApp<T>(
-  ctx: Context, appRef: string, body: (c: Context, app: TaskApp) => Promise<T>, allowRun = false,
+  ctx: Context, appRef: string, body: (c: ContextBase, app: TaskApp) => Promise<T>, allowRun = false,
   /** #3884 — the key arm's transaction cap in ms, for a read whose bounded work can outlast Prisma's 5 s default. Unset keeps the default. */
   keyTxTimeoutMs?: number,
   /**
@@ -513,7 +515,7 @@ export async function withReadableApp<T>(
     ));
   }
   // #5810 (cor:agt:070:07): a host key's read is a use, admitted or refused, recorded apart from this transaction.
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall(ctx.db, key, 'read', async () => {
     let appId: string;
     try {
       ({ id: appId } = await resolveAppRef(ctx.db, appRef));
@@ -529,7 +531,7 @@ export async function withReadableApp<T>(
 
 /** The Apps a person belongs to for tasks: those where the shared participation predicate admits them. Read in pages of this size. */
 const HANDLE_APP_CAP = 200;
-async function participatedAppIds(ctx: Context): Promise<string[]> {
+async function participatedAppIds(ctx: ContextBase): Promise<string[]> {
   if (!ctx.userId) return [];
   const [memberships, orgs] = await Promise.all([
     ctx.db.appMember.findMany({ where: { userId: ctx.userId }, select: { appId: true } }),
@@ -564,7 +566,7 @@ async function participatedAppIds(ctx: Context): Promise<string[]> {
 }
 
 /** The ONE App a BARE handle means for this caller: a key's own App, a worker session's App, else the one App a person belongs to. */
-async function bareHandleApp(ctx: Context, ref: string): Promise<string | null> {
+async function bareHandleApp(ctx: ContextBase, ref: string): Promise<string | null> {
   if (isRunPrincipal(ctx) && !ctx.userId) return ctx.appId ?? null;
   const key = appKeyCaller(ctx);
   if (key) return key.appId;
@@ -590,7 +592,7 @@ async function bareHandleApp(ctx: Context, ref: string): Promise<string | null> 
  * an App they cannot read, or for no task at all all end as the same not-found answer an unknown id gets.
  * `inApp` fixes the App when the surface already names one (a list filter), which a qualified handle must match.
  */
-export async function resolveTaskRef(ctx: Context, ref: unknown, inApp?: string): Promise<string | null> {
+export async function resolveTaskRef(ctx: ContextBase, ref: unknown, inApp?: string): Promise<string | null> {
   if (typeof ref !== 'string') return null;
   if (isId(ref)) return ref;
   const handle = parseTaskHandle(ref);
@@ -614,7 +616,7 @@ export async function resolveTaskRef(ctx: Context, ref: unknown, inApp?: string)
 
 /** Load a task the caller may read, with its App and the actor — or null (concealed as missing). */
 async function loadReadableTask(
-  ctx: Context,
+  ctx: ContextBase,
   taskRef: string,
 ): Promise<{ task: TaskRow; app: TaskApp; actor: TaskActor } | null> {
   const taskId = await resolveTaskRef(ctx, taskRef);
@@ -632,7 +634,7 @@ async function loadReadableTask(
 export async function withReadableTask<T>(
   ctx: Context,
   taskRef: string,
-  body: (c: Context, r: { task: TaskRow; app: TaskApp }) => Promise<T>,
+  body: (c: ContextBase, r: { task: TaskRow; app: TaskApp }) => Promise<T>,
   allowRun = false,
   /** #5988: the key arm's count of the rows the answer carried (see `withReadableApp`'s `opts.countOf`); unset is {@link countListOrOne}. */
   countOf: (answer: T | null) => number = countListOrOne,
@@ -652,7 +654,7 @@ export async function withReadableTask<T>(
     return readable ? body(ctx, readable) : null;
   }
   // #5810 (cor:agt:070:07): a host key's task read is a use, an answer of "no such task" included (count 0).
-  return recordedKeyCall<T | null>(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall<T | null>(ctx.db, key, 'read', async () => {
     const taskId = await resolveTaskRef(ctx, taskRef);
     if (!taskId) return null;
     const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
@@ -705,7 +707,7 @@ async function actorCoordinatesOwner(tx: Prisma.TransactionClient, actor: TaskAc
  * The task's owner, (#1726) a worker the owner reports to, or whoever manages the App. #3323: the manager arm is asked
  * last, so a worker the other arms admit needs no instruction and writes no instructed-act record.
  */
-export async function mayDirectTask(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId'>): Promise<boolean> {
+export async function mayDirectTask(tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor, task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId'>): Promise<boolean> {
   return isOwner(actor, task) || (await actorCoordinatesOwner(tx, actor, task)) || (await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed));
 }
 
@@ -716,7 +718,7 @@ export async function mayDirectTask(tx: Prisma.TransactionClient, txCtx: Context
  * {@link mayDirectTask} would record an instructed act for a write the assignee may make on its own (cor:dmo:050:12).
  */
 async function mayWriteProperties(
-  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor,
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor,
   task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId' | 'assigneeWorkerId' | 'assigneeUserId'>,
 ): Promise<boolean> {
   return isAssignee(actor, task) || (await mayDirectTask(tx, txCtx, app, actor, task));
@@ -786,7 +788,7 @@ type PartyInput = { worker?: string | null; user?: string | null } | null | unde
  * whether the ref names nobody or somebody elsewhere.
  */
 async function resolveParty(
-  ctx: Context,
+  ctx: ContextBase,
   app: TaskApp,
   input: NonNullable<PartyInput>,
   invalidCode: 'TASK_ASSIGNEE_INVALID' | 'TASK_OWNER_INVALID',
@@ -824,7 +826,7 @@ async function resolveParty(
 }
 
 /** A worker ref within an App: its id, its URN, or its name. Null when it names nothing. */
-export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: string): Promise<string | null> {
+export async function resolveTaskWorkerId(ctx: ContextBase, appId: string, ref: string): Promise<string | null> {
   if (isId(ref) || hasCurrentScheme(ref)) {
     try {
       return (await resolveWorkerRefId(ctx.db, ref)).id;
@@ -949,7 +951,7 @@ type RequirementsInput = {
 };
 
 /** #2831 S2 (cor:agt:060:12): a model group name no effective group of this App carries is refused, naming it. */
-async function refuseUnknownModelGroups(ctx: Context, app: TaskApp, names: string[]): Promise<void> {
+async function refuseUnknownModelGroups(ctx: ContextBase, app: TaskApp, names: string[]): Promise<void> {
   if (!names.length) return;
   const known = new Set((await loadAppModelGroups(ctx.db, app.id, { strict: true })).map((g) => g.name));
   for (const name of names) {
@@ -959,7 +961,7 @@ async function refuseUnknownModelGroups(ctx: Context, app: TaskApp, names: strin
 
 /** The matcher's requirements (plan §3.1). Stored for T3; validated here. */
 async function normalizeRequirements(
-  ctx: Context,
+  ctx: ContextBase,
   app: TaskApp,
   input: RequirementsInput | null | undefined,
 ): Promise<Prisma.InputJsonObject | null> {
@@ -1094,18 +1096,18 @@ async function checkFinishByAtDbClock(tx: Prisma.TransactionClient, finishBy: Da
 
 // ── Audit stamping (#1610 actor shape) ────────────────────────────────────
 
-function createdStamp(ctx: Context) {
+function createdStamp(ctx: ContextBase) {
   const a = currentActor();
   return {
     createdBy: ctx.userId ?? null, createdByWorkerId: a.workerId, createdByAgentId: a.agentId,
     updatedBy: ctx.userId ?? null, updatedByWorkerId: a.workerId, updatedByAgentId: a.agentId,
   };
 }
-function updatedStamp(ctx: Context) {
+function updatedStamp(ctx: ContextBase) {
   const a = currentActor();
   return { updatedBy: ctx.userId ?? null, updatedByWorkerId: a.workerId, updatedByAgentId: a.agentId };
 }
-function assignedStamp(ctx: Context, at: Date) {
+function assignedStamp(ctx: ContextBase, at: Date) {
   const a = currentActor();
   return { assignedAt: at, assignedBy: ctx.userId ?? null, assignedByWorkerId: a.workerId, assignedByAgentId: a.agentId };
 }
@@ -1128,14 +1130,14 @@ async function lockTask(tx: Prisma.TransactionClient, taskId: string): Promise<T
 /** #5810: the refusal `refusal` of a task write, recorded first when the caller is a host key (`task_write`, with its code); returned for the caller to throw. */
 async function keyTaskWriteRefusal(ctx: Context, refusal: Error): Promise<Error> {
   const key = appKeyCaller(ctx);
-  if (key) await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
+  if (key) await recordedKeyCall(ctx.db, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
   return refusal;
 }
 
 export async function mutateTask(
   ctx: Context,
   taskRef: string,
-  act: (tx: Prisma.TransactionClient, task: TaskRow, actor: TaskActor, app: TaskApp, txCtx: Context, locked: ReadonlySet<string>) => Promise<void>,
+  act: (tx: Prisma.TransactionClient, task: TaskRow, actor: TaskActor, app: TaskApp, txCtx: ContextBase, locked: ReadonlySet<string>) => Promise<void>,
   /**
    * #2162: the workers to take the per-worker lock on (src/lib/agentTasks/workerLock.ts), before any row. `assignee`
    * is the task's current worker assignee, read unlocked and then re-checked under the task's row lock: if it moved
@@ -1202,7 +1204,7 @@ async function refuseResettingAssignee(tx: Prisma.TransactionClient, appId: stri
 }
 
 /** The worker a party input names, resolved unlocked to choose the per-worker lock; the write re-checks it locked. */
-async function partyWorkerForLock(ctx: Context, appId: string, input: PartyInput): Promise<string | null> {
+async function partyWorkerForLock(ctx: ContextBase, appId: string, input: PartyInput): Promise<string | null> {
   const ref = input?.worker?.trim();
   return ref ? resolveTaskWorkerId(ctx, appId, ref) : null;
 }
@@ -1462,13 +1464,13 @@ export async function createRootTaskForRun(
 }
 
 /** #2644: priority/blockers use exactly the existing assigner set, never the assignee alone. */
-async function requireTaskDirection(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow) {
+async function requireTaskDirection(tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor, task: TaskRow) {
   if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw notTaskDirector({ taskId: task.id });
 }
 const notTaskDirector = (ext: Record<string, unknown> = {}): GraphQLError =>
   taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', ext);
 /** Unknown, unreadable and cross-App blocker refs have the same concealed answer. */
-async function blockerRef(ctx: Context, appId: string, ref: string): Promise<string> {
+async function blockerRef(ctx: ContextBase, appId: string, ref: string): Promise<string> {
   const id = await resolveTaskRef(ctx, ref, appId);
   const row = id ? await ctx.db.agentTask.findUnique({ where: { id }, select: { appId: true, handle: true } }) : null;
   if (!row || row.appId !== appId) throw notFound(ref);
@@ -1483,7 +1485,7 @@ function requireBlockerState(task: TaskRow) {
  * Caller must enter inTaskWriteTx and lock the task before calling; this
  * function owns the value, authority, lifecycle, write and event together.
  */
-export async function setTaskPriorityInTx(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow, value: number) {
+export async function setTaskPriorityInTx(tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor, task: TaskRow, value: number) {
   const priority = taskPriority(value);
   await requireTaskDirection(tx, txCtx, app, actor, task);
   refuseEnded(task);
@@ -1496,7 +1498,7 @@ export async function setTaskPriorityInTx(tx: Prisma.TransactionClient, txCtx: C
  * Never upgrade a shared graph lock after taking a task row. Never open a nested
  * transaction from an edit; post-commit matching is the outer caller's job.
  */
-export async function changeTaskBlockerInTx(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow, ref: string, operation: 'add' | 'remove'): Promise<boolean> {
+export async function changeTaskBlockerInTx(tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, actor: TaskActor, task: TaskRow, ref: string, operation: 'add' | 'remove'): Promise<boolean> {
   await requireTaskDirection(tx, txCtx, app, actor, task);
   requireBlockerState(task);
   const id = await blockerRef(txCtx, app.id, ref);
@@ -1561,7 +1563,7 @@ export type PreparedCreate = {
  * App reads as not found, and a root task naming another App is refused as that App is.
  */
 export async function prepareTaskCreate(
-  ctx: Context, input: CreateInput, inApp?: { app: TaskApp; actor: TaskActor },
+  ctx: ContextBase, input: CreateInput, inApp?: { app: TaskApp; actor: TaskActor },
   /** #4997: a clone decides the marker itself from the source and its overrides ({@link cloneProjectMarker}). */
   opts?: { isProject: boolean },
 ): Promise<PreparedCreate> {
@@ -1676,7 +1678,7 @@ function cloneProjectMarker(ov: CloneInput, sourceMarked: boolean): boolean {
  * authorized — for a child task, under the parent's row lock — so a caller who may not create here learns nothing
  * from which of them would be refused.
  */
-async function resolveCreateParties(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate) {
+async function resolveCreateParties(tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, p: PreparedCreate) {
   const { input, actor, parentRef } = p;
   const { clone } = p;
   let requirements: Prisma.InputJsonObject | null;
@@ -1766,7 +1768,7 @@ function refuseTooDeep(parentHandle: string | null, parentId: string): void {
  * existing task it names still blocks it. A change to the create's refusals belongs in both.
  */
 export async function judgeTaskCreate(
-  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,
 ): Promise<{ requirements: Prisma.InputJsonObject | null; runSettings: TaskRunSettings | null; assignee: TaskParty | null; createdByWorkerId: string | null; blocked: boolean }> {
   const parent = p.parentTaskId ? await tx.agentTask.findUnique({ where: { id: p.parentTaskId } }) : null;
   if (p.parentRef) judgeCreateParent(app, p, parent);
@@ -1793,7 +1795,7 @@ export async function judgeTaskCreate(
  * here, in its own write, even when every position it names is later and its link waits for that task to exist.
  */
 async function applyTaskCreate(
-  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate,
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, p: PreparedCreate,
   withinCall: (selfId: string) => string[] = () => [], namesCallBlockers = false, deferMatchBlockerCheck = false,
 ): Promise<{ id: string; queued: boolean; row: TaskRow }> {
   const { input, actor, parentRef, parentTaskId } = p;
@@ -1848,7 +1850,7 @@ async function applyTaskCreate(
  * flag, so a batch calls it after the second pass: a started task takes no later blocker link. Null when not a claim.
  */
 async function startOwnClaim(
-  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, assignee: TaskParty | null, taskId: string,
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, p: PreparedCreate, assignee: TaskParty | null, taskId: string,
 ): Promise<TaskRow | null> {
   if (p.externalId === null || p.status !== 'pending' || !assignee || !sameParty(assignee, actorParty(p.actor))) return null;
   const fresh = await tx.agentTask.findUniqueOrThrow({ where: { id: taskId } });
@@ -1867,7 +1869,7 @@ async function startOwnClaim(
  * same createAgentTasks call, by id.
  */
 async function applyTaskCreateBlockers(
-  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, row: TaskRow, withinCall: readonly string[],
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp, p: PreparedCreate, row: TaskRow, withinCall: readonly string[],
   namesCallBlockers: boolean,
 ): Promise<void> {
   if ((p.input.priority !== undefined && !p.clone?.priorityCopied) || p.input.blockedBy !== undefined || namesCallBlockers) {
@@ -1918,7 +1920,16 @@ export function batchPositions(named: readonly number[] | null | undefined, size
 /** #2653: one task of a createAgentTasks call. */
 type CreateBatchItem = { task: CreateInput; blockedByPositions?: number[] | null };
 
-/** #2646: the clone itself, run by `cloneAgentTask` (inside the host-key use record, #7032). */
+/**
+ * #2646: the clone itself, run by `cloneAgentTask` (inside the host-key use record, #7032).
+ *
+ * Contract: `args.taskRef` is the SOURCE task's ref (an id or a handle, as `loadReadableTask` resolves it); `args.input`
+ * holds the overrides, and a field left out is copied from the source. Answers the created task, as `createAgentTask`
+ * does. Throws TASK_NOT_FOUND for a source that is unknown, unreadable or in another App (one answer, no existence
+ * oracle), BAD_USER_INPUT for the reserved AT0, TASK_NOT_OWNER for an end-conditions override by a caller outside the
+ * source's owner chain, and whatever the create gates (`prepareTaskCreate`, `applyTaskCreate`) refuse for the copied
+ * values. The source is never changed.
+ */
 async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) {
   const readable = await loadReadableTask(ctx, taskId);
   // Unknown, unreadable and cross-App sources answer alike (#1577 posture): no existence oracle over task ids.
@@ -2129,7 +2140,7 @@ export const agentTaskMutations = {
     // recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
     const key = appKeyCaller(ctx);
     const value = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskPriority(priority), null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', async () => taskPriority(priority), null)
       : taskPriority(priority);
     const task = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       await setTaskPriorityInTx(tx, txCtx, app, actor, task, value);
@@ -2169,7 +2180,7 @@ export const agentTaskMutations = {
     // #5810 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal, recorded as a `task_write` use.
     const createKey = appKeyCaller(ctx);
     const p = createKey
-      ? await recordedKeyCall(ctx.db as PrismaClient, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
+      ? await recordedKeyCall(ctx.db, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
       : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
@@ -2329,11 +2340,14 @@ export const agentTaskMutations = {
    * priority); the source is never changed. An ended task never reopens: this makes a NEW task.
    */
   cloneAgentTask: async (_: unknown, args: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) => {
-    // #7032 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal; the whole
-    // call is recorded as ONE `task_write` use with its code, as createAgentTask does (nested recording stays suppressed).
+    // #7032 (cor:agt:070:07): an App key is never admitted here, so its call is a refusal; the whole call is recorded as ONE
+    // `task_write` use with its code, as createAgentTask does (nested recording stays suppressed). What enforces the
+    // refusal is `loadReadableTask`: its `resolveTaskActor` yields no actor for a key (the actor needs a user), so the
+    // source answers TASK_NOT_FOUND before any write. The wrapper only records; it adds no gate of its own.
+    // The slot's recorder takes the database client, as `createAgentTask` and the other recorded doors pass it.
     const key = appKeyCaller(ctx);
     return key
-      ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => cloneTask(args, ctx, info), null)
+      ? recordedKeyCall(ctx.db, key, 'task_write', () => cloneTask(args, ctx, info), null)
       : cloneTask(args, ctx, info);
   },
 
@@ -2613,6 +2627,39 @@ export const agentTaskMutations = {
   },
 
   /**
+   * #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed, unminted): set the task's
+   * own weight (`AgentTask.weight`), an input of its assignee's Agent's weight expression. ONLY the task's current
+   * assignee, on its own task: never the sender, the owner, whoever may assign it or whoever manages the App, and no
+   * instruction arm (TASK_NOT_ASSIGNEE). An ended task is refused TASK_ENDED; an open task always has an assignee here
+   * (a backlog or queued task has none, so nobody is its assignee). 0.1 to 100 with at most two decimals, else
+   * BAD_USER_INPUT, judged before the task is read. The write takes the assignee's worker lock (mutateTask's `assignee`),
+   * so it is ordered with the matcher's room decision under the same lock. Any later change of assignee returns the
+   * weight to 1 (trg_agent_tasks_weight_reset_on_assignee). No event: the stamp `updatedBy` records who wrote it.
+   */
+  setAgentTaskWeight: async (_: unknown, { taskRef, weight }: { taskRef: string; weight: number }, ctx: Context) => {
+    // #6591 (cor:agt:070:07): an input refusal comes before `mutateTask`, so a host key's is recorded here, as setAgentTaskPriority's.
+    const judge = async () => {
+      const h = parseTaskWeight(weight);
+      if (h === null) throw badInput('weight is a number from 0.1 to 100 with at most two decimal places.');
+      return h;
+    };
+    const key = appKeyCaller(ctx);
+    const hundredths = key ? await recordedKeyCall(ctx.db, key, 'task_write', judge, null) : await judge();
+    let changed = false;
+    const task = await mutateTask(ctx, taskRef, async (tx, task, actor) => {
+      if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee sets its weight.", { taskId: task.id });
+      refuseEnded(task);
+      if (task.weightHundredths === hundredths) return;
+      await tx.agentTask.update({ where: { id: task.id }, data: { weightHundredths: hundredths, ...updatedStamp(ctx) } });
+      changed = true;
+    }, { assignee: true });
+    // A lighter task can make room for queued work, as a priority change can reorder it; an unchanged weight makes none
+    // (blind review P3).
+    if (changed) await matchAfterChange(ctx.db, task.appId);
+    return task;
+  },
+
+  /**
    * #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; Holger QEA A, QEB A, QEC B):
    * set, or renew, the waiting mark on a STARTED task. While it is set and not past its end, stall.no-progress skips the task
    * (cor:agt:060:07). The assignee, or whoever may assign the task (cor:agt:050:01); anyone else TASK_NOT_OWNER (S7). `until`
@@ -2629,7 +2676,7 @@ export const agentTaskMutations = {
     // recorded here (the code only, never the reason text); a refusal never reaches `mutateTask`, so one call stays one row.
     const key = appKeyCaller(ctx);
     const { text, askedUntil } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskWaitingInput(reason, until), null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', async () => taskWaitingInput(reason, until), null)
       : taskWaitingInput(reason, until);
     return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
       if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
@@ -2739,7 +2786,7 @@ export const agentTaskMutations = {
     };
     const key = appKeyCaller(ctx);
     const { outcome, summary, evidence, findings, carriedWords } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const warn: TaskWarningCode[] = [];
     const finished = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
@@ -2885,7 +2932,7 @@ export const agentTaskMutations = {
     });
     const key = appKeyCaller(ctx);
     const { code, text } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
@@ -2910,7 +2957,7 @@ export const agentTaskMutations = {
       let depth = 0;
       while (root.parentTaskId) {
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
-        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that no longer exists in this App');
+        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that is not in this App');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
         if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'loops back to itself');
         depth += 1;
@@ -2963,7 +3010,7 @@ export const agentTaskMutations = {
     });
     const key = appKeyCaller(ctx);
     const { code, text } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const handedBack = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) {
@@ -3155,7 +3202,7 @@ async function lockParentsForClimb(tx: Prisma.TransactionClient, appId: string, 
 export async function finishParentsWithChildren(
   tx: Prisma.TransactionClient,
   args: {
-    appId: string; parentTaskId: string | null; txCtx: Context;
+    appId: string; parentTaskId: string | null; txCtx: ContextBase;
     last: { id: string; handle?: string | null; resultOutcome: string | null; resultSummary: string | null; resultEvidence: string | null };
   },
 ): Promise<string[]> {
@@ -3260,7 +3307,7 @@ async function assigneeAdvice(
  */
 async function launchAssignee(db: Context['db'], t: TaskRow, family?: string): Promise<void> {
   if (!t.assigneeWorkerId || !['pending', 'started'].includes(t.status)) return;
-  await launchForAssignment(db as PrismaClient, { appId: t.appId, taskId: t.id, workerId: t.assigneeWorkerId, ...(family ? { family } : {}) });
+  await launchForAssignment(db, { appId: t.appId, taskId: t.id, workerId: t.assigneeWorkerId, ...(family ? { family } : {}) });
 }
 
 // ── Queries ───────────────────────────────────────────────────────────────
@@ -3392,7 +3439,7 @@ const STATUS_FROM_GQL: Record<string, TaskStatus> = {
 };
 
 /** A party filter: names a party of the App, or matches nothing (never refuses — a filter, not a write). */
-async function partyFilter(ctx: Context, app: TaskApp, input: PartyInput, prefix: 'owner' | 'assignee' | 'creator') {
+async function partyFilter(ctx: ContextBase, app: TaskApp, input: PartyInput, prefix: 'owner' | 'assignee' | 'creator') {
   if (!input) return {};
   try {
     const p = await resolveParty(ctx, app, input, 'TASK_ASSIGNEE_INVALID');
@@ -3408,7 +3455,7 @@ async function partyFilter(ctx: Context, app: TaskApp, input: PartyInput, prefix
  * the list can never diverge (no per-resolver gate). Called only inside withReadableApp, so every filter narrows tasks the
  * caller may already read (cor:agt:050:21); refusals keep their order. AT0 is never listed (#2553).
  */
-async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Promise<Prisma.AgentTaskWhereInput> {
+async function agentTaskListWhere(c: ContextBase, app: TaskApp, args: ListArgs): Promise<Prisma.AgentTaskWhereInput> {
   return (await agentTaskListQuery(c, app, args)).where;
 }
 
@@ -3418,7 +3465,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
  * can be bound to the list it came from (#2753, cor:api:120:05 point 5). The overdue arm is left out of the digest (it
  * carries the request's database clock, which differs between pages) and enters it as the stated boolean instead.
  */
-async function agentTaskListQuery(c: Context, app: TaskApp, args: ListArgs): Promise<{ where: Prisma.AgentTaskWhereInput; filterKey: string }> {
+async function agentTaskListQuery(c: ContextBase, app: TaskApp, args: ListArgs): Promise<{ where: Prisma.AgentTaskWhereInput; filterKey: string }> {
   // Narrow only after the existing App read gate. All filters run in SQL before paging.
   const filters: Prisma.AgentTaskWhereInput[] = [];
   if (args.matchFailed != null) filters.push({ matchFailedAt: args.matchFailed ? { not: null } : null });
@@ -3554,7 +3601,7 @@ function agentTaskListTake(args: ListArgs, take: number): number {
  * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
  * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
  */
-async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
+async function projectMemberWhere(c: ContextBase, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
   const id = await resolveTaskRef(c, ref, app.id);
   const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, handle: true, isProject: true } }) : null;
   if (!row) throw notFound(String(ref));
@@ -4020,7 +4067,7 @@ export async function teamEventHorizonSettled(timeoutMs = 10_000): Promise<void>
 }
 
 /** Exported for the #4372 fold-2 pin: the probe's root-client seam is pinned from inside a REAL transaction (resolvers.teamEventHorizon4316.test.ts). */
-export async function readTeamEvents(c: Context, app: { id: string }, args: TeamEventsArgs, take: number, probeDb: Context['db']) {
+export async function readTeamEvents(c: ContextBase, app: { id: string }, args: TeamEventsArgs, take: number, probeDb: Context['db']) {
   const since = args.since == null ? null : parseStartBy(args.since);
   // #3933 (cor:agt:050:11 FIT): the newest-end read. `after` continues forward and `before` backward, so each belongs to one
   // direction; a cursor in the wrong one is refused rather than read as something else.
@@ -4180,10 +4227,10 @@ async function readableTasks(ctx: Context, ids: string[]): Promise<Map<string, T
   if (readable.length) fill(await ctx.db.agentTask.findMany({ where: { id: { in: readable } } }));
   return out;
 }
-const readableTask = tickBatch<string, TaskRow | null>(readableTasks, null);
+const readableTask = tickBatch<string, TaskRow | null, Context>(readableTasks, null);
 
 /** A sanitized party projection — never the User object (#552: no other tenant's identity fields). Batched per request (#3867). */
-export async function partyView(ctx: Context, workerId: string | null, userId: string | null): Promise<PartyView | null> {
+export async function partyView(ctx: ContextBase, workerId: string | null, userId: string | null): Promise<PartyView | null> {
   if (workerId) {
     const party = await workerPartyOf(ctx, workerId);
     return party ?? { kind: 'WORKER', id: workerId, name: null, urn: null };
@@ -4282,7 +4329,7 @@ async function readableRelationParents(ctx: Context, taskIds: string[], requests
  * each parent's rows so a page is exactly `offset .. offset+limit` of ITS OWN list.
  */
 async function relationPages(
-  db: Context['db'],
+  db: DbClient,
   parents: Array<{ id: string; appId: string }>,
   requests: RelationRequest[],
 ): Promise<Map<RelationRequest, RelationPage>> {
@@ -4441,6 +4488,8 @@ export const agentTaskFieldResolvers = {
     },
     taskNumber: (t: TaskRow) => String(t.taskNumber),
     status: (t: TaskRow) => t.status.toUpperCase(),
+    // #6114: the task's own weight, read as the task is (whoever may read the task); stored in hundredths.
+    weight: (t: TaskRow) => (t.weightHundredths ?? WEIGHT_SCALE) / WEIGHT_SCALE,
     owner: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.ownerWorkerId, t.ownerUserId),
     assignee: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.assigneeWorkerId, t.assigneeUserId),
     result: (t: TaskRow, _: unknown, ctx: Context) => {

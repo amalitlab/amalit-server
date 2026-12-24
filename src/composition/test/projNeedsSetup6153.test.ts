@@ -11,7 +11,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
-import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
+import { loadStoppedAndHeld } from '../../modules/team/test/stoppedAndHeld.js';
 
 /** `team`'s own tick-step functions, as `team` defines them: what the slots must hold, not what a test substitutes. */
 async function teamFunctions() {
@@ -34,9 +34,9 @@ async function teamFunctions() {
       lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
       holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
     },
-    // The one spelling the setup fills the slot from (`./teamStoppedAndHeld.ts`); the composition's own is compared to it.
+    // The one spelling the setup fills the slot from (`team/test/stoppedAndHeld.ts`); the composition's own is compared to it.
     // `exemptPending` is `team`'s own set, not the loader's copy: the record must hold equal members, never this object.
-    stoppedAndHeld: { ...(await loadTeamStoppedAndHeld()), exemptPending: darkWorker.EXEMPT_PENDING },
+    stoppedAndHeld: { ...(await loadStoppedAndHeld()), exemptPending: darkWorker.EXEMPT_PENDING },
     matcher: {
       sweepLostHosts: hosts.sweepLostHosts, sweepExpiredStopSignals: stopSweep.sweepExpiredStopSignals,
       contextCapTick: capSweep.contextCapTick, startDesiredWorkers: desired.startDesiredWorkers,
@@ -64,7 +64,7 @@ function expectSameMembers(record: object, teamOwn: object) {
 const EXPECTED_PROVIDERS = {
   matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
   // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-  assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
+  assigneeStops: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
   hostKeyDoors: ['team'], eventPayloads: ['team'],
 };
 

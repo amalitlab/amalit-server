@@ -1,7 +1,7 @@
 /**
  * #6948 (cor:dmo:060:03, cor:agt:110:02; cap V105): the reverse-link warning of #6762 for the other writers: node
- * writes that carry links (GraphQL updateNode, MCP hadron_update_node edges/addEdges), mergeNodes, mergeMemories, and
- * renaming a link (GraphQL updateEdge, MCP hadron_update_edge). Only links the call made new count; at most five items
+ * writes that carry links (GraphQL updateNode, MCP amalit_update_node edges/addEdges), mergeNodes, mergeMemories, and
+ * renaming a link (GraphQL updateEdge, MCP amalit_update_edge). Only links the call made new count; at most five items
  * per operation; links the caller may not read are neither named nor counted.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -84,20 +84,20 @@ describe('#6948 node writes that carry their links', () => {
     expect(reverseWarnings(more)).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: edgeUrnOf(third.loc) })]);
   });
 
-  it('1-2 MCP hadron_update_node (edges, then addEdges) warns after its own text, once per new reverse link', async () => {
+  it('1-2 MCP amalit_update_node (edges, then addEdges) warns after its own text, once per new reverse link', async () => {
     const first = await link(aId, bId, 'contrasts-with');
     const client = mcp();
-    const out = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
+    const out = await client.callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
     expect(out).toMatch(/^Node updated: /);
     expect(out.indexOf('Warning [edge.create.reverse-exists]')).toBeGreaterThan(out.indexOf('Node updated: '));
     expect(out).toContain(edgeUrnOf(first.loc));
     expect(mcpWarnings(out)).toBe(1);
-    const again = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
+    const again = await client.callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), edges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }] });
     expect(mcpWarnings(again)).toBe(0);
     // addEdges: an item reported unchanged is not new; a new reverse link is.
     const cId = await node('n:c');
     const third = await link(cId, bId, 'contrasts-with');
-    const added = await client.callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }, { targetUrn: nodeUrnOf('n:c'), name: 'contrasts-with' }] });
+    const added = await client.callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }, { targetUrn: nodeUrnOf('n:c'), name: 'contrasts-with' }] });
     expect(added).toContain('1 added, 1 unchanged');
     expect(mcpWarnings(added)).toBe(1);
     expect(added).toContain(edgeUrnOf(third.loc));
@@ -121,7 +121,7 @@ describe('#7403 the response key does not decide whether a GraphQL write is advi
   );
 });
 
-describe('#6948 MCP hadron_create_node with edges (blind seat AT0.15728.1.18)', () => {
+describe('#6948 MCP amalit_create_node with edges (blind seat AT0.15728.1.18)', () => {
   // A new node has no incoming link, so a create can only make a reverse pair when it resurrects a soft-deleted node
   // whose incoming links survived the soft delete.
   const CREATE = (edges: unknown[]) => ({ urn: nodeUrnOf('n:x'), name: 'x', nodeType: 'info', edges });
@@ -132,13 +132,13 @@ describe('#6948 MCP hadron_create_node with edges (blind seat AT0.15728.1.18)', 
     const back = await link(aId, xId, 'contrasts-with');
     await M.deleteNode({}, { nodeRef: xId }, await ownerCtx());
     const client = mcp();
-    const out = await client.callToolText('hadron_create_node', CREATE(toA()));
+    const out = await client.callToolText('amalit_create_node', CREATE(toA()));
     expect(out).toMatch(/^Node saved: /);
     expect(out.indexOf('Warning [edge.create.reverse-exists]')).toBeGreaterThan(out.indexOf('Node saved: '));
     expect(out).toContain(edgeUrnOf(back.loc));
     expect(mcpWarnings(out)).toBe(1);
 
-    const refused = await client.callToolText('hadron_create_node', CREATE(toA()));
+    const refused = await client.callToolText('amalit_create_node', CREATE(toA()));
     expect(refused).not.toMatch(/^Node saved: /);
     expect(mcpWarnings(refused)).toBe(0);
   });
@@ -148,7 +148,7 @@ describe('#6948 MCP hadron_create_node with edges (blind seat AT0.15728.1.18)', 
     await link(aId, xId, 'contrasts-with');
     await link(xId, aId, 'contrasts-with');
     await M.deleteNode({}, { nodeRef: xId }, await ownerCtx());
-    const out = await mcp().callToolText('hadron_create_node', CREATE(toA()));
+    const out = await mcp().callToolText('amalit_create_node', CREATE(toA()));
     expect(out).toMatch(/^Node saved: /);
     expect(mcpWarnings(out)).toBe(0);
     expect(await db.edge.count({ where: { sourceId: xId, targetId: aId, deletedAt: null } })).toBe(1);
@@ -168,15 +168,15 @@ describe('#6948 renaming a link', () => {
     expect(reverseWarnings(await gql('mutation($e: ID!) { updateEdge(edgeRef: $e, description: "d") { id } }', { e: renamed.id }))).toEqual([]);
   });
 
-  it('3 MCP hadron_update_edge warns once after its receipt', async () => {
+  it('3 MCP amalit_update_edge warns once after its receipt', async () => {
     const first = await link(aId, bId, 'contrasts-with');
     const renamed = await link(bId, aId, 'x');
     const client = mcp();
-    const out = await client.callToolText('hadron_update_edge', { edgeRef: renamed.id, name: 'contrasts-with' });
+    const out = await client.callToolText('amalit_update_edge', { edgeRef: renamed.id, name: 'contrasts-with' });
     expect(out).toMatch(/^Edge updated: /);
     expect(mcpWarnings(out)).toBe(1);
     expect(out).toContain(edgeUrnOf(first.loc));
-    expect(mcpWarnings(await client.callToolText('hadron_update_edge', { edgeRef: renamed.id, description: 'only this' }))).toBe(0);
+    expect(mcpWarnings(await client.callToolText('amalit_update_edge', { edgeRef: renamed.id, description: 'only this' }))).toBe(0);
   });
 
   it('2 a rename that duplicates a live link (same source, target and name) is not new and does not warn', async () => {
@@ -191,7 +191,7 @@ describe('#6948 renaming a link', () => {
   it('2 MCP removeEdges + addEdges of the same link in one call: it existed before the call, so no warning', async () => {
     await link(aId, bId, 'contrasts-with');
     const back = await link(bId, aId, 'contrasts-with');
-    const out = await mcp().callToolText('hadron_update_node', {
+    const out = await mcp().callToolText('amalit_update_node', {
       urn: nodeUrnOf('n:b'), removeEdges: [back.id], addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with', loc: 'b-to-a-again' }],
     });
     expect(out).toContain('1 added, 0 unchanged, 1 removed');
@@ -373,7 +373,7 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     for (const name of ['r1', 'r2', 'r3']) await link(sa, sb, name);
     const movedEdgeIds: string[] = [];
     await mergeMemoryGraph(db, {
-      ownerLimitCaller: null, sourceMemoryId: src.id, targetMemoryId: memoryId, fields: new Set(['EDGES']),
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: src.id, targetMemoryId: memoryId, fields: new Set(['EDGES']),
       deleteSourceMem: false, editor: { userId: ownerId }, movedEdgeIds, movedEdgeIdLimit: 1,
     });
     expect(await db.edge.count({ where: { sourceId: aId, targetId: bId, deletedAt: null } })).toBe(3);
@@ -543,7 +543,7 @@ describe('#7327 the per-link read gates decide where the memory pre-filter admit
   it('1 MCP: canReadMemory (explicit ref) refuses what the pre-filter admits: the held link is neither named nor counted', async () => {
     const readable = await readableReverseLinks(5);
     const targets = ['n:a', 'n:t1', 'n:t2', 'n:t3', 'n:t4', 'n:t5'];
-    const out = await mcpSelected().callToolText('hadron_update_node', {
+    const out = await mcpSelected().callToolText('amalit_update_node', {
       urn: nodeUrnOf('n:b'), edges: targets.map(loc => ({ targetUrn: nodeUrnOf(loc), name: 'r' })),
     });
     expect(out).toMatch(/^Node updated: /);

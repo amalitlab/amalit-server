@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
@@ -23,7 +24,7 @@ import { enrichTickWakes } from './tickActions.js';
 // the channels pass. They wake at once like a mention, under the same floor
 // and budget, and are acknowledged per event through the v2 proof.
 //
-// STOPPED SHORT-LIVED WORKERS (#4234): a worker of a SHORT_LIVED Agent with no
+// STOPPED SHORT-LIVED WORKERS (#4234): a SHORT_LIVED worker (#6211: its own lifecycle, else its Agent's) with no
 // open session is not running, so it is due nothing (`isStoppedShortLived`).
 // Nothing is moved: what was due stays due and is handed out once it runs.
 
@@ -31,7 +32,7 @@ import { coveringSignals, timeStoppedWorkers } from '../stopSignals/state.js';
 import { pendingStopNotices, type PendingStopNotice } from '../stopSignals/delivery.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { batchTiming, loadDeliverySettings } from './batchTiming.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
@@ -43,6 +44,7 @@ import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
+import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -73,6 +75,27 @@ export const WAKE_SCAN_MAX_ROWS_PER_CHANNEL = 50_000;
  * kept as the reference the index must equal (src/modules/team/lib/agentTasks/stallPassCost7092.test.ts).
  */
 type WakeScan = { pageRows: number; maxRows: number; mentionSearch?: 'index' | 'walk' };
+/**
+ * #6472: the bounds of the reservation transaction of a spending read. It had none of its own, so Prisma's 5000 ms default
+ * applied, and a read that was only waiting for a lock failed (alpha, 2026-12-14: 7015 ms, `internal_fault`). Every worker host
+ * polls this read and the reservation takes the App's `wakebudget:` lock, so a wait is expected under load.
+ *
+ *   - `lockWaitMs`: `lock_timeout`, set first in the transaction. It bounds EACH wait on a lock the transaction takes (an
+ *     authority anchor, the budget lock or a row), not their sum: a wait that reaches it ends with Postgres' 55P03, whichever
+ *     lock it was. Prisma's timeout does not interrupt a statement that is waiting on a lock
+ *     (hrn:node:hadronmemory.com:hadron-server:findings:prisma-tx-timeout-does-not-bound-a-lock-wait), so this has to be the
+ *     lower of the two.
+ *   - `timeoutMs`: Prisma's bound on the whole transaction, above `lockWaitMs`. Two waits just under `lockWaitMs` can still
+ *     pass the first bound and expire this one.
+ *
+ * Either expiry is an unexpected error: the caller reads INTERNAL_SERVER_ERROR and a request id (cor:api:260:01), not a typed
+ * code. The transaction rolls back, so no reservation is written, and `computeDueWakes` throws, so `resolvers.wake.ts` writes no
+ * budget notice, alarm, lane declaration or key audit row either; the wakes stay due for the next read (cor:agt:080:15).
+ * A read that waited long and then committed hands its wake to a poller that may have given up: the reservation holds it, and the
+ * next read hands the same wake out again until it is acknowledged or its proof lapses (below), so it is not lost.
+ * Mutable only so a test can shorten the bounds; nothing else writes it.
+ */
+export const WAKE_RESERVATION_BOUNDS: { lockWaitMs: number; timeoutMs: number } = { lockWaitMs: 10_000, timeoutMs: 15_000 };
 export const DUE_WAKES_PAGE_DEFAULT = 20;
 export const DUE_WAKES_PAGE_MAX = 200;
 /**
@@ -144,13 +167,35 @@ function withoutTasks(wake: WorkerWake): WorkerWake | null {
 const utcDay = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 /**
- * #4234 (S11 of #4229): a worker of a SHORT_LIVED Agent that holds no open session is not running (its stint ended, or
+ * #4234 (S11 of #4229): a SHORT_LIVED worker (#6211: its own lifecycle, else its Agent's) that holds no open session is not running (its stint ended, or
  * it has not started yet), so no wake can be delivered to it. "Open" is the matcher's reach (`holdsOpenSession`: not
  * ended, not past its hard expiry, however quiet), not liveness: a running worker deep in one long turn still has a
  * terminal. A LONG_LIVED worker is never stopped by this rule.
  */
 export const isStoppedShortLived = (lifecycle: string, activity: { holdsOpenSession: boolean } | undefined): boolean =>
   lifecycle === 'SHORT_LIVED' && !(activity?.holdsOpenSession ?? false);
+
+/**
+ * #8152: where a worker stands in one due-wakes pass, in the order the per-worker loop applies the checks: a stopped
+ * short-lived worker is handed nothing and counts nothing (#4234), before the dormant check; a dormant worker is never due
+ * but its mentions are counted, before either pause; then the worker's own pause; then the team pause (#2138), which
+ * still lets a stop notice through alone (#2022, R105).
+ */
+export type WorkerStanding = 'stopped' | 'dormant' | 'paused' | 'team-paused' | 'due';
+
+export function workerStanding(s: { stopped: boolean; dormant: boolean; ownPaused: boolean; teamPaused: boolean }): WorkerStanding {
+  if (s.stopped) return 'stopped';
+  if (s.dormant) return 'dormant';
+  if (s.ownPaused) return 'paused';
+  if (s.teamPaused) return 'team-paused';
+  return 'due';
+}
+
+/**
+ * #8152: does the loop read the scanned messages for a worker of this standing? Only for a dormant one (its count) and a
+ * due one (its wake). A team-paused worker's only possible wake is its stop notice, which carries no channel.
+ */
+export const readsMessages = (s: WorkerStanding): boolean => s === 'dormant' || s === 'due';
 
 /** The default daily wake budget: roster × (86,400 ÷ default self-subscribe cadence) × 2 (Q11). */
 export function defaultWakeBudget(roster: number, selfSubscribeCadenceSeconds: number): number {
@@ -182,20 +227,20 @@ async function readableWorkers(
     where,
     orderBy: { id: 'asc' },
     take,
-    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
+    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, lifecycleOverride: true, agent: { select: { lifecycle: true } } },
   });
 }
 
 /** Is the holder a live user who still participates in the App (the register's attendee rule)? */
-async function holderParticipates(ctx: Context, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
+async function holderParticipates(ctx: ContextBase, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (!holder) return null;
-  const actor: Context = { db: ctx.db, userId: holder.id, roles: holder.roles } as Context;
+  const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
   return (await isAppParticipant(actor, app)) ? holder : null;
 }
 
 export async function holderAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppLike,
   holderId: string,
   cache: Map<string, Set<string> | 'all' | null>,
@@ -204,7 +249,7 @@ export async function holderAccess(
   let result: Set<string> | 'all' | null = null;
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (holder) {
-    const actor: Context = { db: ctx.db, userId: holder.id, roles: holder.roles };
+    const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
     // The holder must still be an eligible driver of this App's workers (the register's attendee rule).
     if (await isAppParticipant(actor, app)) {
       const ids = await getAccessibleMemoryIds(actor);
@@ -446,8 +491,7 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
 }
 
 // #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
-export { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
-import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
+export { lockWakeBudget };
 
 export async function computeDueWakes(args: {
   ctx: Context;
@@ -640,9 +684,26 @@ export async function computeDueWakes(args: {
     countedOf.set(w.id, list);
   }
 
-  // One read per channel, from the lowest floor any worker needs.
+  // #8152 (#7127 item 5): each worker's standing, judged once, before the scan, in the order the loop below applies it.
+  // Only a worker whose result the loop uses is searched for: a stopped short-lived worker and a paused one (its own pause or
+  // a team pause) that is not dormant use no scanned message (a team-paused worker's stop-only wake reads none). A dormant
+  // worker stays in the scan, paused or not: its `dormant` count is read from the scanned messages (cor:agt:080:08, :14). A
+  // ticker that is not due is not a skip: a mention can still wake the worker.
+  const standingOf = new Map<string, WorkerStanding>();
+  for (const w of workers) {
+    standingOf.set(w.id, workerStanding({
+      stopped: isStoppedShortLived(effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle), activity.get(w.id)),
+      dormant: isWorkerDormant(activity.get(w.id)?.lastActiveAt, settings.sessionDormancyDays, now),
+      ownPaused: !!settingsOf.get(w.id)?.pausedUntil && settingsOf.get(w.id)!.pausedUntil!.getTime() > now.getTime(),
+      teamPaused: pendingOf.get(w.id) === 'TEAM_PAUSED',
+    }));
+  }
+  const scanned = (workerId: string) => readsMessages(standingOf.get(workerId)!);
+
+  // One read per channel, from the lowest floor any scanned worker needs.
   const floorOf = new Map<string, number>();
-  for (const list of countedOf.values()) {
+  for (const [workerId, list] of countedOf) {
+    if (!scanned(workerId)) continue;
     for (const c of list) {
       const lo = Math.max(c.seen, c.delivered);
       if (c.head > lo) floorOf.set(c.channelId, Math.min(floorOf.get(c.channelId) ?? Infinity, lo));
@@ -650,6 +711,7 @@ export async function computeDueWakes(args: {
   }
   const watchersOf = new Map<string, Watcher[]>();
   for (const w of workers) {
+    if (!scanned(w.id)) continue;
     const own = mentionTokenOf(w.name);
     const subsHere = subsOf.get(w.id) ?? [];
     const mentionsImmediate = (settingsOf.get(w.id)?.mentions ?? 'IMMEDIATE') === 'IMMEDIATE';
@@ -714,19 +776,21 @@ export async function computeDueWakes(args: {
     // #4234 (S11 of #4229): a SHORT_LIVED worker with no open session is stopped between tasks and has no terminal to
     // type into, so it is handed nothing. Its mentions wait in the channel for its next run to read; a task starts that
     // run through the desired state (only a task starts it, G8), with the task as its first prompt.
-    if (isStoppedShortLived(w.agent.lifecycle, activity.get(w.id))) continue;
-    const isDormant = isWorkerDormant(activity.get(w.id)?.lastActiveAt, settings.sessionDormancyDays, now);
-    if (isDormant) {
+    // #6211: the worker's own lifecycle when it has one, else its Agent's.
+    // #8152: the standing judged before the scan (workerStanding), so the scan and this loop cannot disagree on who is skipped.
+    const standing = standingOf.get(w.id)!;
+    if (standing === 'stopped') continue;
+    if (standing === 'dormant') {
       const n = relevantMentionCount(inputs, w.id, workerTokens);
       if (n > 0) dormant.push({ workerId: w.id, mentions: n });
       continue; // never due
     }
     // A worker's own pause holds a stop notice too (cor:agt:080:11, Decided; Vera's receipt §4): it waits.
-    if (ws?.pausedUntil && ws.pausedUntil.getTime() > now.getTime()) continue; // a pause silences ticks AND mentions (Q2)
+    if (standing === 'paused') continue; // a pause silences ticks AND mentions (Q2)
     const stop = stopOf.get(w.id);
     // #2138 §3.6: a TEAM pause silences EVERY reason (ticks of every kind, mentions, task events), exactly as a worker's own pause does.
     // #2022: except one stop-signal notice (Holger R105), which then travels alone.
-    const teamPaused = pendingOf.get(w.id) === 'TEAM_PAUSED';
+    const teamPaused = standing === 'team-paused';
     if ((teamPaused) && !stop) continue;
     const stopReason = (n: PendingStopNotice) => ({ kind: 'STOP' as const, eventId: n.eventId, signalId: n.signalId, level: n.level, notice: n.notice, interrupt: n.interrupt });
     if (teamPaused) {
@@ -850,7 +914,10 @@ export async function computeDueWakes(args: {
     settings.tickerSelfSubscribeCadenceSeconds,
   );
   if (issued.length > 0) {
+    const bounds = { ...WAKE_RESERVATION_BOUNDS };
     await db.$transaction(async (tx) => {
+      // #6472: first, so every lock wait below is bounded (WAKE_RESERVATION_BOUNDS).
+      await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${bounds.lockWaitMs}ms`}, true)`;
       // #1708 (Riana P2-1 on #1859): task reasons are decided again HERE, under the authority anchors a revoker takes
       // exclusively (removeAppMember: the App, its org and owner, the removed user), so a revocation either committed
       // before these locks and is seen, or waits for this issue. One sorted call, before any other lock (the key's
@@ -1025,7 +1092,7 @@ export async function computeDueWakes(args: {
           ON CONFLICT (worker_id) DO UPDATE SET reserved_at = EXCLUDED.reserved_at, app_id = EXCLUDED.app_id,
             wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
       }
-    });
+    }, { timeout: bounds.timeoutMs });
   }
   return {
     status: withheld > 0 ? 'WAKE_BUDGET_EXHAUSTED' : 'OK',

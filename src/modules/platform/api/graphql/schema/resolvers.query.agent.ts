@@ -17,6 +17,8 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { sessionCredentialAgentWhere } from '../../../lib/auth/sessionCredentialReach.js';
+import { credentialIsNarrowed } from '../../../../core/lib/auth/credentialReach.js';
 import { assertRoleTaskLintSize, lintRoleTasks, toLintEntries } from '../../../lib/roleTaskLint.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, openAgentTaskLintSet, reverifyServed, type AgentTaskEntry, type ListedNode } from '../../../lib/agentDefinitionLists.js';
 import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
@@ -148,7 +150,7 @@ export const agentQueries = {
      * #1892 (cor:dmo:050:15) — an Agent's tasks across its base chain: every
      * runnable node of its effective system memory and every task a chain
      * index lists, each once, with the listing edge's trigger where one exists.
-     * hadron_agent_tasks returns the same list (src/lib/agentDefinitionLists.ts).
+     * amalit_agent_tasks returns the same list (src/lib/agentDefinitionLists.ts).
      */
     agentTaskList: async (_: unknown, { ref, phrase, limit }: { ref: string; phrase?: string | null; limit?: number | null }, ctx: Context) => {
       // #5360 B7: the argument check runs BEFORE the ref is resolved (and the gate read), so bad input is named
@@ -161,7 +163,7 @@ export const agentQueries = {
     /**
      * #5170 — the role-task set linter (src/lib/roleTaskLint.ts). The set and the gate are agentTaskList's own
      * (openAgentTaskLintSet); each task is hydrated and re-verified as the list serves it (listedEntries).
-     * hadron_agent_task_lint calls this resolver.
+     * amalit_agent_task_lint calls this resolver.
      */
     agentTaskLint: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       const { id } = await resolveAgentRef(ctx.db, ref);
@@ -180,7 +182,7 @@ export const agentQueries = {
      * The logic is src/lib/taskMatch/instructions.ts; this binds it to the list's own serving path: candidates are
      * hydrated and re-verified exactly as agentTaskList serves them, and the body is `Node.content`'s own resolution
      * (resolveNodeContent, includes resolved with the caller's access) of the row served as candidates[0].
-     * hadron_get_instructions calls this resolver.
+     * amalit_get_instructions calls this resolver.
      */
     agentInstructions: async (
       _: unknown,
@@ -194,7 +196,7 @@ export const agentQueries = {
     /**
      * #1892 (cor:dmo:050:16) — an Agent's processes: those it starts or owns
      * (its processes index, with triggers), then those it's involved in
-     * (derived from stage edges into its tasks). hadron_agent_processes
+     * (derived from stage edges into its tasks). amalit_agent_processes
      * returns the same list.
      */
     agentProcessList: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -222,6 +224,8 @@ export const agentQueries = {
         // memories PUBLIC carve-out, #362); non-public needs READER. #1944: the
         // shared read gate answers a denied Agent exactly like an absent one,
         // so both come back null here, never FORBIDDEN.
+        // hadron-internal#202/#203 (cor:dmo:050:12): the gate also keeps a worker session's credential to the Agents of its
+        // own App's owner (or installed in a live App of that owner) and the PUBLIC ones; another is answered as absent.
         await requireReadableAgent(ctx, agent, ref);
         return agent;
       } catch (e) {
@@ -359,6 +363,13 @@ export const agentQueries = {
           }
           where = { ...filters, OR: ownerClauses };
         }
+      }
+      // hadron-internal#203 (cor:dmo:050:12): a worker session's credential lists only the Agents of its own App's owner
+      // and those installed in a live App of that owner, in every view; a credential that reaches none lists none.
+      if (credentialIsNarrowed(ctx)) {
+        const reach = ctx.workerCredential?.id ? await sessionCredentialAgentWhere(ctx.db, ctx.workerCredential.id) : null;
+        if (!reach) return { items: [], total: 0 };
+        where = { AND: [where, reach] };
       }
       const [total, items] = await Promise.all([
         ctx.db.agent.count({ where }),

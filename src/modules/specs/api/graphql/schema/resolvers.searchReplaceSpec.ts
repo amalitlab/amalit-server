@@ -45,6 +45,7 @@ import {
   concealUnreadableDenial,
   getAccessibleMemoryIds,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { mapDeadlockToWriteConflict } from '../../../../core/lib/memoryLockConflict.js';
 import { attachIncludePinWarnings } from '../../../../core/lib/includes/plainPinWarnings.js';
 import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../../../core/lib/includes/writeIncludes.js';
 
@@ -377,13 +378,15 @@ export async function searchReplaceInSpecNodes(
   }
 
   let readableForIncludes: string[] | null = null;
-  const applied = await ctx.db.$transaction(async (tx) => {
-    // Channel creation takes this memory key. Lock every selected Node before
-    // the Memory row: ordinary node writers take Node then Memory FOR SHARE.
-    // Minting and memory deletion update the Memory row after these locks.
+  // #1777: a deadlock victim answers the retryable MEMORY_WRITE_CONFLICT.
+  const applied = await mapDeadlockToWriteConflict(memoryId, () => ctx.db.$transaction(async (tx) => {
+    // Channel creation takes this memory key. #1777 D1777-fence: the Memory row comes before the selected Nodes,
+    // the order the node writers pinned in memoryBeforeNodeOrder1777.test.ts take (structure lock, then Memory row, then Node rows by id;
+    // this writer's own pin is in resolvers.searchReplaceSpec.test.ts). Mode stays
+    // FOR NO KEY UPDATE from the first lock, so nothing is upgraded.
     await lockMemoryStructure(tx, memoryId);
-    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${selectedIds}::text[]) ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
+    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${selectedIds}::text[]) ORDER BY id FOR UPDATE`;
 
     // Repeat authorization under the row/memory locks. Snapshot then refuses
     // any row that moved out of this memory before it reads plaintext.
@@ -458,7 +461,7 @@ export async function searchReplaceInSpecNodes(
       }
     }
     return current;
-  }, { timeout: 120_000 });
+  }, { timeout: 120_000 }));
 
   if (applied.changed.length > 0) {
     nodesUsed(ctx.db, 'write', toNodeRefs(applied.changed.map((node) => node.raw)), ctx);

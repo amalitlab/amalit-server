@@ -16,7 +16,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface
- * (hadron_server_info / hadron_set_active_memory success message); also
+ * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
  * Bump when the MCP/API surface changes in a way callers should be
@@ -671,8 +671,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
 // 0.115.0 — ADDITIVE for the names, with changed texts (GraphQL, MCP and HTTP) (#4534 step 3): the request headers are named `X-Amalit-Session`, `X-Amalit-Client-Id`, `X-Amalit-Memory-Keys` and
-// `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
-// other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling, so a client that matches on those texts or on `data.header` must read the new one. The server's cookies are `amalit_*` and
+// `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When the `X-Amalit-*` header is present it decides, even if it is empty or wrong; the
+// `X-Hadron-*` one is read only when it is absent. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling, so a client that matches on those texts or on `data.header` must read the new one.
+// The error code `SESSION_HEADER_UNSUPPORTED` no longer exists: sessionless serving of `/mcp` now binds the session the header names (#5857) instead of refusing it, so the header is never ignored. The server's cookies are `amalit_*` and
 // `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
 // 0.117.0 — ADDITIVE + behaviour (MCP) (#7430, cor:agt:020:03, QSE and QTK): `hadron_start_session` takes `agent` (id, URN, name or role) and binds the chat to that
 // Agent with no worker, answering its served boot prompt and where its tasks and processes are; and it takes `workerRef` again, binding as the CLI does.
@@ -687,14 +688,54 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // audience, an unknown or unreadable Agent, an Agent not installed in the App, a deleted organization's App). The fine reasons go to an
 // organization ADMIN, or for a user-owned App its owner or a current owner-role member; every other caller reads LICENSE_UNAVAILABLE.
 // No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.118.0';
+// 0.119.0 — BEHAVIOUR (GraphQL) (#3464 slice C, design amendment 3): `myChats(agentRef)` and `myChatsPage(agentRef)` list exactly the chats whose Agent a
+// turn would choose as that Agent: the chat's recorded Agent (only while its home memory has an App), else the memory's `sharedMemoryOfAgentId`, else its
+// `userMemoryOfAgentId`, else the first live Agent with a system memory linked by a live memory item (createdAt, id). Two visible changes: a team-space chat
+// that another Agent answers is no longer listed under this one, and a chat in an App that has since stopped installing the Agent stays listed (no install
+// or licence check, history survives a lapse). A chat no Agent would answer is in no list. Same gate, same caller scope, no `createdBy` filter. SDL: the `myChats` description only,
+// no migration, no MCP change.
+// 0.120.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7894): the published descriptions no longer name a person, a
+// ruling or decision label (R1, R211, ruling A, ruling 0260, Ruling DY-5, option A, D-2026-09-13-004, V56) or a question code (QEG, QPX, QFR, ...); they
+// state the behaviour and keep the spec URN and the issue number. A client that matches on a description's text reads the new wording; no field, argument, type or enum value changes. The Question
+// feature's own code format (`QA`, `QB`) stays where the feature documents it. No migration, no MCP change.
+// 0.121.0 — CHANGED TYPE (GraphQL; the same selections keep working) (cor:acl:110:02): `regenerateAppKey` answers `AppKeyRegenerated { app: App, rawKey: String! }`,
+// where it answered `AppCreated { app: App!, rawKey }`. `app` is the App as its own read answers the caller, and null when the caller may not read it; `rawKey` is
+// unchanged. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
+// `AppCreated` for this mutation reads the new name, and one that relied on `app` being non-null reads null where it may not read the App. No migration, no MCP change.
+// 0.122.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
+// (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
+// before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
+// later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
+// 0.123.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
+// subtree move is gone. A deadlock victim answers the retryable `MEMORY_WRITE_CONFLICT` on `mergeMemories` (with `partialMerge` when batches
+// had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `amalit_create_parent_node`,
+// `amalit_create_node`, `amalit_update_node` and `amalit_move_node` (create and move still re-run a lost deadlock first). Tool and field
+// descriptions say so. No migration.
+// 0.124.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
+// impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an impersonated session is, before the door runs; it never gets the
+// PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
+// and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
+// gates and every answer are unchanged. No migration, no MCP change.
+// 0.125.0 — CHANGED NAMES (flow run tools; stored content keeps working) (#4534 step 4, pull request 2): every run tool a flow node names is
+// `amalit_*` (`amalit_create_node` for `hadron_create_node`, `amalit_log`, `amalit_fail`, ...): the tool list a model is offered, a hop's
+// `toolCalls`, messages and the action `tool.amalit_*`. A node that declares a former name runs the same tool. An action policy that lists
+// `tool.hadron_x` or `tool.amalit_x` allows the tool under both names, and a present link that lists neither denies it under both; a call is
+// counted once. `effectiveActionPolicy` answers with the same reading. No GraphQL shape change (descriptions only), no migration, no MCP change.
+// 0.126.0 — BREAKING (GraphQL SDL; no operation changes) (#7896, follow-up of #4574): the enum `AppMembershipRole` (OWNER, ADMIN, CONTRIBUTOR, READER) leaves the schema. No field,
+// argument or return type used it since #7791 removed `App.role` and the `role` argument, and #7895 dropped the `apps.role` column and its database enum, so no operation could name
+// it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
+// unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
+// the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
+// 0.127.0 — BEHAVIOUR (GraphQL; no SDL shape change) (cor:api:120:03): `Organization.members` is an empty list for an App key and for a caller with no user id. The organization row and its
+// other fields are as before. A person who is a member, and a platform admin, read the roster. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.127.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
  * stated rather than inferred.
  *
  * The motivating failure was silent. A deployment lagging behind `main` served
- * a `hadron_start_session` schema with no `workerRef`, and MCP drops unknown
+ * an `amalit_start_session` schema with no `workerRef`, and MCP drops unknown
  * arguments — so a client following current instructions called it, got a
  * healthy-looking session back, and was never told the worker binding had not
  * happened. Every such session is unattributable, which quietly breaks the
@@ -723,11 +764,11 @@ export const HADRON_SERVER_VERSION = '0.118.0';
  * they described are disabled on MCP, so a client that tests for one learns correctly that the surface is not there.
  * The "additive and permanent" rule above is about a feature the surface still honours; this feature was removed on
  * purpose, and the absence of `worker-model` already means "bind with the CLI". The deliberate removal is the one
- * exception, recorded here. #7430 brought the bind back through `hadron_start_session`; its `agent` argument in
+ * exception, recorded here. #7430 brought the bind back through `amalit_start_session`; its `agent` argument in
  * `tools/list` is what a client tests for, and no token returned with it.
  */
 export const MCP_SURFACE_CAPABILITIES = [
-  /** Spec 026 — hadron_list_apps / hadron_set_active_app selection regimes. */
+  /** Spec 026 — amalit_list_apps / amalit_set_active_app selection regimes. */
   'app-selection',
   /** #1009 — refusals caused by a reconnect say so instead of reading as a client limit. */
   'reconnect-notice',
@@ -738,7 +779,7 @@ export const MCP_SURFACE_CAPABILITIES = [
    */
   'client-session-state',
   /**
-   * Spec 049 Phase 1 — `hadron_set_active_org` and the active-organization
+   * Spec 049 Phase 1 — `amalit_set_active_org` and the active-organization
    * ladder (D-2026-09-13-003). Absent ⇒ the org view is portal-only on this
    * build; name the org per call instead.
    */
@@ -747,9 +788,9 @@ export const MCP_SURFACE_CAPABILITIES = [
 
 /**
  * Diagnostics surface — answers "which hadron-server am I talking to?"
- * from the agent side. Agents can call hadron_server_info (this exact object,
+ * from the agent side. Agents can call amalit_server_info (this exact object,
  * formatted) to see the bound deployment URL + version;
- * hadron_set_active_memory's success message also includes it inline.
+ * amalit_set_active_memory's success message also includes it inline.
  *
  * Motivated by #187 / #190 (dual-MCP-namespace divergence): when
  * `mcp__hadron__*` and `mcp__claude_ai_Hadron__*` are bound to different
@@ -804,7 +845,7 @@ export function getDeploymentInfo(): DeploymentInfo {
   // pattern in src/auth/oauth.ts which special-cases `BASE_URL === '/'`
   // (a known sentinel left by Vitest's globalSetup when no explicit
   // value is configured). Without this guard a single empty/`"/"`
-  // value silently propagates into `server: ` lines and hadron_server_info
+  // value silently propagates into `server: ` lines and amalit_server_info
   // output — exactly the wrong-server-but-no-way-to-tell symptom this
   // surface exists to fix. Gemini review caught this on PR-191.
   const raw = process.env.BASE_URL;

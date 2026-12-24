@@ -1,20 +1,43 @@
 /**
  * What an id column WITHOUT a foreign key points at (epic #7095). The catalog gives the foreign keys; these columns it
- * cannot give. `engine.ts` refuses when an id-like column is neither a foreign key nor answered here. A column that holds
+ * cannot give. `engine.ts` refuses when an id-like column is neither a foreign key nor answered here. A column that
+ * holds
  * an id under a name that does not look like one (`target`, `holder`) goes unseen: give such a column a line here.
  */
 
 /** Columns that look like an id or a person and are neither: an outside id, a free text, a date, an own key. */
 const NOT_A_REFERENCE = new Set([
-  'agent_tasks.external_id', 'agent_tasks.finish_by', 'agent_tasks.start_by', 'agent_tasks.unresolved_finding_ids',
-  'agents.cloned_from_agent_ref', 'automation_adoption_events.trigger_ref', 'context_resets.recovery_ref',
-  'credit_ledger_entries.source_id', 'memory_config_template_rules.validate_by', 'node_role_rules.validate_by',
-  'organizations.github_app_id', 'organizations.github_installation_id', 'owner_limits.source_id',
-  'passkey_credentials.credential_id', 'passkey_credentials.enrollment_rp_id', 'sessions.customer_id', 'sessions.launch_issued_by',
-  'sessions.outcome_ref', 'users.apple_id', 'users.external_id', 'users.github_id', 'users.google_id', 'worker_availability.set_by',
-  'include_retention_generation.source_high_water_id', 'node_edge_removals.edge_id', 'chat_turns.message_id',
+  'agent_tasks.external_id',
+  'agent_tasks.finish_by',
+  'agent_tasks.start_by',
+  'agent_tasks.unresolved_finding_ids',
+  'agents.cloned_from_agent_ref',
+  'automation_adoption_events.trigger_ref',
+  'context_resets.recovery_ref',
+  'credit_ledger_entries.source_id',
+  'memory_config_template_rules.validate_by',
+  'node_role_rules.validate_by',
+  'organizations.github_app_id',
+  'organizations.github_installation_id',
+  'owner_limits.source_id',
+  'passkey_credentials.credential_id',
+  'passkey_credentials.enrollment_rp_id',
+  'sessions.customer_id',
+  'sessions.launch_issued_by',
+  'sessions.outcome_ref',
+  'users.apple_id',
+  'users.external_id',
+  'users.github_id',
+  'users.google_id',
+  'worker_availability.set_by',
+  'include_retention_generation.source_high_water_id',
+  'node_edge_removals.edge_id',
+  'chat_turns.message_id',
   // Judged by the table's own rule.
-  'urn_aliases.entity_id', 'usage_activity_cells.scope_id', 'grant_signatures.holder_id', 'node_signatures.stamp_owner_id',
+  'urn_aliases.entity_id',
+  'usage_activity_cells.scope_id',
+  'grant_signatures.holder_id',
+  'node_signatures.stamp_owner_id',
 ]);
 
 const EXACT: Readonly<Record<string, string>> = {
@@ -80,7 +103,8 @@ const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
   'grant_signing_requests.requester_app_id': 'who may withdraw: empty is nobody',
   'grant_signing_selections.requester_app_id': 'who may withdraw: empty is nobody',
   'node_signatures.stamp_memory_id': 'the stamp is cleared as a whole',
-  'nodes.message_channel_id': 'a message without its channel is not served as one; the memory decides who reads the node',
+  'nodes.message_channel_id':
+    'a message without its channel is not served as one; the memory decides who reads the node',
   'sessions.agent_id': 'a record of who ran',
   'sessions.memory_id': 'a selection, authorized again on every use',
   'sessions.selected_organization_id': 'a selection, authorized again on every use',

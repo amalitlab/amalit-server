@@ -33,7 +33,7 @@ import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 /** The doors that honour a branch (gate ruling, section 5). Everything else is CLOSED. */
 const ADMITTED_QUERY = ['findNodes', 'node', 'nodeBatch'];
-const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_nodes', 'hadron_list_nodes'];
+const ADMITTED_TOOLS = ['amalit_find_nodes', 'amalit_get_node', 'amalit_get_nodes', 'amalit_list_nodes'];
 
 /**
  * Every other Query field: CLOSED. None consults the branch map (part 2), and a branch-only memory is in no per-memory reach set,
@@ -41,7 +41,7 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -76,29 +76,29 @@ const CLOSED_QUERY = `
 
 /** Every other MCP tool: CLOSED, for the same reason (the MCP principal access never holds a branch-only memory). */
 const CLOSED_TOOLS = `
-  hadron_agent_boot_prompt hadron_agent_processes hadron_agent_set_base hadron_agent_set_index_refs hadron_agent_task_lint hadron_agent_tasks
-  hadron_agent_ticker_subscription_add hadron_agent_ticker_subscription_list hadron_agent_ticker_subscription_remove
-  hadron_amend_question hadron_answer_question hadron_ask_question hadron_check_node_schema hadron_create_app_memory hadron_create_comment hadron_create_edge
-  hadron_create_memory hadron_create_node hadron_create_object hadron_create_parent_node hadron_create_review hadron_create_scope
-  hadron_create_task hadron_delete_comment hadron_delete_edge hadron_delete_node hadron_delete_object hadron_delete_scope
-  hadron_edit_comment hadron_end_session hadron_find_objects hadron_get_automation_team_snapshot_grant hadron_get_comment
-  hadron_get_instructions hadron_get_next_node hadron_get_object hadron_get_question hadron_get_recovery_node hadron_get_run
-  hadron_get_secret hadron_list_apps hadron_list_automation_team_snapshot_grants
-  hadron_list_comments hadron_list_memories hadron_list_question_logs hadron_list_questions hadron_list_recovery_edges
-  hadron_list_recovery_nodes hadron_list_scopes hadron_list_secrets hadron_lock_memory hadron_match_paths hadron_move_node hadron_preview_automation
-  hadron_re_adopt_automation hadron_record_content_validation hadron_reopen_comment_thread hadron_replace_text
-  hadron_reply_to_comment hadron_resolve_comment_thread hadron_restore_node hadron_retire_spec hadron_retract_question_answer
-  hadron_revoke_automation_team_snapshot_grant hadron_run_action hadron_run_task
-  hadron_scope_explain hadron_search hadron_server_info hadron_set_active_app hadron_set_active_memory hadron_set_active_org
-  hadron_set_active_scope hadron_set_asset_public_link hadron_set_automation_team_snapshot_grant
-  hadron_start_session hadron_sync_graph hadron_unlock_memory hadron_update_edge hadron_update_node hadron_update_node_data hadron_update_nodes
-  hadron_update_object hadron_update_review hadron_update_scope hadron_update_task hadron_validate hadron_web_poll_cancel
-  hadron_web_poll_list hadron_whoami hadron_withdraw_question hadron_withdraw_signing_request hadron_request_signature
-  hadron_get_signing_request hadron_create_grant
+  amalit_agent_boot_prompt amalit_agent_processes amalit_agent_set_base amalit_agent_set_index_refs amalit_agent_task_lint amalit_agent_tasks
+  amalit_agent_ticker_subscription_add amalit_agent_ticker_subscription_list amalit_agent_ticker_subscription_remove
+  amalit_amend_question amalit_answer_question amalit_ask_question amalit_check_node_schema amalit_create_app_memory amalit_create_comment amalit_create_edge
+  amalit_create_memory amalit_create_node amalit_create_object amalit_create_parent_node amalit_create_review amalit_create_scope
+  amalit_create_task amalit_delete_comment amalit_delete_edge amalit_delete_node amalit_delete_object amalit_delete_scope
+  amalit_edit_comment amalit_end_session amalit_find_objects amalit_get_automation_team_snapshot_grant amalit_get_comment
+  amalit_get_instructions amalit_get_next_node amalit_get_object amalit_get_question amalit_get_recovery_node amalit_get_run
+  amalit_get_secret amalit_list_apps amalit_list_automation_team_snapshot_grants
+  amalit_list_comments amalit_list_memories amalit_list_question_logs amalit_list_questions amalit_list_recovery_edges
+  amalit_list_recovery_nodes amalit_list_scopes amalit_list_secrets amalit_lock_memory amalit_match_paths amalit_move_node amalit_preview_automation
+  amalit_re_adopt_automation amalit_record_content_validation amalit_reopen_comment_thread amalit_replace_text
+  amalit_reply_to_comment amalit_resolve_comment_thread amalit_restore_node amalit_retire_spec amalit_retract_question_answer
+  amalit_revoke_automation_team_snapshot_grant amalit_run_action amalit_run_task
+  amalit_scope_explain amalit_search amalit_server_info amalit_set_active_app amalit_set_active_memory amalit_set_active_org
+  amalit_set_active_scope amalit_set_asset_public_link amalit_set_automation_team_snapshot_grant
+  amalit_start_session amalit_sync_graph amalit_unlock_memory amalit_update_edge amalit_update_node amalit_update_node_data amalit_update_nodes
+  amalit_update_object amalit_update_review amalit_update_scope amalit_update_task amalit_validate amalit_web_poll_cancel
+  amalit_web_poll_list amalit_whoami amalit_withdraw_question amalit_withdraw_signing_request amalit_request_signature
+  amalit_get_signing_request amalit_create_grant
 `.split(/\s+/).filter(Boolean);
 
 /** Tools registered only in some deployments (feature-gated); classified, but absent from the default registry. */
-const OPTIONAL_TOOLS = new Set(['hadron_create_grant', 'hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request']);
+const OPTIONAL_TOOLS = new Set(['amalit_create_grant', 'amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request']);
 const sorted = (xs: Iterable<string>) => [...new Set(xs)].sort();
 
 describe('#5412 condition 5, part 1: every Query field and MCP tool is classified', () => {
@@ -139,7 +139,9 @@ const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: s
   'src/modules/core/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
   'src/modules/core/mcp/urnResolution.ts': { calls: { mcpBranchPrefixesFor: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: the MCP twin of resolvers.nodeRefAccess.ts (a branch grant containing a moved-node claimant counts as read for the ambiguity refusal). Admits no node and returns no row' },
   'src/modules/core/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, reachDetail: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map (#6153 S5: moved down from platform/mcp/branchRead.ts; the detail asked through the register)' },
-  'src/composition/mcp/server.ts': { calls: { mcpNodeBranchScopes: 3, branchAdmitsLoc: 6, mcpBranchPrefixesFor: 5, branchNodeWhereArms: 2 }, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
+  // #7499 PR 2: the four read tools moved, unchanged, from src/composition/mcp/server.ts to core; the calls split, same total.
+  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 6, mcpBranchPrefixesFor: 5, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), amalit_get_nodes, amalit_list_nodes' },
+  'src/modules/core/mcp/nodeFindTools.ts': { calls: { mcpNodeBranchScopes: 1 }, because: 'ADMITTED: amalit_find_nodes' },
   'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
@@ -267,12 +269,12 @@ const GQL_PROBES: Probe[] = [
   { name: 'globalSearch', run: () => gql('query { globalSearch(query: "zebrafish") { total } }', {}), echoes: () => ['"zebrafish"'], reveals: (t) => !t.includes('"total":0'), noControl: 'global search returns no node of a grant-read memory to a pure App key' },
 ];
 const MCP_PROBES: Probe[] = [
-  { name: 'hadron_list_memories', run: () => call('hadron_list_memories', {}), noControl: 'an App key lists its own and linked memories only, never a grant-read one' },
-  { name: 'hadron_match_paths (#589)', run: (w) => call('hadron_match_paths', { memoryUrn: w.memUrn, paths: ['a.dart'] }), echoes: (w) => [w.memUrn], reveals: (t) => t.includes('Found ') },
-  { name: 'hadron_search (exact id, global scope)', run: (w) => call('hadron_search', { query: w.inside.id, scope: 'global' }), echoes: (w) => [w.inside.id], noControl: 'cross-entity search returns no node of a grant-read memory to a pure App key' },
-  { name: 'hadron_list_comments (a node inside the branch)', run: (w) => call('hadron_list_comments', { targetRef: w.nodeUrn }), echoes: (w) => [w.nodeUrn], noControl: 'MCP comment reads refuse a pure App key on a grant-read memory (target not found)' },
-  { name: 'hadron_get_next_node (a parent inside the branch)', run: (w) => call('hadron_get_next_node', { parent: w.nodeUrn }), echoes: (w) => [w.nodeUrn] },
-  { name: 'hadron_list_recovery_nodes', run: (w) => call('hadron_list_recovery_nodes', { memoryRef: w.memUrn }), echoes: (w) => [w.memUrn], noControl: 'recovery needs read AND write on the memory; a read grant gives no write' },
+  { name: 'amalit_list_memories', run: () => call('amalit_list_memories', {}), noControl: 'an App key lists its own and linked memories only, never a grant-read one' },
+  { name: 'amalit_match_paths (#589)', run: (w) => call('amalit_match_paths', { memoryUrn: w.memUrn, paths: ['a.dart'] }), echoes: (w) => [w.memUrn], reveals: (t) => t.includes('Found ') },
+  { name: 'amalit_search (exact id, global scope)', run: (w) => call('amalit_search', { query: w.inside.id, scope: 'global' }), echoes: (w) => [w.inside.id], noControl: 'cross-entity search returns no node of a grant-read memory to a pure App key' },
+  { name: 'amalit_list_comments (a node inside the branch)', run: (w) => call('amalit_list_comments', { targetRef: w.nodeUrn }), echoes: (w) => [w.nodeUrn], noControl: 'MCP comment reads refuse a pure App key on a grant-read memory (target not found)' },
+  { name: 'amalit_get_next_node (a parent inside the branch)', run: (w) => call('amalit_get_next_node', { parent: w.nodeUrn }), echoes: (w) => [w.nodeUrn] },
+  { name: 'amalit_list_recovery_nodes', run: (w) => call('amalit_list_recovery_nodes', { memoryRef: w.memUrn }), echoes: (w) => [w.memUrn], noControl: 'recovery needs read AND write on the memory; a read grant gives no write' },
 ];
 
 beforeEach(async () => {

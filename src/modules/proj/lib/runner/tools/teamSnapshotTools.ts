@@ -69,7 +69,7 @@ const taskSelect = {
 } satisfies Prisma.AgentTaskSelect;
 
 export const amalitTeamSnapshot: RunToolDef = {
-  name: 'hadron_team_snapshot', cost: 0,
+  name: 'amalit_team_snapshot', cost: 0,
   description: 'Read this running App’s team roster and tasks only while its root automation holds a live team snapshot grant. ' +
     'since and until are ISO UTC timestamps ending in Z, at most 93 days apart; until defaults to now. ' +
     'Tasks include current non-ended work plus tasks finished/cancelled in [since,until); AT0 is excluded. Roster is current. ' +
@@ -153,12 +153,12 @@ export const amalitTeamSnapshot: RunToolDef = {
       }
       return result;
     }, (tx) => applyTeamReadStatementBudget(tx));
-      ctx.log(`hadron_team_snapshot: ${result.roster.length} roster rows, ${result.tasks.length} tasks${result.incompleteReason ? `, incomplete (${result.incompleteReason})` : ''}`);
+      ctx.log(`amalit_team_snapshot: ${result.roster.length} roster rows, ${result.tasks.length} tasks${result.incompleteReason ? `, incomplete (${result.incompleteReason})` : ''}`);
       return result;
     } catch (e) {
       if (e instanceof GraphQLError && ['APP_NOT_FOUND', 'TEAM_SNAPSHOT_INVALID_ARGUMENT', 'TEAM_SNAPSHOT_SOURCE_FAILED'].includes(String(e.extensions.code))) throw e;
       const requestId = faultRequestId();
-      logInternalFault('run-tool', 'hadron_team_snapshot', requestId, e);
+      logInternalFault('run-tool', 'amalit_team_snapshot', requestId, e);
       const refusal = new GraphQLError('The required team snapshot source could not be read. Fail the report and save nothing.', {
         extensions: { code: 'TEAM_SNAPSHOT_SOURCE_FAILED', requestId },
       });

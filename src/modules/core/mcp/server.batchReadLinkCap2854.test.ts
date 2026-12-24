@@ -1,5 +1,5 @@
 /**
- * hadron-server#2854 (cor:api:040:02, :01) — MCP hadron_get_nodes shares nodeBatch's link cap.
+ * hadron-server#2854 (cor:api:040:02, :01) — MCP amalit_get_nodes shares nodeBatch's link cap.
  *
  * The links one batch result shows share ONE cap, BATCH_READ_MAX_EDGES, on both transports. Over it the MCP tool
  * refuses (isError, no node returned) before any body is hydrated; at it, the answer is unchanged. Links the caller
@@ -40,10 +40,10 @@ beforeEach(async () => {
 });
 
 const auth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-const mcp = (refs: string[]) => createTestableMcpServer(auth()).callToolText('hadron_get_nodes', { refs });
+const mcp = (refs: string[]) => createTestableMcpServer(auth()).callToolText('amalit_get_nodes', { refs });
 type ToolResult = { isError?: boolean; content: Array<{ text?: string }> };
 const mcpRaw = (refs: string[]) =>
-  createTestableMcpServer(auth()).callTool('hadron_get_nodes', { refs }) as Promise<ToolResult>;
+  createTestableMcpServer(auth()).callTool('amalit_get_nodes', { refs }) as Promise<ToolResult>;
 
 async function node(loc: string, inMemory = memoryId) {
   return db.node.create({ data: { id: generateId(), memoryId: inMemory, loc, name: `N ${loc}` } });
@@ -65,7 +65,7 @@ async function graphqlBatch(locs: string[]) {
   });
 }
 
-describe('hadron_get_nodes — link cap (#2854)', () => {
+describe('amalit_get_nodes — link cap (#2854)', () => {
   it('refuses one node with cap+1 links: isError, names the cap, points to the paged read, returns no node', async () => {
     const a = await node('a'); const t = await node('t');
     await links(a, t, BATCH_READ_MAX_EDGES + 1, 'l');
@@ -74,7 +74,7 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     const text = res.content.map((c: { text?: string }) => c.text ?? '').join('');
     expect(text).toContain('[bad_user_input]');
     expect(text).toContain(String(BATCH_READ_MAX_EDGES));
-    expect(text).toContain('hadron_get_node');
+    expect(text).toContain('amalit_get_node');
     expect(text).toContain('amalit edge');
     expect(text).not.toContain('Batch read');
     expect(text).not.toContain('N a');
@@ -96,7 +96,7 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     expect(out).toContain('returned 1 node(s)');
     expect(out).toContain('l-0');
     expect(out).toContain(`l-${BATCH_READ_MAX_EDGES - 1}`);
-    const single = await createTestableMcpServer(auth()).callToolText('hadron_get_node', { urn: urn('a'), contentScope: 'content' });
+    const single = await createTestableMcpServer(auth()).callToolText('amalit_get_node', { urn: urn('a'), contentScope: 'content' });
     expect(out).toContain(single);
   });
 
@@ -167,7 +167,7 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     const a = await node('pre:a'); const t = await node('t');
     await links(a, t, BATCH_READ_MAX_EDGES + 1, 'l');
     const memUrn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn;
-    const res = await createTestableMcpServer(auth()).callTool('hadron_get_nodes', { memoryUrn: `hrn:mem:${memUrn}`, locPrefix: 'pre:' }) as ToolResult;
+    const res = await createTestableMcpServer(auth()).callTool('amalit_get_nodes', { memoryUrn: `hrn:mem:${memUrn}`, locPrefix: 'pre:' }) as ToolResult;
     expect(res.isError).toBe(true);
     expect(res.content.map((c) => c.text ?? '').join('')).toContain('[bad_user_input]');
   });

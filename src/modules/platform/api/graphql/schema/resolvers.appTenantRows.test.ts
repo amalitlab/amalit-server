@@ -81,10 +81,10 @@ describe('hadron-internal#92 an organization App', () => {
     expect(((await Q.memories(null, { limit: 100 }, ctxOf(auth))).items as { id: string }[]).map((m) => m.id)).toEqual([own.id]);
     const mcp = createTestableMcpServer(auth);
     // The same calls answer for the App's own row, so the refusals below are not error responses read as absence.
-    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${own.urn}:doc` })).toContain('secret own');
-    expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(other.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${other.urn}:doc` })).not.toContain('secret other');
+    expect(await mcp.callToolText('amalit_list_memories', {})).toContain(own.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${own.urn}:doc` })).toContain('secret own');
+    expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(other.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${other.urn}:doc` })).not.toContain('secret other');
     expect([...(await ownAppMemoryIds(db as never, auth))]).toEqual([own.id]);
   }, 30_000);
 
@@ -222,7 +222,9 @@ describe('hadron-internal#92 the agent chat list', () => {
     const own = await row(orgApp, 'own', org.id, null);
     const other = await row(orgApp, 'other', elsewhere.id, null);
     for (const [m, id] of [[own, 'own'], [other, 'other']] as const) {
-      await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: `chats:c-${id}`, name: 'chat', nodeType: 'chat', content: '' } as never });
+      const root = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: `chats:c-${id}`, name: 'chat', nodeType: 'chat', content: '' } as never });
+      // #3464 slice C: the list is the turn's choice, so each chat records the Agent; only the tenant keeps `other` out.
+      await db.chatRootCounter.create({ data: { chatRootNodeId: root.id, agentId: agent.id } });
     }
     const chats = await Q.myChats({}, { agentRef: agent.id }, ctxOf(userAuth(member.id)));
     expect(chats.map((c: { loc: string }) => c.loc)).toEqual(['chats:c-own']);

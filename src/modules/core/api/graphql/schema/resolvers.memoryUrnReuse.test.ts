@@ -108,6 +108,8 @@ describe('URN reuse after a soft delete: personal/private memories (hadron-inter
 
   it('a caller with no user cannot reuse through clone either', async () => {
     const id = await tombstone('private', aliceId);
+    // The source is PUBLIC, so the caller reads it in their own right (hadron-internal#157) and the target gates decide.
+    await db.memory.update({ where: { id: sourceId }, data: { visibility: 'PUBLIC' } });
     // An App principal passes the door's identity check (hadron-internal#77); the target-org gate (#78) then refuses it.
     const r = await refusal(doors[2]![1]({ db, userId: undefined, appId: generateId(), roles: ['ADMIN'] } as unknown as Context));
     expect(r.extensions?.code).toBe('UNAUTHENTICATED');

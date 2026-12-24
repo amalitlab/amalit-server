@@ -108,24 +108,24 @@ afterEach(() => {
   delete process.env.RESEND_PLATFORM_ORG_IDS;
 });
 
-describe('hadron_send_email registry + policy vocabulary', () => {
+describe('amalit_send_email registry + policy vocabulary', () => {
   it('is resolvable at action cost 1', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_send_email']);
+    const { tools, unknown } = resolveRunTools(['amalit_send_email']);
     expect(unknown).toEqual([]);
-    expect(tools.find((tool) => tool.name === 'hadron_send_email')?.cost).toBe(1);
+    expect(tools.find((tool) => tool.name === 'amalit_send_email')?.cost).toBe(1);
   });
 
-  it('tool.hadron_send_email is controlled by the policy chain', () => {
+  it('tool.amalit_send_email is controlled by the policy chain', () => {
     const restrictive = parsePolicyLink({ allow: ['run.execute', 'llm.invoke'] });
-    expect(evaluatePolicyChain('tool.hadron_send_email', [restrictive])).toBe(false);
+    expect(evaluatePolicyChain('tool.amalit_send_email', [restrictive])).toBe(false);
     expect(
-      evaluatePolicyChain('tool.hadron_send_email', [parsePolicyLink({ allow: ['tool.hadron_send_email'] })]),
+      evaluatePolicyChain('tool.amalit_send_email', [parsePolicyLink({ allow: ['tool.amalit_send_email'] })]),
     ).toBe(true);
-    expect(evaluatePolicyChain('tool.hadron_send_email', [parsePolicyLink({ allow: ['tool.*'] })])).toBe(true);
+    expect(evaluatePolicyChain('tool.amalit_send_email', [parsePolicyLink({ allow: ['tool.*'] })])).toBe(true);
   });
 });
 
-describe('hadron_send_email input and config guards', () => {
+describe('amalit_send_email input and config guards', () => {
   it.each(['not-email', 'two@example.com,other@example.com', 'x@y'])('rejects invalid recipient %s', async (to) => {
     await mintTicket();
     const run = await mintRun();
@@ -198,7 +198,7 @@ describe('hadron_send_email input and config guards', () => {
   });
 });
 
-describe('hadron_send_email governed send', () => {
+describe('amalit_send_email governed send', () => {
   it('sends once, consumes both quotas and one ticket, and passes deterministic idempotency', async () => {
     const ticketId = await mintTicket();
     const run = await mintRun();
@@ -280,7 +280,7 @@ describe('hadron_send_email governed send', () => {
   });
 });
 
-describe('hadron_send_email failure and privacy posture', () => {
+describe('amalit_send_email failure and privacy posture', () => {
   it('turns provider rejection into an LLM-visible typed error and keeps governance consumed', async () => {
     const ticketId = await mintTicket();
     vi.mocked(sendResendEmail).mockRejectedValue(

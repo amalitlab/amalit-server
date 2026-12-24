@@ -37,6 +37,7 @@
 // (tick and dormancy are decided once, in src/modules/team/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
+import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { resolveGrantManager } from '../../../../platform/api/graphql/schema/resolvers.grantManage.js';
@@ -54,18 +55,16 @@ import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/ti
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { liveTickerNameTaken } from '../../../lib/tickers/nameClash.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { launchAfterTeamResume } from '../../../lib/hostOperations/launch.js';
-import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   type TaskApp,
   type TaskActor,
   actorManagesApp,
-  inTaskWriteTx,
   loadApp,
   managerArmAfterOwn,
   recordInstructedManagerAct,
-  requireWritable,
   resolveParticipatedApp,
   resolveTaskActor,
   taskError,
@@ -110,6 +109,7 @@ import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js'
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { userUrn } from '../../../../auth/lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
@@ -132,18 +132,18 @@ type ExclusionRow = Prisma.WorkerTickerExclusionGetPayload<Record<string, never>
 const toPolicyActor = (a: TaskActor): PolicyActor =>
   a.kind === 'worker' ? { kind: 'worker', workerId: a.workerId, userId: a.userId } : { kind: 'user', userId: a.userId };
 
-function stamp(ctx: Context) {
+function stamp(ctx: ContextBase) {
   const a = currentActor();
   return { by: ctx.userId ?? null, byWorkerId: a.workerId, byAgentId: a.agentId };
 }
-function createdStamp(ctx: Context) {
+function createdStamp(ctx: ContextBase) {
   const s = stamp(ctx);
   return {
     createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId,
     updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId,
   };
 }
-function updatedStamp(ctx: Context) {
+function updatedStamp(ctx: ContextBase) {
   const s = stamp(ctx);
   return { updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId };
 }
@@ -426,8 +426,8 @@ export const tickerQueries = {
   /**
    * #7219 (cor:agt:080:24, cor:api:120:04): a manager's paged read of an App's AppGrant rows. The gate is `appGrants`': a person
    * acting as themselves who manages the App (`resolveGrantManager`); everyone else, and an unknown or deleted App, gets the
-   * same empty page. Rows are the record's own fields: there is no "allows" field, since WORKERS_STAFF and APP_MEMBERS allow
-   * nothing since #6241 and only `revokedAt` tells live from revoked.
+   * same empty page. Rows are the record's own fields: there is no "allows" field, and only `revokedAt` tells live from
+   * revoked. The only name left is ticker.subscribe-workers (#6242 removed WORKERS_STAFF and APP_MEMBERS).
    */
   appWorkerGrants: async (
     _: unknown,
@@ -745,7 +745,7 @@ const crudMutations = {
  */
 async function requireSubscribersCovered(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   ticker: TickerRow,
@@ -786,7 +786,7 @@ async function requireSubscribersCovered(
 /** The edit gate for a ticker, decided on the locked row inside the transaction. */
 async function requireMayEdit(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   ticker: TickerRow,
@@ -915,7 +915,7 @@ export async function writeTeamPause(ctx: Context, appRef: string, paused: boole
     return { teamPausedAt: (await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: { teamPausedAt: true } })).teamPausedAt };
   }, { lockMode: 'exclusive' });
   // #4223: the lift committed. Tasks assigned during the pause were not started (launchForAssignment); start them now.
-  if (lifted) await launchAfterTeamResume(ctx.db as PrismaClient, app.id, lifted);
+  if (lifted) await launchAfterTeamResume(ctx.db, app.id, lifted);
   return view;
 }
 
@@ -1037,16 +1037,17 @@ async function changeSubscription(
     const selfAct = actor.kind === 'worker' && actor.workerId === w.id;
     if (op === 'subscribe') {
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'A retired worker cannot be subscribed.');
-      // #4234 (S11 of #4229): a SHORT_LIVED Agent's worker runs only while it holds a task and is handed no wake
+      // #4234 (S11 of #4229): a SHORT_LIVED worker runs only while it holds a task and is handed no wake
       // while stopped (`isStoppedShortLived`), so its ticks would mostly never fire. Refused, after authorization so
-      // the refusal discloses nothing to a caller who may not subscribe it. A plain read, no lock: a lifecycle change
-      // racing this write is covered by the delivery rule, which reads the lifecycle at every dueWakes.
-      // Unsubscribing stays allowed, for a subscription made before the Agent became short-lived.
+      // the refusal discloses nothing to a caller who may not subscribe it. A plain read of the Agent, no lock: a
+      // lifecycle change racing this write is covered by the delivery rule, which reads the lifecycle at every dueWakes.
+      // #6211: the worker's own lifecycle when it has one (read above, under this write's FOR SHARE), else its Agent's.
+      // Unsubscribing stays allowed, for a subscription made before the worker became short-lived.
       const agent = await tx.agent.findUnique({ where: { id: w.agentId }, select: { lifecycle: true } });
-      if (agent?.lifecycle === 'SHORT_LIVED') {
+      if (agent && effectiveLifecycle(w.lifecycleOverride, agent.lifecycle) === 'SHORT_LIVED') {
         throw taskError(
           'TICKER_ON_SHORT_LIVED',
-          'This worker\'s Agent is short-lived: it runs only while it holds a task, so a ticker could not wake it. ' +
+          'This worker is short-lived: it runs only while it holds a task, so a ticker could not wake it. ' +
             'Give it the work as a task instead. Nothing was changed.',
         );
       }
@@ -1362,9 +1363,13 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
   }
   if (userId) {
     const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
+    if (!u) return null;
+    // hadron-internal#139 (cor:acl:070:01): a person's name is the person's, a platform admin's and a co-member's; null for
+    // anyone else, with no handle in its place (the field is TickerActorRef.name, nullable).
+    const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [u.id]);
     // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
     // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
-    return u ? { id: u.id, name: u.name ?? u.handle, handle: u.handle, urn: userUrn(u.handle) } : null;
+    return { id: u.id, name: nameVisible.has(u.id) ? (u.name ?? u.handle) : null, handle: u.handle, urn: userUrn(u.handle) };
   }
   return null;
 }
@@ -1406,7 +1411,7 @@ export const tickerFieldResolvers = {
     owner: (t: TickerRow, _: unknown, ctx: Context) => actorRef(ctx, t.ownerWorkerId, t.ownerUserId),
     subscribers: async (t: TickerRow, a: { first?: number | null; after?: string | null }, ctx: Context) => {
       const take = Math.min(Math.max(a.first ?? 20, 1), 200);
-      const read = async (c: Context, hostWorkers: Prisma.WorkerWhereInput | null) => {
+      const read = async (c: ContextBase, hostWorkers: Prisma.WorkerWhereInput | null) => {
         const rows = await c.db.tickerSubscription.findMany({
           where: { tickerId: t.id, endedAt: null, ...(hostWorkers ? { worker: hostWorkers } : {}) },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],

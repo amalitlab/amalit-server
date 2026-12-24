@@ -576,8 +576,10 @@ describe('#3287 bounds, no writes, SDL (acceptance 8, 9, 11)', () => {
 
   it('the SDL documents the field with its citations, states and refusals', () => {
     const doc = typeDefs.slice(Math.max(0, typeDefs.indexOf('actionRegisterIndex(') - 3000), typeDefs.indexOf('actionRegisterIndex(') + 200);
-    for (const s of ['hrn:node:hadronmemory.com:specs:cor:agt:110:03', 'hrn:node:hadronmemory.com:specs:cor:agt:110:04', '0101', '0102', '0106', '0107', 'MAPPED', 'UNRESOLVED', 'UNMAPPED', 'BAD_USER_INPUT', 'APP_NOT_FOUND'])
+    for (const s of ['hrn:node:hadronmemory.com:specs:cor:agt:110:03', 'hrn:node:hadronmemory.com:specs:cor:agt:110:04', 'MAPPED', 'UNRESOLVED', 'UNMAPPED', 'BAD_USER_INPUT', 'APP_NOT_FOUND'])
       expect(doc).toContain(s);
+    // #7894: the rulings behind the rules (0101, 0102, 0106, 0107) are not published; the behaviour sentences and the citations are.
+    for (const n of ['0101', '0102', '0106', '0107']) expect(doc).not.toMatch(new RegExp(`ruling[s]? .*\\b${n}\\b`));
     expect(typeDefs).toMatch(/enum ActionRegisterIndexState \{\s*MAPPED\s*UNRESOLVED\s*UNMAPPED\s*\}/);
   });
 });

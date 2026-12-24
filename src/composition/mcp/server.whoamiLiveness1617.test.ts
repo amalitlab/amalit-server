@@ -1,5 +1,5 @@
 /**
- * #1617 — hadron_whoami shows each open session's liveness and when it lapses.
+ * #1617 — amalit_whoami shows each open session's liveness and when it lapses.
  * Nine workers learned their session had lapsed only when a post was refused;
  * this is the read that tells them first.
  */
@@ -39,13 +39,13 @@ beforeEach(async () => {
   });
 });
 
-describe('#1617 — hadron_whoami liveness', () => {
+describe('#1617 — amalit_whoami liveness', () => {
   it('a live session says LIVE with the instant it lapses; a lapsed one says LAPSED and the remedy', async () => {
     const now = Date.now();
     const live = await session({ startedAt: new Date(now - 30 * H), updatedAt: new Date(now - 2 * H) });
     const lapsed = await session({ startedAt: new Date(now - 40 * H), updatedAt: new Date(now - 36 * H) });
 
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
 
     const liveBlock = block(out, live.id);
     expect(liveBlock).toMatch(/liveness: LIVE until \S+ \(21h \d+m left\)/);
@@ -58,7 +58,7 @@ describe('#1617 — hadron_whoami liveness', () => {
 
   it('an ended session carries no liveness line', async () => {
     const ended = await session({ startedAt: new Date(Date.now() - 2 * H), endedAt: new Date(Date.now() - 1 * H) });
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', { includeEnded: true });
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', { includeEnded: true });
     expect(block(out, ended.id)).toContain('[ENDED]');
     expect(block(out, ended.id)).not.toContain('liveness:');
   });

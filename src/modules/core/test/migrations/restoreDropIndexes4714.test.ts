@@ -7,8 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
-import { generateId } from '../../../../shared/lib/id.js';
-import { maintenanceUrl, withDbName } from '../../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName, quoteDbIdent } from '../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 
 const SCRIPT = readFileSync(new URL('../../../../../scripts/restore-db-from-remote.sh', import.meta.url), 'utf8');
 
@@ -21,13 +21,13 @@ function dropStatements(): string[] {
 }
 
 async function withDb(body: (pg: Client) => Promise<void>): Promise<void> {
-  const name = `rd4714_${generateId().toLowerCase()}`;
+  const name = scratchDbName('rd4714');
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
   let pg: Client | undefined;
   let failure: unknown;
   try {
-    await admin.query(`CREATE DATABASE "${name}" TEMPLATE template0`);
+    await admin.query(`CREATE DATABASE "${name}" TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
     await pg.connect();
     await body(pg);

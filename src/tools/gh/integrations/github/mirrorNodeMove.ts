@@ -35,12 +35,30 @@
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../shared/integrations/db/provider.js';
-import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import type { MirrorObligationRef } from './mirrorObligations.js';
-import { preflightNodeFile, removeNodeFile, restoreLegacyRootFile, writeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from './writeNodeToGit.js';
-import { loadLegacyRootAheadOf } from './nodeWrittenSubscriber.js';
-import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
+import type { NodeForGit } from './writeNodeToGit.js';
+
+/**
+ * The mirror's writers, loaded only when a move touches a repository. Most moves touch none, and these files import about
+ * a hundred more (the GitHub client, the sync, the event bus). The test setup loads this file before every test file
+ * (`nodesMoved` in `src/tools/gh/test/fill.ts`), so static imports here cost every test file that graph
+ * (hadron-server#8004). A test's `vi.mock` of any of them applies to these loads as it did to static imports.
+ */
+async function gitWriters() {
+  const [checkout, write, subscriber, rootPages] = await Promise.all([
+    import('./gitMirrorCheckout.js'), import('./writeNodeToGit.js'), import('./nodeWrittenSubscriber.js'), import('./rootPages.js'),
+  ]);
+  return {
+    withMirrorCheckout: checkout.withMirrorCheckout,
+    preflightNodeFile: write.preflightNodeFile, removeNodeFile: write.removeNodeFile, restoreLegacyRootFile: write.restoreLegacyRootFile,
+    writeNodeFile: write.writeNodeFile, nodePayloadHasCiphertext: write.nodePayloadHasCiphertext,
+    loadLegacyRootAheadOf: subscriber.loadLegacyRootAheadOf,
+    LegacyRootOwnsReadmeError: rootPages.LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError: rootPages.RepositoryOwnsReadmeError,
+    legacyRootAheadOf: rootPages.legacyRootAheadOf, repositoryReadmeAheadOf: rootPages.repositoryReadmeAheadOf,
+  };
+}
+type GitWriters = Awaited<ReturnType<typeof gitWriters>>;
 
 /** One relocated node: its stable id and the loc it occupied before the move. */
 export interface MovedNodeRef {
@@ -125,6 +143,11 @@ async function mirrorMove(
   if (destination?.source != null && destination.isEncrypted) logEncryptedGitSyncRefusal('[mirrorNodeMove] write', destMemoryId);
   if (srcMem?.source != null && srcMem.isEncrypted) logEncryptedGitSyncRefusal('[mirrorNodeMove] removal', srcMemoryId);
   if (!writesToRepo && !removesFromRepo) return;
+  const git = await gitWriters();
+  const {
+    withMirrorCheckout, preflightNodeFile, writeNodeFile, nodePayloadHasCiphertext,
+    LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf,
+  } = git;
 
   const label = moved.length === 1
     ? `node ${moved[0].previousLoc}`
@@ -192,7 +215,7 @@ async function mirrorMove(
         for (const row of live) preflightNodeFile(localPath, row.loc, memoryUrn);
         if (!crossMemory) for (const m of moved) preflightNodeFile(localPath, m.previousLoc, memoryUrn);
         if (!crossMemory) {
-          for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
+          for (const m of moved) await vacate(git, db, srcMemoryId, localPath, memoryUrn, m);
         }
         for (const row of live) writeNodeFile(localPath, toNodeForGit(row), memoryUrn, liveChildLocs.has(row.loc + ':README'));
       },
@@ -211,17 +234,17 @@ async function mirrorMove(
       },
       async ({ localPath, memoryUrn }) => {
         for (const m of moved) preflightNodeFile(localPath, m.previousLoc, memoryUrn);
-        for (const m of moved) await vacate(db, srcMemoryId, localPath, memoryUrn, m);
+        for (const m of moved) await vacate(git, db, srcMemoryId, localPath, memoryUrn, m);
       },
     );
   }
 }
 
 /** Remove the file a moved node left; a slug-loc README.md goes back to the live legacy root, if there is one (#7067). */
-async function vacate(db: PrismaClient, memoryId: string, localPath: string, memoryUrn: string | undefined, m: MovedNodeRef): Promise<void> {
-  const legacyRoot = await loadLegacyRootAheadOf(db, memoryId, memoryUrn, m.previousLoc);
-  if (legacyRoot) restoreLegacyRootFile(localPath, legacyRoot, m.id, memoryUrn);
-  removeNodeFile(localPath, m.previousLoc, m.id, memoryUrn);
+async function vacate(git: GitWriters, db: PrismaClient, memoryId: string, localPath: string, memoryUrn: string | undefined, m: MovedNodeRef): Promise<void> {
+  const legacyRoot = await git.loadLegacyRootAheadOf(db, memoryId, memoryUrn, m.previousLoc);
+  if (legacyRoot) git.restoreLegacyRootFile(localPath, legacyRoot, m.id, memoryUrn);
+  git.removeNodeFile(localPath, m.previousLoc, m.id, memoryUrn);
 }
 
 /** The REMOVE obligations of a move. A root has no loc to vacate (removeNodeFile refuses it), so it owes nothing. */

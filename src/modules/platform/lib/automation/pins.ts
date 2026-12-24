@@ -1,6 +1,6 @@
 /** #1719 R5b interim consent artifact. Replace this mechanism with signed
  * compiled automation; never remove the exact-automation execution gate. */
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { storedIncludeTags } from '../../../core/lib/includes/writeIncludes.js';
 import { isRoutingName, routingNameOf } from '../runner/selectNextEdge.js';
 import { executionIdentities, configSelection, aiIdentity, mcpIdentity, haIdentity, type ExecutionSelection, type ExecutionIdentities } from './identities.js';
@@ -13,7 +13,9 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { inEmittedScheme } from '../../../../shared/lib/urnScheme.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export class AutomationPinError extends Error {
   constructor(readonly code: 'AUTOMATION_CHANGED' | 'AUTOMATION_UNADOPTED', changed: string, readonly reason?: 'MEMORY_UNREADABLE') {
@@ -120,7 +122,7 @@ export function storedAutomationPin(pin: AutomationPreview | AutomationPin | Aut
   const value = { ...base, nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, typeof node === 'string' ? node : node.hash])) } as AutomationPinV4;
   return { ...value, hash: hash(value) };
 }
-export async function captureAutomationPin(db: PrismaClient, appId: string, userId: string | null,
+export async function captureAutomationPin(db: DbClient, appId: string, userId: string | null,
   /** #5077: the run's owner (its App's), an organization or a person; never a nullable organization id. */
   entry: string, tenant: OwnerRef, principal: AuthContext, selection: ExecutionSelection = {},
   opts: { format?: AutomationPinFormat } = {}): Promise<AutomationPreview> {
@@ -173,7 +175,9 @@ export async function captureAutomationPin(db: PrismaClient, appId: string, user
       let urn: string;
       if (tag.kind === 'urn') {
         const parts = splitNodeUrn(tag.target);
-        urn = tag.target;
+        // Keyed under the scheme the server writes (hadron-server#4534): an `ama:` and an `hrn:` tag for one partial are
+        // one entry, and the key a pin hashes for it is the one every stored pin holds.
+        urn = inEmittedScheme(tag.target);
         const mem = await db.memory.findUnique({
           where: { urn: parts.memoryUrn },
           select: { id: true, organizationId: true, ownerUserId: true, isEncrypted: true, deletedAt: true },
@@ -288,7 +292,7 @@ export async function verifyAutomationPin(db: PrismaClient, run: AppRun, nodeUrn
 
 /** Poll events use their origin trigger's CURRENT consent, never the routing
  * binding as approval. Manual launches act as their own trigger. */
-export async function currentOriginPin(db: PrismaClient, runId: string): Promise<unknown> {
+export async function currentOriginPin(db: DbClient, runId: string): Promise<unknown> {
   const seen = new Set<string>();
   for (let id: string | null = runId; id;) {
     if (seen.has(id) || seen.size >= 100) throw new AutomationPinError('AUTOMATION_CHANGED', 'Origin-run lineage is invalid');

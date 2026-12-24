@@ -1,6 +1,6 @@
 /**
  * #5223: the five remaining content-ceiling doors measure size only AFTER the role-writer and
- * authoring gates (#5160 item 10 closed writeNodeCore's create branch and MCP hadron_create_node;
+ * authoring gates (#5160 item 10 closed writeNodeCore's create branch and MCP amalit_create_node;
  * these are the doors it left). A size refusal counts stored fields, so a writer those gates
  * refuse must not learn the over/under bit. RED on main: every "gate's own refusal" case below
  * answers NODE_CONTENT_TOO_LARGE there. The refusals keep carrying only `maxBytes`, never the
@@ -23,6 +23,7 @@ import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { formatGraphQLError } from '../formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -123,13 +124,10 @@ describe('#5223 door 2 — restoreNodeRevision: the locked row\'s role gate stil
       restore.catch(() => {}); // a failed poll below must not leave the rejection unhandled
       const deadline = Date.now() + 4000;
       for (;;) {
-        // Scoped to exactly this orchestration: a waiter counts only when the HOLDER
-        // is what blocks it (pg_blocking_pids), so any other connection waiting on
-        // some other node_revisions lock never satisfies this poll.
-        const { rows } = await observer.query(
-          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = $1 AND $2 = ANY(pg_blocking_pids(pid))',
-          ['Lock', holderPid]);
-        if (rows[0].n > 0) break;
+        // Scoped to exactly this orchestration: a waiter counts only when it waits behind the
+        // HOLDER (directly or queued behind another waiter, #8117), so any other connection
+        // waiting on some other node_revisions lock never satisfies this poll.
+        if ((await lockWaitersBehind(observer, holderPid)).size > 0) break;
         if (Date.now() > deadline) throw new Error('the restore never blocked on the revision row lock');
         await new Promise((res) => setTimeout(res, 25));
       }

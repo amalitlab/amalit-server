@@ -7,6 +7,7 @@ import {
   findTextCitations,
   renumberedLoc,
   rewriteCorpusReferences,
+  rewriteWikilinkTargets,
 } from './specReferences.js';
 
 const P = corpusReferencePattern(['micromentor.org:specs-draft']);
@@ -182,5 +183,30 @@ describe('#1618 wikilinks and code boundaries', () => {
     const { findWikilinks } = await import('./specReferences.js');
     expect(findWikilinks('unmatched `\n\n[[live]]\n\nmore `').map((r) => r.target)).toEqual(['live']);
     expect(findWikilinks('unmatched `\n```\n[[hidden]]\n```\n[[live]] `').map((r) => r.target)).toEqual(['live']);
+  });
+});
+
+describe('rewriteWikilinkTargets: offsets of the target inside the link (#7778)', () => {
+  it('rewrites a whitespace-padded target and keeps the padding and the label', () => {
+    const r = rewriteWikilinkTargets('See [[ pas:010 | x ]] now.', 'pas:010', 'pas:040');
+    expect(r).toEqual({ text: 'See [[ pas:040 | x ]] now.', count: 1 });
+  });
+  it('rewrites a padded descendant target, and pads that differ per link', () => {
+    const r = rewriteWikilinkTargets('[[  pas:010:01  ]] and [[\tpas:010:02|y]]', 'pas:010', 'pas:040');
+    expect(r).toEqual({ text: '[[  pas:040:01  ]] and [[\tpas:040:02|y]]', count: 2 });
+  });
+  it('accumulates offsets over several links sharing one target, with different label forms and a longer toLoc', () => {
+    const text = '[[pas:010]] [[pas:010|pas:010]] [[ pas:010 |a b ]] [[pas:010:01|pas:010:01]] [[pas:011]]';
+    const r = rewriteWikilinkTargets(text, 'pas:010', 'pas:0400:07');
+    expect(r.count).toBe(4);
+    expect(r.text).toBe('[[pas:0400:07]] [[pas:0400:07|pas:010]] [[ pas:0400:07 |a b ]] [[pas:0400:07:01|pas:010:01]] [[pas:011]]');
+  });
+  it('accumulates offsets over several links with a shorter toLoc', () => {
+    const r = rewriteWikilinkTargets('[[pas:0100]] x [[pas:0100:01]] y [[ pas:0100 ]] z', 'pas:0100', 'pas:2');
+    expect(r).toEqual({ text: '[[pas:2]] x [[pas:2:01]] y [[ pas:2 ]] z', count: 3 });
+  });
+  it('leaves links outside the moved subtree, qualified targets and links in code alone', () => {
+    const text = '[[pas:0101]] [[x:pas:010]] `[[pas:010]]` [[pas:020|pas:010]]';
+    expect(rewriteWikilinkTargets(text, 'pas:010', 'pas:040')).toEqual({ text, count: 0 });
   });
 });

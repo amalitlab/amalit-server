@@ -58,7 +58,7 @@ import {
   encryptNodeFields,
   type MemoryEncryptionInfo,
 } from '../../../../core/lib/nodeCrypto.js';
-import { type Context, requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, getAccessibleMemoryIds, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
@@ -68,7 +68,7 @@ import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionTo
 import { reachesWorker } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
-import { recordCheckMiss } from '../../../lib/channelReadState.js';
+import { recordCheckMiss, stampChannelResponse } from '../../../lib/channelReadState.js';
 import {
   TEAM_CHAT_SEARCH_SCAN_CAP, assertSearchQuery, decodeSearchCursor, encodeSearchCursor, searchBinding, searchCallerKey, searchPageSize,
 } from '../../../lib/teamChatSearch.js';
@@ -81,7 +81,7 @@ import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { CURRENT_SCHEME, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
+import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
@@ -171,7 +171,7 @@ type AppRow = {
  * App or cross-org membership never widens the support view.
  */
 async function requireTeamChatAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow,
   mode: 'post' | 'read',
 ): Promise<void> {
@@ -221,7 +221,7 @@ type ChannelIncarnation = { id: string; value: number };
  * is deterministic even if a second `chats:team` was hand-created in another
  * installed agent's shared memory.
  */
-async function locateTeamChatRoot(ctx: Context, app: AppRow): Promise<ChatRootRow | null> {
+async function locateTeamChatRoot(ctx: ContextBase, app: AppRow): Promise<ChatRootRow | null> {
   const appId = app.id;
   return ctx.db.node.findFirst({
     // loc-scope-ok: deliberately spans the App's OWN app-class memories (one
@@ -261,7 +261,7 @@ async function locateTeamChatRoot(ctx: Context, app: AppRow): Promise<ChatRootRo
  * the same context the resolver gets (#1362 review, Codex P2).
  */
 export async function locateTeamChatChannel(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
 ): Promise<{ rootId: string; channelId: string; lastSeq: number } | null> {
   const app = await ctx.db.app.findUnique({ where: { id: appId } });
@@ -484,7 +484,7 @@ async function resolveSessionAuthor(
   app: AppRow | null,
   hostMemoryId: string,
   sessionRef: string,
-): Promise<{ workerId: string; agentId: string | null; name: string; sessionId: string; workerAppId: string; crossApp: boolean; resume: boolean }> {
+): Promise<{ workerId: string; agentId: string | null; name: string; sessionId: string; workerAppId: string; crossApp: boolean; resume: boolean; ownDriver: boolean }> {
   await refuseSupersededSession(ctx, sessionRef);
   const session = await ctx.db.session.findUnique({
     where: { id: sessionRef },
@@ -620,7 +620,10 @@ async function resolveSessionAuthor(
   } else if (await mayStillDriveWorkerApp(ctx, worker.appId)) {
     await touchLiveSession(ctx.db, session.id);
   }
-  return { workerId: worker.id, agentId: session.agentId, name: worker.name, sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed };
+  // #8221: `requireSessionWriteAccess` also admits a platform admin driving someone else's session; only the session's own
+  // driver, never an impersonation, speaks for the worker (the response stamp is the worker's answer to its wake).
+  const ownDriver = !!ctx.userId && session.userId === ctx.userId && !ctx.impersonation;
+  return { workerId: worker.id, agentId: session.agentId, name: worker.name, sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed, ownDriver };
 }
 
 /**
@@ -634,7 +637,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     return new GraphQLError(
       `Session "${sessionRef}" is DORMANT — nothing has driven it for longer than its App's dormancy threshold, ` +
         'so no agent act resumes it. Its holder must start a new session for this worker ' +
-        '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`), which ends this one as superseded.',
+        '(CLI: `amalit team session start --as <worker>`; MCP: `amalit_start_session`), which ends this one as superseded.',
       { extensions: { code: 'SESSION_NOT_LIVE', reason: 'DORMANT' } },
     );
   }
@@ -642,7 +645,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     `Session "${sessionRef}" is not live — nothing has driven it inside its idle window, and it cannot be resumed here. ` +
       'Only the person holding the worker\'s name can resume their own lapsed session, by posting, reading or marking read ' +
       'through it, and only while no other session on that worker is live. Otherwise start a new session for this worker ' +
-      '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`). While a session is live, ' +
+      '(CLI: `amalit team session start --as <worker>`; MCP: `amalit_start_session`). While a session is live, ' +
       'posting, reading and marking read through it keep it live.',
     // #5000: the failed condition as a code, never another worker or session (cor:agt:020:09).
     { extensions: { code: 'SESSION_NOT_LIVE', ...(reason ? { reason } : {}) } },
@@ -777,7 +780,7 @@ const channelNotFound = (ref: string): GraphQLError =>
  * Run as a POINT check (`onlyMemoryId`), never a materialised set (Copilot).
  */
 async function hostMemoryReadable(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   app: AppRow | null,
 ): Promise<boolean> {
@@ -809,7 +812,7 @@ async function hostMemoryReadable(
  * the chat it must never reach (#876 class).
  */
 async function requireChannelPostAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow | null,
   memoryId: string,
 ): Promise<void> {
@@ -835,7 +838,7 @@ async function requireChannelPostAccess(
  * chat-host typology, plan §12.1); that typology was replaced rather than
  * implemented, so do not reintroduce `CHANNEL_HOST_NOT_APP` on its authority.
  */
-async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'post' | 'read'): Promise<ChannelTarget> {
+async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 'post' | 'read'): Promise<ChannelTarget> {
   const ref = (channelRef ?? '').trim();
   // #1171: id OR the chat root's node URN. A ref that resolves to nothing is
   // the SAME "no match" as a Channel you may not read — the widening adds an
@@ -911,6 +914,14 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
     })
       ? hostApp
       : null;
+  // #1880 (S4, cor:agt:020:04): a worker session's credential POSTS in another team's chat while its holder may write
+  // there, in this organization or another, so for a post into a TEAM SPACE (`app`, set above only for an App's team
+  // space) the App and the host are judged as the holder alone, as the cross-App author check does
+  // (`{ db, userId, roles: [] }`). Only the post, and only a team space: a chat hosted anywhere else (the holder's
+  // personal memory, a worker's working memory) stays under the credential's reach, and so does reading any chat.
+  const gateCaller = mode === 'post' && ctx.workerCredential && app
+    ? ({ db: ctx.db, userId: ctx.userId, roles: [] } as unknown as Context)
+    : ctx;
   // The READ gate decides existence; a reader who may not post gets FORBIDDEN
   // on a post, never "no match" — the Channel is known to them.
   if (app) {
@@ -919,7 +930,7 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
     // `hostMemoryReadable` defers to. It runs FIRST — that ordering is the
     // precondition of the impersonation exception documented there.
     try {
-      await requireTeamChatAccess(ctx, app, 'read');
+      await requireTeamChatAccess(gateCaller, app, 'read');
     } catch (e) {
       // Only the gate's refusal is "no match"; anything else is rethrown.
       if (isAppGateRefusal(e)) throw channelNotFound(ref);
@@ -931,8 +942,8 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
   // end-user session out of the team space (Codex P1 on PR #1169); for a host
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
-  if (!(await hostMemoryReadable(ctx, channel.memoryId, app))) throw channelNotFound(ref);
-  if (mode === 'post') await requireChannelPostAccess(ctx, app, channel.memoryId);
+  if (!(await hostMemoryReadable(gateCaller, channel.memoryId, app))) throw channelNotFound(ref);
+  if (mode === 'post') await requireChannelPostAccess(gateCaller, app, channel.memoryId);
   return {
     channelId: channel.id,
     lastSeq: channel.lastSeq,
@@ -985,12 +996,15 @@ async function postToChannelRoot(
   let authorAgentId: string | null = null;
   // #1617 B: the lapsed session this post resumes, inside its append transaction.
   let resumeSessionId: string | null = null;
+  // #8221: set only for a post the worker's own driver made through its session.
+  let responderWorkerId: string | null = null;
   if (opts.system) {
     authorLabel = SYSTEM_AUTHOR_NAME;
     envelope = { authorSystem: true, authorName: SYSTEM_AUTHOR_NAME };
   } else if (sessionRef) {
     const author = await resolveSessionAuthor(ctx, app, root.memoryId, sessionRef);
     if (author.resume) resumeSessionId = author.sessionId;
+    if (author.ownDriver) responderWorkerId = author.workerId;
     authorLabel = author.name;
     authorAgentId = author.agentId;
     envelope = {
@@ -1259,9 +1273,20 @@ async function postToChannelRoot(
     }
   const { seq, inserted: createdAt } = appended;
 
+  // #8221 (QXR = B): a post by the worker's OWN session is a RESPONSE to its delivered wakes, never a check.
+  // `responderWorkerId` is set only when the session's own driver posted through it (a platform admin driving the session, a
+  // person's or `asMe` post, and the platform's own, set none); `stampChannelResponse` takes only the App's team channel of
+  // an unretired worker. The post is the act: a failed stamp is logged and the post kept (it costs one false alarm;
+  // refusing would lose the message). The post is committed by now, so `ctx.db` holds no failed statement of it.
+  if (responderWorkerId) {
+    await stampChannelResponse(ctx.db, responderWorkerId, incarnation.id /* the Channel row id */).catch((error: unknown) => {
+      console.warn('[postToChannelRoot] response stamp failed; the post is kept:', error);
+    });
+  }
+
   // #1061 — a chat message IS a node, so posting one is a write on the team's
   // shared chat memory. This was one of the largest blind spots in the old
-  // instrumentation: `hadron_team_chat_post` created more nodes on a busy day
+  // instrumentation: `amalit_team_chat_post` created more nodes on a busy day
   // than every instrumented write tool combined, and counted for none of it.
   if (!opts.system) {
     nodesUsed(
@@ -2153,9 +2178,12 @@ export const teamChatQueries = {
   },
 };
 
+/** The current schemes' `node:` prefix, in any letter case (a refusal of the legacy `urn:` is deliberate). */
+const CURRENT_NODE_URN_PREFIX = currentUrnTypePrefixPattern('node');
+
 /** #3307: a message instruction uses the SAME Channel read gate as channelMessages, with no cursor write. */
-export async function readableInstructionMessageApp(ctx: Context, ref: string): Promise<string | null> {
-  if (!new RegExp(`^${CURRENT_SCHEME}:node:`, 'i').test(ref)) return null;
+export async function readableInstructionMessageApp(ctx: ContextBase, ref: string): Promise<string | null> {
+  if (!CURRENT_NODE_URN_PREFIX.test(ref)) return null;
   let nodeId: string;
   try { nodeId = (await resolveNodeRef(ctx.db, ref)).id; }
   catch (e) { if (e instanceof NodeNotFoundError || e instanceof AmbiguousLegacyUrnError || e instanceof UrnNotQualifiedError) return null; throw e; }

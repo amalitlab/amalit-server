@@ -299,11 +299,11 @@ describe('#2048 S11a actual mounted MCP result text', () => {
     const urn = `hrn:node:${memoryUrn}:prompt`;
     if (op !== 'create') await source(op === 'replace' ? 'REPLACE_ME' : '{{> part signed}}');
     const [name, args]: [string, Record<string, unknown>] = op === 'create'
-      ? ['hadron_create_node', { urn, name: 'Prompt', role: 'boot-prompt', content: '{{> part signed}}' }]
-      : op === 'update' ? ['hadron_update_node', { urn, content: '{{> part signed}}', description: 'Transport update' }]
-      : op === 'data' ? ['hadron_update_node_data', { nodeUrn: urn, data: { probe: 'transport' } }]
-      : op === 'replace' ? ['hadron_replace_text', { nodeUrns: [urn], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false }]
-      : ['hadron_get_node', { urn }];
+      ? ['amalit_create_node', { urn, name: 'Prompt', role: 'boot-prompt', content: '{{> part signed}}' }]
+      : op === 'update' ? ['amalit_update_node', { urn, content: '{{> part signed}}', description: 'Transport update' }]
+      : op === 'data' ? ['amalit_update_node_data', { nodeUrn: urn, data: { probe: 'transport' } }]
+      : op === 'replace' ? ['amalit_replace_text', { nodeUrns: [urn], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false }]
+      : ['amalit_get_node', { urn }];
     const text = await callMountedTool(name, args);
     const row = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'prompt' } });
     expect(row.content).toBe('{{> part signed}}');
@@ -322,11 +322,11 @@ describe('#2048 S11a replace-text lints every changed boot source or says it did
     const ordinary = Array.from({ length: 121 }, (_, i) => ({ memoryId, loc: `a-ordinary-${String(i).padStart(3, '0')}`, name: `o${i}`, content: 'REPLACE_ME' }));
     await db.node.createMany({ data: ordinary });
     await source('REPLACE_ME', 'z-late-prompt');
-    const text = await callMountedTool('hadron_replace_text', { nodeUrns: [...ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`).slice(0, 20), `hrn:node:${memoryUrn}:z-late-prompt`], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false });
+    const text = await callMountedTool('amalit_replace_text', { nodeUrns: [...ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`).slice(0, 20), `hrn:node:${memoryUrn}:z-late-prompt`], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false });
     expect(text).toContain(`hrn:node:${memoryUrn}:z-late-prompt:`);
     expect(text).toContain('[SIGNING_NOT_CHECKED]');
     expect(text).not.toContain('Lint warnings not checked');
-    const all = await callMountedTool('hadron_replace_text', { nodeUrns: ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`), fields: ['content'], oldText: 'REPLACE_ME', newText: 'DONE', dryRun: false });
+    const all = await callMountedTool('amalit_replace_text', { nodeUrns: ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`), fields: ['content'], oldText: 'REPLACE_ME', newText: 'DONE', dryRun: false });
     expect(all).toContain('Lint warnings not checked for 1 of 101 changed node(s)');
   }, 60_000); // 121 seeded nodes and two mounted MCP sessions: well past the 5s default on a CI runner
 });
@@ -380,7 +380,7 @@ describe('#2048 S11b transport and ambiguity controls', () => {
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, workerId: worker.id, agentId: agent.id, type: 'DEVELOPER' } });
     await db.servedPrompt.create({ data: { id: generateId(), kind: 'BIND', sessionId: session.id, appId: app.id, workerId: worker.id, agentId: agent.id, pointerLevel: 'AGENT', compiledNodeId: compiled.id,
       servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: sha256Hex('expanded'), provenance: [], variables: {} } });
-    const text = await callMountedTool('hadron_get_node', { urn: `hrn:node:${memoryUrn}:boot:compiled` });
+    const text = await callMountedTool('amalit_get_node', { urn: `hrn:node:${memoryUrn}:boot:compiled` });
     expect(text).toContain('[RECOMPILE_AVAILABLE]');
     // No current pointer is needed to lint an immutable record of the open session.
     const got = await (resolvers as any).Worker.promptLintWarnings(worker, {}, { db, userId, roles: [] });

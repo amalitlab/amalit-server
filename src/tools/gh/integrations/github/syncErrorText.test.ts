@@ -4,8 +4,7 @@
  * only a TYPED sync refusal keeps its words. A plain Error, any class not on the list and a thrown non-Error are faults.
  */
 import { describe, expect, it } from 'vitest';
-import { INTERNAL_SYNC_FAILURE, infrastructureFaultText, syncFailureText } from './syncErrorText.js';
-import * as syncErrorText from './syncErrorText.js';
+import { GitSyncRefusalError, INTERNAL_SYNC_FAILURE, infrastructureFaultText, syncFailureText } from './syncErrorText.js';
 import { GitCommandError } from './execGit.js';
 import { GitSourceError } from '../../lib/gitSource.js';
 import { InvalidNodeNameError } from '../localFs/loadGraphFromFs.js';
@@ -54,7 +53,7 @@ describe('#4731 syncFailureText', () => {
 });
 
 describe('#2808 each class that reaches the sync catch, classified', () => {
-  const refusal = (message: string) => new (syncErrorText as unknown as { GitSyncRefusalError: new (m: string) => Error }).GitSyncRefusalError(message);
+  const refusal = (message: string) => new GitSyncRefusalError(message);
 
   it.each([
     ['GitCommandError (fixed text)', () => new GitCommandError(new Error('fatal: https://x-access-token:t@github.com'))],

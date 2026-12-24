@@ -81,6 +81,22 @@
  * | Slot | Filled by | What it does there |
  * |---|---|---|
  * | `personAccessReduced` | `platform` | Ends the session credentials of the workers the person may no longer hold. |
+ *
+ * ## A worker session's credential
+ *
+ * The token step (`middleware/auth.ts`) knows a worker session's credential by its prefix and asks the module above
+ * whether it is live (#1880 S3). Everything else about it is that module's: the session, the hold, the holder's standing,
+ * whether this deployment accepts such credentials yet, and since when. Required: with nobody to ask, the token step
+ * must fail loudly, never read an ended credential as a bad one or a good one. A server without worker sessions fills it
+ * with `async () => ({ live: false, reason: 'unknown' })`.
+ *
+ * **The filler WRITES**: a credential it finds ended is stamped as ended, for good. So it gets the request's own client,
+ * never a transaction that may roll back, and it is asked once per presentation.
+ *
+ * | Slot | Filled by | What it does there |
+ * |---|---|---|
+ * | `checkWorkerSessionCredential` | `platform` | Answers the live credential's session, worker, App and holder, or why it is not live. The reason is for a log, never for the caller. |
+ * | `workerSessionCredentialLiveInTx` | `platform` | Inside an authorized transaction: is the credential still live? Takes every row an end is decided by (sign-in, key, worker, session, the credential) `FOR SHARE` when asked to lock, and writes nothing (#7701 item 2). |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
@@ -105,6 +121,17 @@ export type UserMergeCollisionRow = { kind: string; resourceId: string; rule: st
  * `appId` left out, so the field is present only where it names an App.
  */
 export type UserMergeCollision = Omit<UserMergeCollisionRow, 'appId'> & { appId?: string };
+
+/** Why a presented worker session credential is not live: the closed set, for a log. Never sent to the caller (#7702). */
+export type WorkerSessionCredentialNotLiveReason =
+  | 'unknown' | 'not-accepted-here' | 'session-dormant'
+  | 'session-ended' | 'session-deleted' | 'session-expired' | 'session-rebound' | 'worker-retired' | 'hold-changed'
+  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on';
+
+/** What the module above answers about a presented worker session credential. `reason` never reaches the caller. */
+export type WorkerSessionCredentialAnswer =
+  | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
+  | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
 export interface AuthNeeds {
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
@@ -157,6 +184,17 @@ export interface AuthNeeds {
    * and the outside read would take a second pooled connection for nothing. Throws `AuthoritySnapshotStale`.
    */
   personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null) => Promise<void>;
+
+  // A worker session's credential: see the head of this file.
+  /** `db` is the request's own client and never a transaction: the filler stamps a credential it finds ended. A store fault is thrown, never answered as not live. */
+  checkWorkerSessionCredential: (db: PrismaClient, raw: string) => Promise<WorkerSessionCredentialAnswer>;
+  /**
+   * #7701 item 2: the credential the token step accepted, judged again inside `tx` after the caller's authority anchors
+   * are held (`liveTxContext`), so one that ended while the request waited on a lock commits nothing. With `lock`, every
+   * row an end is decided by is taken `FOR SHARE`, as a presented user key's is; a read-only snapshot passes `false`. It WRITES NOTHING: a
+   * stamp would roll back with the refusal, and the next presentation stamps it.
+   */
+  workerSessionCredentialLiveInTx: (tx: Prisma.TransactionClient, credentialId: string, lock: boolean) => Promise<boolean>;
 }
 
 const previewUnavailable = async (): Promise<never> => {
@@ -180,4 +218,6 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   removeOrganizationChatTools: { required: true },
   endDepartedMemberGrants: { required: true },
   personAccessReduced: { required: true },
+  checkWorkerSessionCredential: { required: true },
+  workerSessionCredentialLiveInTx: { required: true },
 });

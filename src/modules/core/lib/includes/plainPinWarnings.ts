@@ -4,7 +4,7 @@
  * Read only through the caller's history scope; absent/denied history produces
  * no advice. Never follow another includer or decrypt a target to classify it.
  */
-import { withoutRequestCaches, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { withoutRequestCaches, type Context, type ContextBase } from '../../api/graphql/schema/resolvers.helpers.js';
 import { nodeRevisionsScope } from '../../api/graphql/schema/resolvers.query.node.js';
 import { includeUrnTarget } from './includeUrnTarget.js';
 import { includeTagKey } from './writeIncludes.js';
@@ -18,13 +18,15 @@ const WARNING: IncludePinWarning = {
 };
 const OVERSIZE: IncludePinWarning = {
   code: 'content.resolution.oversize',
-  text: 'Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved may be refused; read it with raw: true to get the stored text.',
+  text: 'Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.',
 };
 
 /**
  * hadron-internal#40 (ruling 0197 (3)): a write whose stored text alone is over the resolved-read byte limit WARNS and
  * never refuses. It judges the written text only (no include is followed, nothing is resolved or read), so it needs no
- * access and cannot fail. A body with no template syntax is served as stored and gets no warning.
+ * access and cannot fail. A body with no template syntax is served as stored and gets no warning. The splice charges
+ * the root's literal text against the same limit, so such a read is refused unless removed tag text brings it back
+ * under (hadron-internal#42): "almost always", not "always".
  */
 export function oversizeContentWarnings(content: string | null | undefined): IncludePinWarning[] {
   if (!content?.includes('{{')) return [];
@@ -32,7 +34,7 @@ export function oversizeContentWarnings(content: string | null | undefined): Inc
 }
 
 export async function plainPinWarnings(
-  ctx: Context, source: { memoryId: string }, content: string | null | undefined, storedContent?: string | null,
+  ctx: ContextBase, source: { memoryId: string }, content: string | null | undefined, storedContent?: string | null,
 ): Promise<IncludePinWarning[]> {
   if (!content?.includes('{{>')) return [];
   // Advice runs after commit; pre-write role/memory memos are not a history
@@ -104,22 +106,22 @@ export function renderIncludePinWarnings(warnings: readonly IncludePinWarning[] 
 // Response metadata is held outside the Node object and keyed by the exact
 // request Context. A later query, another target or a reused object in another
 // request cannot inherit it. Ordinary reads never invoke a history lookup.
-const generations = new WeakMap<Context, object>();
-const results = new WeakMap<Context, WeakMap<object, Promise<IncludePinWarning[] | null>>>();
-const collected = new WeakMap<Context, { path: string; pending: Promise<IncludePinWarning[] | null> }[]>();
-const paths = new WeakMap<Context, string>();
-const projections = new WeakMap<Context, WeakMap<object, object>>();
+const generations = new WeakMap<ContextBase, object>();
+const results = new WeakMap<ContextBase, WeakMap<object, Promise<IncludePinWarning[] | null>>>();
+const collected = new WeakMap<ContextBase, { path: string; pending: Promise<IncludePinWarning[] | null> }[]>();
+const paths = new WeakMap<ContextBase, string>();
+const projections = new WeakMap<ContextBase, WeakMap<object, object>>();
 export function resetIncludePinWarnings(ctx: Context): void {
   generations.set(ctx, {});
   results.delete(ctx); collected.delete(ctx); paths.delete(ctx); projections.delete(ctx);
 }
-export function captureIncludePinWarningLifetime(ctx: Context) {
+export function captureIncludePinWarningLifetime(ctx: ContextBase) {
   // `graphql` says whether a GraphQL operation is resolving this write. `path` is a response key and nothing more: it
   // reads `mcp` when there is no operation, so a GraphQL field answered under the key `mcp` has the same path (#7403).
   return { generation: generations.get(ctx), path: paths.get(ctx) ?? 'mcp', graphql: paths.has(ctx) };
 }
 export function attachIncludePinWarnings(
-  ctx: Context, result: object & { memoryId: string }, content: string | null | undefined, storedContent?: string | null, readCtx = ctx, lifetime = captureIncludePinWarningLifetime(ctx),
+  ctx: ContextBase, result: object & { memoryId: string }, content: string | null | undefined, storedContent?: string | null, readCtx = ctx, lifetime = captureIncludePinWarningLifetime(ctx),
 ): void {
   if (lifetime.generation !== generations.get(ctx)) return;
   let perRequest = results.get(ctx);
@@ -147,7 +149,7 @@ export function includePinWarningsFor(ctx: Context, result: object): Promise<Inc
  * never a failed/replayed committed write. No error prose leaves this seam.
  * #40: the oversize warning needs no lookup, so a pin-lookup fault does not drop it. */
 export async function safePlainPinWarnings(
-  ctx: Context, source: { memoryId: string }, content: string | null | undefined, storedContent?: string | null,
+  ctx: ContextBase, source: { memoryId: string }, content: string | null | undefined, storedContent?: string | null,
 ): Promise<IncludePinWarning[] | null> {
   const oversize = oversizeContentWarnings(content);
   try { return [...oversize, ...await plainPinWarnings(ctx, source, content, storedContent)]; }
@@ -155,7 +157,7 @@ export async function safePlainPinWarnings(
 }
 
 /** Preserve response-only advice across the writer's read-audience projection. */
-export function carryIncludePinWarnings(ctx: Context, from: object, to: object): void {
+export function carryIncludePinWarnings(ctx: ContextBase, from: object, to: object): void {
   if (from === to) return;
   let perRequest = projections.get(ctx);
   if (!perRequest) { perRequest = new WeakMap(); projections.set(ctx, perRequest); }

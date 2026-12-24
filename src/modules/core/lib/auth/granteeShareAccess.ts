@@ -11,7 +11,7 @@ import { mcpRequestSessionContext } from '../../../auth/mcp/requestSession.js';
  * a bound or refused session (a worker's call through its holder's credential; cor:agt:050:08, as the owner's own arm
  * left bound sessions on the App and subscription checks, #5773). GraphQL's share fold (`getAccessibleMemoryIds`, both
  * user branches) asks this half alone (Rook's SECURITY P2 on #6774), so a worker session finds no share through
- * `hadron_find_nodes` or `hadron_search` either.
+ * `amalit_find_nodes` or `amalit_search` either.
  */
 export function refusedShareArm(auth: AuthContext): boolean {
   const binding = mcpRequestSessionContext(auth);
@@ -99,4 +99,20 @@ export async function granteeShareAccess(
     select: { userId: true },
   });
   return !!member;
+}
+
+/**
+ * cor:dmo:060:08 (hadron-internal#143): a share works inside the shared memory only; moving, merging or copying content
+ * out of it is the owner's. The one answer every door that takes content out asks, AFTER its own read or write check on
+ * the source. Only a share admits a person other than the owner to read or write a personal memory, so a named user who
+ * is not the owner of a personal source is a share grantee here. A userless principal (a run, a pure App key) has no
+ * share.
+ */
+export const SHARE_TAKE_OUT_REFUSAL = 'Forbidden: only the owner may take content out of a shared memory';
+export async function isShareTakeOut(
+  db: Pick<PrismaClient, 'memory'>, userId: string | null | undefined, sourceMemoryId: string,
+): Promise<boolean> {
+  if (!userId) return false;
+  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
+  return memory?.class === 'personal' && memory.userId !== userId;
 }

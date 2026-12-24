@@ -1,6 +1,6 @@
 /**
  * #3789 (Grants S2a-read; cor:acl:140:05 List, :03 live, :01): the data-layer read of grants for a BOUND WORKER, shared by
- * the GraphQL `grant(ref:)` / `grants` resolvers and the run tool `hadron_list_grants` (#3710), which calls {@link listGrantsForRunAgent} directly and not through the resolver.
+ * the GraphQL `grant(ref:)` / `grants` resolvers and the run tool `amalit_list_grants` (#3710), which calls {@link listGrantsForRunAgent} directly and not through the resolver.
  *
  * Who is a reader is decided by the CALLER (the resolver's gate), which hands this module a {@link GrantReader}: a worker and
  * the App it belongs to. This module owns the row scope, and it is the same for every caller:
@@ -16,15 +16,16 @@
  * The projection is ids and scalars only, with `allows` from S1a's one live function ({@link grantLiveSql}, the database
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { DESCRIBED_ACT_ACTION } from './actText.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
+import { RUN_UNREACHED_ACTIONS } from './actions.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
+import { mergeLinksFrom } from '../../../auth/lib/userMerges.js';
 import { REASON_NOT_RECORDED, type DepartureReason } from './departure.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** A worker reading its own grants, in the App the worker belongs to. */
 export interface GrantReader { appId: string; workerId: string }
@@ -187,9 +188,10 @@ async function readRunAgentGrants(db: Db, reader: GrantRunReader, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  // #6406 (cor:acl:140:06): a described act held by the run's agent reaches that agent's live workers, never its headless runs (only a
-  // worker session can record a use), so the run sees the row but reads that it allows nothing.
-  return { items: rows.map((r) => { const v = view(r); return v.action === DESCRIBED_ACT_ACTION ? { ...v, allows: false } : v; }), total };
+  // #6406, #7737 (cor:acl:140:06): a grant of an action that carries `reachesRuns: false` reaches the agent's live workers, never its
+  // headless runs (a described act and a production read can only be used, and recorded, by a worker session; the staffing and
+  // membership doors refuse a run), so the run sees the row but reads that it allows nothing. The rule reads the action's property.
+  return { items: rows.map((r) => { const v = view(r); return RUN_UNREACHED_ACTIONS.has(v.action) ? { ...v, allows: false } : v; }), total };
 }
 
 const managerAudience = new WeakSet<object>();
@@ -200,12 +202,24 @@ export function isManagerAudience(row: object): boolean { return managerAudience
 const useReaderAudience = new WeakSet<object>();
 /**
  * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): mark a row read by one of the grant's
- * readers under cor:acl:140:05 (whoever manages the App; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
+ * readers under cor:acl:140:05 (whoever manages the App and may read its content; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
  * its notes. A mark on the parent object, as the others are. Fails closed: a row no read marked (the plain record revokeGrant and
  * withdrawGrant hand an issuer or requester who does not manage the App, or any new surface) lists no uses.
  */
 export function markUseReader<T extends object>(row: T): T { useReaderAudience.add(row); return row; }
 export function isUseReader(row: object): boolean { return useReaderAudience.has(row); }
+
+/** #7806: where `id`'s merge chain ends in `next` (source to target), or null when the chain loops (it never ends). */
+function mergeEndOrNull(next: ReadonlyMap<string, string>, id: string): string | null {
+  const seen = new Set<string>();
+  let current = id;
+  while (next.has(current)) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    current = next.get(current)!;
+  }
+  return current;
+}
 
 /** #6518: one recorded use of a grant, scalars only. `detailBlankedByUserId` is carried for the field resolver, which shows it to a manager only. */
 export interface GrantUseView {
@@ -232,13 +246,23 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
     where, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: page.take, skip: page.skip,
     select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
   });
-  // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
-  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
+  // #7806 (ruling QVN = A, cor:api:010:02): a manager reads the account the blanker now is, the end of their merge chain; the sealed id in
+  // the row is never rewritten. An erased account reads null, as an erased revoker does (cor:acl:140:08): the end of the chain must be a live
+  // user, so a merged-away source (soft-deleted too) is followed, not read as erased. A loop (corrupt data: a merge refuses a deleted target)
+  // reads null. Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
+  // `mergeLinksFrom` is transitive (a recursive query that follows every link from these ids to the end of their chains) and ends on a loop
+  // (its UNION drops a row already seen); `user_merges.source_user_id` is the primary key, so a source has one link and `next` is well defined.
+  // The manager may read the surviving account's id by ruling QVN = A, whoever that account is (it is the person who blanked, as the stored
+  // id already was, and the test's target belongs to no org of the App).
   const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
-  const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
+  const next = new Map((blankers.length === 0 ? [] : await mergeLinksFrom(db, blankers)).map((l) => [l.sourceUserId, l.targetUserId]));
+  const survivor = new Map(blankers.map((b) => [b, mergeEndOrNull(next, b)]));
+  const ends = [...new Set([...survivor.values()].filter((u): u is string => u !== null))];
+  const liveEnds = new Set(ends.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: ends }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
     items: rows.map((r) => {
-      const item = { ...r, detailBlankedByUserId: r.detailBlankedByUserId !== null && live.has(r.detailBlankedByUserId) ? r.detailBlankedByUserId : null };
+      const end = r.detailBlankedByUserId === null ? null : survivor.get(r.detailBlankedByUserId);
+      const item = { ...r, detailBlankedByUserId: end != null && liveEnds.has(end) ? end : null };
       return asManager ? markManagerAudience(item) : item;
     }),
     total,

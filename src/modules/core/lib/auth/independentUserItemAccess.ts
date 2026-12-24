@@ -1,7 +1,7 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { getOrgReadableMemoryIds } from './orgReadableMemory.js';
 import { getOrgWritableMemoryIds, getSubscribedWritableMemoryIds } from './orgWritableMemory.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #3280 / cor:dmo:050:09 / ruling0105 A: a user's own level for item-eligible
@@ -19,7 +19,7 @@ import { getOrgWritableMemoryIds, getSubscribedWritableMemoryIds } from './orgWr
  * the user's authority afresh. An empty list judges nothing and issues no query. Omitted, it is the complete set.
  */
 export async function independentUserItemAccess(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   candidateIds?: readonly string[],
   /** #7053: the request's membership memo, when the caller holds one. */

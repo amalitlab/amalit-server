@@ -41,15 +41,15 @@ async function open(session?: string) {
   await (await post({jsonrpc:'2.0',method:'notifications/initialized'},id,session)).text(); return id;
 }
 async function call(id: string, session?: string) {
-  const r=await post({jsonrpc:'2.0',id:rpc++,method:'tools/call',params:{name:'hadron_create_app_memory',arguments:{app:appId,name:`Notes ${rpc}`}}},id,session);
+  const r=await post({jsonrpc:'2.0',id:rpc++,method:'tools/call',params:{name:'amalit_create_app_memory',arguments:{app:appId,name:`Notes ${rpc}`}}},id,session);
   expect(r.status).toBe(200); const raw=await r.text(); const b=JSON.parse(raw.split('\n').find(l=>l.startsWith('data:'))?.slice(5)??raw);
   return b.result;
 }
 it('human succeeds, late worker binding and invalid header refuse, then clean human request succeeds',async()=>{
   const id=await open(); expect((await call(id)).isError).not.toBe(true);
-  for (const session of [bound,generateId()]) {
+  for (const [session,text] of [[bound,'Error: Forbidden'],[generateId(),'[session_not_bound]']] as const) {
     const before=await db.memory.count(); const r=await call(id,session);
-    expect(r).toMatchObject({isError:true,content:[{type:'text',text:'Error: Forbidden'}]});
+    expect(r.isError).toBe(true); expect(r.content[0].text).toContain(text);
     expect(await db.memory.count()).toBe(before);
   }
   expect((await call(id)).isError).not.toBe(true);

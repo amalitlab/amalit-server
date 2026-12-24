@@ -103,11 +103,11 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
     expect(without).not.toBeNull(); expect(withItem).toEqual(without);
     expect(await db.node.count({ where: { memoryId: f.write.id, loc: 'docs:new' } })).toBe(0);
   });
-  it.each(['hadron_get_node', 'hadron_list_nodes', 'hadron_find_nodes', 'hadron_update_node'] as const)('same item/no-item refusal at MCP %s', async tool => {
+  it.each(['amalit_get_node', 'amalit_list_nodes', 'amalit_find_nodes', 'amalit_update_node'] as const)('same item/no-item refusal at MCP %s', async tool => {
     const mcp = createTestableMcpServer(backed.principal);
-    const args = tool === 'hadron_get_node' ? { urn: urn(f.write) }
-      : tool === 'hadron_update_node' ? { urn: urn(f.write), content: 'unauthorized' }
-        : { memoryUrn: `hrn:mem:${f.write.urn}`, ...(tool === 'hadron_find_nodes' ? { query: 'needle3278', mode: 'keyword' } : {}) };
+    const args = tool === 'amalit_get_node' ? { urn: urn(f.write) }
+      : tool === 'amalit_update_node' ? { urn: urn(f.write), content: 'unauthorized' }
+        : { memoryUrn: `hrn:mem:${f.write.urn}`, ...(tool === 'amalit_find_nodes' ? { query: 'needle3278', mode: 'keyword' } : {}) };
     const withItem = await mcp.callToolText(tool, args);
     await db.agentMemoryItem.delete({ where: { agentId_memoryId: { agentId: f.agent.id, memoryId: f.write.id } } });
     expect(withItem).toBe(await mcp.callToolText(tool, args));

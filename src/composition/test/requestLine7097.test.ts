@@ -140,7 +140,7 @@ describe('#7097 GraphQL: one line per request', () => {
     const [line] = await linesOf(r.requestId, 1);
     expect(Object.keys(line).sort()).toEqual([...FIELDS].sort());
     expect(line).toMatchObject({
-      level: 'info', service: 'hadron-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
+      level: 'info', service: 'amalit-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
       op_type: 'query', caller: 'user_key', session: 'none', outcome: 'ok', status: 200, requestId: r.requestId,
     });
     // The context builder's own credential reads count.
@@ -175,11 +175,11 @@ describe('#7097 MCP: one line per tool call', () => {
     expect(await linesOf(init.requestId, 1)).toEqual([expect.objectContaining({ surface: 'mcp', name: 'initialize', caller: 'app_key', outcome: 'ok' })]);
     const headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
 
-    const known = await mcp(toolCall('hadron_create_node', { urn: 'hrn:node:rl.com:mem:a', name: 'a', content: MARK.argument, session: MARK.argument }), appKey, headers);
+    const known = await mcp(toolCall('amalit_create_node', { urn: 'hrn:node:rl.com:mem:a', name: 'a', content: MARK.argument, session: MARK.argument }), appKey, headers);
     expect(known.text).toContain(MARK.argument); // it reached the tool
     const [knownLine] = await linesOf(known.requestId, 1);
     expect(Object.keys(knownLine).sort()).toEqual([...FIELDS].sort());
-    expect(knownLine).toMatchObject({ surface: 'mcp', name: 'hadron_create_node', op_type: 'tools/call', caller: 'app_key', outcome: 'session_not_bound', status: 200 });
+    expect(knownLine).toMatchObject({ surface: 'mcp', name: 'amalit_create_node', op_type: 'tools/call', caller: 'app_key', outcome: 'session_not_bound', status: 200 });
     expect(knownLine.db_ops).toBeGreaterThan(0);
 
     const unknown = await mcp(toolCall(MARK.tool, { a: MARK.argument }), appKey, headers);
@@ -190,10 +190,10 @@ describe('#7097 MCP: one line per tool call', () => {
 
   it('sessionless: a batch of two calls writes two lines, each with its own counts', async () => {
     process.env.MCP_SERVING_MODE = 'sessionless';
-    const r = await mcp([toolCall('hadron_whoami', {}, 1), toolCall('hadron_get_node', { urn: `hrn:node:rl.com:mem:${MARK.argument}` }, 2)], userKey);
+    const r = await mcp([toolCall('amalit_whoami', {}, 1), toolCall('amalit_get_node', { urn: `hrn:node:rl.com:mem:${MARK.argument}` }, 2)], userKey);
     expect(r.status).toBe(200);
     const batch = await linesOf(r.requestId, 2);
-    expect(batch.map((l) => l.name).sort()).toEqual(['hadron_get_node', 'hadron_whoami']);
+    expect(batch.map((l) => l.name).sort()).toEqual(['amalit_get_node', 'amalit_whoami']);
     for (const line of batch) expect(line).toMatchObject({ caller: 'user_key', surface: 'mcp', status: 200 });
     expectNothingPlanted([userKey]);
   });
@@ -243,9 +243,9 @@ describe('#7097 requests refused before any handler still write their line', () 
     expect(await linesOf(unknownMethod.requestId, 1)).toEqual([expect.objectContaining({ name: 'other', outcome: 'METHOD_NOT_FOUND' })]);
 
     if (mode === 'sessionless') {
-      const batch = await mcp([toolCall('hadron_whoami', {}, 5), { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 7 } }], userKey, headers);
+      const batch = await mcp([toolCall('amalit_whoami', {}, 5), { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 7 } }], userKey, headers);
       const lines = await linesOf(batch.requestId, 2);
-      expect(lines.map((l) => [l.name, l.outcome]).sort()).toEqual([['hadron_whoami', 'ok'], ['tools/call (refused)', 'INVALID_PARAMS']]);
+      expect(lines.map((l) => [l.name, l.outcome]).sort()).toEqual([['amalit_whoami', 'ok'], ['tools/call (refused)', 'INVALID_PARAMS']]);
     }
     expectNothingPlanted([userKey]);
   });
@@ -266,7 +266,7 @@ describe('#7097 refusals record their code, caller and session', () => {
     expect(await linesOf(g.requestId, 1)).toEqual([expect.objectContaining({ session: 'refused', outcome: 'SESSION_SUPERSEDED', status: 409 })]);
 
     process.env.MCP_SERVING_MODE = 'sessionless';
-    const m = await mcp(toolCall('hadron_whoami', {}), jwt, { 'x-hadron-session': stale });
+    const m = await mcp(toolCall('amalit_whoami', {}), jwt, { 'x-hadron-session': stale });
     expect(m.status).toBe(409);
     expect(await linesOf(m.requestId, 1)).toEqual([expect.objectContaining({ surface: 'mcp', session: 'refused', outcome: 'SESSION_SUPERSEDED', status: 409 })]);
   });
@@ -288,7 +288,7 @@ describe('#7097 a failing logger changes nothing', () => {
         out.push({ status: r.status, text: normalize(r.text) });
       }
       process.env.MCP_SERVING_MODE = 'sessionless';
-      const m = await mcp(toolCall('hadron_whoami', {}), userKey);
+      const m = await mcp(toolCall('amalit_whoami', {}), userKey);
       out.push({ status: m.status, text: normalize(m.text) });
       delete process.env.MCP_SERVING_MODE;
       return out;
@@ -352,15 +352,15 @@ describe('#7162 a tool call that fails in its handler writes exactly one line, n
       await linesOf(init.requestId, 1);
       headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
     }
-    // hadron_whoami reads the caller's handle for its `signed in as:` line, a read the credential check does not make.
+    // amalit_whoami reads the caller's handle for its `signed in as:` line, a read the credential check does not make.
     const realFindUnique = db.user.findUnique.bind(db.user) as (args: unknown) => Promise<unknown>;
     vi.spyOn(db.user, 'findUnique').mockImplementation(((args: { select?: { handle?: unknown } } | undefined) =>
       args?.select?.handle ? Promise.reject(new Error(`${MARK.argument} the database is gone`)) : realFindUnique(args)) as never);
-    const r = await mcp(toolCall('hadron_whoami', {}, 9), userKey, headers);
+    const r = await mcp(toolCall('amalit_whoami', {}, 9), userKey, headers);
     expect(r.status).toBe(200);
     expect(r.text).toContain('isError');
     const [line] = await linesOf(r.requestId, 1);
-    expect(line).toMatchObject({ surface: 'mcp', name: 'hadron_whoami', op_type: 'tools/call', outcome: 'TOOL_ERROR', status: 200 });
+    expect(line).toMatchObject({ surface: 'mcp', name: 'amalit_whoami', op_type: 'tools/call', outcome: 'TOOL_ERROR', status: 200 });
     expectNothingPlanted([userKey]);
 
     // A call the handler wrapper itself refuses (the SDK answers a JSON-RPC error, as for a refusal before any handler)
@@ -377,9 +377,9 @@ describe('#7162 a tool call that fails in its handler writes exactly one line, n
     const headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
     const first = await mcp({ jsonrpc: '2.0', id: 11, method: 'mk7162/made-up', params: {} }, userKey, headers);
     const second = await mcp({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { arguments: {} } }, userKey, headers);
-    const third = await mcp(toolCall('hadron_whoami', {}, 13), userKey, headers);
+    const third = await mcp(toolCall('amalit_whoami', {}, 13), userKey, headers);
     expect(await linesOf(first.requestId, 1)).toEqual([expect.objectContaining({ name: 'other', outcome: 'METHOD_NOT_FOUND' })]);
     expect(await linesOf(second.requestId, 1)).toEqual([expect.objectContaining({ name: 'tools/call (refused)', outcome: 'INVALID_PARAMS' })]);
-    expect(await linesOf(third.requestId, 1)).toEqual([expect.objectContaining({ name: 'hadron_whoami', outcome: 'ok' })]);
+    expect(await linesOf(third.requestId, 1)).toEqual([expect.objectContaining({ name: 'amalit_whoami', outcome: 'ok' })]);
   });
 });

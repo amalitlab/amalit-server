@@ -8,14 +8,20 @@ import { isPrismaClientError } from '../../../shared/lib/prismaErrors.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
-import { attestationRefusalResult } from '../lib/authoringAttestation.js';
+import { attestationRefusalResult } from '../lib/attestationRefusal.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
-import { concealRefEcho } from '../../../shared/lib/refEcho.js';
+import { concealRefEcho, refusalText } from '../../../shared/lib/refEcho.js';
+import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
+import { EVENT_CODE_REF_RE } from './eventCodeRef.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
+import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
+import { NODE_URN_PREFIX } from '../../../shared/lib/urnScheme.js';
+import { throwOnInvalidEntryCondition } from '../lib/edge-conditions/throwOnInvalidEntryCondition.js';
+import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
 // Use distinctive ORM signatures, not broad words like "query" or "database",
@@ -62,6 +68,37 @@ function moduleRefusalResult(error: unknown): ToolRefusalResult | null {
 /** A refusal is a tool failure, not a success that happens to say "no": isError is set on every one (#1789). */
 export function refusalResult(text: string) {
   return { isError: true as const, ...textResult(text) };
+}
+
+/**
+ * #700: a caught URN library refusal as a tool result. A federated `<urn>@<instance>` is led by its code,
+ * `[federation_not_supported]`; any other refusal keeps its text. The federated answer is the slot `toolRefusal`'s
+ * (#7499; its filler is `composition/mcp/toolRefusals.ts`). #7902: the only one; the composition's tools use it too.
+ */
+export function urnRefusalResult(error: UrnParseError | UrnNotQualifiedError): ToolRefusalResult {
+  return moduleRefusalResult(error) ?? refusalResult(refusalText(error));
+}
+
+/** #700: the `[federation_not_supported]` answer when `error` is the URN library's federation refusal, or null (#7499: the slot answers it). */
+export function federationRefusalResult(error: unknown): ToolRefusalResult | null {
+  return error instanceof UrnParseError || error instanceof UrnNotQualifiedError ? moduleRefusalResult(error) : null;
+}
+
+/**
+ * #700: the `[federation_not_supported]` answer for `ref` when the URN library refuses it as federated, or null. For a
+ * door whose own shape test would otherwise answer a miss, so it is judged first. An event code URN is a flat-v2 type
+ * `parseUrn` does not know, so it is judged by `parseUrnV2`. #7499: `fed`'s `federationRefusalOf`, with the answer the
+ * slot `toolRefusal` gives for the error it finds.
+ */
+export function federatedRefResult(ref: string): ToolRefusalResult | null {
+  if (!ref.includes('@')) return null;
+  try {
+    (EVENT_CODE_REF_RE.test(ref) ? parseUrnV2 : parseUrn)(ref);
+    return null;
+  } catch (err) {
+    if (!(err instanceof UrnParseError)) throw err;
+    return moduleRefusalResult(err);
+  }
 }
 
 /** #4096: the typed `[bad_user_input]` refusal for caller text that cannot be stored (a NUL or unpaired surrogate; field named, value never echoed), or null. */
@@ -219,4 +256,60 @@ export function withToolErrorBoundary(
       return toolFaultResult(error, `${name}:handler`);
     }
   };
+}
+
+// ── the node write tools' refusals (#7499 PR 3: moved from the composition's MCP server) ──
+
+/** A qualified memory address with an explicit empty node loc is a loc error,
+ * rather than an unqualified-ref error. Other malformed refs retain their own
+ * refusal; never put the supplied ref into this message. */
+export function emptyNodeLocRefusal(ref: string, field: string) {
+  const bare = ref.replace(NODE_URN_PREFIX, '');
+  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
+  try { validateLocOrThrow('', field); } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
+    throw e;
+  }
+  return null;
+}
+
+/**
+ * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
+ * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
+ */
+export function codedRefusalText(e: unknown): string {
+  if (!(e instanceof GraphQLError)) return 'Error: refused';
+  const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
+  const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  return [`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n');
+}
+
+/**
+ * #4039 (B4): the MCP form of `throwOnInvalidEntryCondition`: the same code, reason and detail, as the typed refusal text
+ * the tools already use for a coded resolver refusal. Null when the write carries no entry condition or a valid one.
+ */
+export function entryConditionRefusal(loc: string, data: unknown) {
+  try {
+    throwOnInvalidEntryCondition(loc, data);
+    return null;
+  } catch (e) {
+    if (e instanceof GraphQLError) return refusalResult(codedRefusalText(e));
+    throw e;
+  }
+}
+
+// #5203 S3 (#5197 blind F5): a refused NAME answers with the typed `[bad_user_input]` prefix, as an unstorable one does;
+// every other refusal keeps its text.
+export const createMemoryRefusalText = (e: unknown): string =>
+  e instanceof GraphQLError && e.extensions?.code === 'BAD_USER_INPUT'
+    ? `[bad_user_input] ${e.message}`
+    : `Error: ${e instanceof Error ? e.message : 'create failed'}`;
+
+/**
+ * #7499: whether `e` is the message family's refusal of a generic `seq` write (`SEQ_PROTECTED`, raised through
+ * `ownedNodeFamilies`' `orderedBySeq`). Recognised by its code: the class is `platform`'s, and no other refusal carries
+ * that code.
+ */
+export function isSeqProtectedRefusal(e: unknown): e is GraphQLError {
+  return e instanceof GraphQLError && e.extensions?.code === 'SEQ_PROTECTED';
 }

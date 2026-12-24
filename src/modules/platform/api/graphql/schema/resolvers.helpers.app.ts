@@ -5,12 +5,15 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and an App is `platform`'s. The App helpers the memory layer's own gates still call stay in that file for now.
  */
-import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { log } from '../../../../../shared/lib/log/index.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 export const resolveAppRefArg = (
   db: Context['db'],
@@ -190,6 +193,27 @@ export function recordAppAdmission<T extends object>(ctx: Context, app: T, admis
   return app;
 }
 
+/**
+ * cor:acl:110:02: a field that returns an App answers as the App's own read does (`Query.app`: {@link requireAppRead}, and the
+ * admission it names recorded on the copy it returns, so the App's own field gates apply as they do there). The App when the
+ * caller may read it; null when that read refuses, as a missing App would answer. For an answer that was reached through some
+ * other authority (the keys' manager) and must not carry the App along with it. FAILS CLOSED: when the read itself cannot be made
+ * (a database error), the answer is null as well and the error is logged, because the caller of regenerateAppKey reaches this
+ * after the rotation committed and the new raw key is shown once; an error here must not cost them that key.
+ */
+export async function appAsItsOwnReadAnswers<T extends { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null }>(
+  ctx: Context, app: T,
+): Promise<T | null> {
+  if (app.deletedAt) return null; // as Query.app: a deleted App is not there to answer (the read gate does not look at it)
+  try {
+    const admission = await requireAppRead(ctx, app);
+    return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
+  } catch (denied) {
+    if (!isAuthorizationDenial(denied)) log.error({ event: 'app.read_undecided', appId: app.id, err: denied }, 'could not decide the App read; the answer carries no App');
+    return null;
+  }
+}
+
 /** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */
 export function appAdmissionOf(ctx: Context, app: object | null | undefined): AppAdmission | undefined {
   const record = app ? appAdmissions.get(app) : undefined;
@@ -262,7 +286,7 @@ function appTeamSpaceColumnFilter(app: { id: string; organizationId: string | nu
  * The App's tenant (id and organization) for the team-space filters, read from the App row itself, never from a caller.
  * An unknown App answers null and the callers answer nothing (hadron-internal#95).
  */
-async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: string; organizationId: string | null } | null> {
+async function appTenantOf(db: DbClient, appId: string): Promise<{ id: string; organizationId: string | null } | null> {
   return db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } });
 }
 
@@ -303,7 +327,7 @@ async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: stri
  * `getAppTeamSpaceAccess`, which answers the broader ACCESS question.
  */
 export async function resolveAppTeamSpaceMemoryIds(
-  db: Context['db'],
+  db: DbClient,
   appId: string,
 ): Promise<string[]> {
   const app = await appTenantOf(db, appId);
@@ -426,7 +450,7 @@ export function readAllAgentRecordsFromEager(
  * Never admits under impersonation — support sessions are read-only (#875).
  */
 export async function isNonReaderAppMember(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; ownerUserId: string | null },
 ): Promise<boolean> {
   if (ctx.impersonation || !ctx.userId || app.ownerUserId !== null) return false;

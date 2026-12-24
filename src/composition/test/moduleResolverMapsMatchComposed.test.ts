@@ -40,10 +40,25 @@ const FILES: Array<[file: string, maps: number]> = [
   ['src/modules/core/mcp/commentTools.ts', 2],
   ['src/modules/core/mcp/edgeTools.ts', 1],
   ['src/modules/core/mcp/matchPathsTools.ts', 1],
+  ['src/modules/core/mcp/nodeFindTools.ts', 1],
   ['src/modules/core/mcp/objectTools.ts', 2],
   ['src/modules/core/mcp/recoveryTools.ts', 2],
   ['src/modules/core/mcp/scopeTools.ts', 2],
   ['src/modules/core/mcp/signingTools.ts', 2],
+  // #7499 PR 3
+  ['src/modules/core/mcp/bulkWriteTools.ts', 1],
+  ['src/modules/core/mcp/contentValidationTools.ts', 1],
+  ['src/modules/core/mcp/governedDoorTools.ts', 1],
+  ['src/modules/core/mcp/memoryCreateTools.ts', 1],
+  ['src/modules/core/mcp/nodeDataTools.ts', 1],
+  ['src/modules/core/mcp/nodeWriteTools.ts', 1],
+  // #7902 item 8: MCP files that import a module's map and were not listed (edgeWriters.ts moved with #7499's edge tools).
+  ['src/modules/core/mcp/edgeWriters.ts', 1],
+  ['src/modules/platform/mcp/automationPinTools.ts', 2],
+  ['src/modules/platform/mcp/grantTools.ts', 1],
+  ['src/modules/platform/mcp/grantUseTools.ts', 1],
+  ['src/modules/platform/mcp/secretTools.ts', 1],
+  ['src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts', 2],
 ];
 
 const ROOT = new URL('../../../', import.meta.url);

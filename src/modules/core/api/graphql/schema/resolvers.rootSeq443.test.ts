@@ -44,7 +44,7 @@ afterEach(() => vi.restoreAllMocks());
 async function create(surface: string, loc: string, mem = memoryId, memName = 'rootseq443') {
   if (surface === 'graphql') return resolvers.Mutation.createNode(null, { input: { memoryRef: mem, loc, name: loc } }, ctx());
   const srv = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` } as AuthContext);
-  return srv.callToolText('hadron_create_node', { urn: `hrn:node:${orgUrn}:${memName}:${loc}`, name: loc });
+  return srv.callToolText('amalit_create_node', { urn: `hrn:node:${orgUrn}:${memName}:${loc}`, name: loc });
 }
 const seqOf = async (loc: string, mem = memoryId) =>
   (await db.node.findUniqueOrThrow({ where: { loc_memoryId: { memoryId: mem, loc } } })).seq;
@@ -382,19 +382,20 @@ describe('call-site pin #443', () => {
       }
     };
     walk(join(process.cwd(), 'src'));
+    // #7499 PR 3: amalit_create_node moved from the composition's MCP server to core/mcp/nodeWriteTools.ts.
     expect(hits.sort()).toEqual([
-      'src/composition/mcp/server.ts:lockRootSiblings',
       'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts:lockRootSiblings',
+      'src/modules/core/mcp/nodeWriteTools.ts:lockRootSiblings',
       'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts:reserveRootSeqLock',
     ]);
     // The refusal check runs BEFORE the seam's first own lock, on both write surfaces.
-    for (const f of ['src/modules/core/api/graphql/schema/resolvers.mutation.node.ts', 'src/composition/mcp/server.ts']) {
+    for (const f of ['src/modules/core/api/graphql/schema/resolvers.mutation.node.ts', 'src/modules/core/mcp/nodeWriteTools.ts']) {
       const text = readFileSync(join(process.cwd(), f), 'utf8');
       expect(text.split('assertRootAllocationAllowed(tx').length - 1).toBe(1);
     }
     // K keys on the AUTHORITATIVE read, not the pre-transaction probe.
     const gql = readFileSync(join(process.cwd(), 'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts'), 'utf8');
-    const mcp = readFileSync(join(process.cwd(), 'src/composition/mcp/server.ts'), 'utf8');
+    const mcp = readFileSync(join(process.cwd(), 'src/modules/core/mcp/nodeWriteTools.ts'), 'utf8');
     expect(gql).toContain('const autoSeq = authoritative == null && input.seq == null;');
     expect(mcp).toContain('const autoSeq = seq === undefined && pre == null;');
   });

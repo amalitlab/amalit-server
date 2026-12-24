@@ -250,13 +250,13 @@
   "nodeBatch: the base's URNs for every loc, by the reader": {
     "nodes": [],
     "unavailable": [
-      "hrn:node:inherit6153.example:engineer-system:notes:own",
-      "hrn:node:inherit6153.example:engineer-system:nowhere:at-all",
       "hrn:node:inherit6153.example:engineer-system:processes:release",
       "hrn:node:inherit6153.example:engineer-system:tasks:open-pr",
       "hrn:node:inherit6153.example:engineer-system:tasks:ship",
       "hrn:node:inherit6153.example:engineer-system:prompts:boot",
-      "hrn:node:inherit6153.example:engineer-system:prompts:boot-rule"
+      "hrn:node:inherit6153.example:engineer-system:prompts:boot-rule",
+      "hrn:node:inherit6153.example:engineer-system:notes:own",
+      "hrn:node:inherit6153.example:engineer-system:nowhere:at-all"
     ],
     "omitted": [],
     "truncated": false
@@ -396,7 +396,7 @@
     ],
     "hasMore": false
   },
-  "MCP hadron_get_node: the child's URN for processes:release, its edges": {
+  "MCP amalit_get_node: the child's URN for processes:release, its edges": {
     "related": {
       "head": "Related:",
       "lines": [
@@ -414,7 +414,7 @@
       ]
     }
   },
-  "MCP hadron_get_node: the child's own notes:own, its edges": {
+  "MCP amalit_get_node: the child's own notes:own, its edges": {
     "related": null,
     "referencedBy": null
   }

@@ -14,6 +14,7 @@ import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { loadStallInputs, stallCandidates, effectiveWindows, raiseStallAlarm } from '../../../lib/agentTasks/stall.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -50,9 +51,9 @@ async function editRacing(act: (c: Client) => Promise<unknown>, input: Record<st
   const outcome = edit(input, userId).then((value) => ({ value }), (error) => ({ error })).finally(() => { settled = true; });
   const deadline = Date.now() + 5000;
   for (;;) {
-   // Only a backend blocked BY the competing connection counts: an unrelated lock wait cannot release the fixture early.
-   const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-   if (Number(n) > 0) break;
+   // Only a backend waiting behind the competing connection counts (directly or queued behind another waiter, #8117):
+   // an unrelated lock wait cannot release the fixture early.
+   if ((await lockWaitersBehind(db, Number(pid))).size > 0) break;
    if (Date.now() > deadline) throw new Error('the edit never waited on the competing act');
    await new Promise((r) => setTimeout(r, 25));
   }

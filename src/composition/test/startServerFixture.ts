@@ -12,6 +12,7 @@
 import type { Express } from 'express';
 import type { Server } from 'node:http';
 import { createServer } from '../server.js';
+import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 
@@ -19,6 +20,12 @@ import { cleanDb } from '../../shared/test/helpers.js';
 export async function createServerOnCleanDb(): Promise<Express> {
   await cleanDb(db);
   return createServer();
+}
+
+/** Empty the worker database, then build the memory-only server's app (#6899 PR 4), for the same reason. */
+export async function createMemoryOnlyServerOnCleanDb(): Promise<Express> {
+  await cleanDb(db);
+  return createMemoryOnlyServer();
 }
 
 /**

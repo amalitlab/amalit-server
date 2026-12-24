@@ -11,7 +11,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { blockerCycle } from '../../../lib/agentTasks/blockers.js';
 import { previewMatches, type MatchPreview, type PreviewTask } from '../../../lib/agentTasks/matchPreview.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
@@ -35,7 +35,7 @@ function linkChecker() {
   };
 }
 
-async function judgeCall(c: Context, appRef: string, tasks: PreviewItemInput[], distinct: boolean, now: Date): Promise<{ appId: string; judged: PreviewTask[] }> {
+async function judgeCall(c: ContextBase, appRef: string, tasks: PreviewItemInput[], distinct: boolean, now: Date): Promise<{ appId: string; judged: PreviewTask[] }> {
   const inApp = await resolveParticipatedApp(c, appRef);
   requireWritable(c, inApp.app);
   const tx = c.db as Prisma.TransactionClient;
@@ -59,6 +59,10 @@ async function judgeCall(c: Context, appRef: string, tasks: PreviewItemInput[], 
         subject: {
           appId: inApp.app.id, requirements: facts.requirements as Prisma.JsonValue | null, closeSessionWhenDone: p.closeSessionWhenDone, createdByWorkerId: facts.createdByWorkerId,
           runFamily: facts.runSettings?.family, runModel: facts.runSettings?.model, runTier: facts.runSettings?.tier, runEffort: facts.runSettings?.effort,
+          // #6114: what a worker's weight expression would read of the new task once it holds it. `p.references` is the
+          // TaskReference[] the create itself stores (applyTaskCreate), so it is read by `taskWeightFactsOf` as the
+          // stored column is; pinned against the real batch in matcher.taskWeight6114.test.ts (blind review P2).
+          source: p.source ?? null, references: p.references as unknown as Prisma.JsonValue,
         },
       });
     });

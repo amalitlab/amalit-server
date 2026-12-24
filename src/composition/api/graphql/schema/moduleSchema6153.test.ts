@@ -59,7 +59,7 @@ describe('the manifest', () => {
     expect(auth.typeDefs).toBe(authTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.auth)).toBe('/auth/v1/graphql');
     expect(modules).toContain(moduleManifests.auth);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql']);
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', '/core/v1/graphql']); // core's since amalit-server#6898 PR 3
   });
 
   it('a module with no part of the API has no path', () => {
@@ -155,7 +155,7 @@ describe('one resolver for a field, at both endpoints', () => {
       ImpersonationInfo: ['actorUser'],
       ImpersonationSession: ['adminUser', 'isActive', 'organization', 'targetUser'],
       OrgMember: ['role'],
-      Organization: ['hasGithubAppPrivateKey', 'urn'],
+      Organization: ['hasGithubAppPrivateKey', 'members', 'urn'],
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',

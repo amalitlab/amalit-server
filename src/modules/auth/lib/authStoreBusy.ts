@@ -40,11 +40,16 @@
  *   - every other fault (a P2028 that is not the "Unable to start" arm, a known-request or
  *     initialization error that is not P1001 included) is a real fault and keeps today's
  *     generic handling.
+ *
+ * One exception, outside those two resolvers: `platform`'s switch-on transaction of the worker session credential
+ * (`recordCredentialSwitchOn`) turns EVERY P2028 into this error, an expired one included, and its
+ * `lock_timeout` (55P03) too, because that transaction is idempotent and safe to send again (#7702 item 5, #8088).
  */
 import type { Response } from 'express';
 import { GraphQLError } from 'graphql';
 import { faultRequestId, logInternalFault } from '../../../shared/lib/internalFault.js';
-import { Prisma } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../shared/integrations/db/prismaRuntime.js';
 
 /**
  * Fixed prose, so no driver text can ride the message onto the wire. One sentence skeleton, two
@@ -131,7 +136,7 @@ export class AuthStoreBusyError extends GraphQLError {
  */
 export function isPrismaPoolWaitFault(error: unknown): error is Prisma.PrismaClientKnownRequestError {
   return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error instanceof prismaRuntime.PrismaClientKnownRequestError &&
     (error.code === 'P2024' || (error.code === 'P2028' && /unable to start/i.test(error.message)))
   );
 }
@@ -168,9 +173,9 @@ export function isPrismaPoolWaitFault(error: unknown): error is Prisma.PrismaCli
 export function isPrismaStoreUnreachableFault(
   error: unknown,
 ): error is Prisma.PrismaClientKnownRequestError | Prisma.PrismaClientInitializationError {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) return error.code === 'P1001';
+  if (error instanceof prismaRuntime.PrismaClientKnownRequestError) return error.code === 'P1001';
   return (
-    error instanceof Prisma.PrismaClientInitializationError &&
+    error instanceof prismaRuntime.PrismaClientInitializationError &&
     (error.errorCode === 'P1001' || /Can't reach database server/i.test(error.message))
   );
 }
@@ -200,7 +205,7 @@ export function isAuthStoreBusyError(error: unknown): error is AuthStoreBusyErro
 
 /**
  * #4471: the plain-HTTP render of the typed store-busy fault (the `/graphql/schema`, `/reload`,
- * `/sessions/:id/outcome` routes see it via `next(err)`). Like `platform`'s respondSessionSuperseded, a
+ * `/sessions/:id/outcome` routes see it via `next(err)`). Like `platform`'s respondSessionRefused, a
  * typed auth-path fault is not genericized by the #1789 envelope — the caller must see
  * AUTH_STORE_BUSY to back off and resend the same key, not read the generic 500 as "bad key".
  * Unlike the envelope it answers 503 retryable — and (BLIND P2-2) it is no logging blind spot

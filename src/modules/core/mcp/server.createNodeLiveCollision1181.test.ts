@@ -1,13 +1,13 @@
 /**
- * Issue #1181 — MCP `hadron_create_node` REFUSES a live (loc, memoryId) rather
+ * Issue #1181 — MCP `amalit_create_node` REFUSES a live (loc, memoryId) rather
  * than overwriting it.
  *
  * Before this gate, one tool name had two opposite behaviours on the operation
  * that decides whether the node at an address is still the same node:
  *
  *   - GraphQL `createNode` (writeNodeCore mode 'create', spec 039 Phase 0 D1)  → refuses
- *   - runner `hadron_create_node` (src/lib/runner/tools/nodeTools.ts)          → refuses
- *   - MCP `hadron_create_node` (src/mcp/server.ts)                             → OVERWROTE
+ *   - runner `amalit_create_node` (src/lib/runner/tools/nodeTools.ts)          → refuses
+ *   - MCP `amalit_create_node` (src/mcp/server.ts)                             → OVERWROTE
  *
  * ...and the overwriting one is the surface AGENTS drive. The content was
  * recoverable (#976 snapshots it), so the loss was never content — it was
@@ -114,10 +114,10 @@ beforeEach(async () => {
   fx = { admin, outsider, memory, live, ghost };
 });
 
-describe('hadron_create_node — a LIVE loc is refused, not overwritten (#1181)', () => {
+describe('amalit_create_node — a LIVE loc is refused, not overwritten (#1181)', () => {
   it('refuses, and leaves every field of the existing row untouched', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.live.loc}`,
       name: 'A DIFFERENT rule',
       description: 'hijacked',
@@ -143,12 +143,12 @@ describe('hadron_create_node — a LIVE loc is refused, not overwritten (#1181)'
     // states the condition and points at an act this caller can take. The
     // sibling runner tool words it identically, so all three surfaces read alike.
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.live.loc}`,
       name: 'nope',
     });
 
-    expect(text).toMatch(/hadron_update_node/);
+    expect(text).toMatch(/amalit_update_node/);
     expect(text).toContain(fx.live.loc);
   });
 
@@ -156,7 +156,7 @@ describe('hadron_create_node — a LIVE loc is refused, not overwritten (#1181)'
     // The case an absence-assertion cannot see: a gate that refused everything
     // would satisfy "does not overwrite" perfectly.
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:cor:api:010:03`,
       name: 'A brand new rule',
       content: 'new text',
@@ -173,7 +173,7 @@ describe('hadron_create_node — a LIVE loc is refused, not overwritten (#1181)'
 
   it('still RESURRECTS a soft-deleted loc (#543 is not collateral damage)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.ghost.loc}`,
       name: 'Reborn',
       content: 'fresh content',
@@ -193,14 +193,14 @@ describe('hadron_create_node — a LIVE loc is refused, not overwritten (#1181)'
     // The gate sits AFTER canWriteToMemory. If it were hoisted above that check
     // — the obvious "probe first" refactor — an unauthorized caller could map
     // which locs are occupied by diffing the two refusals. Same shape as the
-    // #543 membership-oracle case on hadron_update_node.
+    // #543 membership-oracle case on amalit_update_node.
     const srv = createTestableMcpServer(outsiderAuth());
 
-    const occupied = await srv.callToolText('hadron_create_node', {
+    const occupied = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.live.loc}`,
       name: 'probe',
     });
-    const free = await srv.callToolText('hadron_create_node', {
+    const free = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${fx.memory.urn}:cor:api:999:99`,
       name: 'probe',
     });

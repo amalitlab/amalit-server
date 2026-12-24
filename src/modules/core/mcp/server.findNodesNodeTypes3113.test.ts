@@ -1,5 +1,5 @@
 /**
- * #3113 — `hadron_find_nodes` takes `nodeTypes` and hands it to the same
+ * #3113 — `amalit_find_nodes` takes `nodeTypes` and hands it to the same
  * resolver; its refusals use the shared validator and run before any scope
  * resolution or early return. (createTestableMcpServer bypasses zod, so the
  * malformed-element case is the validator's, not the schema's; the real
@@ -26,9 +26,9 @@ beforeEach(async () => {
   mcp = createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 });
 
-const find = (args: Record<string, unknown>) => mcp.callToolText('hadron_find_nodes', { memoryUrn: memUrn, ...args });
+const find = (args: Record<string, unknown>) => mcp.callToolText('amalit_find_nodes', { memoryUrn: memUrn, ...args });
 
-describe('hadron_find_nodes nodeTypes (#3113)', () => {
+describe('amalit_find_nodes nodeTypes (#3113)', () => {
   it('narrows to the listed types in survey and keyword mode, and a system type lifts only the type default', async () => {
     const survey = await find({ query: '*', nodeTypes: ['task', 'widget'] });
     expect(survey).toContain('m.task');
@@ -68,7 +68,7 @@ describe('hadron_find_nodes nodeTypes (#3113)', () => {
   });
 
   it('the REGISTERED schema accepts null as omitted and still rejects a non-array (zod runs before the handler)', () => {
-    const schema = mcp.toolParamSchema('hadron_find_nodes', 'nodeTypes');
+    const schema = mcp.toolParamSchema('amalit_find_nodes', 'nodeTypes');
     expect(() => schema.parse(null)).not.toThrow();
     expect(() => schema.parse(undefined)).not.toThrow();
     expect(() => schema.parse(['task'])).not.toThrow();

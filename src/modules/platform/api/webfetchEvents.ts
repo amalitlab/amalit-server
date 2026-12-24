@@ -8,7 +8,6 @@
 import type { Express, Request, Response } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
 import { mintAppRun, publishRunRequested, RunLaunchDeniedError } from '../jobs/appRuns.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { safeEqual } from '../../../shared/lib/constantTime.js';
 import { frameUntrustedExternalContent } from '../lib/untrustedContent.js';
 import { redactUrl } from '../../../shared/lib/webUrl.js';
@@ -165,7 +164,7 @@ export async function dispatchWebFetchEvent(event: InboundWebFetchEvent): Promis
 
     // Keep the run unpublished until its dedupe receipt commits in this same
     // transaction. A crash after commit is recovered by the PENDING sweep.
-    const routedRun = await mintAppRun(tx as unknown as PrismaClient, {
+    const routedRun = await mintAppRun(tx, {
       owner: { organizationId: lockedBinding.organizationId }, // #5077: a poll binding is an organization's
       appId: lockedBinding.appId,
       agentId: lockedBinding.agentId,

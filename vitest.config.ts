@@ -2,6 +2,7 @@ import { readRenamedEnv } from './src/shared/lib/renamedEnv.js';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { PARALLEL_DBS, testMaxWorkers } from './src/shared/test/dbWorkers.js';
+import { defaultTestDbUrl } from './src/shared/test/defaultTestDbUrl.js';
 import { commandNamesFiles } from './src/shared/test/slowTestCommand.js';
 import { SLOW_TEST_MODE_ENV, resolveSlowTestMode, slowTestFiles } from './src/shared/test/slowTests.js';
 
@@ -41,16 +42,16 @@ export default defineConfig({
     fileParallelism: PARALLEL_DBS,
     // AMALIT_TEST_MAX_WORKERS caps the fork count on a shared host; unset keeps vitest's default.
     maxWorkers: testMaxWorkers(readRenamedEnv('TEST_MAX_WORKERS')),
-    // slowTestsSetup.ts comes first: its beforeEach skips a left-out test before any other hook does work for it.
-    setupFiles: ['./src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
+    // gitEnvSetup.ts registers no hook, only drops the variables that choose a git repository (#6573), so it can lead.
+    // slowTestsSetup.ts comes first of the hooks: its beforeEach skips a left-out test before any other hook does work for it.
+    setupFiles: ['./src/shared/test/gitEnvSetup.ts', './src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
     // CHECK constraints declared in migrations don't survive `prisma db push`
     // (which is what tests use to set up a fresh schema). Apply them once
     // here, before any test file runs. Per spec 005-agent-subscription FR-014.
     globalSetup: ['./src/shared/test/globalSetup.ts'],
     env: {
       [SLOW_TEST_MODE_ENV]: SLOW_TEST_MODE,
-      DATABASE_URL:
-        process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test',
+      DATABASE_URL: defaultTestDbUrl(),
       DB_PROVIDER: 'postgresql',
       JWT_SECRET: 'test-secret-at-least-32-characters-!!',
       RATE_LIMIT_KEYRING: JSON.stringify({ current: 'test', keys: { test: '1'.repeat(64) } }),
@@ -80,10 +81,24 @@ export default defineConfig({
       HADRON_PORT_FILE: '',
       HADRON_LOG_DETAIL: '',
       HADRON_SLOW_REQUEST_MS: '',
+      HADRON_TRACE_PRISMA_ENGINE: '',
+      // #8039 (F14) — the current name too: readRenamedEnv reads AMALIT_TRACE_PRISMA_ENGINE first and falls back to the
+      // former name only when it is unset or blank, so a dev machine's .env setting either one would otherwise reach the suite.
+      AMALIT_TRACE_PRISMA_ENGINE: '',
       HADRON_MIGRATIONS_REFUSED: '',
       HADRON_COMMIT_SHA: '',
       HADRON_CHAT_ON_COMPLETE_SKIP_METRICS: '',
       HADRON_ASSET_SCAN_AUTO_CLEAN: '',
+      // #8108 — the current names too: readRenamedEnv reads AMALIT_<name> FIRST and the former name only when that is unset or blank, so a
+      // dev machine's .env setting AMALIT_<name> (Prisma loads it into every worker) would reach a test that reads process.env, where CI
+      // (no .env) never sees it. AMALIT_TRACE_PRISMA_ENGINE is pinned by #8105, not here.
+      AMALIT_PORT_FILE: '',
+      AMALIT_LOG_DETAIL: '',
+      AMALIT_SLOW_REQUEST_MS: '',
+      AMALIT_MIGRATIONS_REFUSED: '',
+      AMALIT_COMMIT_SHA: '',
+      AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS: '',
+      AMALIT_ASSET_SCAN_AUTO_CLEAN: '',
       // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
       PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the

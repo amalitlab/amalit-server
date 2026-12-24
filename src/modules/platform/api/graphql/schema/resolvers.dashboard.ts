@@ -30,6 +30,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { lockDashboardLayouts } from '../../../../../shared/lib/dashboardLayoutLock.js';
 import { isPlainObject } from '../../../../core/lib/objectStore.js';
 import { platformNeeds, type UsageActivityBucketSize } from '../../../needs.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
@@ -449,9 +451,15 @@ export const dashboardMutations = {
       // Serialize replace-all writes for THIS user. Without it, two concurrent
       // saves of a previously-empty layout each delete zero rows (no conflicting
       // row lock) and both sets of creates commit → a union with duplicate
-      // positions instead of last-writer-wins (PR #773 review). The transaction-
-      // scoped advisory lock makes the second save wait for the first to commit.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('dashboard_widgets'), hashtext(${userId}))`;
+      // positions instead of last-writer-wins. The transaction-
+      // scoped advisory lock makes the second save wait for the first to commit. An account merge takes the same
+      // lock before it moves tiles (#6799).
+      await lockDashboardLayouts(tx, [userId]);
+      // #8111: a save that waited here behind a merge of this account must not write onto the tombstone, which never
+      // authenticates again (hrn:node:hadronmemory.com:specs:cor:api:010:02). The transaction is READ COMMITTED, so
+      // this read, taken after the wait, sees what the merge committed.
+      const caller = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+      if (!caller || caller.deletedAt) throw unauthenticatedError();
       // Only the caller's own rows are match candidates — an id belonging to
       // another user is indistinguishable from unknown (no capture, no oracle).
       const existing = await tx.dashboardWidget.findMany({

@@ -21,12 +21,20 @@
 //
 // What it leaves, each for its own later step: the lowercase names "hadron" and "hadron-server" everywhere, comments and
 // Markdown included (there they mostly name something that still has that name: the database, a lock key, the JWT issuer,
-// the `[hadron-server]` commit marker, a memory loc, this repository) and, through PROTECT below, URNs and
+// a memory loc, this repository) and, through PROTECT below, URNs and
 // hadronmemory.com (the `ama:` scheme and the us.amalit.ai org root), `hadron_*` names (MCP tools and database objects),
 // `HADRON_*` environment variables, `X-Hadron-*` headers and the `_hadron_csrf` cookie, signature and grant domain tags,
 // every URL, package scopes, other repositories' names, the `.hadron/` sync folder, the Prisma model `HadronServer` and
 // its `hadronServerId` fields (a schema change), prisma/migrations/ (applied migrations are never edited) and the other
 // prisma/*.sql files (their function bodies must equal the migrations': a new migration changes both).
+//
+// Step 6 (amalit-server#8230) renamed the names the running server reports by hand, not through this script: the log,
+// OpenTelemetry, Sentry and NATS service name, the import User-Agent and the default port file all read SERVICE_NAME
+// (src/shared/lib/serviceName.ts); the JWT issuer is renamed in src/modules/auth/auth/jwt.ts and accepts both names for
+// the window. This script does not gain those names: its unit is a token rewritten everywhere, and step 6 needs the
+// opposite, a few former names kept on purpose. src/shared/lib/serviceName8230.test.ts is the "later run catches new
+// uses" check instead: it fails on any `hadron-server` in served code, the Dockerfile or package.json outside a short,
+// reasoned allowlist (#8233 BLIND F2/F3).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';

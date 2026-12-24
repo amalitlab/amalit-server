@@ -15,6 +15,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { isWaitingBehind } from '../../../shared/test/lockWait.js';
 
 function latch() { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -125,9 +126,10 @@ async function run(label: string, R: string, startA: () => Promise<unknown>, sta
           SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
             AND pid=${backendB} AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid
-            AND objid=${key >>> 0}::bigint::oid AND objsubid=1
-            AND ${backendA}=ANY(pg_blocking_pids(${backendB}::int))) AS waiting`;
+            AND objid=${key >>> 0}::bigint::oid AND objsubid=1) AS waiting`;
         expect(waiting).toBe(true);
+        // #8117: B waits behind A, directly or queued behind another waiter.
+        expect(await isWaitingBehind(db, backendA, backendB)).toBe(true);
       }, { timeout: 8000, interval: 10 });
       expect(await holds(backendB, hR)).toBe(false);
       bHoldsD = await holds(backendB, hD);
@@ -149,8 +151,8 @@ describe.each(CASES)('$name', ({ R, expectInverted }) => {
     await mkNode('xsrc1');
     const A = createTestableMcpServer(auth()); const B = createTestableMcpServer(auth());
     const res = await run('S1', R,
-      () => A.callToolText('hadron_create_node', { urn: urn(D), name: 'D', content: 'from create' }),
-      () => B.callToolText('hadron_move_node', { urn: urn('xsrc1'), targetUrn: urn(D) }), D);
+      () => A.callToolText('amalit_create_node', { urn: urn(D), name: 'D', content: 'from create' }),
+      () => B.callToolText('amalit_move_node', { urn: urn('xsrc1'), targetUrn: urn(D) }), D);
     expect(res.hD < res.hR).toBe(expectInverted);
     expect(res.dl, "real callers must not deadlock").toBe(0);
     expect(res.ra.status).toBe("fulfilled");
@@ -161,13 +163,13 @@ describe.each(CASES)('$name', ({ R, expectInverted }) => {
     expect(await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'xsrc1', memoryId: memory.id } } })).toMatchObject({ deletedAt: null });
   }, 60_000);
 
-  it('S2: MCP hadron_move_node onto tombstone R (archiveTombstone, live descendant D) vs GraphQL moveNode D->q', async () => {
+  it('S2: MCP amalit_move_node onto tombstone R (archiveTombstone, live descendant D) vs GraphQL moveNode D->q', async () => {
     await mkNode(R, { deletedAt: new Date(), deletedBy: admin.id });
     const d = await mkNode(D);
     await mkNode('xsrc2');
     const A = createTestableMcpServer(auth());
     const res = await run('S2', R,
-      () => A.callToolText('hadron_move_node', { urn: urn('xsrc2'), targetUrn: urn(R), overwrite: true }),
+      () => A.callToolText('amalit_move_node', { urn: urn('xsrc2'), targetUrn: urn(R), overwrite: true }),
       () => resolvers.Mutation.moveNode(null, { sourceRef: d.id, targetUrn: urn('qdest') }, ctx()), D);
     expect(res.hD < res.hR).toBe(expectInverted);
     expect(res.dl, "real callers must not deadlock").toBe(0);

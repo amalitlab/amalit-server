@@ -125,6 +125,8 @@ describe('the slots of `auth`', () => {
       removeOrganizationChatTools: ['platform'],
       endDepartedMemberGrants: ['platform'],
       personAccessReduced: ['platform'],
+      checkWorkerSessionCredential: ['platform'],
+      workerSessionCredentialLiveInTx: ['platform'],
     });
   });
 });

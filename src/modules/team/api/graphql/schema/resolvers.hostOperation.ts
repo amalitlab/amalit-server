@@ -30,7 +30,7 @@ import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import type { CheckpointWrite } from '../../../lib/contextReset/contextReset.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { pageArgs, pageEnvelope, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   actorManagesApp,
   recordInstructedManagerAct,
@@ -651,7 +651,7 @@ export const hostOperationMutations = {
         notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
       }
-      await storeWorkerTerminals(tx, writes);
+      await storeWorkerTerminals(tx, writes, now);
       // #5704: each alarm's own episode, under the workers' row locks.
       await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
       await recordHostKeyUse(tx, host, 'terminal', { count: stored.length });
@@ -894,7 +894,7 @@ async function issueWorkerStart(
 
 /** cor:agt:070:05 — create or remove a worktree: the holder, the worker it reports to, or whoever manages the App. */
 async function mayIssueWorktreeOp(
-  txCtx: Context,
+  txCtx: ContextBase,
   app: TaskApp,
   actor: TaskActor,
   target: { heldByUserId: string | null; reportsToWorkerId: string | null },
@@ -934,7 +934,7 @@ async function loadRegistrationView(ctx: Context, appId: string, hostId: string)
 }
 
 /** #2213 S3: `page` takes one window of the same `hostId asc` order (unique per App), so a page is a slice of the full list. */
-async function loadRegistrationViews(ctx: Context, appId: string, hostId?: string, page?: { take: number; skip: number }) {
+async function loadRegistrationViews(ctx: ContextBase, appId: string, hostId?: string, page?: { take: number; skip: number }) {
   const regs = await ctx.db.hostRegistration.findMany({
     where: { appId, ...(hostId ? { hostId } : {}) },
     include: { workers: { orderBy: { workerId: 'asc' } } },
@@ -1057,7 +1057,7 @@ export const hostOperationQueries = {
  * Is the caller an App key that has ever been granted host:operate, live or revoked? Such a key is a host key for the
  * listing's refusal, so revoking the scope never opens the App-wide read (#1894; it replaces #1884's host binding).
  */
-async function wasEverHostKey(c: Context): Promise<boolean> {
+async function wasEverHostKey(c: ContextBase): Promise<boolean> {
   const key = appKeyCaller(c);
   return key ? keyEverHeldHostOperate(c.db, key.appKeyId) : false;
 }
@@ -1087,6 +1087,11 @@ export const hostOperationFieldResolvers = {
   HostRegistrationWorker: {
     worker: (w: { workerId: string }, _a: unknown, ctx: Context) => ctx.db.worker.findUnique({ where: { id: w.workerId } }),
   },
+  /** #7479 (item 9): the two lists are read here, from the row, so any reader that returns a `host_key_uses` row gets them. */
+  HostKeyUse: {
+    actions: (row: HostKeyUseListsRow) => hostKeyUseActions(row),
+    operationIds: (row: HostKeyUseListsRow) => hostKeyUseOperationIds(row),
+  },
 };
 
 /**
@@ -1096,19 +1101,21 @@ export const hostOperationFieldResolvers = {
 export async function appKeyHostUses(key: { id: string; appId: string }, a: { first?: number | null }, ctx: Context) {
   const scope = await hostUsesScope(key, ctx);
   const first = Math.min(Math.max(a.first ?? 20, 1), PAGE_MAX);
-  return (await ctx.db.hostKeyUse.findMany({ ...scope, take: first })).map(withActions);
+  return await ctx.db.hostKeyUse.findMany({ ...scope, take: first });
 }
+
+type HostKeyUseListsRow = { action: string; actions: string[] | null; operationId: string | null; operationIds: string[] | null };
 
 /**
  * #6234: a row with no lists (written before #6234, or outside a GraphQL request) reads as its one action and its one
- * operation, so `HostKeyUse.actions` is never empty and `operationIds` holds `operationId` when there is one.
+ * operation, so `HostKeyUse.actions` is never empty and `operationIds` holds `operationId` when there is one. The
+ * `HostKeyUse` field resolvers call these (#7479 item 9).
  */
-function withActions<R extends { action: string; actions: string[] | null; operationId: string | null; operationIds: string[] | null }>(row: R): R & { actions: string[]; operationIds: string[] } {
-  return {
-    ...row,
-    actions: row.actions && row.actions.length > 0 ? row.actions : [row.action],
-    operationIds: row.operationIds && row.operationIds.length > 0 ? row.operationIds : row.operationId ? [row.operationId] : [],
-  };
+function hostKeyUseActions(row: HostKeyUseListsRow): string[] {
+  return row.actions && row.actions.length > 0 ? row.actions : [row.action];
+}
+function hostKeyUseOperationIds(row: HostKeyUseListsRow): string[] {
+  return row.operationIds && row.operationIds.length > 0 ? row.operationIds : row.operationId ? [row.operationId] : [];
 }
 
 /**
@@ -1117,6 +1124,12 @@ function withActions<R extends { action: string; actions: string[] | null; opera
  * Refuses with the same `FORBIDDEN` and text before any host-use row is counted or read, so the paged sibling's `total`
  * reaches exactly the callers the old list already reaches. Order is `usedAt desc, id desc` (total, so pages never
  * overlap or skip).
+ *
+ * #7479 (item 10): these two readers (`appKeyHostUses`, `appKeyHostUsesPage`) are the only code that READS `host_key_uses`
+ * for a caller: the writers are in `hostKey.ts`, the MCP cover checks its own rows by id, and the keep-organizations rule
+ * lists the table as kept by nothing. Both filter by `app_key_id` alone and order by `used_at, id` (the table's key and
+ * its index), so neither reads `actions` or `operation_ids` in a WHERE: no GIN index is needed. Add one if a reader ever
+ * filters on a list (`actions @> ...`); until then it would cost every append for nothing.
  */
 async function hostUsesScope(key: { id: string; appId: string }, ctx: Context) {
   const app = await ctx.db.app.findUnique({ where: { id: key.appId }, select: { id: true, organizationId: true, ownerUserId: true } });
@@ -1142,5 +1155,5 @@ export async function appKeyHostUsesPage(key: { id: string; appId: string }, arg
     ctx.db.hostKeyUse.count({ where: scope.where }),
     ctx.db.hostKeyUse.findMany({ ...scope, take, skip }),
   ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-  return pageEnvelope(items.map(withActions), total, skip);
+  return pageEnvelope(items, total, skip);
 }

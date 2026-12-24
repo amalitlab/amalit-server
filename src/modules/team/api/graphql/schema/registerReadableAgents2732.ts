@@ -1,7 +1,8 @@
 import type { Agent } from '../../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../../auth/lib/auth/orgRole.js';
-import { isPlatformAdmin, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isPlatformAdmin, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { narrowAgentsToCredentialReach } from '../../../../core/lib/auth/credentialReach.js';
 
 export type RosterGateAgent = Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'>;
 
@@ -14,7 +15,7 @@ export type RosterGateAgent = Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'o
  * A database failure propagates; it never becomes an absent candidate.
  */
 export async function registerReadableAgents(
-  c: Context,
+  c: ContextBase,
   agents: Iterable<RosterGateAgent>,
 ): Promise<(agentId: string) => boolean> {
   const rows = new Map([...agents].map(a => [a.id, a]));
@@ -29,13 +30,19 @@ export async function registerReadableAgents(
       })
     : [];
   const readableOrgs = new Set(memberships.filter(m => orgRoleAtLeast(m.role, 'READER')).map(m => m.organizationId));
-  return (agentId: string): boolean => {
-    const a = rows.get(agentId);
-    if (!a || a.deletedAt) return false;
-    if (a.visibility === 'PUBLIC') return true;
+  const holderReads = (a: RosterGateAgent): boolean => {
     if (a.ownerUserId !== null) return !c.impersonation && (platform || (!!c.userId && c.userId === a.ownerUserId));
     // The singular owner-or-org helper applies the platform arm before requireOrgRole.
     if (platform) return true;
     return a.organizationId !== null && readableOrgs.has(a.organizationId);
+  };
+  // hadron-internal#203: the singular gate's credential narrowing, asked once for the Agents the holder's arms admit.
+  const kept = new Set((await narrowAgentsToCredentialReach(c.db, c,
+    [...rows.values()].filter(a => !a.deletedAt && a.visibility !== 'PUBLIC' && holderReads(a)))).map(a => a.id));
+  return (agentId: string): boolean => {
+    const a = rows.get(agentId);
+    if (!a || a.deletedAt) return false;
+    if (a.visibility === 'PUBLIC') return true;
+    return kept.has(a.id);
   };
 }

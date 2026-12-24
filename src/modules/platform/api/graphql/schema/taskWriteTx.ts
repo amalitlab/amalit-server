@@ -20,14 +20,13 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockTaskGraph, lockWakeBudget } from '../../../lib/agentTasks/appLocks.js';
-import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { lockAppReportsTo } from '../../../lib/workerReportsTo.js';
 import { lockStopFence } from '../../../lib/workerWriteNeeds.js';
 import {
-  APP_SELECT, keyMayReadApp, requireWritable, resolveTaskActor, taskError, type TaskActor, type TaskApp,
+  APP_SELECT, requireWritable, resolveTaskActor, taskError, type TaskActor, type TaskApp,
 } from './appAccessGate.js';
 
 /**
@@ -37,16 +36,8 @@ import {
  */
 export type RunCreator = { kind: 'run'; runId: string };
 
-/**
- * #3132 (cor:agt:050:23, :120:03): the App's own key claiming an outside item, its ONE task write. Like `RunCreator`
- * it is not a `TaskActor`, so no read, transition or assignment path ever sees it; only the claim constructs it.
- * `inTaskWriteTx` re-runs the key read gate (`keyMayReadApp`) under the App's shared anchors, so a revocation or an
- * App or org deletion either committed first (refused, nothing written) or waits for the claim.
- */
-export type KeyCreator = { kind: 'appKey'; appKeyId: string };
-
 /** The run is this App's, and still running, judged under the write's locks (a finished run creates nothing). */
-async function requireRunLive(txCtx: Context, app: TaskApp, runId: string): Promise<void> {
+async function requireRunLive(txCtx: ContextBase, app: TaskApp, runId: string): Promise<void> {
   if (app.deletedAt) throw new TaskGateRefused();
   const rows = await txCtx.db.$queryRaw<Array<{ app_id: string; status: string }>>`
     SELECT app_id, status::text AS status FROM app_runs WHERE id = ${runId} FOR SHARE`;
@@ -74,13 +65,13 @@ class TaskGateRefused extends Error {}
 export async function inTaskWriteTx<T>(
   ctx: Context,
   app: TaskApp,
-  actor: TaskActor | RunCreator | KeyCreator,
+  actor: TaskActor | RunCreator,
   refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp) => Promise<T>,
   /**
    * `lockMode: 'exclusive'` for a writer that UPDATEs the anchored App row itself: it cannot upgrade a shared hold
    * without deadlocking its peers. `stopFence` (#2022): the App's stop fence, taken after the anchors and BEFORE the
-   * reportsTo graph lock (src/lib/stopSignals/state.ts, the lock order). Every task write holds it shared, so an
+   * reportsTo graph lock (`team`'s lib/stopSignals/state.ts, the lock order). Every task write holds it shared, so an
    * assignment decision and a stop signal change are ordered; a stop signal writer asks for it exclusive.
    */
   options: {
@@ -88,7 +79,7 @@ export async function inTaskWriteTx<T>(
     stopFence?: 'shared' | 'exclusive';
     taskGraph?: 'shared' | 'exclusive';
     /**
-     * #2162: the workers whose per-worker assignment lock this write takes (src/lib/agentTasks/workerLock.ts), right
+     * #2162: the workers whose per-worker assignment lock this write takes (`platform`'s lib/agentTasks/workerLock.ts), right
      * after the reportsTo graph and BEFORE the app_members and workers rows below, so every task write takes it in
      * one order with the matcher, a session bind and a context reset's steps (Dan, #29368: inside `write()` it would
      * come after the worker row and cycle).
@@ -98,8 +89,8 @@ export async function inTaskWriteTx<T>(
     lockWorkerPool?: Set<string>;
     /**
      * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
-     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
+     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening,
+     * PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
     /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
@@ -122,9 +113,6 @@ export async function inTaskWriteTx<T>(
         if (!fresh) throw new TaskGateRefused();
         if (actor.kind === 'run') {
           await requireRunLive(txCtx, fresh, actor.runId);
-        } else if (actor.kind === 'appKey') {
-          // The same key, still live, of this App and a live org, sending no session: the read gate, re-run locked.
-          if (appKeyCaller(txCtx)?.appKeyId !== actor.appKeyId || !(await keyMayReadApp(txCtx, fresh))) throw new TaskGateRefused();
         } else {
           const again = await resolveTaskActor(txCtx, fresh);
           if (!again || !sameActor(again, actor)) throw new TaskGateRefused();
@@ -145,7 +133,7 @@ export async function inTaskWriteTx<T>(
           await lockStopFence(tx, app.id, options.stopFence ?? 'shared');
           await lockTaskGraph(tx, app.id, options.taskGraph ?? 'shared');
           // #1726: the reportsTo graph, SHARED, before any membership or worker
-          // row (src/lib/workerReportsTo.ts, the lock protocol). The chain arm
+          // row (`platform`'s lib/workerReportsTo.ts, the lock protocol). The chain arm
           // of cor:agt:050:09 then reads a graph no writer can change before
           // this commits.
           await lockAppReportsTo(tx, app.id, 'shared');
@@ -180,7 +168,7 @@ export async function writeInApp<T>(
   app: TaskApp,
   actor: TaskActor,
   refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp, actor: TaskActor) => Promise<T>,
   options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
 ): Promise<T> {
   requireWritable(ctx, app);

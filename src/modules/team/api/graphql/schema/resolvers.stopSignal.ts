@@ -26,7 +26,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   actorManagesApp, inTaskWriteTx, recordInstructedManagerAct, resolveParticipatedApp, resolveTaskActor, resolveTaskWorkerId, taskError, withInstruction,
   type TaskActor, type TaskApp,
@@ -96,7 +96,7 @@ const hostScopeRequired = (): GraphQLError =>
 const scopeForbidden = (): GraphQLError =>
   taskError('STOP_SIGNAL_SCOPE_FORBIDDEN', 'A host key sets or lifts only a HALT, on its own host: no other level, and no WORKER, TEAM or APP scope.', { right: 'host-halt-only' });
 const workerSession = (): GraphQLError =>
-  taskError('APP_MANAGER_REQUIRED', "A worker's session acts with the worker's own rights, which don't include stop signals. Retry with a plain session (hadron_start_session with no worker) as a person who manages the App.", { right: 'manage-app' });
+  taskError('APP_MANAGER_REQUIRED', "A worker's session acts with the worker's own rights, which don't include stop signals. Retry with a plain session (amalit_start_session with no worker) as a person who manages the App.", { right: 'manage-app' });
 
 export type SetTeamStopSignalInput = {
   appRef: string;
@@ -171,7 +171,7 @@ function parseUntil(raw: unknown, now: Date): Date | null {
 const trimmed = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 /** A worker of THIS App that isn't retired, by ref, read on the transaction client; else not found. */
-async function targetWorker(txCtx: Context, appId: string, ref: string): Promise<string> {
+async function targetWorker(txCtx: ContextBase, appId: string, ref: string): Promise<string> {
   const id = await resolveTaskWorkerId(txCtx, appId, ref);
   if (!id) throw targetNotFound();
   const row = await txCtx.db.worker.findUnique({ where: { id }, select: { appId: true, retiredAt: true } });

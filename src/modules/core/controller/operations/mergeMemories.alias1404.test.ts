@@ -28,7 +28,7 @@ const makeNode = (memoryId: string, loc: string) => db.node.create({
 const aliasesFor = (nodeId: string) => db.urnAlias.findMany({
   where: { entityType: 'NODE', entityId: nodeId },
 });
-const merge = (deleteSourceMem = false) => mergeMemoryGraph(db, { ownerLimitCaller: null,
+const merge = (deleteSourceMem = false) => mergeMemoryGraph(db, { ownerLimitCaller: null, authorizeSource: null,
   sourceMemoryId: source.id,
   targetMemoryId: target.id,
   fields: new Set(['CONTENT', 'EDGES']),
@@ -224,14 +224,14 @@ describe('#1404 mergeMemories node aliases', () => {
     expect((await resolvers.Query.node(null, { ref: published }, ctx()))?.id).toBe(node.id);
     expect(await resolvers.Query.node(null, { ref: published }, ctx(sourceReaderId))).toBeNull();
     const mcp = createTestableMcpServer(mcpAuth());
-    expect(await mcp.callToolText('hadron_get_node', { urn: published }))
+    expect(await mcp.callToolText('amalit_get_node', { urn: published }))
       .toContain('body of older-prefix');
-    expect(await mcp.callToolText('hadron_get_nodes', { refs: [published] }))
+    expect(await mcp.callToolText('amalit_get_nodes', { refs: [published] }))
       .toContain('body of older-prefix');
     const readerMcp = createTestableMcpServer(mcpAuth(sourceReaderId));
-    expect(await readerMcp.callToolText('hadron_get_node', { urn: published }))
+    expect(await readerMcp.callToolText('amalit_get_node', { urn: published }))
       .not.toContain('body of older-prefix');
-    expect(await readerMcp.callToolText('hadron_get_nodes', { refs: [published] }))
+    expect(await readerMcp.callToolText('amalit_get_nodes', { refs: [published] }))
       .not.toContain('body of older-prefix');
 
     // The deleted source prefix translates an address; it never grants life

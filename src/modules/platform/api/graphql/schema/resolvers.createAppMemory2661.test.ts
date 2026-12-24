@@ -96,9 +96,9 @@ describe('#2661 new free-standing app memory', () => {
   it('MCP preserves the no-Agent refusal for either tenant kind (#2843)', async () => {
     const auth = { userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` };
     await db.appAgent.deleteMany({where:{appId:app.id}});
-    expect(await createTestableMcpServer(auth).callToolText('hadron_create_app_memory', {app:app.id,name:'No Agent'})).toBe('Error: This App has no Agent installed.');
+    expect(await createTestableMcpServer(auth).callToolText('amalit_create_app_memory', {app:app.id,name:'No Agent'})).toBe('Error: This App has no Agent installed.');
     const own = await db.app.create({data:{name:'Own',urn:'u2661:own',ownerUserId:admin.id}});
-    expect(await createTestableMcpServer(auth).callToolText('hadron_create_app_memory', {app:own.id,name:'Own'})).toBe('Error: This App has no Agent installed.');
+    expect(await createTestableMcpServer(auth).callToolText('amalit_create_app_memory', {app:own.id,name:'Own'})).toBe('Error: This App has no Agent installed.');
     expect(await db.memory.count()).toBe(0);
   });
   it('does not count a deleted Agent as an installation', async () => {
@@ -125,14 +125,14 @@ describe('#2661 new free-standing app memory', () => {
   });
   it('MCP delegates creation and preserves refusal text for all denied principals', async () => {
     const server = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
-    expect(await server.callToolText('hadron_create_app_memory', { app: app.id, name: 'MCP Notes' })).toContain('Memory created:');
+    expect(await server.callToolText('amalit_create_app_memory', { app: app.id, name: 'MCP Notes' })).toContain('Memory created:');
     for (const c of [ctx(member.id), ctx(revoked.id), ctx(outsider.id), ctx(admin.id,{sessionId:generateId()}),
       ctx(admin.id,{impersonation:{orgId:org.id} as any}), ctx(undefined,{appId:app.id}), ctx(admin.id,{clientId:'run:x',appId:app.id})]) {
       const count = await db.memory.count();
       let message = '';
       try { await create(c); } catch (e) { message = (e as Error).message; }
       expect(message).toBe('Forbidden');
-      const text = await createTestableMcpServer(c as any).callToolText('hadron_create_app_memory', { app: app.id, name: 'Refused' });
+      const text = await createTestableMcpServer(c as any).callToolText('amalit_create_app_memory', { app: app.id, name: 'Refused' });
       expect(text).toContain(message);
       expect(await db.memory.count()).toBe(count);
     }

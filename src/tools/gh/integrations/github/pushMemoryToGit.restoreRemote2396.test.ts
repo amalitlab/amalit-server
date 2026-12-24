@@ -399,6 +399,14 @@ describe('pushMemoryToGit — restore-failure log is path-free (#3228)', () => {
   });
 });
 
+/**
+ * #8054: the budget of one `config.lock` case, which creates an organization and a memory, clones a repository, runs a full
+ * push (several `git` subprocesses) and then checks the lock. That takes about 0.4 s here, with the file alone on a quiet host,
+ * and 6.4 s on a loaded CI runner (the first case of the `it.each`, in a full shard), past vitest's 5000 ms default; the budget
+ * is about ten times the slowest CI run seen, so a slow runner does not fail the case.
+ */
+const LOCK_CASE_MS = 60_000;
+
 describe('pushMemoryToGit — a config.lock blocking the restore is preserved (#3228)', () => {
   it.each([0, 20_000])('a config.lock aged %dms survives byte for byte; the publish result stands', async (ageMs) => {
     await setup('existing');
@@ -426,5 +434,5 @@ describe('pushMemoryToGit — a config.lock blocking the restore is preserved (#
     expect(originUrl()).toBe(TOKEN_URL);
     expect(surface(result)).not.toContain(TOKEN);
     assertPathFreeRestoreLog();
-  });
+  }, LOCK_CASE_MS);
 });

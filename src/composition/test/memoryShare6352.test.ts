@@ -23,7 +23,7 @@ import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as getGraphqlAccessibleMemoryIds, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { isShareMoveOut } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { isShareTakeOut } from '../../modules/core/lib/auth/granteeShareAccess.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
@@ -114,8 +114,8 @@ describe('#6352 a person calling as themselves reaches a shared personal memory 
     expect([...batch].sort()).toEqual([freeW.id, freeR.id, inA.id, inB.id].sort());
   });
 
-  it('hadron_list_memories lists each share at the level the gates enforce', async () => {
-    const text = await createTestableMcpServer(signIn(grantee)).callToolText('hadron_list_memories', {});
+  it('amalit_list_memories lists each share at the level the gates enforce', async () => {
+    const text = await createTestableMcpServer(signIn(grantee)).callToolText('amalit_list_memories', {});
     const line = (m: Mem) => text.split('\n').find((l) => l.includes(`${m.urn}**`)) ?? '';
     expect(line(freeW)).toContain('read-write');
     expect(line(inA)).toContain('read-write');
@@ -125,20 +125,20 @@ describe('#6352 a person calling as themselves reaches a shared personal memory 
     expect(text).not.toContain(departedShare.urn);
   });
 
-  it('hadron_get_node reads a shared node and hadron_create_node writes a writer share', async () => {
+  it('amalit_get_node reads a shared node and amalit_create_node writes a writer share', async () => {
     const mcp = createTestableMcpServer(signIn(grantee));
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${freeR.urn}:probe` })).toContain('sentinel6352');
-    const created = await mcp.callTool('hadron_create_node', { urn: `hrn:node:${freeW.urn}:by-grantee`, name: 'by grantee' });
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${freeR.urn}:probe` })).toContain('sentinel6352');
+    const created = await mcp.callTool('amalit_create_node', { urn: `hrn:node:${freeW.urn}:by-grantee`, name: 'by grantee' });
     expect(created).not.toMatchObject({ isError: true });
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: 'by-grantee' } })).toBe(1);
-    const refused = await mcp.callTool('hadron_create_node', { urn: `hrn:node:${freeR.urn}:by-grantee`, name: 'by grantee' });
+    const refused = await mcp.callTool('amalit_create_node', { urn: `hrn:node:${freeR.urn}:by-grantee`, name: 'by grantee' });
     expect(refused).toMatchObject({ isError: true });
     expect(await db.node.count({ where: { memoryId: freeR.id, loc: 'by-grantee' } })).toBe(0);
   });
 
   it('an App selection lists shares made in that App or free-standing; another App\'s share is reached by naming it', async () => {
     const inAppA = signIn(grantee, { appId: appA });
-    const text = await createTestableMcpServer(inAppA).callToolText('hadron_list_memories', {});
+    const text = await createTestableMcpServer(inAppA).callToolText('amalit_list_memories', {});
     expect(text).toContain(freeW.urn);
     expect(text).toContain(freeR.urn);
     expect(text).toContain(inA.urn);
@@ -157,9 +157,9 @@ describe('#6352 a person calling as themselves reaches a shared personal memory 
     expect(await canReadMemory(db, signIn(grantee), freeW.id, EXPLICIT_REF)).toBe(true);
   });
 
-  it('hadron_list_memories labels a share "shared with you", and never the caller\'s own personal memory', async () => {
+  it('amalit_list_memories labels a share "shared with you", and never the caller\'s own personal memory', async () => {
     const own = await personal('own-g', grantee);
-    const text = await createTestableMcpServer(signIn(grantee)).callToolText('hadron_list_memories', {});
+    const text = await createTestableMcpServer(signIn(grantee)).callToolText('amalit_list_memories', {});
     const line = (m: Mem) => text.split('\n').find((l) => l.includes(`${m.urn}**`)) ?? '';
     expect(line(freeW)).toContain('(personal, shared with you, read-write)');
     expect(line(freeR)).toContain('(personal, shared with you, read-only)');
@@ -210,18 +210,18 @@ describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIME
     // The tool calls go in as a sign-in: an MCP tool re-checks a presented key against its row (#1868), which this file has not.
     const mcp = createTestableMcpServer(signIn(grantee));
     for (const m of [freeW, freeR]) {
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${m.urn}:probe` }), m.urn).not.toContain('sentinel6352');
+      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${m.urn}:probe` }), m.urn).not.toContain('sentinel6352');
     }
-    const refused = await mcp.callTool('hadron_create_node', { urn: `hrn:node:${freeW.urn}:after-end`, name: 'after end' });
+    const refused = await mcp.callTool('amalit_create_node', { urn: `hrn:node:${freeW.urn}:after-end`, name: 'after end' });
     expect(refused).toMatchObject({ isError: true });
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: 'after-end' } })).toBe(0);
-    const listed = await mcp.callToolText('hadron_list_memories', {});
+    const listed = await mcp.callToolText('amalit_list_memories', {});
     for (const m of all()) expect(listed, m.urn).not.toContain(m.urn);
 
     await db.memoryShare.updateMany({ where: { granteeId: grantee }, data: { endsAt: new Date('2999-01-01T00:00:00Z') } });
     expect(await canReadMemory(db, who(grantee), freeR.id, EXPLICIT_REF)).toBe(true);
     expect(await canWriteToMemory(db, who(grantee), freeW.id, EXPLICIT_REF)).toBe(true);
-    expect(await createTestableMcpServer(signIn(grantee)).callToolText('hadron_get_node', { urn: `hrn:node:${freeR.urn}:probe` })).toContain('sentinel6352');
+    expect(await createTestableMcpServer(signIn(grantee)).callToolText('amalit_get_node', { urn: `hrn:node:${freeR.urn}:probe` })).toContain('sentinel6352');
   });
 
   it('an impersonation of the grantee is refused (cor:acl:100:03), whatever credential marker it carries', async () => {
@@ -253,9 +253,9 @@ describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIME
 });
 
 describe('#6352 BLIND on #6774: the admin discovery branch', { timeout: CASE_TIMEOUT }, () => {
-  const NO_MATCH = 'No memory matches. Use hadron_list_memories to see what is available.';
+  const NO_MATCH = 'No memory matches. Use amalit_list_memories to see what is available.';
   const runTaskHint = (auth: AuthContext, memory: string) =>
-    createTestableMcpServer(auth).callToolText('hadron_run_task', { memory, task: 'nothing-6352' });
+    createTestableMcpServer(auth).callToolText('amalit_run_task', { memory, task: 'nothing-6352' });
   // An org knowledge memory every caller here can read, so a refused share reads as exactly NO_MATCH (the hint missed
   // a non-empty readable set), never as the empty-set answer.
   const readableElsewhere = () => db.memory.create({
@@ -264,7 +264,7 @@ describe('#6352 BLIND on #6774: the admin discovery branch', { timeout: CASE_TIM
 
   // F1: getAccessibleMemoryIds answers "see all" (null) for a platform role, which leaves out other people's personal
   // memories; runTools' listRunnableMemories adds the caller's shares back, and the row gate decides each.
-  it('a platform admin who is a grantee finds the shared memory by name in hadron_run_task discovery', async () => {
+  it('a platform admin who is a grantee finds the shared memory by name in amalit_run_task discovery', async () => {
     for (const roles of [['ADMIN'], ['OWNER']] as NonNullable<AuthContext['roles']>[]) {
       // The hint resolved to the shared memory itself (exact text): without the share branch the answer is a miss.
       expect(await runTaskHint(signIn(grantee, { roles }), freeW.urn), roles[0]).toBe('No runnable task matching "nothing-6352" in free-w.');
@@ -329,7 +329,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
   });
 
   it('cloneNode: a grantee cannot clone a shared node into another memory; a writer clones inside the shared memory', async () => {
-    const copyOut = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
+    const copyOut = 'Forbidden: only the owner may take content out of a shared memory';
     for (const m of [freeR, freeW]) {
       expect(await refusal(M.cloneNode({}, { sourceRef: `hrn:node:${m.urn}:probe`, targetMemoryRef: mine.id }, gql(grantee))))
         .toEqual({ code: 'FORBIDDEN', message: copyOut });
@@ -343,11 +343,11 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(out.memoryId).toBe(ownerMine.id);
   });
 
-  it('moveNode serves a writer grantee into another memory and refuses a reader; hadron_move_node keeps a grantee inside', async () => {
-    const moveOut = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
-    // MCP: not yet open to a grantee, as before MCP honoured shares.
+  it('moveNode and amalit_move_node keep a reader and a writer grantee inside the shared memory', async () => {
+    const moveOut = 'Forbidden: only the owner may take content out of a shared memory';
+    // MCP (cor:dmo:060:08).
     const mcp = createTestableMcpServer(signIn(grantee));
-    expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${mine.urn}:sub` }))
+    expect(await mcp.callToolText('amalit_move_node', { urn: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${mine.urn}:sub` }))
       .toBe(`${moveOut}.`);
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
     expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
@@ -358,18 +358,23 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     // Inside the shared memory, over both surfaces.
     const inside = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${freeW.urn}:moved` }, gql(grantee));
     expect(inside.memoryId).toBe(freeW.id);
-    expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:moved`, targetUrn: `hrn:node:${freeW.urn}:sub` }))
+    expect(await mcp.callToolText('amalit_move_node', { urn: `hrn:node:${freeW.urn}:moved`, targetUrn: `hrn:node:${freeW.urn}:sub` }))
       .not.toContain('Forbidden');
-    // GraphQL: a writer grantee moves the subtree into their own memory.
-    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee));
-    expect(out.memoryId).toBe(mine.id);
-    expect(await db.node.count({ where: { memoryId: mine.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    // GraphQL (cor:dmo:060:08, hadron-internal#143): a writer grantee cannot move the subtree out either; the owner can.
+    expect(await refusal(M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee))))
+      .toEqual({ code: 'FORBIDDEN', message: moveOut });
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
+    const ownerDest = await personal('owner-dest-gql', owner);
+    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: ownerDest.id }, gql(owner));
+    expect(out.memoryId).toBe(ownerDest.id);
+    expect(await db.node.count({ where: { memoryId: ownerDest.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(0);
   });
 
-  it('isShareMoveOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
+  it('isShareTakeOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
     // Only the share arm admits a person other than the owner to write a personal memory: each other caller that names a
-    // user who is not the owner is refused by canWriteToMemory before a door asks isShareMoveOut.
+    // user who is not the owner is refused by canWriteToMemory before a door asks isShareTakeOut.
     const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
     for (const caller of [
       signIn(stranger), userKey(grantee, { impersonation }), userKey(grantee, { sessionId: generateId() }),
@@ -380,17 +385,17 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
       expect(await canWriteToMemory(db, caller, inA.id, EXPLICIT_REF), JSON.stringify(caller)).toBe(false);
     }
     // The answer itself: a share grantee only, never the owner, a userless caller (a run or a pure App key), or another class.
-    expect(await isShareMoveOut(db, grantee, freeW.id)).toBe(true);
-    expect(await isShareMoveOut(db, owner, freeW.id)).toBe(false);
-    expect(await isShareMoveOut(db, null, freeW.id)).toBe(false);
-    expect(await isShareMoveOut(db, grantee, mine.id)).toBe(false);
-    expect(await isShareMoveOut(db, stranger, privateShared.id)).toBe(false);
+    expect(await isShareTakeOut(db, grantee, freeW.id)).toBe(true);
+    expect(await isShareTakeOut(db, owner, freeW.id)).toBe(false);
+    expect(await isShareTakeOut(db, null, freeW.id)).toBe(false);
+    expect(await isShareTakeOut(db, grantee, mine.id)).toBe(false);
+    expect(await isShareTakeOut(db, stranger, privateShared.id)).toBe(false);
     // The owner moves out through either personal credential, over MCP. The key is a real row: an MCP door may re-check a
     // presented key against it (#1868), so a made-up id would test a key that does not exist.
     const ownerDest = await personal('owner-dest-mcp', owner);
     const { userApiKey } = await mintUserApiKey(db, { userId: owner, createdBy: owner, label: null, issuedVia: 'portal' });
     for (const [who, loc] of [[signIn(owner), 'sub'], [userKey(owner, { apiKeyId: userApiKey.id }), 'probe']] as const) {
-      const text = await createTestableMcpServer(who).callToolText('hadron_move_node',
+      const text = await createTestableMcpServer(who).callToolText('amalit_move_node',
         { urn: `hrn:node:${freeW.urn}:${loc}`, targetUrn: `hrn:node:${ownerDest.urn}:${loc}` });
       expect(await db.node.count({ where: { memoryId: ownerDest.id, loc, deletedAt: null } }), text).toBe(1);
     }
@@ -410,21 +415,21 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
   });
 
   it('over MCP a writer grantee manages nothing: lock and unlock answer not found, and no tool deletes, renames or shares', async () => {
-    // MCP has no tool that deletes, renames or shares a memory; hadron_lock_memory and hadron_unlock_memory are the only
+    // MCP has no tool that deletes, renames or shares a memory; amalit_lock_memory and amalit_unlock_memory are the only
     // memory-level manage doors, and they ask for the owner, not for write access.
-    for (const tool of ['hadron_lock_memory', 'hadron_unlock_memory']) {
-      const args = tool === 'hadron_unlock_memory' ? { memoryUrn: freeW.urn, passphrase: 'not-the-owner-6352' } : { memoryUrn: freeW.urn };
+    for (const tool of ['amalit_lock_memory', 'amalit_unlock_memory']) {
+      const args = tool === 'amalit_unlock_memory' ? { memoryUrn: freeW.urn, passphrase: 'not-the-owner-6352' } : { memoryUrn: freeW.urn };
       expect(await createTestableMcpServer(signIn(grantee), { sessionId: `grantee-${tool}` }).callToolText(tool, args), tool)
         .toBe('Memory not found.');
     }
     // Control: the owner passes the same gate and reaches the memory (it is not encrypted).
     expect(await createTestableMcpServer(signIn(owner), { sessionId: 'owner-unlock' })
-      .callToolText('hadron_unlock_memory', { memoryUrn: freeW.urn, passphrase: 'any-6352' }))
+      .callToolText('amalit_unlock_memory', { memoryUrn: freeW.urn, passphrase: 'any-6352' }))
       .toBe(`Memory "${freeW.urn}" is not encrypted.`);
     // Every memory-level tool, so a new one (a delete, rename or share door) fails here until it is pinned for a grantee.
     expect(createTestableMcpServer(signIn(owner)).toolNames().filter((t) => /memor(y|ies)/.test(t)).sort()).toEqual([
-      'hadron_create_app_memory', 'hadron_create_memory', 'hadron_list_memories',
-      'hadron_lock_memory', 'hadron_set_active_memory', 'hadron_unlock_memory',
+      'amalit_create_app_memory', 'amalit_create_memory', 'amalit_list_memories',
+      'amalit_lock_memory', 'amalit_set_active_memory', 'amalit_unlock_memory',
     ]);
   });
 
@@ -432,7 +437,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const target = await db.node.create({ data: { id: generateId(), memoryId: mine.id, loc: 'into', name: 'into', content: 'mine' } });
     const src = await db.node.findFirstOrThrow({ where: { memoryId: freeR.id, loc: 'probe' } });
     expect(await refusal(M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee))))
-      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share' });
+      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: only the owner may take content out of a shared memory' });
     expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toBe('mine');
     const ownerTarget = await db.node.create({
       data: { id: generateId(), memoryId: (await personal('owner-into', owner)).id, loc: 'into', name: 'into', content: 'own' } });
@@ -451,19 +456,19 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
 });
 
 // QA (Colin) F1 on #6774 at 681cb6c7: GraphQL's getAccessibleMemoryIds had no share fold in its platform admin branch, and
-// MCP hadron_find_nodes (through Query.findNodes) and hadron_search take their scope from it, so an admin grantee found a
+// MCP amalit_find_nodes (through Query.findNodes) and amalit_search take their scope from it, so an admin grantee found a
 // share through discovery only. The admin branch now folds the caller's live shares exactly as the branch for every other
 // user does (one helper).
 describe('#6352 QA on #6774: an admin grantee finds a share through node search and global search', { timeout: CASE_TIMEOUT }, () => {
   const call = (auth: AuthContext, tool: string, args: Record<string, unknown>) => createTestableMcpServer(auth).callToolText(tool, args);
   const adminOf = (userId: string, extra: Partial<AuthContext> = {}) => signIn(userId, { roles: ['ADMIN'], ...extra });
   const finds = async (auth: AuthContext) => ({
-    findAll: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
-    findOne: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
-    // hadron_search matches literal substrings of names and locs, not body text: the fixture's nodes are named 'probe'.
-    search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
+    findAll: await call(auth, 'amalit_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
+    findOne: await call(auth, 'amalit_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
+    // amalit_search matches literal substrings of names and locs, not body text: the fixture's nodes are named 'probe'.
+    search: await call(auth, 'amalit_search', { query: 'probe', limit: 50 }),
     // Jake's LOCAL F2: the list surface, which takes the same accessible set.
-    list: await call(auth, 'hadron_list_nodes', { memoryUrn: `hrn:mem:${freeR.urn}` }),
+    list: await call(auth, 'amalit_list_nodes', { memoryUrn: `hrn:mem:${freeR.urn}` }),
   });
   const gqlIds = (auth: AuthContext, onlyMemoryId?: string) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context, onlyMemoryId);
   // GraphQL findNodes itself, as the portal calls it: the memories of its hits.
@@ -508,16 +513,16 @@ describe('#6352 QA on #6774: an admin grantee finds a share through node search 
 });
 
 // SECURITY (Rook) P2 on #6774 at ddc5dc42, Wolfgang's ruling: GraphQL's share fold asked only `userId && !impersonation`,
-// so a worker-bound or refused session of a grantee, admin-held or not, found a share's nodes through hadron_find_nodes and
-// hadron_search (both take their scope from GraphQL's getAccessibleMemoryIds), against the PR's rule that a bound session
+// so a worker-bound or refused session of a grantee, admin-held or not, found a share's nodes through amalit_find_nodes and
+// amalit_search (both take their scope from GraphQL's getAccessibleMemoryIds), against the PR's rule that a bound session
 // gets no share arm. The fold now asks the refusal half of MCP's principal rule (`refusedShareArm`) for both user branches,
 // from one helper; the credential half stays MCP's, since GraphQL also runs on contexts the server builds for a person.
 describe('#6352 SECURITY on #6774: a bound or refused session finds no share through node search or global search', { timeout: CASE_TIMEOUT }, () => {
   const call = (auth: AuthContext, tool: string, args: Record<string, unknown>) => createTestableMcpServer(auth).callToolText(tool, args);
   const finds = async (auth: AuthContext) => ({
-    findAll: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
-    findOne: await call(auth, 'hadron_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
-    search: await call(auth, 'hadron_search', { query: 'probe', limit: 50 }),
+    findAll: await call(auth, 'amalit_find_nodes', { query: 'sentinel6352', allMemories: true, limit: 50 }),
+    findOne: await call(auth, 'amalit_find_nodes', { query: 'sentinel6352', memoryUrn: `hrn:mem:${freeR.urn}` }),
+    search: await call(auth, 'amalit_search', { query: 'probe', limit: 50 }),
   });
   const gqlIds = (auth: AuthContext, onlyMemoryId?: string) => getGraphqlAccessibleMemoryIds({ db, ...auth } as unknown as Context, onlyMemoryId);
   const gqlFind = async (auth: AuthContext) => new Set((await resolvers.Query.findNodes(null, { query: 'sentinel6352', limit: 50 }, { db, ...auth } as unknown as Context))

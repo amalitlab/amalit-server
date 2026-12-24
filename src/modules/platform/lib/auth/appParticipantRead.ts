@@ -1,11 +1,13 @@
 /** #3332: existing App participation gates, extracted without body changes. */
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { ROLE_ORDER } from '../../../auth/lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../auth/lib/auth/requireOrgRole.js';
+// Static: sessionCredentialReach.ts imports types only, so no cycle. (memoryAccessRules.ts loads its rule bodies lazily for its own load cost.)
+import { sessionCredentialReachesApp } from './sessionCredentialReach.js';
 
 // #6153: `requireOrgRole` moved to `auth/lib/auth/requireOrgRole.ts` (all it reads is `auth`'s); re-exported so existing
 // importers are unchanged.
@@ -37,10 +39,17 @@ export { requireOrgRole };
  * what this returns.
  */
 export async function isAppParticipant(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   if (!ctx.userId) return false;
+  // #1880 (S4, QMG A): a worker session's credential takes part only in Apps of its own App's owner, whatever its holder
+  // takes part in; the bound is the credential's, as the one below is impersonation's. (A post in another team's chat
+  // is judged as the holder alone by the team-chat path, cor:agt:020:04.)
+  // A credential with a blank id is one too: it is refused (it reaches nothing), never read as no credential (#7701, blind P3).
+  if (ctx.workerCredential) {
+    if (!(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
+  }
   if (app.ownerUserId !== null) {
     // spec 047 + cor:acl:010:01 (Holger "A", #8151/#8155, #1764): a user-owned App admits its owner and every
     // AppMember at any role, and nobody else. The App has no org, so no org arm exists and no platform-admin arm either
@@ -117,7 +126,7 @@ export async function isAppParticipant(
  * Used by the served-prompt read (`readAgentServedBootPrompt`); `isAppParticipant` and the pointer fields are unchanged.
  */
 export async function mayReadAsAppParticipant(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   // A run first: an on-behalf-of run carries its person's userId, so a userId check alone can't tell it from that person.

@@ -28,6 +28,7 @@ function fixture() {
       if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(dir);
       if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
       if (a[0] === 'rev-parse') return ok(main);
+      if (a[0] === 'ls-tree') return ok('');
       if (a[0] === 'status') return ok(clean ? '' : ' M source.ts');
       if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
       if (a[0] === 'fetch') { fetched = true; return ok(); }
@@ -129,7 +130,7 @@ it('invalidates an older receipt immediately before an actual failed push', asyn
   const f = fixture(); writeFileSync(join(f.dir, PUSH_STATE_FILE), JSON.stringify({ verified: true, batchHead: 'f'.repeat(40) }));
   const old = f.run.getMockImplementation()!;
   f.run.mockImplementation((cmd, args) => cmd === 'git' && args[2] === 'push' ? { code: 1, stdout: '', stderr: 'non-fast-forward' } : old(cmd, args));
-  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/PUSH OUTCOME UNCONFIRMED/);
+  await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/PUSH NOT PUBLISHED/);
   expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false); expect(pushes(f)).toHaveLength(1);
 });
 
@@ -228,7 +229,7 @@ describe('#5906 review regression pins', () => {
     const f = fixture(); const old = f.run.getMockImplementation()!;
     f.run.mockImplementation((cmd, args) => cmd === 'git' && args[2] === 'push' ? { code: 1, stdout: '', stderr: 'ruleset rejected https://user:pass@github.com/org/repo?token=secret ghp_123456 Authorization: Bearer abcdef' } : old(cmd, args));
     let message = ''; try { await pushTrain({ ...f.options, push: true }); } catch (e) { message = String(e); }
-    expect(message).toMatch(/PUSH.*UNCONFIRMED|PUSH.*UNKNOWN/); expect(message).toContain('ruleset rejected');
+    expect(message).toMatch(/PUSH NOT PUBLISHED/); expect(message).toContain('ruleset rejected');
     for (const secret of ['user:pass', 'token=secret', 'ghp_123456', 'Bearer abcdef']) expect(message).not.toContain(secret);
     expect(existsSync(join(f.dir, PUSH_STATE_FILE))).toBe(false);
     expect(existsSync(join(f.dir, 'merge-train-test.lock'))).toBe(false);

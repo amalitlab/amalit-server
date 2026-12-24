@@ -21,6 +21,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../shared/test/lockWait.js';
 import { REQUESTS, ask, seedWorld, server, type Caller, type World } from './dbOpsBudget7101.fixture.js';
 
 const SLOW_MS = 600_000;
@@ -60,9 +61,9 @@ async function hold(lockSql: string, params: unknown[] = []): Promise<{ released
     try {
       await new Promise((r) => setTimeout(r, HOLD_MS));
       // The positive control: some other backend is waiting on this transaction's lock, so the write under test was held by it.
-      const { rows } = await pg.query<{ waiting: string }>(
-        'SELECT count(*) AS waiting FROM pg_stat_activity WHERE pg_backend_pid() = ANY (pg_blocking_pids(pid))');
-      if (Number(rows[0]!.waiting) < 1) throw new Error('the hold blocked nobody: the write under test never waited on the lock');
+      // #8117: behind this backend directly or queued behind another waiter (the waits-for closure).
+      const { rows: [{ pid }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
+      if ((await lockWaitersBehind(pg, pid)).size < 1) throw new Error('the hold blocked nobody: the write under test never waited on the lock');
       await pg.query('COMMIT');
     } finally {
       await pg.end().catch(() => undefined);

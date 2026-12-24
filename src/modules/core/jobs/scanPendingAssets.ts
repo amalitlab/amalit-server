@@ -40,6 +40,7 @@ import { decryptStorageKey } from '../lib/asset/encryption.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { logAssetEvent } from '../lib/asset/audit.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Recheck cadence for rows the sweep cannot decrypt (encrypted memory,
  * no cached session key). Short and constant: a session key can appear
@@ -146,6 +147,9 @@ export async function runAssetScanSweep(
   return outcome;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const ASSET_SCAN_SWEEP_JOB = 'asset-scan-sweep';
+
 /**
  * Run the scan sweep on an interval for the server's lifetime. Same
  * timer shape as startAssetJanitorLoop, plus an in-flight guard: a
@@ -166,7 +170,7 @@ export function startAssetScanSweepLoop(
     if (inFlight) return;
     inFlight = true;
     try {
-      const o = await runAssetScanSweep(db);
+      const o = await runJobPass(ASSET_SCAN_SWEEP_JOB, () => runAssetScanSweep(db));
       if (o.cleaned > 0 || o.blocked > 0 || o.inconclusive > 0 || o.purged > 0) {
         // eslint-disable-next-line no-console
         console.log(

@@ -105,7 +105,7 @@ export const RANKED_TASK_LIST_MAX = 10;
 export type AgentProcessKind = 'STARTS' | 'INVOLVED';
 export type AgentProcessEntry = { node: ListedNode; kind: AgentProcessKind; trigger: string | null };
 
-type Db = PrismaClient;
+import { requireClient, type DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The Agent as the lists need it, after the read gate. */
 type GatedAgent = {
@@ -288,6 +288,8 @@ export function assertAgentTaskSearch(search: AgentTaskSearch): void {
  */
 export async function listAgentTasks(db: Db, auth: AuthContext, agentId: string, ref: string, search: AgentTaskSearch = {}): Promise<AgentTaskEntry[]> {
   assertAgentTaskSearch(search);
+  // Ranking needs a full client (#7771 BLIND N2): refuse a transaction here, at the call, not later inside `rank`.
+  if (search.phrase != null) requireClient(db);
   const tasks = await openAgentTasks(db, auth, agentId, ref);
   if (search.phrase == null) return tasks.entries; // byte-identical legacy list
   // The ranker judges the same TRIMMED phrase the validation above refused at (#5408, Baylor's F3: noted as
@@ -326,7 +328,7 @@ export async function openAgentTasks(db: Db, auth: AuthContext, agentId: string,
   const agent = await gatedAgent(db, auth, agentId, ref);
   const ctx = await agentContext(db, agent);
   const entries = await tasksOf(db, auth, agent, ctx);
-  return { entries, rank: (phrase: string) => matchAgentTasks(db, auth, agent, ctx, entries, phrase) };
+  return { entries, rank: (phrase: string) => matchAgentTasks(requireClient(db), auth, agent, ctx, entries, phrase) };
 }
 
 /**
@@ -344,7 +346,7 @@ export async function openAgentTasks(db: Db, auth: AuthContext, agentId: string,
  * Never logs the phrase or a task.
  */
 export async function matchAgentTasks(
-  db: Db,
+  db: PrismaClient,
   auth: AuthContext,
   agent: GatedAgent,
   ctx: Awaited<ReturnType<typeof agentContext>>,

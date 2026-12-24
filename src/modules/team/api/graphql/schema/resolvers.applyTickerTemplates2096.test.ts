@@ -158,6 +158,17 @@ describe('#7753 a name that holds an underscore or a dot still gets a valid slug
   });
 });
 
+describe('#7794 two generated names that map to one slug in one batch', () => {
+  it('`Run_once` and `Run.once` differ as names but both slug to `run-once-ana`: the second created takes the `-2` suffix', async () => {
+    const { worker } = await preS8Worker('Ana', [['Run_once'], ['Run.once']]);
+    const r = await apply(worker.id);
+    expect(r.created).toHaveLength(2);
+    const tickers = await liveTickers();
+    expect(tickers.map((t) => t.name).sort()).toEqual(['Run.once · Ana', 'Run_once · Ana']);
+    expect(tickers.map((t) => t.slug).sort()).toEqual(['run-once-ana', 'run-once-ana-2']);
+  });
+});
+
 describe('#2096 name clash, floor and cap are all-or-nothing', () => {
   it('pin 4: a hand-built live ticker with a would-be generated name refuses the whole call, zero rows', async () => {
     const { worker } = await preS8Worker();
@@ -165,6 +176,16 @@ describe('#2096 name clash, floor and cap are all-or-nothing', () => {
     const before = await snapshot();
     expect(await refusal(apply(worker.id))).toBe('TICKER_NAME_TAKEN');
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('#7815: a hand-built name that matches the would-be generated name only as a wildcard does not clash; a case twin still does', async () => {
+    const { worker } = await preS8Worker('Iris', [['Run_once']]);
+    await M.createTicker({}, { appRef: appId, input: { name: 'Run-once · Iris', cadenceSeconds: 900 } }, admin);
+    expect((await apply(worker.id)).created.map((c: any) => c.ticker.name)).toEqual(['Run_once · Iris']);
+    const other = await cast('Juno');
+    await declare('Pct%');
+    await M.createTicker({}, { appRef: appId, input: { name: 'PCT% · JUNO', cadenceSeconds: 900 } }, admin);
+    expect(await refusal(apply(other.id))).toBe('TICKER_NAME_TAKEN');
   });
 
   it('pin 5: a missing set that would pass the live cap refuses the whole call; a below-floor template is created at the floor', async () => {

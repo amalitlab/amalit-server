@@ -4,7 +4,7 @@
  * These pin both halves of that distinction.
  */
 import { describe, it, expect } from 'vitest';
-import { splitNodeUrnTolerant } from './splitNodeUrnTolerant.js';
+import { dataFragmentParentRef, splitNodeUrnTolerant } from './splitNodeUrnTolerant.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 
 describe('splitNodeUrnTolerant', () => {
@@ -31,6 +31,11 @@ describe('splitNodeUrnTolerant', () => {
       fragment: 'data',
       literalLoc: 'cor:urn#data',
     });
+  });
+
+  it('offers a literalLoc only for a registered fragment, so only #data reaches a read\'s parent fallback (#8194, #8235)', () => {
+    expect(splitNodeUrnTolerant('hrn:node:acme.com:specs:processes:release#data').literalLoc).toBe('processes:release#data');
+    expect(splitNodeUrnTolerant('hrn:node:acme.com:specs:processes:release#x').literalLoc).toBeUndefined();
   });
 
   it('offers no literalLoc when there is no fragment to reinterpret', () => {
@@ -62,5 +67,30 @@ describe('splitNodeUrnTolerant', () => {
     expect(() => splitNodeUrnTolerant('hrn:edge:acme.com:specs:a:b#data')).toThrow();
     expect(() => splitNodeUrnTolerant('hrn:node:BAD SEG#data')).toThrow();
     expect(() => splitNodeUrnTolerant('hrn:node:acme.com#data')).toThrow();
+  });
+});
+
+// #6641: the parent address a READ of `<node>#data` falls back to. Only a URN whose one fragment is exactly `data` has one;
+// every form the strict split refuses (an unregistered, repeated, upper-case or empty fragment) has none.
+describe('dataFragmentParentRef', () => {
+  const base = 'hrn:node:acme.com:kb:';
+  it.each([
+    ['a#data', `${base}a`],
+    ['p:q#data', `${base}p:q`],
+    ['a', null],
+    ['a#x', null],
+    ['a#b#data', null],
+    ['a#data#data', null],
+    ['a#DATA', null],
+    ['a#', null],
+  ])('%s -> %s', (loc, parent) => {
+    expect(dataFragmentParentRef(`${base}${loc}`)).toBe(parent);
+  });
+
+  it('a PK, a bare loc and a malformed ref have no parent address', () => {
+    expect(dataFragmentParentRef('01a2a2a2708e714c909ab1b9b332cfb3')).toBeNull();
+    expect(dataFragmentParentRef('kb:a#data')).toBeNull();
+    expect(dataFragmentParentRef('nonsense#data')).toBeNull();
+    expect(dataFragmentParentRef('hrn:node:acme.com#data')).toBeNull();
   });
 });

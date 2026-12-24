@@ -13,19 +13,18 @@ import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import {
-  type Context,
+import { type Context,
   concealUnreadableDenial,
   isPlatformAdmin,
   requireOrgRole,
-  requireCallerIdentity,
-} from './resolvers.helpers.js';
+  requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.js';
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
 import { currentUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -51,7 +50,7 @@ function refusal(code: string, message: string): GraphQLError {
 }
 
 /** The source gate runs before any dependency or destination detail is returned. */
-async function authorizeSource(ctx: Context, memory: Memory, ref: string): Promise<void> {
+async function authorizeSource(ctx: ContextBase, memory: Memory, ref: string): Promise<void> {
   await concealUnreadableDenial(ctx, memory.id, ref, async () => {
     if (!ctx.userId || ctx.impersonation) throw forbiddenError();
     // hadron-internal#89 (cor:cht:010:02): a per-user chat holding (the chat of the user it serves, recorded as its creator) is moved by that user alone, acting as themselves. Today even the creator's real move is refused by the dependents check (the Agent scope), so this gate is what keeps the PREVIEW and any future move from a role. A platform or organisation role
@@ -77,7 +76,7 @@ async function authorizeSource(ctx: Context, memory: Memory, ref: string): Promi
 }
 
 /** Resolve a target only after source authorization, preserving the strict-owner transfer boundary. */
-async function resolveDestination(ctx: Context, input: TransferInput, source: Memory): Promise<Destination> {
+async function resolveDestination(ctx: ContextBase, input: TransferInput, source: Memory): Promise<Destination> {
   if ((input.orgRef == null) === (input.userRef == null)) {
     throw refusal('BAD_USER_INPUT', 'Provide exactly one of orgRef or userRef.');
   }
@@ -115,7 +114,7 @@ async function resolveDestination(ctx: Context, input: TransferInput, source: Me
  * Its owner, or an ADMIN of the owning organization, is judged as today wherever it goes. Thrown with `dryRun` too, before the plan,
  * like the other refusals about who may move a memory; the caller has passed the source gate, so the message gives nothing away.
  */
-async function refuseSelfAdmission(ctx: Context, input: TransferInput, source: Memory, destination: Destination): Promise<void> {
+async function refuseSelfAdmission(ctx: ContextBase, input: TransferInput, source: Memory, destination: Destination): Promise<void> {
   // The platform-role return is defence in depth: a caller without the platform role already passed the source gate on a claim of their
   // own. The strict-owner return is NOT redundant: a personal or private memory anchored in an organization has no `ownerUserId`, so
   // without it the organization branch below would judge its own owner (#7046 seats; pinned).
@@ -259,7 +258,7 @@ async function transferPreview(
     `${urn}:`, `${urn.replace(':', '::')}::`,
     ...currentUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
   ]);
-  const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: prefix } })) };
+  const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } })) };
   // Only the source tenant's triggers are dependents the source owner can
   // manage. Counting foreign tenants' refs would leak their trigger inventory
   // and let one of them block a transfer indefinitely. Historical node URNs
@@ -289,7 +288,7 @@ async function transferPreview(
   add('Active runs', sourceOwner ? await tx.appRun.count({ where: {
     ...ownedBy(sourceOwner),
     status: { in: ['PENDING', 'RUNNING'] },
-    OR: [...entryRef.OR, ...entryPrefixes.map((prefix) => ({ curNodeUrn: { startsWith: prefix } }))],
+    OR: [...entryRef.OR, ...entryPrefixes.map((prefix) => ({ curNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } }))],
   } }) : 0, 'REFUSE');
 
   if (memory.class === 'system' || memory.class === 'app') {

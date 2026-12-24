@@ -1,5 +1,5 @@
 /**
- * #437 — the MCP wire contract of `hadron_find_nodes.limit`: an integer on the
+ * #437 — the MCP wire contract of `amalit_find_nodes.limit`: an integer on the
  * wire (z.number().int(), pinned through the registered zod schema because
  * createTestableMcpServer bypasses zod), silently clamped to [1, 200] by the
  * findNodes core it delegates to (never a protocol reject, never a raw
@@ -37,51 +37,51 @@ const urn = () => (memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memor
 // Every default-view hit renders one `- **<urn>** …` header line.
 const hitCount = (out: string) => (out.match(/^- \*\*/gm) ?? []).length;
 
-describe('#437 hadron_find_nodes limit wire contract', () => {
+describe('#437 amalit_find_nodes limit wire contract', () => {
   it('limit is an integer on the wire: the registered schema rejects 2.5', async () => {
-    const schema = mcp().toolParamSchema('hadron_find_nodes', 'limit');
+    const schema = mcp().toolParamSchema('amalit_find_nodes', 'limit');
     expect(() => schema.parse(2.5)).toThrow();
     expect(() => schema.parse(NaN)).toThrow();
   });
 
   it('out-of-range integers are ACCEPTED on the wire and clamped by the core, not rejected', async () => {
-    const schema = mcp().toolParamSchema('hadron_find_nodes', 'limit');
+    const schema = mcp().toolParamSchema('amalit_find_nodes', 'limit');
     expect(schema.parse(500000)).toBe(500000);
     expect(schema.parse(-1)).toBe(-1);
   });
 
   it('limit 500000 returns exactly 200 hits of 205 matches, with no internal error', async () => {
-    const out = await mcp().callToolText('hadron_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: 500000 });
+    const out = await mcp().callToolText('amalit_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: 500000 });
     expect(out).not.toContain('[internal_server_error]');
     expect(hitCount(out)).toBe(200);
   });
 
   it('limit -1 clamps to 1 hit instead of a raw negative-LIMIT database error', async () => {
-    const out = await mcp().callToolText('hadron_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: -1 });
+    const out = await mcp().callToolText('amalit_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: -1 });
     expect(out).not.toContain('[internal_server_error]');
     expect(hitCount(out)).toBe(1);
   });
 
   it('a fractional limit passed past the schema (test bypass) truncates to 2, never crashes', async () => {
-    const out = await mcp().callToolText('hadron_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: 2.5 });
+    const out = await mcp().callToolText('amalit_find_nodes', { query: 'corridor', memoryUrn: urn(), limit: 2.5 });
     expect(out).not.toContain('[internal_server_error]');
     expect(hitCount(out)).toBe(2);
   });
 
   it('defaults are preserved: 10 for a query, 20 for survey mode', async () => {
-    const query = await mcp().callToolText('hadron_find_nodes', { query: 'corridor', memoryUrn: urn() });
+    const query = await mcp().callToolText('amalit_find_nodes', { query: 'corridor', memoryUrn: urn() });
     expect(hitCount(query)).toBe(10);
-    const survey = await mcp().callToolText('hadron_find_nodes', { query: '*', memoryUrn: urn() });
+    const survey = await mcp().callToolText('amalit_find_nodes', { query: '*', memoryUrn: urn() });
     expect(hitCount(survey)).toBe(20);
   });
 
   it('survey mode clamps too: limit 500000 lists 200, not all 205', async () => {
-    const out = await mcp().callToolText('hadron_find_nodes', { query: '*', memoryUrn: urn(), limit: 500000 });
+    const out = await mcp().callToolText('amalit_find_nodes', { query: '*', memoryUrn: urn(), limit: 500000 });
     expect(hitCount(out)).toBe(200);
   });
 
   it('the limit description states the cap', async () => {
-    const desc = mcp().toolParamDescription('hadron_find_nodes', 'limit');
+    const desc = mcp().toolParamDescription('amalit_find_nodes', 'limit');
     expect(desc).toMatch(/200/);
   });
 });

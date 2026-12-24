@@ -19,6 +19,7 @@ import { requireOwnerHeadroomMany } from '../../../auth/lib/ownerLimits/gate.js'
 import { memoryCountsAgainstOwner } from '../../../auth/lib/ownerLimits/keys.js';
 import { resetEmbeddingObligations } from '../../services/embedding/obligation.js';
 import type { MemoryClass, MemoryVisibility } from '../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
 /**
  * Extract a parent node and its whole loc-subtree into a BRAND-NEW memory,
@@ -101,6 +102,12 @@ export interface ExtractParentNodeArgs {
    * memory's owner; a move inside one owner soft-deletes as many as it copies and is net zero.
    */
   ownerLimitCaller: { userId: string } | null;
+  /**
+   * hadron-internal#157: asked once the subtree is read and before the first insert. The caller's claim on the source's
+   * content, judged on the transaction's client. REQUIRED, so a new call site cannot skip it by omission: `null` only for a
+   * caller whose own gates inside the transaction already judge the source (`cloneAgent`), or that acts for no caller.
+   */
+  authorizeSource: ((tx: Prisma.TransactionClient) => Promise<void>) | null;
 }
 
 export interface ExtractParentNodeResult {
@@ -130,7 +137,7 @@ export async function extractParentNodeGraph(
         where: {
           memoryId: args.sourceMemoryId,
           deletedAt: null,
-          OR: [{ loc: args.parentLoc }, { loc: { startsWith: `${args.parentLoc}:` } }],
+          OR: [{ loc: args.parentLoc }, { loc: { startsWith: escapePrismaLikePattern(`${args.parentLoc}:`) } }],
         },
       });
       const parent = selectedNodes.find((n) => n.loc === args.parentLoc);
@@ -220,7 +227,14 @@ export async function extractParentNodeGraph(
         // the door refuses the wrong TOOL and never the wrong PRINCIPAL.
         { governed: 'carry' },
       );
-      // A move locks the selected source rows and memory before changing them.
+      // #1777 D1777-fence: the source memory row comes before any source node row (A -> C -> P -> M -> N), on a move
+      // and on a copy that will reconcile a stamped source (that reconcile locks the source node and can write history
+      // on it). A copy with no stamped source takes neither a node nor a memory row, as before.
+      const hasStampedSource = selectedNodes.some((n) => n.authorshipKind);
+      if (args.move || hasStampedSource) {
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${args.sourceMemoryId} FOR SHARE`;
+      }
+      // A move locks the selected source rows before changing them.
       if (args.move) {
         const selectedLoc = new Map(selectedNodes.map((n) => [n.id, n.loc]));
         for (const id of [...selectedLoc.keys()].sort()) {
@@ -231,7 +245,6 @@ export async function extractParentNodeGraph(
             throw new Error('extractParentNode: a source node changed during the copy; retry.');
           }
         }
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${args.sourceMemoryId} FOR SHARE`;
       }
       // The gate's signal snapshot does not validate authorship. A direct raw
       // edit may leave a stale stamp on a selected source. Reconcile stamped
@@ -252,6 +265,8 @@ export async function extractParentNodeGraph(
       // #6248 — every copied node is an arrival in the new memory, which has no App: a spec is refused in a personal or
       // private one, before the first insert. The role is the one the copy will carry.
       assertCopiesNoSpec({ class: args.newClass, isInstallMemory: false, appId: null }, nodes.map((n) => ({ role: signalsOf(n).role, tags: n.tags })));
+
+      await args.authorizeSource?.(tx);
 
       // Rebase a source loc onto the new root: parentLoc → rootLoc,
       // parentLoc:x → rootLoc:x. `slice(parentLoc.length)` yields '' for the

@@ -66,7 +66,7 @@ beforeEach(async () => {
 });
 
 describe('moveNode (#564)', () => {
-  it('locks subtree rows before the Memory encryption fence', async () => {
+  it('locks the Memory encryption fence before the subtree rows (#1777 D1777-fence)', async () => {
     const root = await createDbNode(db, { loc: 'parent', memoryId: memA.id });
     const child = await createDbNode(db, { loc: 'parent:child', memoryId: memA.id });
     let signalHeld!: () => void;
@@ -74,13 +74,13 @@ describe('moveNode (#564)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${child.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memA.id} FOR UPDATE`;
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
     await held;
     const moving = db.$transaction(async (tx) => moveNodeSubtree(tx, {
-      ownerLimitCaller: null,
+      ownerLimitCaller: null, principal: null,
       source: root, destLoc: 'renamed', editor: { userId: user.id },
     }), { timeout: 20_000 });
     try {
@@ -88,19 +88,18 @@ describe('moveNode (#564)', () => {
         const waiting = await db.$queryRaw<Array<{ pid: number }>>`
           SELECT pid FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND query LIKE '%nodes%' AND pid <> pg_backend_pid()
+            AND query LIKE '%memories%' AND pid <> pg_backend_pid()
         `;
         expect(waiting.length).toBeGreaterThan(0);
       }, { timeout: 5_000, interval: 25 });
-      // A concurrent merge fold needs FOR SHARE on this memory while holding
-      // its Node locks. The move may wait on a Node, but cannot hold a
-      // conflicting Memory lock during that wait.
+      // Every node writer, the merge fold included, now takes the Memory row before its Node rows. The move waits on
+      // the Memory row and holds no Node row during that wait, so a writer holding a Node can never wait behind it.
       await db.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
         const rows = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM memories WHERE id = ${memA.id} FOR SHARE
+          SELECT id FROM nodes WHERE id IN (${root.id}, ${child.id}) FOR UPDATE
         `;
-        expect(rows).toHaveLength(1);
+        expect(rows).toHaveLength(2);
       });
     } finally {
       release();
@@ -134,7 +133,7 @@ describe('moveNode (#564)', () => {
           return rows;
         }) as unknown as typeof tx.node.findMany);
         await moveNodeSubtree(tx, {
-          ownerLimitCaller: null,
+          ownerLimitCaller: null, principal: null,
           source: alpha, destLoc: 'alpha-renamed', editor: { userId: user.id },
         });
       }, { timeout: 15_000 });
@@ -179,7 +178,7 @@ describe('moveNode (#564)', () => {
           return row;
         }) as unknown as typeof tx.memory.findUnique);
         await moveNodeSubtree(tx, {
-          ownerLimitCaller: null,
+          ownerLimitCaller: null, principal: null,
           source: alpha, destLoc: 'alpha', destMemoryId: dest.id, editor: { userId: user.id },
         });
       }, { timeout: 15_000 });

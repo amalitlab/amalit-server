@@ -37,13 +37,13 @@ const F = resolvers as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
 /** The slots this file records, and `stoppedAndHeld`, whose `lockStopFence` the task write takes. */
-const RECORDED = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads', 'stoppedAndHeld'] as const;
+const RECORDED = ['assigneeStops', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads', 'stoppedAndHeld'] as const;
 type Slot = (typeof RECORDED)[number];
 /** The members whose first argument is the caller's client, and for which the recorder notes the locks held. */
-const LOCK_WATCHED = new Set(['lockStopFence', 'refuseStoppedAssignee', 'lockWakeBudget']);
+const LOCK_WATCHED = new Set(['lockStopFence', 'refuseStoppedAssignee']);
 
 type Held = { advisory: string[] };
-type Call = { member: string; args: unknown[]; inTx: boolean | null; held?: Held; heldAfter?: Held; workerRowFree?: boolean };
+type Call = { member: string; args: unknown[]; inTx: boolean | null; held?: Held; heldAfter?: Held };
 
 /** The advisory locks the backend behind `tx` holds now (key and mode). */
 async function heldBy(tx: Prisma.TransactionClient): Promise<Held> {
@@ -101,7 +101,6 @@ function recordSlots(): void {
           if (!LOCK_WATCHED.has(member)) return (fn as (...a: unknown[]) => unknown)(...args);
           return (async () => {
             if (call.inTx) call.held = await heldBy(args[0] as Prisma.TransactionClient);
-            if (member === 'lockWakeBudget') call.workerRowFree = await workerRowIsFree(boundWorkerId);
             const out = await (fn as (...a: unknown[]) => unknown)(...args);
             if (call.inTx) call.heldAfter = await heldBy(args[0] as Prisma.TransactionClient);
             return out;
@@ -112,8 +111,6 @@ function recordSlots(): void {
     });
   }
 }
-/** The worker the call under test runs as: its row is the last lock a ticker end takes (after the wake budget). */
-let boundWorkerId = '';
 /** Whether another connection can take the worker's row right now: false while the write's transaction holds it FOR SHARE. */
 async function workerRowIsFree(workerId: string): Promise<boolean> {
   try {
@@ -266,13 +263,13 @@ describe('task doors ask team through proj\'s slots, in the write\'s own transac
 });
 
 describe('the order and the causes the task doors ask team about (#7500, from #7494\'s blind seat)', () => {
-  it('wakeBudget: a worker ending its own ticker takes the wake-budget lock after the reports-to lock and before the worker row', async () => {
+  it('the wake-budget lock: a worker ending its own ticker takes the wake-budget lock after the reports-to lock and before the worker row', async () => {
     const ticker = await db.ticker.create({
       data: { id: generateId(), appId: app.id, name: 'Beat', slug: `beat-${generateId().slice(-8)}`, ownerUserId: manager.id, tickCode: 'tick.t7500', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] },
     });
     await asWorker(kit, () => M.subscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
     // The wake budget is `platform`'s own lock now (tie A of slice 17, #7497): the write takes it straight from
-    // `platform`'s appLocks, not through the `wakeBudget` slot, so no slot call shows it. Observe it where it bites:
+    // `platform`'s appLocks, so no slot call shows it. Observe it where it bites:
     // another transaction holds the budget lock, the ticker end waits on it, and what it already holds at that moment
     // is the order. Behind the budget it holds the reports-to lock, and the worker row is not taken yet.
     const reportsTo = await reportsToLockKey(app.id);
@@ -290,7 +287,6 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
     }, { timeout: 60_000 });
     await ready;
     const [classid, objid] = budgetKey.split(':');
-    boundWorkerId = kit.id;
     const ending = asWorker(kit, () => M.unsubscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
     try {
       let waiter: number | null = null;
@@ -309,6 +305,12 @@ describe('the order and the causes the task doors ask team about (#7500, from #7
       expect(held.map((r) => r.what)).toContain(reportsTo);
       // ... and the worker's own row is not taken yet.
       expect(await workerRowIsFree(kit.id)).toBe(true);
+      // A self-end takes no worker-assignment lock (it names no worker to assign), so the "after the worker locks" half of the
+      // order is not this path's to show: it is pinned where the write takes them, in platform's taskWriteTx7497.test.ts.
+      // Stated here so the order stays pinned wherever the write takes the wake-budget lock: if this path ever takes the worker
+      // locks, the order must be pinned here too.
+      const [{ cls }] = await db.$queryRaw<{ cls: string }[]>`SELECT hashtext('agent-task-matcher:worker')::text AS cls`;
+      expect(held.filter((r) => r.what.startsWith(`${cls}:`)), 'a self-end holds no worker-assignment lock').toEqual([]);
     } finally {
       release();
       await holderTx;

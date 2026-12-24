@@ -495,7 +495,7 @@ describe('surfaces #2420', () => {
     await apollo.stop();
   });
 
-  // #3082: hadron_task_create / hadron_task_update are off over MCP; the same calls are pinned at the resolvers they delegated to.
+  // #3082: amalit_task_create / amalit_task_update are off over MCP; the same calls are pinned at the resolvers they delegated to.
   it('createAgentTask and updateAgentTask carry properties, and a non-object is PROPERTIES_NOT_AN_OBJECT', async () => {
     await setProps({ via: 'resolver' });
     expect((await stored()).properties).toEqual({ via: 'resolver' });

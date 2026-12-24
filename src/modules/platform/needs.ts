@@ -104,7 +104,7 @@
  * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
  * | `pendingChecks` | `loadPendingReasons` | reads | none |
  *
- * **Two slots of `proj` (hadron-server#6882, slice 18).** `proj`, above `platform`, owns the task tables. Two things
+ * **Three slots of `proj` (hadron-server#6882, slice 18; `taskRefs` added by #7497).** `proj`, above `platform`, owns the task tables. Three things
  * `platform` shows or does touch them, so each is asked here; the other helpers of `proj` that `platform` used were
  * `platform`'s by their idea and moved down (the run settings, the activity marks, the post-limit alarm with its alarm
  * chain, the availability predicate, the task URN's composer, the host-token format).
@@ -158,11 +158,11 @@
  */
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { RunToolDef } from './lib/runner/tools/types.js';
-import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../core/api/graphql/schema/resolvers.helpers.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 
 type Tx = Prisma.TransactionClient;
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../shared/integrations/db/dbClient.js';
 
 /** What the server answers about a list of run-tool names. */
 export interface ResolvedRunTools {
@@ -288,7 +288,7 @@ export interface HostKeyUseReadsNeed {
 export type StampApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
 /** Who may stamp a post, as decided under locks: the App as it stands and the caller's live context. */
-export type StampAuthority = { app: StampApp; live: Context };
+export type StampAuthority = { app: StampApp; live: ContextBase };
 
 /** The stamps of a team-chat post. Both members run in the post's transaction, for the caller of `ctx`. */
 export interface PostStampsNeed {
@@ -364,7 +364,7 @@ export interface WorkerTerminalNeed {
   workerTerminalView: (stored: unknown) => unknown;
 }
 
-/** An App's reserved project `AT0` (cor:agt:050:01). See "Two slots of `proj`" at the head of this file. */
+/** An App's reserved project `AT0` (cor:agt:050:01). See "Three slots of `proj`" at the head of this file. */
 export interface ProjectZeroNeed {
   /** Create the App's `AT0` in the caller's transaction; its row id, or null when the App has no owner yet. */
   ensureProjectZero: (tx: Tx, appId: string, owner: { userId?: string | null; workerId?: string | null } | null) => Promise<string | null>;
@@ -381,10 +381,10 @@ export interface TaskRefsNeed {
    * `ref` to the canonical task id, or null when it names nothing (an id passes through; a handle is looked up by App
    * and number). `inApp` fixes the App when the surface already names one. It decides nothing about access.
    */
-  resolveTaskRef: (ctx: Context, ref: unknown, inApp?: string) => Promise<string | null>;
+  resolveTaskRef: (ctx: ContextBase, ref: unknown, inApp?: string) => Promise<string | null>;
 }
 
-/** Model groups. See "Two slots of `proj`" at the head of this file. */
+/** Model groups. See "Three slots of `proj`" at the head of this file. */
 export interface ModelGroupsNeed {
   effectiveModelGroups: (db: Db, appId: string, agentId: string | null) => Promise<EffectiveModelGroup[]>;
   matchingModelGroupNames: (groups: EffectiveModelGroup[], model: string | null | undefined) => string[];

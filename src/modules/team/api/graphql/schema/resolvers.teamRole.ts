@@ -36,8 +36,9 @@ import {
 } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { writeNodeCore, nodeMutations } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
-import { type Context, requireMemoryWriteAccess, requireAgentAccess, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, requireOwnerOrOrgRole, agentRowReadable } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type WorkerRosterRow = Record<string, unknown> & { id: string; name: string };
 
@@ -103,13 +104,11 @@ async function buildTeamRole(
     // The agent OBJECT runs Query.agent's own read gate, masked to null on
     // deny — the same #552 posture as Worker.agent: a nested Agent hands the
     // caller its field resolvers (its definition included).
+    // hadron-internal#203: the shared predicate (PUBLIC, else READER, then a worker session credential's owner bound).
     const agent = await ctx.db.agent.findUnique({where:{id:entry.agent.id as string}});
-    if (agent?.visibility === 'PUBLIC') {
-      roleAgent = agent;
-    } else if (agent) {
+    if (agent) {
       try {
-        await requireAgentAccess(ctx, agent, 'READER');
-        roleAgent = agent;
+        roleAgent = (await agentRowReadable(ctx, agent)) ? agent : null;
       } catch {
         roleAgent = null;
       }
@@ -265,7 +264,7 @@ async function writeTeamRole(
   // they edited this register here without participating in that App. The
   // reach rule (V58 keys reach on App participation) conceals them on THIS
   // door while the generic node surface — updateNode /
-  // hadron_update_node_data, gated on memory write access alone — stays open
+  // amalit_update_node_data, gated on memory write access alone — stays open
   // to them: the register keeps its writers; this door is what the
   // concealment takes. Both actors pinned in resolvers.appRefDoors4838.test.ts.
   const teamAgent = await locateTeamAgent(ctx, app.id, args.teamAgentRef);
@@ -312,7 +311,7 @@ async function writeTeamRole(
     // (PR #1059 review, Codex P1): reading the node's data and writing it back
     // looks like "passing it through untouched" and is a wholesale
     // last-write-wins overwrite of a pre-write snapshot. Generic writers
-    // (updateNode, hadron_update_node_data) do NOT take withRoleWriteLock, so a
+    // (updateNode, amalit_update_node_data) do NOT take withRoleWriteLock, so a
     // concurrent edit landing in that window would be silently reverted. Legacy
     // `data.names` survives precisely because it is never rewritten.
     //
@@ -520,7 +519,7 @@ async function deleteTeamRoleImpl(
         where: {
           memoryId: systemMemoryId,
           deletedAt: null,
-          OR: [{ loc }, { loc: { startsWith: `${loc}:` } }],
+          OR: [{ loc }, { loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }],
         },
         select: { id: true },
       })

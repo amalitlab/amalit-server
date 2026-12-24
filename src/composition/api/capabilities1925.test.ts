@@ -76,7 +76,7 @@ describe('GET /capabilities on the real server', () => {
     const client = new Client({ name: 'caps-probe', version: '1' });
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers } }));
-      const info = await client.callTool({ name: 'hadron_server_info', arguments: {} });
+      const info = await client.callTool({ name: 'amalit_server_info', arguments: {} });
       const text = (info.content as Array<{ text: string }>).map((c) => c.text).join('\n');
       const tokens = /^capabilities: (.*)$/m.exec(text)![1].split(', ');
       expect(tokens.filter((t) => t === 'node-signing' || t === 'grant-signing' || t === 'passkey-registration')).toEqual(expected);

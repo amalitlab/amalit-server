@@ -110,10 +110,10 @@ describe('session end reason #1156', () => {
     const legacy = await create({ endedAt: new Date() });
     await endSessionFirstWins(db, s.id, {});
     const mine = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
-    const text = await mine.callToolText('hadron_whoami', { includeEnded: true });
+    const text = await mine.callToolText('amalit_whoami', { includeEnded: true });
     expect(text).toContain('end reason: ended');
     expect(text).toContain('end reason: unknown');
-    const foreign = await createTestableMcpServer({ userId: other.id, roles: ['READER'] }).callToolText('hadron_whoami', { includeEnded: true });
+    const foreign = await createTestableMcpServer({ userId: other.id, roles: ['READER'] }).callToolText('amalit_whoami', { includeEnded: true });
     expect(foreign).not.toContain(s.id);
     expect(foreign).not.toContain(legacy.id);
   });

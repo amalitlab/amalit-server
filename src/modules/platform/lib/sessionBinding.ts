@@ -1,12 +1,13 @@
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { ownsSession } from './sessionOwnership.js';
 import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The principal fields the binding check reads (a subset of `AuthContext`). */
 export interface SessionBindingPrincipal {
   appId?: string;
   userId?: string;
   impersonation?: unknown;
+  workerCredential?: { sessionId: string };
 }
 
 export type SessionBinding = { sessionId: string; actor: { workerId: string | null; agentId: string | null } };
@@ -22,7 +23,7 @@ export type SessionBinding = { sessionId: string; actor: { workerId: string | nu
  * session row exists and has ended, which is the only case the middleware classifies further.
  */
 export async function loadSessionBinding(
-  db: PrismaClient,
+  db: DbClient,
   principal: SessionBindingPrincipal,
   sessionId: string,
 ): Promise<{ binding: SessionBinding | null; ended: boolean }> {

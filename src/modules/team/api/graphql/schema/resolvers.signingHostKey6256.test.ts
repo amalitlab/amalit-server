@@ -5,8 +5,8 @@
  *    session and a key that never held the scope are unchanged;
  * 2. the refusal is `FORBIDDEN` (MCP `[forbidden]`), Proposed for Holger (QEU), and its message names no key, host or node;
  * 3. it comes BEFORE the node or request is looked up, so a nonexistent id and a readable one answer the same;
- * 4. both transports: GraphQL `requestNodeSignature` / `withdrawSigningRequest` and MCP `hadron_request_signature` /
- *    `hadron_withdraw_signing_request` share `signingMutations`, so one guard covers both. Sign, decline and the ceremony
+ * 4. both transports: GraphQL `requestNodeSignature` / `withdrawSigningRequest` and MCP `amalit_request_signature` /
+ *    `amalit_withdraw_signing_request` share `signingMutations`, so one guard covers both. Sign, decline and the ceremony
  *    are out of scope.
  * The refused call is still a use of the key (cor:agt:070:07): one `signing` row carrying `FORBIDDEN`.
  */
@@ -141,22 +141,22 @@ describe('#6256 GraphQL: other callers are unchanged', () => {
 });
 
 describe('#6256 MCP: the shared tools refuse a host key the same way', () => {
-  it('hadron_request_signature: [forbidden], no request, and a nonexistent node answers the same', async () => {
+  it('amalit_request_signature: [forbidden], no request, and a nonexistent node answers the same', async () => {
     const before = await requestRows();
     const mcp = keyMcp(hostKey);
-    const readable = await mcp.callToolText('hadron_request_signature', { nodeRef: nodeId });
-    const missing = await mcp.callToolText('hadron_request_signature', { nodeRef: generateId() });
+    const readable = await mcp.callToolText('amalit_request_signature', { nodeRef: nodeId });
+    const missing = await mcp.callToolText('amalit_request_signature', { nodeRef: generateId() });
     expect(readable).toMatch(/^\[forbidden\]/);
     expect(missing).toBe(readable);
     for (const s of [hostKey, 'orca1', nodeId]) expect(readable).not.toContain(s);
     expect(await requestRows()).toEqual(before);
   });
 
-  it('hadron_withdraw_signing_request: [forbidden], the request stays open, and an unknown id answers the same', async () => {
+  it('amalit_withdraw_signing_request: [forbidden], the request stays open, and an unknown id answers the same', async () => {
     const own = (await M.requestNodeSignature(null, { nodeRef: nodeId }, keyCtx(plainKey))).id;
     const mcp = keyMcp(hostKey);
-    const ownT = await mcp.callToolText('hadron_withdraw_signing_request', { id: own });
-    const missingT = await mcp.callToolText('hadron_withdraw_signing_request', { id: generateId() });
+    const ownT = await mcp.callToolText('amalit_withdraw_signing_request', { id: own });
+    const missingT = await mcp.callToolText('amalit_withdraw_signing_request', { id: generateId() });
     expect(ownT).toMatch(/^\[forbidden\]/);
     expect(missingT).toBe(ownT);
     expect((await db.signingRequest.findUniqueOrThrow({ where: { id: own } })).state).toBe('open');
@@ -164,13 +164,13 @@ describe('#6256 MCP: the shared tools refuse a host key the same way', () => {
 
   it('a person through MCP is unchanged: requests and withdraws', async () => {
     const mcp = userMcp(manager);
-    const created = await mcp.callToolText('hadron_request_signature', { nodeRef: nodeId });
+    const created = await mcp.callToolText('amalit_request_signature', { nodeRef: nodeId });
     expect(created).toMatch(/State: open/);
     const id = /Signing request (\S+)/.exec(created)![1]!;
-    expect(await mcp.callToolText('hadron_withdraw_signing_request', { id })).toMatch(/State: withdrawn/);
+    expect(await mcp.callToolText('amalit_withdraw_signing_request', { id })).toMatch(/State: withdrawn/);
   });
 
   it('a key that never held host:operate through MCP is unchanged: requests', async () => {
-    expect(await keyMcp(plainKey).callToolText('hadron_request_signature', { nodeRef: nodeId })).toMatch(/State: open/);
+    expect(await keyMcp(plainKey).callToolText('amalit_request_signature', { nodeRef: nodeId })).toMatch(/State: open/);
   });
 });

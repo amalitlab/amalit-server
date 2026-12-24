@@ -80,7 +80,7 @@ describe('Memory.schema — carried through a memory clone', () => {
   it('cloneMemoryGraph copies the schema to the clone', async () => {
     await updateMemory({ ref: memId, schema: validSchema });
     const orgId = (await db.memory.findUniqueOrThrow({ where: { id: memId } })).organizationId!;
-    const { memoryId: cloneId } = await cloneMemoryGraph(db, { ownerLimitCaller: null,
+    const { memoryId: cloneId } = await cloneMemoryGraph(db, { ownerLimitCaller: null, authorizeSource: null,
       sourceMemoryId: memId,
       name: 'intel-copy',
       newUrn: 'ms-org:intel-copy',
@@ -109,7 +109,7 @@ describe('Memory.schema — carried through a memory clone', () => {
     await make('unchanged', 'stable body', 'competitor');
     await db.node.update({ where: { id: drifted.id }, data: { content: 'raw edited body' } });
     const orgId = (await db.memory.findUniqueOrThrow({ where: { id: memId } })).organizationId!;
-    const { memoryId: cloneId } = await cloneMemoryGraph(db, { ownerLimitCaller: null,
+    const { memoryId: cloneId } = await cloneMemoryGraph(db, { ownerLimitCaller: null, authorizeSource: null,
       sourceMemoryId: memId, name: 'intel-copy', newUrn: 'ms-org:intel-copy',
       targetOrganizationId: orgId, ownerUserId: null, groupOwnerUserId: null, actorId: adminId, copierReadableMemoryIds: null,
     });
@@ -124,9 +124,9 @@ describe('Memory.schema — carried through a memory clone', () => {
 });
 
 describe('Memory.schema — MCP discovery (read-only)', () => {
-  it('hadron_list_memories surfaces the schema', async () => {
+  it('amalit_list_memories surfaces the schema', async () => {
     await updateMemory({ ref: memId, schema: validSchema });
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_list_memories', {});
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_list_memories', {});
     expect(text).toContain(memUrn);
     expect(text).toContain('schema:');
     expect(text).toContain('competitor');

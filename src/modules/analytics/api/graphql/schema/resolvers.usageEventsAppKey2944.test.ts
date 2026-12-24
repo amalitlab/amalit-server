@@ -122,11 +122,11 @@ describe('#2944 item 1: an App-key request records its key; nothing else does', 
     expect(runs.map(r => r.appKeyId).sort()).toEqual([keyK, null].sort());
   });
 
-  it('MCP hadron_run_action by an App key: its action-run and its node read both carry the key', async () => {
+  it('MCP amalit_run_action by an App key: its action-run and its node read both carry the key', async () => {
     const { createTestableMcpServer } = await import('../../../../../composition/mcp/server.js');
     const task = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'tasks:m2944', name: 'm2944', content: 'run me' } });
     const server = createTestableMcpServer({ appId: app.id, appKeyId: keyK, roles: [], clientId: `app:${app.id}` } as never);
-    const out = await server.callToolText('hadron_run_action', { urn: `hrn:node:${appMem.urn}:tasks:m2944` });
+    const out = await server.callToolText('amalit_run_action', { urn: `hrn:node:${appMem.urn}:tasks:m2944` });
     expect(out).toContain('run me');
     await drainNodeUsage(db);
     const rows = await db.usageEvent.findMany({ where: { nodeId: task.id }, select: { type: true, appKeyId: true } });

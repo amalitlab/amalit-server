@@ -5,7 +5,7 @@
  * them, and Agents and their installations are `platform`'s.
  */
 import { requireAppManageAccess } from './appManageAccess.js';
-import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type Agent, Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -22,18 +22,19 @@ import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicen
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /** #4142 (S6 chunk F) — the collapsed single-ref agent form (revokeAgentSubscription's pair is gone). */
 export const resolveRequiredAgentRef = (
-  db: Context['db'],
+  db: DbClient,
   ref?: string | null,
 ): Promise<string> =>
   resolveRequiredRefArg(db, (d, r) => resolveAgentRef(d, r), { ref, label: 'agent' });
 
 /** #1148: one widened personal-install predicate; read concealment still comes from the canonical Agent gate. */
 export async function requirePersonalAppAgentInstall(
-  ctx: Context,
-  agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
+  ctx: ContextBase,
+  agent: Pick<Agent, 'id' | 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
   ownerUserId: string | null,
 ): Promise<void> {
@@ -56,7 +57,7 @@ export async function requirePersonalAppAgentInstall(
  * refusal included).
  */
 export async function resolveReadableAgentRefArg(
-  ctx: Context,
+  ctx: ContextBase,
   ref?: string | null,
 ): Promise<Agent> {
   const chosen = ref?.trim();

@@ -1,7 +1,7 @@
 /**
  * #1037 — an explicitly-qualified App reference beats connection state, asserted at the startSession resolver.
  * Moved from src/mcp/server.ambientAppPrecedence.test.ts when #3082 turned the MCP team tools off: these four cases
- * never went through MCP (hadron_start_session exposes no appRef), so they stay as resolver-level pins unchanged.
+ * never went through MCP (amalit_start_session exposes no appRef), so they stay as resolver-level pins unchanged.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -46,7 +46,7 @@ const DARA_URN = () => `hrn:worker:${org.urn}:team-a:dara`;
 describe('#1037 — startSession resolver, explicit App reference', () => {
   it('an explicit appRef that disagrees with the worker is still refused, and names both', async () => {
     // Two deliberate statements disagreeing is a client bug, not ambient drift.
-    // Asserted against the RESOLVER, because hadron_start_session exposes no
+    // Asserted against the RESOLVER, because amalit_start_session exposes no
     // appRef argument — the URN and the name cover that surface — so this path
     // is reachable only through GraphQL and the CLI.
     const ctx = {

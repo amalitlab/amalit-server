@@ -54,24 +54,31 @@ const CONSTRUCT_MAX_CHARS = 60;
  * #7388 — the longest body (the part above the closing `---`) whose end is judged. A longer one gets a WARNING that says it was not checked,
  * never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21). Measured at this length (2026-12-21, one dev
  * machine, best of five): about 14 ms for the slowest of ten hard shapes (nested fences, open comments and tags, links, character references),
- * 4 to 11 ms for the others, so one spec at the limit takes under a hundredth of the request budget below.
+ * 4 to 11 ms for the others. What the test enforces is not that figure but a bound: each of those shapes at this length is judged in less than the
+ * whole request budget below (`BODY_END_REQUEST_BUDGET_MS`, about a hundred times the figure), so only a change in kind breaks it.
  */
 export const BODY_END_MAX_CHARS = 128_000;
 /**
  * #7388 — the time one request may spend judging body ends: it can read many specs, or one under many aliases. Once it is spent, the request's
- * remaining specs get the "not checked" WARNING; the first is always judged, so reading a spec alone gives its answer. The 200 largest specs of
+ * remaining specs get the "not checked" WARNING; the first is always judged, so reading a spec alone gives its answer. A retired spec is judged too
+ * and so spends the budget: many of them can push the live specs after them into that WARNING (#7780). The 200 largest specs of
  * the platform corpus take about a tenth of a second together.
  */
 export const BODY_END_REQUEST_BUDGET_MS = 2_000;
 export interface BodyEndBudget { spentMs: number; now: () => number }
-let bodyEndClock: () => number = () => performance.now();
-/** The clock a new budget reads. A test replaces it for its own budgets only, never the process's `performance.now`; call the result to put the old one back. */
+/** The clocks tests have put in place, the last one reading; none means the real one. A stack, so two overlapping replacements restore in any order. */
+const clockStack: { now: () => number }[] = [];
+const currentClock = (): (() => number) => clockStack.at(-1)?.now ?? (() => performance.now());
+/**
+ * The clock a new budget reads, taken when the budget is made: a budget made before a replacement keeps the clock it started with. A test replaces
+ * it for its own budgets only, never the process's `performance.now`; call the result to take that replacement away (in any order with others).
+ */
 export function useBodyEndClock(now: () => number): () => void {
-  const before = bodyEndClock;
-  bodyEndClock = now;
-  return () => { bodyEndClock = before; };
+  const entry = { now };
+  clockStack.push(entry);
+  return () => { const at = clockStack.indexOf(entry); if (at !== -1) clockStack.splice(at, 1); };
 }
-export const newBodyEndBudget = (now: () => number = () => bodyEndClock()): BodyEndBudget => ({ spentMs: 0, now });
+export const newBodyEndBudget = (now: () => number = currentClock()): BodyEndBudget => ({ spentMs: 0, now });
 const SUPERSEDED_TAG = 'superseded';
 const WHY_HEADING = /^##[ \t]+Why We Need This Rule[ \t]*#*[ \t]*$/i;
 /** A retirement banner sits under the title; a spec that merely quotes one further down is not retired. */
@@ -253,11 +260,9 @@ function bodyEndFinding(s: SpecLintSubject, content: string, budget: BodyEndBudg
     const shown = opensAt.line.replace(/\r$/, '');
     const construct = shown.slice(opensAt.column);
     where = ` It opens at "${construct.length > CONSTRUCT_MAX_CHARS ? `${construct.slice(0, CONSTRUCT_MAX_CHARS - 1)}…` : construct}".`;
-    // The pass reads the body as the document shows it (its title and extra blank lines gone); it hands back the stored line it came from.
-    // Lines before it are counted the way the other findings count (a CRLF and a bare CR each end a line); the pass itself ends a line at LF only,
-    // so a bare CR inside the opening line is not one here.
-    const above = body.split('\n').slice(0, opensAt.sourceLine).join('\n') + (opensAt.sourceLine > 0 ? '\n' : '');
-    line = (above.match(/\r\n|\r|\n/g)?.length ?? 0) + 1;
+    // The pass reads the body as the document shows it (its title and extra blank lines gone) and hands back the stored line it came from, counted
+    // the way the other findings count (a CRLF and a bare CR each end a line; the pass itself ends a line at LF only); null when it cannot say.
+    line = opensAt.storedLine;
   }
   return {
     citation: s.loc, rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', sentence: null, line,

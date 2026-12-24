@@ -9,7 +9,7 @@ import { isSecretUseHeaderName, isSecretUsePrefix } from '../secrets/useBinding.
  * canonical URN, never by a name or any other free text. A name can be text the requester wrote, and the server's own
  * sentence must never carry it. The one exception is a described act (#6406), whose words ARE the value signed: they are quoted. Built as written ("built as", not ruled) on the Proposed lines of cor:acl:140:02/:07.
  */
-import { parseSecretUrnV2, parseUrnV2 } from '@hadron-memory/urn-lib-js';
+import { parseSecretUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { ACT_TEXT_TYPE, isActText, quoteActText } from './actText.js';
 import type { ActionParameter } from './actions.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
@@ -191,7 +191,7 @@ export function renderGrantSummary(input: SummaryInput, fmt: SummaryFormatters =
     // #6406: the words of a described act are the requester's own, the one free text a sentence carries, so they are written as data:
     // quoted and escaped (quoteActText), and only words the create door admits. Anything else withholds the whole sentence.
     if (param.type === ACT_TEXT_TYPE) {
-      if (value === undefined || value === null) throw new GrantSummaryError('MISSING_VALUE', `summary placeholder {${name}} has no value`);
+      // An undefined, null or empty value never gets here: the general check above has thrown MISSING_VALUE (#7742 item 1).
       if (Array.isArray(value)) throw new GrantSummaryError('UNSUPPORTED_TYPE', `summary placeholder {${name}} has a list value`);
       if (value === '*' || typeof value === 'object') throw new GrantSummaryError('WILDCARD', `summary placeholder {${name}} has a wildcard or structured value`);
       if (!isActText(value)) throw new GrantSummaryError('NOT_CANONICAL', `summary placeholder {${name}} has words a grant may not carry`);

@@ -8,14 +8,14 @@
  * (`resolveCredentialContextWithStatus`); every transport already calls that and then the binding here, in turn.
  * `resolveAuthContext` and `resolveAuthContextWithStatus` are the two steps as one call.
  */
-import type { GraphQLError } from 'graphql';
+import { GraphQLError } from 'graphql';
 import type { Request } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { publishActor, publishUser } from '../../../shared/lib/requestActor.js';
 import {
   resolveCredentialContextWithStatus, type AuthContext, type CredentialStatus,
 } from '../../auth/middleware/auth.js';
-import { refuseSupersededSession, supersededRefusalOf } from './sessionSuperseded.js';
+import { CredentialBindingRefusal, refuseSupersededSession, supersededRefusalOf } from './sessionSuperseded.js';
 import { loadSessionBinding, type SessionBinding } from './sessionBinding.js';
 import { ownsSession } from './sessionOwnership.js';
 import { normalizeSessionHandle } from './sessionHandle.js';
@@ -40,10 +40,35 @@ export async function resolveAuthContextWithStatus(
 export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: AuthContext): Promise<void> {
   const header = readRenamedHeader(req, 'session');
   const sessionId = Array.isArray(header) ? header[0] : header;
-  if (sessionId) await bindSession(db, ctx, sessionId);
+  if (ctx.workerCredential) await bindCredentialSession(db, ctx, ctx.workerCredential.sessionId, sessionId);
+  else if (sessionId) await bindSession(db, ctx, sessionId);
   // #2176: the validated user behind this request's writes, from the SAME resolved context
   // `editorFromAuth` reads for the revision, never from anything the client asserts.
   publishUser(ctx.userId ?? null);
+}
+
+/** #1880 (S3): a worker session's credential named another session. Typed and never dropped; says nothing about that session. */
+export const WORKER_CREDENTIAL_OTHER_SESSION = 'WORKER_CREDENTIAL_OTHER_SESSION';
+
+export function otherSessionRefusal(): CredentialBindingRefusal {
+  return new CredentialBindingRefusal(
+    'This credential belongs to one worker session, and the request names another. Leave the session out, or name its own.',
+    WORKER_CREDENTIAL_OTHER_SESSION, 403,
+  );
+}
+
+/**
+ * #1880 (S3): the credential IS the binding. Its session comes from the credential, so a request needs no header; one that
+ * names the same session changes nothing, and one that names another is refused ({@link otherSessionRefusal}). A session that
+ * stopped binding since the token step (it ended, or went dormant, in between) refuses the request as unauthenticated:
+ * without this it would go on unbound, as the holder.
+ */
+async function bindCredentialSession(db: PrismaClient, ctx: AuthContext, own: string, named: string | undefined): Promise<void> {
+  if (named && named.trim() !== own) throw otherSessionRefusal();
+  const { binding } = await loadSessionBinding(db, ctx, own);
+  if (!binding) throw new CredentialBindingRefusal('Authentication required', 'UNAUTHENTICATED', 401);
+  ctx.sessionId = binding.sessionId;
+  publishActor(binding.actor);
 }
 
 /**
@@ -107,7 +132,7 @@ export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthCont
   const { binding, ended } = await loadSessionBinding(db, ctx, name);
   if (binding) return { binding, supersededRefusal: null };
   if (!ended && !ctx.userId) return { binding: null, supersededRefusal: null };
-  const own = await db.session.findUnique({ where: { id: name }, select: { appId: true, userId: true, launchOperationId: true } });
+  const own = await db.session.findUnique({ where: { id: name }, select: { id: true, appId: true, userId: true, launchOperationId: true } });
   if (own && ownsSession(ctx, own)) return { binding: null, ...(ended ? await refusalOf(name) : { supersededRefusal: null }) };
   if (!ctx.userId) return { binding: null, supersededRefusal: null };
   const row = await db.session.findFirst({
@@ -177,7 +202,8 @@ async function bindSession(
   ctx: AuthContext,
   sessionId: string,
 ): Promise<void> {
-  const bound = await validateSessionBinding(db, ctx, sessionId);
+  // #7757: the header names a session by id or by handle, through the ONE resolver (id first).
+  const bound = await resolveSessionName(db, ctx, sessionId);
   if (!bound) {
     ctx.sessionBindingRefused = true;
     return;
@@ -189,8 +215,21 @@ async function bindSession(
 }
 
 /**
+ * #7757: the session a header names, by id or by handle, through {@link resolveNamedSessionOutcome}, the one resolver the
+ * sessionless request and the tool arguments use, so every gate judges the same eligibility: the id first (an ended id of
+ * the caller's own is never retried as a handle), then a handle among the caller's own open sessions. Another person's
+ * session whose id happens to equal a handle never shadows it. A name that binds nothing gives null and says nothing about
+ * why (cor:api:140:02); the typed superseded refusal of the caller's OWN superseded session is raised.
+ */
+export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
+  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
+  raiseNamedSessionOutcome(outcome);
+  return outcome.binding;
+}
+
+/**
  * The ONE ownership check behind every session binding (#934): the header
- * above, and the MCP connection binding `hadron_start_session` sets (DAC,
+ * above, and the MCP connection binding `amalit_start_session` sets (DAC,
  * #1610 follow-on), which re-validates it on every request. An active session
  * (not ended, not past a hard expiry, not DORMANT) of the caller's own: an App
  * key's own App's session, or a user's own session, never under

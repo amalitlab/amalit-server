@@ -27,7 +27,7 @@
  * rather than decrypting per hop (accepted noise, same ruling).
  */
 
-import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -39,7 +39,7 @@ import { TEAM_CHAT_LOC } from './teamChatLoc.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 import { orgIdOf, requireOwnerRefOf } from '../../auth/lib/owner.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 // #3194: these timestamp(3) columns store UTC; preserve the transaction clock while removing session-zone conversion.
 
@@ -141,6 +141,31 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
       WHERE d.worker_id = ${workerId} AND t.id = d.ticker_id
         AND EXISTS (SELECT 1 FROM (${channels}) s WHERE coalesce(cardinality(t.channel_ids), 0) = 0 OR s.channel_id = ANY (t.channel_ids))
       RETURNING 1`;
+}
+
+/**
+ * #8221 (Holger, QXR = B; cor:agt:100:03) — record that a worker POSTED to its App's team channel: fills `responded_at`
+ * on its delivered wakes of the tickers that cover the channel, through the same {@link respondedTicks} update a check
+ * runs, and NOTHING else. It is deliberately not {@link stampChannelCheck}: a post is a response, not a check, so
+ * `last_checked_at`, the read cursor and the mention watermark are untouched and the `read-team-channel` tick of a worker
+ * that only posts still fires (cor:agt:100:01).
+ *
+ * Same fences as a check: only the App's TEAM channel (a `chats:team` root in a memory of the worker's own App) and a
+ * worker that is not retired. Callers must have established that the actor IS the worker's own live session; this
+ * function cannot tell a person's `asMe` post from the worker's, so it is never called for those. Returns whether the
+ * channel and worker qualified (not whether a wake was waiting).
+ */
+export async function stampChannelResponse(db: Db, workerId: string, channelId: string): Promise<boolean> {
+  const rows = await db.$queryRaw<Array<{ ok: number }>>`
+    WITH team AS (
+      SELECT c.id AS channel_id
+      FROM workers w
+      JOIN channels c ON c.id = ${channelId} AND c.deleted_at IS NULL AND c.loc = ${TEAM_CHAT_LOC}
+      JOIN memories m ON m.id = c.memory_id AND m.app_id = w.app_id
+      WHERE w.id = ${workerId} AND w.retired_at IS NULL
+    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM team`, workerId)})
+    SELECT 1 AS ok FROM team`;
+  return rows.length > 0;
 }
 
 /**
@@ -306,7 +331,7 @@ export async function renderAttentionSection(
   // canonical accessible set — the same Context{appId, userId?} the kernel's
   // tools run under (cor:agt:010:01) — before rendering or advancing.
   const principal = {
-    db: db as PrismaClient,
+    db: db,
     appId: run.appId,
     userId: run.userId ?? undefined,
     // #5077: a person's run carries no organization (as runAuthContext).

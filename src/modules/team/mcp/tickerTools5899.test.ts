@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { tickerMutations } from '../api/graphql/schema/resolvers.ticker.js';
-import { registerTickerTools, subscribeText } from './tickerTools.js';
+import { ownerLabel, registerTickerTools, subscribeText } from './tickerTools.js';
 import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
 // The ticker tools are registered through `offTeamTool` (#3082), which discards the handler. To call a dormant handler
@@ -42,17 +42,17 @@ describe('#5899 the ticker tools stay dormant behind the MCP team cut', () => {
   it('registers no ticker subscribe or unsubscribe tool with the SDK (tools/list omits them)', () => {
     const tool = vi.fn();
     registerTickerTools({ tool } as never, { db: {} as never, auth: {} as never });
-    expect(tool.mock.calls.map(c => c[0])).not.toContain('hadron_ticker_unsubscribe');
-    expect(tool.mock.calls.map(c => c[0])).not.toContain('hadron_ticker_subscribe');
-    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['hadron_ticker_subscribe', 'hadron_ticker_unsubscribe']));
+    expect(tool.mock.calls.map(c => c[0])).not.toContain('amalit_ticker_unsubscribe');
+    expect(tool.mock.calls.map(c => c[0])).not.toContain('amalit_ticker_subscribe');
+    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_ticker_subscribe', 'amalit_ticker_unsubscribe']));
   });
 });
 
-describe('#5899 the dormant hadron_ticker_unsubscribe handler, called directly', () => {
+describe('#5899 the dormant amalit_ticker_unsubscribe handler, called directly', () => {
   afterEach(() => vi.restoreAllMocks());
   const handler = () => {
     registerTickerTools({ tool: vi.fn() } as never, { db: {} as never, auth: {} as never });
-    return captured.get('hadron_ticker_unsubscribe')!;
+    return captured.get('amalit_ticker_unsubscribe')!;
   };
   // The handler reads team's own map at call time (#6153), so the stand-in goes on that map.
   const M = tickerMutations as any;
@@ -70,5 +70,14 @@ describe('#5899 the dormant hadron_ticker_unsubscribe handler, called directly',
     vi.spyOn(M, 'unsubscribeWorker').mockResolvedValue({ subscription: { id: 'sub1' }, exclusion: null, announcement: null });
     const r = await handler()({ session: 's', ref: 't', workerRef: 'w' });
     expect(r.content[0].text).toBe('Unsubscribed.');
+  });
+});
+
+describe('hadron-internal#139 the ticker list line names an owner whose name is withheld', () => {
+  it('uses the name, then the URN, then "someone", and never the word null', () => {
+    expect(ownerLabel({ name: 'Ada', urn: 'hrn:user:ada' })).toBe('Ada');
+    expect(ownerLabel({ name: null, urn: 'hrn:user:ada' })).toBe('hrn:user:ada');
+    expect(ownerLabel({ name: null, urn: null })).toBe('someone');
+    expect(ownerLabel(null)).toBe('unknown');
   });
 });

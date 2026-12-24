@@ -11,7 +11,7 @@
 
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { mayStillDriveWorkerApp, lapsedResumeDecision, tryResumeOwnLapsedSessionInTx, type ResumeRefusalReason } from '../../../../platform/lib/ownWorkerSessions.js';
 import { ownsSession, appPrincipalMayWriteSession } from '../../../../platform/lib/sessionOwnership.js';
@@ -108,7 +108,7 @@ const batchNotLive = (reason: ResumeRefusalReason) =>
     : `Session is not live and was not resumed (${reason}).`, { reason });
 
 /** R57: identity comes from the validated request binding, never a requested worker or an admin role. */
-export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock = false, resume?: BatchResume) {
+export async function ownBatchSession(ctx: ContextBase, expectedAppId?: string, lock = false, resume?: BatchResume) {
   if (!ctx.sessionId || ctx.sessionBindingRefused || ctx.impersonation) throw taskError('SESSION_NOT_FOUND', 'Session not found.');
   const initial = await ctx.db.session.findUnique({ where: { id: ctx.sessionId } });
   if (!initial || initial.deletedAt || !ownsSession(ctx, initial)) throw taskError('SESSION_NOT_FOUND', 'Session not found.');
@@ -247,8 +247,8 @@ export const deliveryBatchQueries = {
  * that worker, which is still read per batch. No lock covers a holder's memberships, here or before (#7106 review, Gil P2-1).
  */
 async function currentBatchChannels(
-  ctx: Context, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof,
-  readersFor: (ctx: Context) => Promise<DeliveryReaders>,
+  ctx: ContextBase, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof,
+  readersFor: (ctx: ContextBase) => Promise<DeliveryReaders>,
 ): Promise<boolean> {
   const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker, readersFor)).map(c => c.id));
   return proof.channels.every(c => channels.has(c.channelId));
@@ -328,7 +328,7 @@ export const deliveryBatchMutations = {
         const hostId = await keyHostId(tx, key);
         if (hostId) await recordHostDeliveryAck(tx, key.appId, hostId, now);
       },
-      mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: Context) => {
+      mayAckBatch: async (p: BatchProof, tx: Prisma.TransactionClient, txCtx: ContextBase) => {
         if (p.appId !== key.appId) return false;
         // A self proof (hostId null) is never a host key's to acknowledge (R57).
         if (p.hostId === null) return false;

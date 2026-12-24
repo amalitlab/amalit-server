@@ -4,7 +4,7 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and sessions are `platform`'s.
  */
-import { type Context, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isPlatformAdmin, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { appPrincipalSessionWriteAllowed } from '../../../lib/sessionOwnership.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -23,8 +23,10 @@ import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
  */
 export async function requireSessionWriteAccess(
   ctx: Context,
-  session: { appId: string | null; userId: string | null; launchOperationId: string | null; memoryId: string | null },
+  session: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null; memoryId: string | null },
 ): Promise<void> {
+  // #1880 (S3): a worker session's credential writes its own session and no other of its holder's.
+  if (ctx.workerCredential && session.id !== ctx.workerCredential.sessionId) throw authorizationDenied();
   // #1647 (cor:acl:010:02, strict owner wins; Holger's A, #13061): a platform admin's authority stops at a session bound
   // to ANOTHER user's personal/private memory, and stops TERMINALLY. The admin role confers nothing there, and neither
   // does an attribution that role could otherwise fall back on (the admin's own session bound to someone else's memory
@@ -42,7 +44,7 @@ export async function requireSessionWriteAccess(
   // #1934 (cor:agt:070:04): an App key writes only user-less sessions
   // (Holger's ruling A, #11860), never a host-launched one, and a key that
   // ever held host:operate writes none — the shared predicate MCP's
-  // hadron_end_session uses too.
+  // amalit_end_session uses too.
   if (!ctx.userId) {
     // #1969: a host key's refusal here is recorded (cor:agt:070:07), apart, after the decision.
     if (await appPrincipalSessionWriteAllowed(ctx.db, ctx, session)) return;
@@ -61,13 +63,16 @@ async function boundToForeignStrictMemory(ctx: Context, memoryId: string | null)
 }
 
 /** Prisma `where` clause that restricts sessions to the caller's scope. */
-export async function sessionScopeFilter(ctx: Context): Promise<Record<string, unknown>> {
+export async function sessionScopeFilter(ctx: ContextBase): Promise<Record<string, unknown>> {
   return { AND: [await sessionAudienceFilter(ctx), boundSessionPrivacyFilter(ctx)] };
 }
 
 /** Existing session audience, intersected with bound-memory privacy by sessionScopeFilter. */
-async function sessionAudienceFilter(ctx: Context): Promise<Record<string, unknown>> {
+async function sessionAudienceFilter(ctx: ContextBase): Promise<Record<string, unknown>> {
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return {};
+  // #1880 (S3): a worker session's credential sees its holder's sessions of its own App, never the App's whole list
+  // (its `appId` is a selection, so the App-key branch below is not for it).
+  if (ctx.workerCredential) return { appId: ctx.appId, userId: ctx.userId };
   // App Key path — sessions belonging to the authenticated App.
   if (ctx.appId) return { appId: ctx.appId };
   // JWT user — sessions for Apps in any org the user is a member of, PLUS
@@ -141,6 +146,8 @@ export interface SessionInput {
   family?: string | null;
   // #4291: the effort this session runs at, as the launcher applied it (src/lib/agentTasks/runSettings.ts).
   effort?: string | null;
+  // #7987: the subscription account this session runs on (the collector's label, cor:agt:140:01), recorded once at start.
+  accountLabel?: string | null;
   // #928 / cor:api:140: the role-Agent driving this session (PK or URN).
   agentRef?: string;
   // #943 / cor:api:140: the App this session is a unit of work for (PK or URN),
@@ -168,7 +175,7 @@ export interface SessionInput {
   launchGrant?: string | null;
   // #4306: false, with a launchGrant, says the start did not apply its run settings: the bind inherits none of them.
   startSettingsApplied?: boolean | null;
-  // The session's stated intent (Session.plan) — MCP's hadron_start_session
+  // The session's stated intent (Session.plan) — MCP's amalit_start_session
   // description lands here since it delegates to startSession (#940 parity).
   plan?: string;
 }

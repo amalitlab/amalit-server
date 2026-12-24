@@ -28,6 +28,7 @@ const workingMemory = () => import('./workingMemoryReach.js');
 const appMemberRecord = () => import('./appIdMemberRecord.js');
 const keyListing = () => import('./appKeyListing.js');
 const boundSession = () => import('./boundSessionReach.js');
+const credentialReach = () => import('./sessionCredentialReach.js');
 const sessionScope = () => import('./sessionScopedMemoryIds.js');
 const readGrants = () => import('../grants/readGrant.js');
 const writeGrants = () => import('../grants/writeGrant.js');
@@ -44,7 +45,8 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
     managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
       (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
-    definitions: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
+    // The slot's name says what is asked; `liveAgentDefinitionIds` (managedSystemMemory.ts) is the platform query that answers it.
+    liveAgentDefinitionMemoryIds: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',
@@ -100,6 +102,27 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     reach: async ({ db, appId, sessionId, caller }) => (await boundSession()).boundSessionAccess(db, appId, sessionId, caller),
     writes: async ({ db, appId, sessionId, caller, memoryId }) => (await boundSession()).boundSessionWrites(db, appId, sessionId, caller, memoryId),
   },
+  sessionCredentialReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'narrows',
+    appliesTo: (caller) => !!caller.workerCredential?.id,
+    allows: async ({ db, caller, memoryIds, operation }) =>
+      // Asked only where appliesTo says yes; a caller with no credential id here reaches nothing (fails closed).
+      caller.workerCredential?.id
+        ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation)
+        : new Set<string>(),
+    appsReached: async ({ db, caller, apps }) =>
+      // hadron-internal#202: as `allows`, a caller with no credential id here reaches no App (fails closed).
+      caller.workerCredential?.id
+        ? new Set((await (await credentialReach()).sessionCredentialAppsReached(db, caller.workerCredential.id, apps)).map((app) => app.id))
+        : new Set<string>(),
+    agentsReached: async ({ db, caller, agents }) =>
+      // hadron-internal#203: as `allows`, a caller with no credential id here reaches no Agent (fails closed).
+      caller.workerCredential?.id
+        ? new Set((await (await credentialReach()).sessionCredentialAgentsReached(db, caller.workerCredential.id, agents)).map((agent) => agent.id))
+        : new Set<string>(),
+  },
   readGrantReach: {
     kind: 'any-row',
     operation: ['read', 'list', 'record'],
@@ -140,6 +163,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
   writeAuthorityLocks: {
     first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),
     allFirst: async ({ tx, ctx, memoryIds }) => (await installFence()).lockInstallAuthoritiesFirst(tx, ctx, memoryIds),
+    definition: async ({ tx, actorUserId, memoryId }) => {
+      await (await definitions()).lockAgentDefinitionAuthority(tx, actorUserId, memoryId);
+    },
     anchors: async ({ db, caller, memoryId }) => (await installFence()).memoryAuthorityAnchors(db, caller, memoryId),
   },
 };

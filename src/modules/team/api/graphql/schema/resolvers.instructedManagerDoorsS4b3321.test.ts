@@ -157,6 +157,20 @@ const doors: Record<string, Door> = {
     took: async () => (await db.worker.findUniqueOrThrow({ where: { id: f.idle.id } })).leaveAlone === true,
     subject: () => ({ workerId: f.idle.id }),
   },
+  // #6211: a worker's own lifecycle, the same manage-App door as the leave-alone marker.
+  setWorkerLifecycle: {
+    act: 'worker.lifecycle',
+    call: (i, c) => M.setWorkerLifecycle({}, { input: { worker: f.idle.id, lifecycle: 'SHORT_LIVED' }, instruction: i }, c),
+    took: async () => (await db.worker.findUniqueOrThrow({ where: { id: f.idle.id } })).lifecycleOverride === 'SHORT_LIVED',
+    subject: () => ({ workerId: f.idle.id }),
+  },
+  // #6114: a worker's own lower open-task limit, the same manage-App door.
+  setWorkerOpenTaskLimit: {
+    act: 'worker.open-task-limit',
+    call: (i, c) => M.setWorkerOpenTaskLimit({}, { input: { worker: f.idle.id, openTaskLimit: 1 }, instruction: i }, c),
+    took: async () => (await db.worker.findUniqueOrThrow({ where: { id: f.idle.id } })).openTaskLimit === 1,
+    subject: () => ({ workerId: f.idle.id }),
+  },
   dueWakes: {
     act: 'wake.read',
     call: (i, c) => Q.dueWakes({}, { appRef: f.app.id, instruction: i }, c),

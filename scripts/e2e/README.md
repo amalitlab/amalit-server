@@ -99,7 +99,7 @@ Run the full link → mock code → callback → connection-row walk from the ap
 incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
 ```
 
-Each HTTP step of the walk (headers and body) has a deadline: 30 s, or `PROVIDER_WALK_TIMEOUT_MS`, a whole number of milliseconds from 1 to 999999999. A value that is not one stops the walk with an error (it never falls back silently). To set it in the container, pass it to Docker, for example `docker exec -i -e PROVIDER_WALK_TIMEOUT_MS=60000 hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs`: a variable in your own shell does not reach the container. An unresponsive app or mock fails the walk with `provider walk step "<provider> <pass> <step>" timed out after N ms` (for example `GMAIL failure consent-page`; steps: `connections-before`, `start-connection`, `consent-page`, `consent-post`, `mock-issue`, `callback`, `connection-flow`, `connections-after`) instead of hanging it. The message names the step only: never the URL, a credential, a code or an OAuth state. `PROVIDER_WALK_BASE` (this machine only: `http://127.0.0.1[:port]` or `http://localhost[:port]`, because the admin bearer goes there), `PROVIDER_WALK_MOCK` and `PROVIDER_WALK_CREDENTIALS` point the walk at a local stub for its own test (`provider-walk-timeout6221.test.mjs`).
+Each HTTP step of the walk (headers and body) has a deadline: 30 s, or `PROVIDER_WALK_TIMEOUT_MS`, a whole number of milliseconds from 1 to 999999999. A value that is not one stops the walk with an error (it never falls back silently). To set it in the container, pass it to Docker, for example `incus exec hadron-e2e-NAME -- docker exec -i -e PROVIDER_WALK_TIMEOUT_MS=60000 hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs` (for Docker, omit `incus exec ... --`): a variable in your own shell does not reach the container. An unresponsive app or mock fails the walk with `provider walk step "<provider> <pass> <step>" timed out after N ms` (for example `GMAIL failure consent-page`; steps: `connections-before`, `start-connection`, `consent-page`, `consent-post`, `mock-issue`, `callback`, `connection-flow`, `connections-after`) instead of hanging it. The message names the step only: never the URL, a credential, a code or an OAuth state. `PROVIDER_WALK_BASE` (this machine only: `http://127.0.0.1[:port]` or `http://localhost[:port]`, because the admin bearer goes there), `PROVIDER_WALK_MOCK` and `PROVIDER_WALK_CREDENTIALS` point the walk at a local stub for its own test (`provider-walk-timeout6221.test.mjs`).
 
 The walk opens the real Amalit consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
@@ -157,12 +157,19 @@ Only the exact value `true` counts; every other value leaves the default. It swi
 stays off, so no schedule fires and cadence is out of scope. The stack still holds no LLM key or real mail provider, so an LLM
 node fails for want of an AI config instead of spending. The flag applies from first boot, like the passkey switches.
 
+### Worker session credentials (#8094)
+
+A stack accepts a worker session's credential (`hdr_wsc_…`, #1880) only when started FRESH with
+`E2E_WORKER_SESSION_CREDENTIAL_ENABLED=true ./scripts/e2e/stack.sh up <worker> <api-port> <portal-port>`. It reaches the app as
+`WORKER_SESSION_CREDENTIAL_ENABLED`; only the exact value `true` counts and unset or empty leaves it off. The first start records the
+switch-on before any worker binds, so no local edit of `compose.yaml` is needed.
+
 The script-node fixture flows (the `<org>:flows` memory and the App's one write grant, #4624) are seeded only on that stack: the seed,
 its `--check` and `stack.sh check` all read the container's `DISABLE_RUN_WORKER` (`false` only for `E2E_RUN_WORKER=true`), so the default stack
 holds no flows memory and verifies green, and a worker stack holds it and verifies green too (#4753).
 
 On a worker stack each org seeds a synthetic `<org>:flows` memory with two entry flows. A script node makes one run-tool call with no model hop
-(`hadron_create_node`, an in-process write), so these run without any AI config. Both run through the product's own path:
+(`amalit_create_node`, an in-process write), so these run without any AI config. Both run through the product's own path:
 `triggerAppRun` as an org admin (name the agent, e.g. the coordinator: the App has two) resolves the principal and consent,
 and the write is authorized by the App's write grant on the `runs` prefix, not by the fixture.
 

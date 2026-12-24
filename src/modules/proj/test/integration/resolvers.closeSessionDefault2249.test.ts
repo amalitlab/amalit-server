@@ -71,10 +71,10 @@ describe('#2249 every create path defaults the flag to false', () => {
     expect(await stored(child.id)).toBe(false);
   });
 
-  // #3082: 'the MCP hadron_task_create tool' removed with the disabled tool; the same MCP wrapper called M.createAgentTask,
+  // #3082: 'the MCP amalit_task_create tool' removed with the disabled tool; the same MCP wrapper called M.createAgentTask,
   // covered by 'a person creating a root task' above.
 
-  it('the run tool hadron_task_create', async () => {
+  it('the run tool amalit_task_create', async () => {
     const run = await db.appRun.create({
       data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind: 'MANUAL', entryNodeUrn: 'cs::mem::flow:entry', status: 'RUNNING', userId: member.id },
     });

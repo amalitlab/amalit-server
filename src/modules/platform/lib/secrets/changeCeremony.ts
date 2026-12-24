@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { createCeremony, verifyCeremonyAssertion, decideCeremonyAssertion, type CeremonyPurpose } from '../../../auth/lib/passkeys/ceremony.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
@@ -77,7 +77,7 @@ async function verify(db: PrismaClient, a: SecretAssertion, challenge: Buffer) {
  } catch { throw refuse(); }
 }
 /** Refresh authority under the shared App/user anchors, then lock the secret before the request. */
-async function authorized<T>(db: PrismaClient, r: ChangeRequest, userId: string, f: (tx: Prisma.TransactionClient, ctx: Context) => Promise<T>) {
+async function authorized<T>(db: PrismaClient, r: ChangeRequest, userId: string, f: (tx: Prisma.TransactionClient, ctx: ContextBase) => Promise<T>) {
  if (userId !== r.requester_id || !signingSurfacePolicy().signing) throw refuse();
  const user = await db.user.findUnique({ where: { id: userId }, select: { roles: true, deletedAt: true } });
  if (!user || user.deletedAt) throw refuse();
@@ -117,7 +117,10 @@ export async function proveSecretChange(db: PrismaClient, a: SecretAssertion) {
   const appUrn = emitEntityUrnV2('app', app.urn);
   // The pinned urn-lib version has only the former org/user secret arity; the App owner marker is
   // hrn:node:hadronmemory.com:specs:cor:urn:010:01.
-  const secretUrn = appUrn.replace(new RegExp(`^${urnPrefix('app')}([^:]+):(.+)$`), `${urnPrefix('secret')}$1:app:$2`) + ':' + current.secret_name;
+  // The prefix is cut by length, not matched by a pattern; only the tail after it is read by one (the owner/slug split).
+  const appPrefix = urnPrefix('app');
+  const appOwner = appUrn.startsWith(appPrefix) ? appUrn.slice(appPrefix.length).match(/^([^:]+):(.+)$/) : null;
+  const secretUrn = (appOwner ? `${urnPrefix('secret')}${appOwner[1]}:app:${appOwner[2]}` : appUrn) + ':' + current.secret_name;
   // #4626 item 17: a STORE that stages neither a value nor a metadata change is a protection-flag-only change. Its text
   // names the flag alone and its summary carries no metadata, so the page never claims a metadata change. The live row is
   // read under the secret lock `authorized` already took, so the comparison cannot race a concurrent edit. #5299 item 2: it is

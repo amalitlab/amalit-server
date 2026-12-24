@@ -1,7 +1,7 @@
 /**
  * #5128 (cor:api:190:01, Holger 2026-11-25): a subtree move of more than N nodes is refused at once, before any write,
  * with a typed refusal naming N and the subtree's count. N defaults to 5,000 and a deployment may change it. It covers
- * every subtree move, within one memory and across, through GraphQL `moveNode`, `planNodeMove` and MCP `hadron_move_node`.
+ * every subtree move, within one memory and across, through GraphQL `moveNode`, `planNodeMove` and MCP `amalit_move_node`.
  *
  * The count is advisory, not a lock: it runs before the move's key-set locks, so a concurrent insert under the subtree can slip past
  * it (the move's own work is bounded by the ceiling either way). It is exact because the refusal names the subtree's count.
@@ -17,6 +17,7 @@
  * refuse every move; a set but invalid value warns once per process, without the value. Read per call.
  */
 import { Prisma } from '../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 export const MOVE_NODE_MAX_NODES_DEFAULT = 5_000;
 export const MOVE_NODE_MAX_NODES_CEILING = 30_000;
@@ -89,7 +90,7 @@ export async function assertMoveWithinSizeLimit(
 ): Promise<void> {
   const limit = moveNodeMaxNodes();
   const descendants = await tx.node.count({
-    where: { memoryId: source.memoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: source.memoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
   });
   const count = descendants + 1;
   if (count > limit) throw new SubtreeMoveTooLargeError(limit, count);

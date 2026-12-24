@@ -10,6 +10,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { questionDataSchema } from '../../../../platform/lib/questions/codec.js';
@@ -238,10 +239,8 @@ async function whileTaskLocked<T>(taskId: string, end: Record<string, unknown>, 
     const pid = await Promise.race([holderPid, holderEndedEarly]);
     // Beckett P3 :240 on #4644: the evidence is the ACTING backend waiting on THIS holder. Nothing waits on the holder
     // before the act starts, so the one backend that does afterwards, on the share lock the eligibility check takes,
-    // is the act's.
-    const waiters = () => db.$queryRaw<Array<{ pid: number; blockers: number[]; query: string }>>`
-      SELECT pid, pg_blocking_pids(pid) AS blockers, query FROM pg_stat_activity
-      WHERE pid <> pg_backend_pid() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
+    // is the act's. #8117: "waits on" is the waits-for closure (directly or queued behind another waiter).
+    const waiters = async () => [...(await lockWaitersBehind(db, pid)).values()];
     expect(await waiters(), 'nothing waits on the holder before the act').toEqual([]);
     let settled = false;
     acting = act().finally(() => { settled = true; });
@@ -457,19 +456,19 @@ describe('#4431 §6: an answer is passive history', () => {
   });
 });
 
-describe('#4431 §4: hadron_ask_question takes taskRef (S6 #4643 merged first)', () => {
+describe('#4431 §4: amalit_ask_question takes taskRef (S6 #4643 merged first)', () => {
   const mcp = () => createTestableMcpServer(
     { userId: holder.id, roles: ['READER'], clientId: `user:${holder.id}` } as AuthContext,
     { sessionId: `q-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } },
   );
   it('a worker session links its own open task through MCP; another worker\'s task is [question_invalid]', async () => {
     const t = await mkTask();
-    const text = await asWorker(asker.id, () => mcp().callToolText('hadron_ask_question', { logRef: logId, ...ASK, taskRef: t.handle }));
+    const text = await asWorker(asker.id, () => mcp().callToolText('amalit_ask_question', { logRef: logId, ...ASK, taskRef: t.handle }));
     expect(text).toMatch(/^Asked /);
     const stored = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, role: 'question' }, orderBy: { seq: 'desc' } });
     expect(questionDataSchema.parse(stored.data).taskId).toBe(t.id);
     const others = await mkTask({ assigneeWorkerId: bea.id });
-    const refused = await asWorker(asker.id, () => mcp().callToolText('hadron_ask_question', { logRef: logId, ...ASK, taskRef: others.id }));
+    const refused = await asWorker(asker.id, () => mcp().callToolText('amalit_ask_question', { logRef: logId, ...ASK, taskRef: others.id }));
     expect(refused).toMatch(/^\[question_invalid\]/);
     expect(refused).toContain(LINK_MESSAGE);
   });

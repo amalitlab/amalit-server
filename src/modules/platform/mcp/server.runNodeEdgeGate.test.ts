@@ -1,5 +1,5 @@
 /**
- * #1063 — `hadron_run_action` / `hadron_run_task` must not inline the content of
+ * #1063 — `amalit_run_action` / `amalit_run_task` must not inline the content of
  * an edge target whose memory the caller cannot read.
  *
  * The defect: edges have been cross-memory since #781, and the MCP run path fed
@@ -141,8 +141,8 @@ beforeEach(async () => {
 });
 
 describe('#1063 — the run bundle honours a per-target memory-read gate', () => {
-  it('hadron_run_action omits an edge target in an unreadable memory', async () => {
-    const text = await createTestableMcpServer(outsiderAuth()).callToolText('hadron_run_action', {
+  it('amalit_run_action omits an edge target in an unreadable memory', async () => {
+    const text = await createTestableMcpServer(outsiderAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
 
@@ -154,8 +154,8 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
     expect(text).not.toContain(SECRET);
   });
 
-  it('hadron_run_task omits it too — both tools share the render core', async () => {
-    const text = await createTestableMcpServer(outsiderAuth()).callToolText('hadron_run_task', {
+  it('amalit_run_task omits it too — both tools share the render core', async () => {
+    const text = await createTestableMcpServer(outsiderAuth()).callToolText('amalit_run_task', {
       urn: fx.runnerUrn,
     });
 
@@ -164,7 +164,7 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
   });
 
   it('a caller who CAN read both still gets both — the gate is not a blanket drop', async () => {
-    const text = await createTestableMcpServer(ownerAuth()).callToolText('hadron_run_action', {
+    const text = await createTestableMcpServer(ownerAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
 
@@ -177,7 +177,7 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
     // run is worse than none. Asserted on the SECRET specifically, since that is
     // where they diverged.
     const mcpText = await createTestableMcpServer(outsiderAuth()).callToolText(
-      'hadron_run_action',
+      'amalit_run_action',
       { urn: fx.runnerUrn },
     );
     const preview = (await resolvers.Query.renderRunNode(
@@ -229,14 +229,14 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
       },
     });
 
-    const before = await createTestableMcpServer(outsiderAuth()).callToolText('hadron_run_action', {
+    const before = await createTestableMcpServer(outsiderAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
     expect(before, 'precondition: readable while the membership stands').toContain('EXTRA-SECRET');
 
     await db.orgMember.delete({ where: { id: membership.id } });
 
-    const after = await createTestableMcpServer(outsiderAuth()).callToolText('hadron_run_action', {
+    const after = await createTestableMcpServer(outsiderAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
     expect(after).not.toContain('EXTRA-SECRET');
@@ -251,7 +251,7 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
     // deleted node kept being readable through any edge pointing at it.
     await db.node.update({ where: { id: fx.openDepId }, data: { deletedAt: new Date() } });
 
-    const text = await createTestableMcpServer(ownerAuth()).callToolText('hadron_run_action', {
+    const text = await createTestableMcpServer(ownerAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
 
@@ -264,7 +264,7 @@ describe('#1063 — the run bundle honours a per-target memory-read gate', () =>
       data: { deletedAt: new Date() },
     });
 
-    const text = await createTestableMcpServer(ownerAuth()).callToolText('hadron_run_action', {
+    const text = await createTestableMcpServer(ownerAuth()).callToolText('amalit_run_action', {
       urn: fx.runnerUrn,
     });
 

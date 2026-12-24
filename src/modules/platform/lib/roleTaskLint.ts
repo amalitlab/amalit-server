@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { memoryAccessFilter, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
@@ -8,13 +8,13 @@ import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { maskCode } from '../../core/lib/includes/parseIncludeTags.js';
 import { isAbstractUnverified } from '../../core/lib/contentHash.js';
 import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { CURRENT_SCHEME, currentUrnPrefixes } from '../../../shared/lib/urnScheme.js';
+import { CURRENT_SCHEME_PATTERN, currentUrnPrefixes } from '../../../shared/lib/urnScheme.js';
 import { lintCollisions, type SkillNode } from './skilldoc/lint.js';
 import { SKILL_HOSTS } from './skilldoc/hosts.js';
 
 /**
  * #5170 — the role-task SET linter (default, no-model run). It reports on an Agent's tasks as a set and never
- * fixes, merges or blocks anything (cor:agt:040:13's posture). The set is exactly the one `hadron_agent_tasks`
+ * fixes, merges or blocks anything (cor:agt:040:13's posture). The set is exactly the one `amalit_agent_tasks`
  * returns (cor:dmo:050:15: the base chain's runnable nodes plus every index-listed task), read through the shared
  * list gate, so a task the caller may not read is never named, scored or paired (never a widened gate).
  *
@@ -96,7 +96,7 @@ const SEVERITY_RANK: Record<RoleTaskSeverity, number> = { error: 0, warning: 1, 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** A node URN of a current scheme in text, up to the first character that cannot be part of one. */
-const NODE_URN_IN_TEXT = new RegExp(`${CURRENT_SCHEME}:node:[^\\s)\\]>"'\`,<]+`, 'g');
+const NODE_URN_IN_TEXT = new RegExp(`${CURRENT_SCHEME_PATTERN}:node:[^\\s)\\]>"'\`,<]+`, 'g');
 
 /** Node URNs written in a body, outside code, as authored and without trailing prose punctuation. */
 export function bodyNodeUrns(content: string | null): string[] {

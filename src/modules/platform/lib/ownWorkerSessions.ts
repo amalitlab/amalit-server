@@ -17,7 +17,7 @@
 import { refuseSupersededSession } from './sessionSuperseded.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
 import { withAuthorizedTx } from '../../auth/api/graphql/schema/authorizedTx.js';
 import type { AuthorityAnchor } from '../../auth/lib/auth/authorityAnchors.js';
@@ -40,6 +40,7 @@ import {
   DEFAULT_SESSION_DORMANCY_DAYS,
   toNaiveUtc,
 } from './sessionActivity.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 function fail(message: string, code: string, extra: Record<string, unknown> = {}): never {
   throw new GraphQLError(message, { extensions: { code, ...extra } });
@@ -107,7 +108,7 @@ const LIVE_APP_WHERE: Prisma.AppWhereInput = {
  * participate in the worker's live App (its org not deleted); a pure App-key
  * caller only for its own App. Impersonation never drives anything.
  */
-export async function mayStillDriveWorkerApp(ctx: Context, appId: string): Promise<boolean> {
+export async function mayStillDriveWorkerApp(ctx: ContextBase, appId: string): Promise<boolean> {
   if (ctx.impersonation) return false;
   if (!ctx.userId) return !!ctx.appId && ctx.appId === appId;
   const app = await ctx.db.app.findFirst({
@@ -161,7 +162,7 @@ export type ResumeRefusalReason = 'NOT_OWNER' | 'ENDED' | 'OTHER_SESSION_LIVE' |
 export type ResumeDecision = { verdict: 'OK' } | { verdict: 'DORMANT' | 'REFUSED'; reason: ResumeRefusalReason };
 
 /** The principals that may resume at all: an ordinary user, or a pure App key (DY-1). */
-function resumingPrincipal(ctx: Context): 'user' | 'appKey' | null {
+function resumingPrincipal(ctx: ContextBase): 'user' | 'appKey' | null {
   if (ctx.impersonation) return null;
   if (ctx.userId) return 'user';
   if (ctx.appId) return 'appKey';
@@ -189,7 +190,7 @@ function resumingPrincipal(ctx: Context): 'user' | 'appKey' | null {
  *        App's `sessionDormancyDays`. Past that, no agent act resumes it;
  *        only its human holder's explicit rebind brings the worker back.
  */
-async function resumeVerdict(ctx: Context, db: Context['db'], sessionId: string, now: Date): Promise<ResumeVerdict> {
+async function resumeVerdict(ctx: ContextBase, db: DbClient, sessionId: string, now: Date): Promise<ResumeVerdict> {
   return (await resumeDecision(ctx, db, sessionId, now)).verdict;
 }
 
@@ -197,8 +198,10 @@ async function resumeVerdict(ctx: Context, db: Context['db'], sessionId: string,
  * {@link resumeVerdict} with the failed condition named (#5000). Ownership is judged FIRST, so a refusal that is not the
  * caller's own session is NOT_OWNER whatever state that session is in; the state-revealing reasons follow only for the owner.
  */
-async function resumeDecision(ctx: Context, db: Context['db'], sessionId: string, now: Date): Promise<ResumeDecision> {
+async function resumeDecision(ctx: ContextBase, db: DbClient, sessionId: string, now: Date): Promise<ResumeDecision> {
   const notOwner: ResumeDecision = { verdict: 'REFUSED', reason: 'NOT_OWNER' };
+  // #1880 (S3): a worker session's credential resumes its own session only, never another of its holder's.
+  if (ctx.workerCredential && ctx.workerCredential.sessionId !== sessionId) return notOwner;
   const principal = resumingPrincipal(ctx);
   if (!principal) return notOwner;
   const s = await db.session.findUnique({ where: { id: sessionId }, select: RESUME_SESSION_SELECT });
@@ -231,7 +234,7 @@ async function resumeDecision(ctx: Context, db: Context['db'], sessionId: string
 }
 
 /** #5000: the lock-free verdict with its refusal reason, for a gate that must say why. */
-export async function lapsedResumeDecision(ctx: Context, sessionId: string): Promise<ResumeDecision> {
+export async function lapsedResumeDecision(ctx: ContextBase, sessionId: string): Promise<ResumeDecision> {
   return resumeDecision(ctx, ctx.db, sessionId, new Date());
 }
 
@@ -241,7 +244,7 @@ export async function lapsedResumeDecision(ctx: Context, sessionId: string): Pro
  * decide. It writes nothing and guarantees nothing: the act itself resumes
  * through {@link resumeOwnLapsedSessionInTx}, which re-decides under the lock.
  */
-export async function lapsedResumeVerdict(ctx: Context, sessionId: string): Promise<ResumeVerdict> {
+export async function lapsedResumeVerdict(ctx: ContextBase, sessionId: string): Promise<ResumeVerdict> {
   return resumeVerdict(ctx, ctx.db, sessionId, new Date());
 }
 
@@ -252,7 +255,7 @@ export async function lapsedResumeVerdict(ctx: Context, sessionId: string): Prom
  * nothing: the act itself must resume through {@link resumeOwnLapsedSessionInTx},
  * which re-decides under the lock.
  */
-export async function mayResumeOwnLapsedSession(ctx: Context, sessionId: string): Promise<boolean> {
+export async function mayResumeOwnLapsedSession(ctx: ContextBase, sessionId: string): Promise<boolean> {
   return (await lapsedResumeVerdict(ctx, sessionId)) === 'OK';
 }
 
@@ -282,7 +285,7 @@ export async function resumeOwnLapsedSessionInTx(
 
 /** {@link resumeOwnLapsedSessionInTx} that names the refusing condition (#5000): null when it resumed. */
 export async function tryResumeOwnLapsedSessionInTx(
-  ctx: Context,
+  ctx: ContextBase,
   tx: Prisma.TransactionClient,
   sessionId: string,
 ): Promise<ResumeRefusalReason | null> {
@@ -392,11 +395,13 @@ export async function resumableOwnWorkerIds(
  * shared while waiting on a lock this caller holds. Resuming a lapsed session is the caller's write, never done here.
  */
 async function ownLiveSessionWorker(
-  ctx: Context,
+  ctx: ContextBase,
   sessionRef: string,
   expectedAppId?: string,
   opts: { readOnly?: boolean } = {},
 ): Promise<{ workerId: string; appId: string; sessionId: string; lapsed: boolean } | null> {
+  // #1880 (S3): a worker session's credential is that one worker, so no other of its holder's sessions answers here.
+  if (ctx.workerCredential && ctx.workerCredential.sessionId !== sessionRef.trim()) return null;
   await refuseSupersededSession(ctx, sessionRef.trim());
   if (!ctx.userId || ctx.impersonation) return null;
   const session = await ctx.db.session.findFirst({

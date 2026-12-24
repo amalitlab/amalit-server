@@ -1,5 +1,5 @@
 /**
- * Object store MCP tools (#745): hadron_create_object / _get_object /
+ * Object store MCP tools (#745): amalit_create_object / _get_object /
  * _update_object / _delete_object / _find_objects — thin wrappers over the
  * GraphQL object resolvers. Covers the CRUD + query round-trip, the natural
  * key, and that conformance / reserved-key errors surface as tool-error text.
@@ -42,40 +42,40 @@ beforeEach(async () => {
 
 describe('object store MCP tools', () => {
   it('create → get → update → find → delete round-trip', async () => {
-    const created = JSON.parse(await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Letta', stage: 'seed' } }));
+    const created = JSON.parse(await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Letta', stage: 'seed' } }));
     expect(created).toMatchObject({ type: 'competitor', name: 'Letta', stage: 'seed' });
     const id = created.id as string;
 
-    const got = JSON.parse(await call('hadron_get_object', { ref: id }));
+    const got = JSON.parse(await call('amalit_get_object', { ref: id }));
     expect(got).toMatchObject({ id, name: 'Letta' });
 
-    const updated = JSON.parse(await call('hadron_update_object', { ref: id, fields: { stage: 'series-a', fundingUsd: 10 } }));
+    const updated = JSON.parse(await call('amalit_update_object', { ref: id, fields: { stage: 'series-a', fundingUsd: 10 } }));
     expect(updated).toMatchObject({ name: 'Letta', stage: 'series-a', fundingUsd: 10 });
 
-    await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Beta', stage: 'series-a', fundingUsd: 2 } });
-    const found = JSON.parse(await call('hadron_find_objects', { memoryUrn: memUrn, type: 'competitor', match: { stage: 'series-a' }, sort: { fundingUsd: 'desc' } }));
+    await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Beta', stage: 'series-a', fundingUsd: 2 } });
+    const found = JSON.parse(await call('amalit_find_objects', { memoryUrn: memUrn, type: 'competitor', match: { stage: 'series-a' }, sort: { fundingUsd: 'desc' } }));
     // The tool returns { objects, total }. numeric desc: Letta(10) then Beta(2).
     expect(found.objects.map((o: any) => o.name)).toEqual(['Letta', 'Beta']);
     expect(found.total).toBe(2);
 
-    expect(await call('hadron_delete_object', { ref: id })).toMatch(/deleted/i);
-    expect(await call('hadron_get_object', { ref: id })).toMatch(/not found/i);
+    expect(await call('amalit_delete_object', { ref: id })).toMatch(/deleted/i);
+    expect(await call('amalit_get_object', { ref: id })).toMatch(/not found/i);
   });
 
   it('creates with a natural key → human-meaningful loc', async () => {
-    const created = JSON.parse(await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Letta' }, key: 'letta' }));
+    const created = JSON.parse(await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { name: 'Letta' }, key: 'letta' }));
     const node = await db.node.findUnique({ where: { id: created.id } });
     expect(node!.loc).toBe('competitor:letta');
   });
 
   it('surfaces a schema-conformance violation as tool-error text', async () => {
-    const text = await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { stage: 'seed' } }); // missing required name
+    const text = await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { stage: 'seed' } }); // missing required name
     expect(text).toMatch(/Error:/);
     expect(text).toMatch(/name/i);
   });
 
   it('surfaces a reserved-field-name error', async () => {
-    const text = await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { id: 'x', name: 'n' } });
+    const text = await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', fields: { id: 'x', name: 'n' } });
     expect(text).toMatch(/Error:/);
     expect(text).toMatch(/reserved/i);
   });
@@ -84,7 +84,7 @@ describe('object store MCP tools', () => {
 describe('findObjects exact totals (#2514)', () => {
   async function seed() {
     for (const [name, stage, fundingUsd] of [['A', 'seed', 1], ['B', 'seed', 2], ['C', 'grown', 3]] as const) {
-      await call('hadron_create_object', { memoryUrn: memUrn, type: 'competitor', key: name.toLowerCase(), fields: { name, stage, fundingUsd } });
+      await call('amalit_create_object', { memoryUrn: memUrn, type: 'competitor', key: name.toLowerCase(), fields: { name, stage, fundingUsd } });
     }
   }
 
@@ -94,7 +94,7 @@ describe('findObjects exact totals (#2514)', () => {
     [undefined, 3],
   ])('returns the full total for match %j', async (match, total) => {
     await seed();
-    const found = JSON.parse(await call('hadron_find_objects', { memoryUrn: memUrn, type: 'competitor', match }));
+    const found = JSON.parse(await call('amalit_find_objects', { memoryUrn: memUrn, type: 'competitor', match }));
     expect(found.objects).toHaveLength(total);
     expect(found.total).toBe(total);
   });
@@ -102,9 +102,9 @@ describe('findObjects exact totals (#2514)', () => {
   it('counts before paging and keeps match, where and sorting composed', async () => {
     await seed();
     const args = { memoryUrn: memUrn, type: 'competitor', match: { stage: 'seed' }, where: { path: ['fundingUsd'], as: 'number', gte: 1 }, sort: { fundingUsd: 'desc' }, limit: 1 };
-    const first = JSON.parse(await call('hadron_find_objects', args));
-    const second = JSON.parse(await call('hadron_find_objects', { ...args, offset: 1 }));
-    const past = JSON.parse(await call('hadron_find_objects', { ...args, offset: 9 }));
+    const first = JSON.parse(await call('amalit_find_objects', args));
+    const second = JSON.parse(await call('amalit_find_objects', { ...args, offset: 1 }));
+    const past = JSON.parse(await call('amalit_find_objects', { ...args, offset: 9 }));
     expect(first.objects.map((o: { name: string }) => o.name)).toEqual(['B']);
     expect(second.objects.map((o: { name: string }) => o.name)).toEqual(['A']);
     expect(past.objects).toEqual([]);
@@ -114,12 +114,12 @@ describe('findObjects exact totals (#2514)', () => {
   it('excludes deleted rows, other collections and other memories from totals', async () => {
     await seed();
     const c = await db.node.findFirstOrThrow({ where: { memoryId: memId, loc: 'competitor:c' } });
-    await call('hadron_delete_object', { ref: c.id });
+    await call('amalit_delete_object', { ref: c.id });
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'other:x', name: 'other', nodeType: 'info', objectType: 'other', properties: { stage: 'seed' } } });
     const foreign = await resolvers.Mutation.createMemory({}, { orgRef: orgId, name: 'foreign' }, admin());
     await db.node.create({ data: { id: generateId(), memoryId: foreign.id, loc: 'competitor:x', name: 'foreign', nodeType: 'info', objectType: 'competitor', properties: { stage: 'seed' } } });
     for (const match of [undefined, { stage: 'seed' }]) {
-      const found = JSON.parse(await call('hadron_find_objects', { memoryUrn: memUrn, type: 'competitor', match }));
+      const found = JSON.parse(await call('amalit_find_objects', { memoryUrn: memUrn, type: 'competitor', match }));
       expect(found.total).toBe(2);
       expect(found.objects).toHaveLength(2);
     }

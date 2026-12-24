@@ -38,8 +38,8 @@ it('writes exactly one plain node in the working memory, with host-key authorshi
  expect(await db.node.count({where:{memoryId:f.kitMemory.id,loc:'sheds'}})).toBe(0);
  expect(await uses()).toHaveLength(1);
  const memory=await db.memory.findUniqueOrThrow({where:{id:f.kitMemory.id}});
- const tree=await createTestableMcpServer({userId:f.manager.id,roles:['READER']}).callToolText('hadron_list_nodes',{memoryUrn:`hrn:mem:${memory.urn}`,depth:1});
- expect(tree).toMatch(/sheds.*missing.*use hadron_create_parent_node/);
+ const tree=await createTestableMcpServer({userId:f.manager.id,roles:['READER']}).callToolText('amalit_list_nodes',{memoryUrn:`hrn:mem:${memory.urn}`,depth:1});
+ expect(tree).toMatch(/sheds.*missing.*use amalit_create_parent_node/);
  expect(await db.node.count({where:{memoryId:f.kitMemory.id,loc:'sheds'}})).toBe(0);
 });
 it('#5532: a registration makes the checkpoint the worker session\'s pending one, and the host read never takes it',async()=>{
@@ -118,14 +118,14 @@ it.each([false,true])('generic GraphQL and MCP writes stay refused, claimed=%s',
   const node=await f.checkpoint(mem.id),before=await db.node.findMany({orderBy:{id:'asc'}}),edgeCount=await db.edge.count();
   for(const loc of ['ordinary:probe','sheds:auto-test']){
    await expect(M.createNode({}, {input:{memoryRef:mem.id,loc,name:'No',content:'No'}},f.keyCtx())).rejects.toBeDefined();
-   const text=await server.callToolText('hadron_create_node',{urn:`hrn:node:${mem.urn}:${loc}`,name:'No',content:'No'});
+   const text=await server.callToolText('amalit_create_node',{urn:`hrn:node:${mem.urn}:${loc}`,name:'No',content:'No'});
    expect(text).toMatch(/forbidden|not found|cannot write|does not have write/i);
   }
   await expect(M.updateNode({}, {input:{ref:node.id,name:'No'}},f.keyCtx())).rejects.toBeDefined();
   await expect(M.deleteNode({}, {nodeRef:node.id},f.keyCtx())).rejects.toBeDefined();
-  for(const verb of ['hadron_update_node','hadron_delete_node']){
+  for(const verb of ['amalit_update_node','amalit_delete_node']){
    const row=await db.node.findUniqueOrThrow({where:{id:node.id}});
-   const text=await server.callToolText(verb,{urn:`hrn:node:${mem.urn}:${row.loc}`,...(verb==='hadron_update_node'?{name:'No'}:{})});
+   const text=await server.callToolText(verb,{urn:`hrn:node:${mem.urn}:${row.loc}`,...(verb==='amalit_update_node'?{name:'No'}:{})});
    expect(text).toMatch(/forbidden|not found|cannot write|does not have write/i);
   }
   expect(await db.node.findMany({orderBy:{id:'asc'}})).toEqual(before);expect(await db.edge.count()).toBe(edgeCount);

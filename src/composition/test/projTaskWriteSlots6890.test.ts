@@ -15,14 +15,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
+import { codeWithoutComments } from '../../shared/test/fillerPins.js';
 
-const TASK_SLOTS = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
+const TASK_SLOTS = ['assigneeStops', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
 type TaskSlot = (typeof TASK_SLOTS)[number];
 
 /** `team`'s own functions, as `team` defines them: what each slot must hold, not what a test substitutes. */
 async function teamFunctions(): Promise<Record<TaskSlot, Record<string, unknown>>> {
   const enforce = await import('../../modules/team/lib/stopSignals/enforce.js');
-  const dueWakes = await import('../../modules/team/lib/tickers/dueWakes.js');
   const launch = await import('../../modules/team/lib/hostOperations/launch.js');
   const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
   const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
@@ -30,7 +30,6 @@ async function teamFunctions(): Promise<Record<TaskSlot, Record<string, unknown>
   const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
   return {
     assigneeStops: { refuseStoppedAssignee: enforce.refuseStoppedAssignee },
-    wakeBudget: { lockWakeBudget: dueWakes.lockWakeBudget },
     assignmentLaunch: { launchForAssignment: launch.launchForAssignment },
     sessionEnds: { requestSessionEnd: sessionEnd.requestSessionEnd, withdrawSessionEndRequests: sessionEnd.withdrawSessionEndRequests },
     contextResets: { requestContextResetSafely: contextReset.requestContextResetSafely },
@@ -71,7 +70,6 @@ describe('an empty task-door slot refuses, it never answers "nothing to do" (#68
       // The calls the task doors make: each rejects, so the door fails; none answers as if there were nothing to do.
       const tx = {} as never;
       await expect(calls.refuseStoppedAssignee(tx, 'app', 'worker', new Date())).rejects.toThrow(NeedsUnfilledError);
-      await expect(calls.lockWakeBudget(tx, 'app')).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.launchForAssignment(tx, { appId: 'a', taskId: 't', workerId: 'w' })).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.requestSessionEnd(tx, {} as never)).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.withdrawSessionEndRequests(tx, 'w', new Date())).rejects.toThrow(NeedsUnfilledError);
@@ -103,9 +101,21 @@ describe("proj's task-door slots are filled by team, with team's own functions (
   });
 });
 
-/** The specifiers of `from '…'` and `import('…')`, in single quotes, double quotes or a template without placeholders. */
+/**
+ * The specifiers of the imports of a file: `from '…'` (an import or a re-export, on one line or several), a bare side-effect
+ * `import '…'`, and `import('…')`, in single quotes, double quotes or a template (#7500, #7714), with or without whitespace after
+ * `import` and `from` (#8191). Comments are stripped first, and a string is read as a specifier only where an import puts one, so a
+ * comment or a string that merely shows the words of an import does not count as one. A template with `${…}` placeholders is read
+ * verbatim, the whole template with its placeholders in it: the scan does not evaluate it, which is the safer reading for a boundary scan.
+ */
 function importSpecifiers(text: string): string[] {
-  return [...text.matchAll(/(?:from\s+|import\(\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+  const code = codeWithoutComments(text);
+  const specifiers: string[] = [];
+  for (const m of code.matchAll(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1/g)) {
+    const before = code.slice(0, m.index);
+    if (/(?:\bfrom\s*|\bimport\(\s*|(?:^|[;{}\n])\s*import\s*)$/.test(before)) specifiers.push(m[0].slice(1, -1));
+  }
+  return specifiers;
 }
 
 describe('the import scan sees every quoting (#7500)', () => {
@@ -118,6 +128,42 @@ describe('the import scan sees every quoting (#7500)', () => {
       'const e = await import(`../team/e.js`);',
     ].join('\n');
     expect(importSpecifiers(text)).toEqual(['../x/a.js', '../team/b.js', '../team/c.js', '../team/d.js', '../team/e.js']);
+  });
+
+  // #7714: a bare side-effect import is an import, and a comment or a string that merely shows the words is not.
+  it('a bare side-effect import counts, in either quote', () => {
+    expect(importSpecifiers(["import '../team/f.js';", 'import "../team/g.js";', "import type { T } from '../x/t.js';"].join('\n'))).toEqual(['../team/f.js', '../team/g.js', '../x/t.js']);
+  });
+
+  it('a comment that shows an import does not count, whether a line or a block comment', () => {
+    const text = ["// import { y } from '../team/h.js';", "/* import '../team/i.js';", " * await import('../team/j.js'); */", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a string that holds the words of an import does not count', () => {
+    const text = ["const note = \"see: from '../team/k.js'\";", "const call = `import('../team/l.js')`;", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a re-export and a multi-line import are read', () => {
+    expect(importSpecifiers(["export { z } from '../team/m.js';", 'import {', '  a,', "  b,", "} from '../team/n.js';"].join('\n'))).toEqual(['../team/m.js', '../team/n.js']);
+  });
+
+  // #8191: whitespace after `import` and `from` is optional in the language, and a formatter-free file can leave it out.
+  it('an import written without whitespace is read: a bare `import\'x\'` and a `from\'x\'`', () => {
+    expect(importSpecifiers(["import'../team/o.js';", 'import"../team/p.js";'].join('\n'))).toEqual(['../team/o.js', '../team/p.js']);
+    expect(importSpecifiers(["import{a}from'../team/q.js';", 'export*from"../team/r.js";'].join('\n'))).toEqual(['../team/q.js', '../team/r.js']);
+  });
+
+  it('a word that only ends in `from` or `import`, directly before a string, is not an import', () => {
+    // Not valid code: the scan is textual, and `\\b` and the line-start anchor are what keep a longer word from counting.
+    const text = ["const a = [xfrom'not-a-specifier'];", "reimport'not-either';", "const l = Array.from('abc');", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  // #8191: a template with placeholders is read as written, the whole template with the placeholder in it (the safer reading for a boundary scan).
+  it('a dynamic import of a template with a placeholder is read verbatim', () => {
+    expect(importSpecifiers('const m = await import(`../team/${n}.js`);')).toEqual(['../team/${n}.js']);
   });
 });
 

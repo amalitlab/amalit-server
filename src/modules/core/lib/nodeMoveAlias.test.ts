@@ -155,10 +155,10 @@ describe('node move URN aliases', () => {
     expect((await resolvers.Query.node(null, { ref: publishedBeforeMemoryRename }, graphCtx()))?.id)
       .toBe(root.id);
     const mcp = createTestableMcpServer(mcpAuth());
-    expect(await mcp.callToolText('hadron_get_node', {
+    expect(await mcp.callToolText('amalit_get_node', {
       urn: publishedBeforeMemoryRename,
     })).toContain('body of old');
-    expect(await mcp.callToolText('hadron_get_nodes', {
+    expect(await mcp.callToolText('amalit_get_nodes', {
       refs: [publishedBeforeMemoryRename],
     })).toContain('body of old');
 
@@ -173,7 +173,7 @@ describe('node move URN aliases', () => {
     expect(await resolveNodeRef(db, publishedBeforeMemoryRename)).toEqual({ id: root.id });
     expect((await resolvers.Query.node(null, { ref: publishedBeforeMemoryRename }, graphCtx()))?.id)
       .toBe(root.id);
-    expect(await mcp.callToolText('hadron_get_node', { urn: publishedBeforeMemoryRename }))
+    expect(await mcp.callToolText('amalit_get_node', { urn: publishedBeforeMemoryRename }))
       .toContain('body of old');
     const occupant = await createNode(replacement.id, 'old');
     await seedLegacyAlias(occupant);
@@ -188,8 +188,8 @@ describe('node move URN aliases', () => {
       sourceRef: literal.id, targetUrn: nodeUrn(source, 'new'),
     }, graphCtx());
     const mcp = createTestableMcpServer(mcpAuth());
-    const single = await mcp.callToolText('hadron_get_node', { urn: published });
-    const batch = await mcp.callToolText('hadron_get_nodes', { refs: [published] });
+    const single = await mcp.callToolText('amalit_get_node', { urn: published });
+    const batch = await mcp.callToolText('amalit_get_nodes', { refs: [published] });
     expect(single).toContain('body of legacy#data');
     expect(batch).toContain('body of legacy#data');
     expect(single).not.toContain('Fragment: data');
@@ -251,7 +251,7 @@ describe('node move URN aliases', () => {
     const oldChild = nodeUrn(source, 'old:child');
     const mcp = createTestableMcpServer(mcpAuth());
 
-    const moved = await mcp.callToolText('hadron_move_node', {
+    const moved = await mcp.callToolText('amalit_move_node', {
       urn: oldRoot, targetUrn: nodeUrn(target, 'new'),
     });
     expect(moved).toContain('new');
@@ -260,8 +260,8 @@ describe('node move URN aliases', () => {
     expect(await resolveNodeRef(db, oldChild)).toEqual({ id: child.id });
     await expect(resolveNodeRef(db, 'old:child', source.id)).rejects.toThrow(NodeNotFoundError);
     expect((await resolvers.Query.node(null, { ref: oldChild }, graphCtx()))?.id).toBe(child.id);
-    expect(await mcp.callToolText('hadron_get_node', { urn: oldChild })).toContain('body of old:child');
-    expect(await mcp.callToolText('hadron_get_nodes', { refs: [oldRoot, oldChild] }))
+    expect(await mcp.callToolText('amalit_get_node', { urn: oldChild })).toContain('body of old:child');
+    expect(await mcp.callToolText('amalit_get_nodes', { refs: [oldRoot, oldChild] }))
       .toContain('body of old:child');
     await vi.waitFor(async () => {
       const reads = await db.usageEvent.findMany({ where: { nodeId: child.id, type: 'read' } });
@@ -274,10 +274,10 @@ describe('node move URN aliases', () => {
     expect(await resolvers.Query.node(null, { ref: oldChild }, graphCtx(reader.id))).toBeNull();
     expect(await resolvers.Query.resolveUrn(null, { urn: oldChild }, graphCtx(reader.id))).toBeNull();
     const absent = nodeUrn(source, 'never-existed');
-    const deniedSingle = await readerMcp.callToolText('hadron_get_node', { urn: oldChild });
-    const absentSingle = await readerMcp.callToolText('hadron_get_node', { urn: absent });
+    const deniedSingle = await readerMcp.callToolText('amalit_get_node', { urn: oldChild });
+    const absentSingle = await readerMcp.callToolText('amalit_get_node', { urn: absent });
     expect(deniedSingle.replace(oldChild, '<ref>')).toBe(absentSingle.replace(absent, '<ref>'));
-    expect(await readerMcp.callToolText('hadron_get_nodes', { refs: [oldChild] }))
+    expect(await readerMcp.callToolText('amalit_get_nodes', { refs: [oldChild] }))
       .toContain('Unavailable');
   });
 
@@ -291,12 +291,12 @@ describe('node move URN aliases', () => {
 
     const readerMcp = createTestableMcpServer(mcpAuth(reader.id));
     expect((await resolvers.Query.node(null, { ref: old }, graphCtx(reader.id)))?.id).toBe(root.id);
-    expect(await readerMcp.callToolText('hadron_get_node', { urn: old })).toContain('body of old');
-    expect(await readerMcp.callToolText('hadron_get_nodes', { refs: [old] })).toContain('body of old');
+    expect(await readerMcp.callToolText('amalit_get_node', { urn: old })).toContain('body of old');
+    expect(await readerMcp.callToolText('amalit_get_nodes', { refs: [old] })).toContain('body of old');
 
     await createNode(target.id, 'old');
     expect(await resolvers.Query.node(null, { ref: old }, graphCtx(reader.id))).toBeNull();
-    expect(await readerMcp.callToolText('hadron_get_node', { urn: old }))
+    expect(await readerMcp.callToolText('amalit_get_node', { urn: old }))
       .toContain('Memory not found');
   });
 
@@ -342,21 +342,21 @@ describe('node move URN aliases', () => {
     }
 
     const readerMcp = createTestableMcpServer(mcpAuth(reader.id));
-    const denied = await readerMcp.callToolText('hadron_get_node', { urn: old });
-    const missing = await readerMcp.callToolText('hadron_get_node', { urn: absent });
+    const denied = await readerMcp.callToolText('amalit_get_node', { urn: old });
+    const missing = await readerMcp.callToolText('amalit_get_node', { urn: absent });
     expect(denied.replace(old, '<ref>')).toBe(missing.replace(absent, '<ref>'));
-    // #3082: hadron_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
+    // #3082: amalit_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
     await expect(resolvers.Query.channelMessages({}, { channelRef: old } as never, graphCtx(reader.id)))
       .rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
     // #6059 (cor:api:040:03 r8): a caller who reads a claimant has the WHOLE batch refused on both doors
     // (it used to list the ambiguous ref unavailable and return the rest); the reader reads no claimant, so its
     // ambiguous ref stays unavailable, as a never-existing address, and the rest of the batch returns.
-    await expect(createTestableMcpServer(mcpAuth()).callToolText('hadron_get_nodes', {
+    await expect(createTestableMcpServer(mcpAuth()).callToolText('amalit_get_nodes', {
       refs: [old, nodeUrn(source, 'safe')],
     })).rejects.toMatchObject({ message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
     await expect(resolvers.Query.nodeBatch(null, { refs: [old, safe.id] }, graphCtx()))
       .rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
-    const batch = await createTestableMcpServer(mcpAuth(reader.id)).callToolText('hadron_get_nodes', {
+    const batch = await createTestableMcpServer(mcpAuth(reader.id)).callToolText('amalit_get_nodes', {
       refs: [old, nodeUrn(source, 'safe')],
     });
     expect(batch).toContain('body of safe');
@@ -387,7 +387,7 @@ describe('node move URN aliases', () => {
       .rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
 
     const outward = await createTestableMcpServer(mcpAuth(reader.id))
-      .callToolText('hadron_get_node', { urn: old })
+      .callToolText('amalit_get_node', { urn: old })
       .catch((error: unknown) => String(error));
     expect(outward).toContain('AMBIGUOUS_LEGACY_URN');
     expect(outward).not.toContain(hidden.id);
@@ -428,9 +428,9 @@ describe('node move URN aliases', () => {
     await createNode(source.id, 'safe');
     expect(await resolvers.Query.node(null, { ref: published }, graphCtx(reader.id))).toBeNull();
     const mcp = createTestableMcpServer(mcpAuth(reader.id));
-    expect(await mcp.callToolText('hadron_get_node', { urn: published }))
+    expect(await mcp.callToolText('amalit_get_node', { urn: published }))
       .toContain('Memory not found');
-    const batch = await mcp.callToolText('hadron_get_nodes', {
+    const batch = await mcp.callToolText('amalit_get_nodes', {
       refs: [published, nodeUrn(source, 'safe')],
     });
     expect(batch).toContain('Unavailable');
@@ -452,7 +452,7 @@ describe('node move URN aliases', () => {
       reason: 'RENAME' as const, replacedByUrn: `${target.urn}:chats:one`,
     })) });
     expect(await resolvers.Query.channel(null, { ref: old }, graphCtx(reader.id))).toBeNull();
-    // #3082: hadron_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
+    // #3082: amalit_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
     await expect(resolvers.Query.channelMessages({}, { channelRef: old } as never, graphCtx(reader.id)))
       .rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
   });
@@ -473,7 +473,7 @@ describe('node move URN aliases', () => {
 
     const projectionQueries = vi.spyOn(db.node, 'findMany');
     try {
-      const text = await createTestableMcpServer(mcpAuth()).callToolText('hadron_get_nodes', {
+      const text = await createTestableMcpServer(mcpAuth()).callToolText('amalit_get_nodes', {
         refs: oldRefs,
       });
       expect(text).toContain('returned 13 node(s)');
@@ -507,7 +507,7 @@ describe('node move URN aliases', () => {
     const child = await createNode(source.id, 'old:child');
     await expect(db.$transaction(async (tx) => {
       await moveNodeSubtree(tx, {
-        ownerLimitCaller: null,
+        ownerLimitCaller: null, principal: null,
         source: root, destLoc: 'new', editor: { userId: mover.id },
       });
       throw new Error('abort after alias insertion and rebase');

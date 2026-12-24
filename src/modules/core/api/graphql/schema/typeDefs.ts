@@ -337,13 +337,12 @@ export const coreTypeDefs = `#graphql
     is named as stored, never left out of the list.
     """
     encryptedLeftOut: [String!]
-    "Spec 049 (D-2026-09-13-002): what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
+    "Spec 049: what this search was produced under. Null when no scope applied (the pre-049 accessible set, optionally org-narrowed)."
     scope: SearchScopeInfo
   }
 
   """
-  Spec 049 — the scope a search ran under (every result discloses it,
-  D-2026-09-13-002). \`kind\`: scope | app | global | user-owned. \`source\`:
+  Spec 049 — the scope a search ran under (every result discloses it). \`kind\`: scope | app | global | user-owned. \`source\`:
   call | session | active-app | active-org | trigger (a headless run snapshot). \`memoryUrns\` lists only the
   memories YOU may read; \`droppedCount\` is how many the scope lists that you
   may not — a count, never their names.
@@ -400,7 +399,7 @@ export const coreTypeDefs = `#graphql
     hasMore: Boolean!
   }
 
-  "Paged envelope for memoryEdges — total is the memory's full edge count."
+  "Paged envelope for memoryEdges — total is the count of the edges the caller may list."
   type GraphEdgesPage {
     edges: [GraphEdge!]!
     total: Int!
@@ -436,7 +435,7 @@ export const coreTypeDefs = `#graphql
   A named search SCOPE: an ORDERED list of memories with exactly one owner
   (organization | Agent | App). Selects memories only — no saved filter, no
   retrieval parameters — and NEVER grants: \`memories\` is the stored list ∩
-  what YOU may read (D-2026-09-13-004), and \`hiddenMemoryCount\` says how many
+  what YOU may read, and \`hiddenMemoryCount\` says how many
   you cannot see, as a count only. Names are unique per owner; \`global\` and
   \`app\` are reserved (the ladder's own views). Collisions across owners in
   an App's context resolve App › Agent › organization, never unioned.
@@ -719,7 +718,7 @@ export const coreTypeDefs = `#graphql
     nodes: [NodeMovePlanEntry!]!
     totalCount: Int!
     truncated: Boolean!
-    "Null when withheld because the destination is unreadable (ruling 0211)."
+    "Null when withheld because the destination is unreadable."
     linkWarnings: [NodeMoveLinkWarning!]
     linkWarningsWithheld: Boolean!
     pointInTime: Boolean!
@@ -837,7 +836,7 @@ export const coreTypeDefs = `#graphql
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node. Opt-in on hadron_get_node via the contentScope parameter. hadron_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in hadron_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
+    "Paragraph-length summary of this node. Opt-in on amalit_get_node via the contentScope parameter. amalit_find_nodes preview surfacing ships in spec 031 US2 — not yet live. Never surfaced in amalit_list_nodes. Cap is 2000 characters; longer values are rejected with NodeAbstractTooLongError. Empty + whitespace-only values normalize to null. Spec 031."
     abstract: String
     "Spec 032 — fingerprint of the content value at the time abstract was authored. SHA-256 of plaintext content, truncated to 8 hex chars. Compared at read time against computeContentHash(node.content) to detect staleness: the abstract may not reflect current content when the two differ, OR when this is NULL on a node that has both an abstract and content (#1128 — an abstract written before the body existed was never fingerprinted, so it has never been checked against it; that reads as unverified, not as verified). NULL is only a clean state when the node has no abstract, or no content for the abstract to describe. Note restoreNodeRevision restores this field verbatim, so restoring a snapshot taken while it was NULL reinstates the unverified state — correctly, since that abstract has never been checked against the restored content. System-managed; never settable via NodeInput."
     abstractOriginHash: String
@@ -866,7 +865,7 @@ export const coreTypeDefs = `#graphql
     embeddingFailedAt: DateTime
     """
     Spec 033 — last embed error message (diagnosability; also surfaced
-    by hadron_validate). Common values: encrypted-no-plaintext (#206),
+    by amalit_validate). Common values: encrypted-no-plaintext (#206),
     embedding-endpoint-unreachable, dimension-mismatch. Null when no
     failure has been recorded since the most recent success or revoke.
     System-managed.
@@ -886,7 +885,7 @@ export const coreTypeDefs = `#graphql
     The node's text. Include tags and data variables resolve for the reader
     (hrn:node:hadronmemory.com:specs:cor:dmo:150:03); pass raw: true for the stored text with its tags as
     written. Through nodeBatch, an omitted raw returns the stored text
-    permanently (R21 A) and raw: false resolves.
+    permanently and raw: false resolves.
     """
     content(raw: Boolean): String
     tokens: Int
@@ -937,7 +936,7 @@ export const coreTypeDefs = `#graphql
     incomingEdges: [Edge!]!
     """
     The asset this node references, for a reference node created by
-    createAssetReferenceNode or hadron_store_file (its data.asset
+    createAssetReferenceNode or amalit_store_file (its data.asset
     points at one). Null for every ordinary node.
 
     Also null when the pointer is DANGLING — the asset was deleted, or
@@ -1088,7 +1087,7 @@ export const coreTypeDefs = `#graphql
     state: NodeContentValidationState!
     latestReport: NodeContentValidationReport
   }
-  "#3659 (hrn:node:hadronmemory.com:specs:cor:dmo:160:01) — READY: a report may name any listed task at revisions 1 to its revision. NOT_CONFIGURED: no rule applies. BROKEN: a rule's task reference is broken, so every report is refused, including one naming a listed task. UNAVAILABLE: the caller does not write the memory, or cannot read a task a rule names (ruling 0199); nothing is listed."
+  "#3659 (hrn:node:hadronmemory.com:specs:cor:dmo:160:01) — READY: a report may name any listed task at revisions 1 to its revision. NOT_CONFIGURED: no rule applies. BROKEN: a rule's task reference is broken, so every report is refused, including one naming a listed task. UNAVAILABLE: the caller does not write the memory, or cannot read a task a rule names; nothing is listed."
   enum NodeValidationTaskSetState { READY NOT_CONFIGURED BROKEN UNAVAILABLE }
   "#3659 — one task a report may name, or one broken rule. A broken entry has every other field null."
   type NodeValidationTaskEntry {
@@ -1274,6 +1273,17 @@ export const coreTypeDefs = `#graphql
     "#5319 — the person's handle. Null for a Worker or an Agent, and for a person with no handle."
     handle: String
     "The canonical hrn:worker:/hrn:agent: URN, or hrn:user:<handle> for a person. Null when it cannot be composed, and for a person with no handle (such a person has no hrn:user: address)."
+    urn: String
+  }
+
+  "hadron-internal#139 (hrn:node:hadronmemory.com:specs:cor:acl:070:01) — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
+  type TickerActorRef {
+    id: ID!
+    "A person's name, or null when the reader may not see it: the handle is not put in its place. When the reader may see it but it is unset, the handle is returned. A Worker's name is never withheld."
+    name: String
+    "The person's handle. Null for a Worker, and for a person with no handle."
+    handle: String
+    "The canonical hrn:worker: URN, or hrn:user:<handle> for a person. Null when it cannot be composed, and for a person with no handle."
     urn: String
   }
 
@@ -1505,7 +1515,7 @@ export const coreTypeDefs = `#graphql
     approvedAt: DateTime
     "#1591 — approval hash v1 recorded when this revision was approved. Null when none was recorded, and null when the revision was captured in an encrypted memory, where the approval record is not returned (hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)."
     approvalHash: String
-    "#1838, #5481 — is THIS revision approved (for pinning and for serving)? Not whether the node is approved now (that is Node.approvalStatus). A revision is approved only when an approval is recorded at it: the revision the approval was made at, and each later revision that left the title, abstract and content unchanged, which keeps the approval in force (hrn:node:hadronmemory.com:specs:cor:dmo:120:04). A revision whose text only equals a text approved at another revision is not approved (Holger, 2026-11-28; this reverses the earlier rule in hrn:node:hadronmemory.com:specs:cor:dmo:060:04)."
+    "#1838, #5481 — is THIS revision approved (for pinning and for serving)? Not whether the node is approved now (that is Node.approvalStatus). A revision is approved only when an approval is recorded at it: the revision the approval was made at, and each later revision that left the title, abstract and content unchanged, which keeps the approval in force (hrn:node:hadronmemory.com:specs:cor:dmo:120:04). A revision whose text only equals a text approved at another revision is not approved."
     revisionApproval: RevisionApproval!
     createdAt: DateTime!
   }
@@ -2545,13 +2555,13 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     loc: String!
     name: String!
     alias: String
     description: String
-    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (hadron_get_node opt-in via contentScope; hadron_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
+    "Paragraph-length summary of this node — see Node.abstract for the surfacing contract (amalit_get_node opt-in via contentScope; amalit_find_nodes preview ships in US2). Optional. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
     seq: Int
@@ -2568,7 +2578,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg so CLI and MCP edits leave
+    mirroring amalit_update_node's reason arg so CLI and MCP edits leave
     equally-traceable history. Only an update snapshots a prior revision, so
     reason has no effect on a pure create.
     """
@@ -2647,7 +2657,7 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\" / \\"insight\\"). NULL for an ordinary node."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060)."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060)."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' (the
@@ -2661,7 +2671,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Optional. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     tags: [String!]
@@ -2778,7 +2788,7 @@ export const coreTypeDefs = `#graphql
     nodeType: String
     "#725 — collection discriminator (e.g. \\"competitor\\"). Omit to preserve; null to clear."
     objectType: String
-    "Whether this node can be run as a task by hadron_run_task (cor:api:060). Omit to preserve."
+    "Whether this node can be run as a task by amalit_run_task (hrn:node:hadronmemory.com:specs:cor:api:060). Omit to preserve."
     isRunnable: Boolean
     """
     #1201 — what this node is FOR (open string). NOT 'nodeType' and NOT
@@ -2792,7 +2802,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     "Omit to preserve existing tags (issue #235); supply to replace the set."
@@ -2809,7 +2819,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on the revision-history snapshot
     (NodeRevision.revLabel, #620; historically it squatted in editedBy),
-    mirroring hadron_update_node's reason arg. An inline-edge-only write
+    mirroring amalit_update_node's reason arg. An inline-edge-only write
     appends no revision, so it creates no history row on which to record this
     reason.
     """
@@ -2979,7 +2989,7 @@ export const coreTypeDefs = `#graphql
     """
     Why this change was made — recorded on each changed node's revision-history
     snapshot (NodeRevision.revLabel, #620; historically it squatted in
-    editedBy), mirroring hadron_update_node's reason arg.
+    editedBy), mirroring amalit_update_node's reason arg.
     """
     reason: String
   }
@@ -3130,7 +3140,7 @@ export const coreTypeDefs = `#graphql
     scanSignature: String
     description: String
     uploadedAt:  DateTime!
-    """Uploader (User id). Null when the asset was created server-side by an app run (hadron_store_file)."""
+    """Uploader (User id). Null when the asset was created server-side by an app run (amalit_store_file)."""
     uploadedBy:  ID
     deletedAt:   DateTime
     """
@@ -3249,7 +3259,7 @@ export const coreTypeDefs = `#graphql
 
   The node is a nodeType: reference node whose data.asset carries the
   asset's id, urn, filename, mimeType and sizeBytes — the same shape
-  hadron_store_file writes for run-created files, so a reader handles
+  amalit_store_file writes for run-created files, so a reader handles
   both origins identically. There is no schema-level Asset-to-Node
   link (cor:dmo:060:10 reserves it); the pointer is a soft reference,
   and Node.asset resolves to null once the asset is gone.
@@ -3463,6 +3473,14 @@ export const coreTypeDefs = `#graphql
     memory by memoryRef or a full node URN, a loc with no local node may read
     through to an eligible inherited node under its own address; overrides and
     boot prompts are excluded. An unscoped bare loc does not search inheritance.
+
+    A node URN ending in '#data' (the node's data address) reads the node itself
+    (#6641; hrn:node:hadronmemory.com:specs:cor:api:040:01,
+    hrn:node:hadronmemory.com:specs:cor:urn:010:04): the ref is read as given
+    first, since a stored loc can literally end in '#data', and only when that
+    finds nothing readable is the address without '#data' read, under the same
+    gate, so an unreadable node still returns null. Any other fragment names
+    nothing. Writes, moves and deletes through a '#data' address stay refused.
     """
     node(ref: ID!, memoryRef: ID, raw: Boolean): Node
 
@@ -3496,9 +3514,12 @@ export const coreTypeDefs = `#graphql
     partial-access caller's file — full: true included — omits those edges.
     The round trip is additive: "amalit node import --with-edges" wires the
     edges the file carries and never deletes an edge the file lacks, so an
-    omitted edge survives a restore into a memory that still has it. The
-    PDF's Edges section applies the same readability rule and additionally
-    drops soft-deleted targets (it prints locs, so it keeps only live ones).
+    omitted edge survives a restore into a memory that still has it.
+    An edge to a soft-deleted target is exported in MD and JSON only to a
+    caller who may recover deleted nodes in the target's memory
+    (hrn:node:hadronmemory.com:specs:cor:dmo:010:04); it is left out for
+    everyone else. The PDF's Edges section applies the same readability rule
+    and leaves out soft-deleted targets for every caller.
     ref: the node's PK or URN (hrn:node:hadronmemory.com:specs:cor:api:140). Auth: the same node-read gate as
     node(ref:), including read-only PUBLIC knowledge for an App key or userless
     run (hrn:node:hadronmemory.com:specs:cor:acl:010:01). A node the caller can't read, a missing ref and a
@@ -3569,7 +3590,7 @@ export const coreTypeDefs = `#graphql
       offset: Int
       "Optional absolute relevance floor (cor:api:090 / #497): drop ranked hits whose score is below this value. Scores are NOT comparable across modes, so the meaningful scale differs per mode (keyword ts_rank is roughly 0..a-few; vector cosine similarity is 0..1; hybrid is a small RRF fraction) — pick a floor for the mode in use. Ignored on the no-query browse list (unscored) and never trims expand-neighbours. A floor returns fewer hits, never weaker ones."
       minScore: Float
-      "Spec 049 (D-2026-09-13-002): search under a named scope — a scope id, a bare scope name (needs appRef), 'app' (the App's attached memories; needs appRef), or 'global' (the active organization's view — orgRef, or your single membership). The scope's memories are intersected with your access (a lens never grants; the rest is disclosed as scope.droppedCount) and filter.memoryRefs narrows WITHIN it. Omitted: the pre-049 behaviour — your accessible set, optionally narrowed by orgRef."
+      "Spec 049: search under a named scope — a scope id, a bare scope name (needs appRef), 'app' (the App's attached memories; needs appRef), or 'global' (the active organization's view — orgRef, or your single membership). The scope's memories are intersected with your access (a lens never grants; the rest is disclosed as scope.droppedCount) and filter.memoryRefs narrows WITHIN it. Omitted: the pre-049 behaviour — your accessible set, optionally narrowed by orgRef."
       scope: String
       "Spec 049: the App context for a bare scope name or for scope: 'app' (ID or URN)."
       appRef: ID
@@ -3666,6 +3687,10 @@ export const coreTypeDefs = `#graphql
     Requested edge fields share a 2000-row budget for this batch result; exceeding
     it returns BAD_USER_INPUT. Read large edge sets through the paged edges query.
     Unselected edges and endpoint bodies are not prefetched by the batch read.
+    A ref ending in '#data' reads its node exactly as node(ref:) does (#6641):
+    the ref as given first, then the address without '#data'. 'unavailable' and
+    'omitted' echo the caller's own string, '#data' included, and a node named
+    both plainly and by '#data' is returned once, at its first position.
     """
     nodeBatch(refs: [ID!], memory: ID, locPrefix: String): NodeBatchResult!
 
@@ -3778,7 +3803,7 @@ export const coreTypeDefs = `#graphql
     BAD_USER_INPUT); when no entry survives the gate the answer is the empty page, never the caller's
     default scope. An unreadable, unresolvable or empty memory, and a parent with nothing at or under
     it, all give the identical empty page. Rows are grouped by memory id; inside a memory, node-backed
-    segments with a position come first by position, then every other segment by name (ruling 0217).
+    segments with a position come first by position, then every other segment by name.
     Default page 20, cap 200 (larger is served as 200); after is the previous page's endCursor.
 
     #5639: browsing shows every node type by default, system and chat-message included, unlike search
@@ -3829,7 +3854,9 @@ export const coreTypeDefs = `#graphql
     already holds the nodes by the time it draws edges, so it maps id -> node
     itself. Scoped by the edge's denormalized memoryId (edges whose SOURCE is in
     the memory); a cross-memory edge may reference a target outside this memory,
-    which the client drops as a dangling endpoint. Same access gate, paging, and
+    which the client drops as a dangling endpoint. An edge whose target is in a
+    memory the caller cannot read is left out, and total counts only the edges
+    returned. Same access gate, paging, and
     deterministic loc-ascending order as memoryNodes. Temporarily OFF by default like
     memoryNodes (#2990): the empty page (edges [], total 0) for every memory.
     """
@@ -3937,7 +3964,7 @@ export const coreTypeDefs = `#graphql
 
     """
     The next sibling node under a parent, ordered by seq (#817) — the GraphQL
-    twin of hadron_get_next_node, so guided reading order is no longer MCP-only.
+    twin of amalit_get_next_node, so guided reading order is no longer MCP-only.
 
     parentRef / currentRef take a node PK or a fully-qualified URN
     (cor:api:140). Omit currentRef to get the FIRST child.
@@ -3957,7 +3984,7 @@ export const coreTypeDefs = `#graphql
     nextNode(parentRef: ID!, currentRef: ID, raw: Boolean): Node
 
     """
-    Memory health audit (#819) — the GraphQL twin of hadron_validate, which was
+    Memory health audit (#819) — the GraphQL twin of amalit_validate, which was
     MCP-only, so the CLI, the portal and CI had no way to answer "is this
     memory healthy?".
 
@@ -3984,7 +4011,7 @@ export const coreTypeDefs = `#graphql
     checkNodeSchema(nodeRef: ID!): NodeSchemaCheck!
   }
 
-  "Instruction claim for one act, recorded rather than verified for authorship, recency or reuse; the holder answers for the claim (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling 0096)."
+  "Instruction claim for one act, recorded rather than verified for authorship, recency or reuse; the holder answers for the claim (hrn:node:hadronmemory.com:specs:cor:dmo:050:12)."
   enum ActInstructionKind { TEAM_CHAT_MESSAGE TASK LIVE_CHAT }
   "A typed instruction reference, never instruction text."
   input ActInstructionInput {
@@ -4032,7 +4059,7 @@ export const coreTypeDefs = `#graphql
 
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
-    Deliberately NOT an MCP tool: an agent's node surface is hadron_create_node,
+    Deliberately NOT an MCP tool: an agent's node surface is amalit_create_node,
     which refuses, and that absence is the mechanism rather than an oversight.
     """
     createSpecNode(input: CreateNodeInput!): Node!
@@ -4068,7 +4095,7 @@ export const coreTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_review tool, separate from hadron_create_node,
+    deliberate amalit_create_review tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
     """
     createReviewNode(input: CreateNodeInput!): Node!
@@ -4076,7 +4103,7 @@ export const coreTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the review kind, and the counterpart of
     createReviewNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_review.
+    its MCP counterpart is amalit_update_review.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -4103,7 +4130,7 @@ export const coreTypeDefs = `#graphql
     Exempt from its OWN kind only — it is fully subject to every other kind and
     to Channel address protection, so it cannot forge a chat message.
     This mutation is not itself an MCP tool; its MCP counterpart is the
-    deliberate hadron_create_task tool, separate from hadron_create_node,
+    deliberate amalit_create_task tool, separate from amalit_create_node,
     which refuses (#1301 names it in the refusal).
 
     #4864 — with index, the SAME door also writes the task's tasks-index
@@ -4128,7 +4155,7 @@ export const coreTypeDefs = `#graphql
     """
     #1201 — the UPDATE door for the task kind, and the counterpart of
     createTaskNode. Same posture: pure routing, exempt from its own kind only;
-    its MCP counterpart is hadron_update_task.
+    its MCP counterpart is amalit_update_task.
 
     It is needed because the gate reads the RESULTING state: editing a node that
     already carries this kind still produces one, so the generic updateNode
@@ -4278,14 +4305,14 @@ export const coreTypeDefs = `#graphql
     """
     Delete a node identified by 'nodeRef' (a node ID or fully-qualified URN;
     #542). Soft-delete by default (sets deletedAt; the node disappears from
-    reads, matching the hadron_delete_node MCP tool). Pass hard: true to
+    reads, matching the amalit_delete_node MCP tool). Pass hard: true to
     remove the row entirely (cascades edges + NodeRevision via FK) —
     irreversible. #391. A re-delete of an already soft-deleted node is
     idempotent (the ref resolves through the tombstone).
 
     If the node has descendants (nodes under its loc prefix), a plain delete
     REFUSES with NODE_HAS_DESCENDANTS (carrying the count) rather than silently
-    orphaning the subtree — parity with the hadron_delete_node MCP tool. Pass
+    orphaning the subtree — parity with the amalit_delete_node MCP tool. Pass
     recursive: true to delete the node's whole loc-subtree — the node at its loc
     PLUS every descendant, matched on ':' path boundaries (so deleting 'auth'
     does not touch 'authoring'). The subtree lives in one memory, so the single
@@ -4313,6 +4340,10 @@ export const coreTypeDefs = `#graphql
     (the most-recent snapshot afterward); its era and older survive. The live
     revision counter still advances monotonically for the restore itself.
     Restore + truncate run in one transaction (atomic).
+
+    A revision kept from a shared personal memory the node has since left is
+    restored by that memory's owner alone: a share grantee, reader or writer,
+    is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     restoreNodeRevision(nodeRevRef: String!, truncate: Boolean = false): Node!
 
@@ -4352,10 +4383,10 @@ export const coreTypeDefs = `#graphql
       runId: String
     ): NodeContentValidationReportReceipt!
     """
-    #1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:03) — ask for a node's current content to be signed. Any reader of the node may ask, agents included, never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: an App key that holds or ever held host:operate is refused FORBIDDEN before the node is looked up; the code is Proposed); agents never sign. expectedRevision, when given, must still be current (REVISION_MISMATCH). signerRef names one signer (a user id); omitted, any writer of the memory may sign. Refusals: NODE_NOT_FOUND, ENCRYPTED_MEMORY_NOT_APPLICABLE, and (hrn:node:hadronmemory.com:specs:cor:dmo:130:02, Holger #10430) COMMENT_NOT_SIGNABLE, NODE_IS_PLACEHOLDER, REVISION_MISMATCH, SIGNER_NOT_FOUND, and (Holger #11094, #1904) SIGNER_NOT_A_WRITER when the named signer may not write the node's memory (checked again when they sign or decline). No call takes an assertion: the signer signs on the server-hosted ceremony page (S2b-2).
+    #1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:03) — ask for a node's current content to be signed. Any reader of the node may ask, agents included, never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: an App key that holds or ever held host:operate is refused FORBIDDEN before the node is looked up; the code is Proposed); agents never sign. expectedRevision, when given, must still be current (REVISION_MISMATCH). signerRef names one signer (a user id); omitted, any writer of the memory may sign. Refusals: NODE_NOT_FOUND, ENCRYPTED_MEMORY_NOT_APPLICABLE, and (hrn:node:hadronmemory.com:specs:cor:dmo:130:02) COMMENT_NOT_SIGNABLE, NODE_IS_PLACEHOLDER, REVISION_MISMATCH, SIGNER_NOT_FOUND, and (#1904) SIGNER_NOT_A_WRITER when the named signer may not write the node's memory (checked again when they sign or decline). No call takes an assertion: the signer signs on the server-hosted ceremony page (S2b-2).
     """
     requestNodeSignature(nodeRef: ID!, expectedRevision: Int, signerRef: ID): SigningRequest!
-    "#1632 — withdraw an open signing request. Only the requester account, from any of its sessions (#10397), never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: FORBIDDEN before the request is looked up; the code is Proposed). Refusals (hrn:node:hadronmemory.com:specs:cor:dmo:130:03, Holger #10430): SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
+    "#1632 — withdraw an open signing request. Only the requester account, from any of its sessions (#10397; a worker session's credential withdraws only what its own worker requested, #1880), never a host key (#6256, hrn:node:hadronmemory.com:specs:cor:agt:070:04: FORBIDDEN before the request is looked up; the code is Proposed). Refusals (hrn:node:hadronmemory.com:specs:cor:dmo:130:03): SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawSigningRequest(id: ID!): SigningRequest!
 
     """
@@ -4370,7 +4401,7 @@ export const coreTypeDefs = `#graphql
     COMMENT_IMPERSONATION_REFUSED.
     """
     createComment(targetRef: ID!, body: String!, quote: String, anchorRevision: Int): Comment!
-    "#1606 — reply in a thread; commentRef may be any comment of it. Allowed on a resolved thread, which stays resolved (Holger, DAB)."
+    "#1606 — reply in a thread; commentRef may be any comment of it. Allowed on a resolved thread, which stays resolved."
     replyToComment(commentRef: ID!, body: String!): Comment!
     "#1606 — the author edits a comment's body and/or quote. COMMENT_NOT_AUTHOR otherwise."
     editComment(commentRef: ID!, body: String, quote: String, expectedRevision: Int!): Comment!
@@ -4401,7 +4432,10 @@ export const coreTypeDefs = `#graphql
     keeps its id, so all incoming/outgoing edge references stay valid. Fails
     loudly with NODE_ALREADY_EXISTS if a live node already occupies the
     destination. Requires write access to both the source and destination
-    memories. On a cross-memory move, select Node.moveLinkWarnings to see
+    memories. Moving out of a shared personal memory is its owner's: a share
+    grantee is refused FORBIDDEN, writer included
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    On a cross-memory move, select Node.moveLinkWarnings to see
     raw relative content links that now miss or resolve to another node.
     A move also keeps the edges that touch the moved subtree in step: a DERIVED
     edge loc follows its endpoints, an authored loc is left as written, and
@@ -4409,7 +4443,7 @@ export const coreTypeDefs = `#graphql
     Node.moveEdgeUrnChanges to see them.
     """
     moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
-    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root by rulings 0210/0211, so impersonation sessions are refused even though planning writes nothing. hrn:node:hadronmemory.com:specs:cor:api:190:03."
+    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root, so impersonation sessions are refused even though planning writes nothing. A share grantee planning a move out of a shared personal memory is refused FORBIDDEN, as the move is (hrn:node:hadronmemory.com:specs:cor:dmo:060:08). hrn:node:hadronmemory.com:specs:cor:api:190:03."
     planNodeMove(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, limit: Int = 100): NodeMovePlan!
 
 
@@ -4420,7 +4454,9 @@ export const coreTypeDefs = `#graphql
     edges are copied only where they naturally resolve — a live node exists at
     the target's loc in the destination memory. Incoming edges are not copied.
     Fails loudly if the destination loc is already occupied. Requires read
-    access to the source memory and write access to the destination.
+    access to the source memory and write access to the destination. Copying
+    out of a shared personal memory is its owner's: a share grantee is refused
+    FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     cloneNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
 
@@ -4433,6 +4469,9 @@ export const coreTypeDefs = `#graphql
     (omitted = all). 'deleteSource: true' hard-deletes the source afterward.
     Honors per-memory write auth, encryption, revision history, abstract
     staleness, and re-embedding (same invariants as createNode/updateNode).
+    A share grantee cannot merge a node of a shared personal memory into
+    another memory, by any 'include' or 'deleteSource': that is the owner's,
+    and it is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     mergeNodes(input: MergeNodesInput!): Node!
 
@@ -4455,6 +4494,10 @@ export const coreTypeDefs = `#graphql
     committed stay committed (re-running completes the merge). Hard-delete the
     tombstone, or recreate a node there so it folds, then re-run.
 
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
+    every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
+
     The merge commits in batches, and is resumable. A refusal raised after
     some batches committed (#1686) says so: it carries
     extensions.partialMerge { applied, relocated, folded, edgesMoved,
@@ -4466,6 +4509,12 @@ export const coreTypeDefs = `#graphql
     carries partialMerge too, with remainingSourceNodes 0 and sourceIntact
     false when deleteSourceMem had removed the source. A refusal with no
     partialMerge applied nothing.
+
+    A share grantee cannot merge a shared personal memory into another memory,
+    writer included: that is the owner's, and it is refused FORBIDDEN
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (with partialMerge when batches had committed); re-run the same call.
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
@@ -4488,6 +4537,9 @@ export const coreTypeDefs = `#graphql
     #   non-nullable Int, so null is never a meaningful value for it.
     # - type (#721): null is likewise UNSET (createEdge stores relation;
     #   updateEdge keeps the stored value); the column is NOT NULL.
+    #   #721 slice 2 (temporary, removed in slice 4): a bare routing name (next or
+    #   next.*) with NO type gives type next (never a priority); an explicit type
+    #   always wins.
     # Clients that serialize unset args as explicit nulls must omit them
     # instead, or they will clear stored conditions/data on update.
     #
@@ -4529,6 +4581,13 @@ export const coreTypeDefs = `#graphql
     beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
+    """
+    Create a reference node for an existing asset. Requires read access to the
+    asset's memory and write access to the node's memory. A reference in
+    another memory to an asset of a shared personal memory is the owner's
+    alone: a share grantee is refused PERMISSION_DENIED
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    """
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
 
 
@@ -4722,6 +4781,8 @@ export const coreTypeDefs = `#graphql
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
     reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
@@ -4760,6 +4821,8 @@ export const coreTypeDefs = `#graphql
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     From a personal or private source, a subtree that holds a spec refuses
     SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
@@ -4772,7 +4835,7 @@ export const coreTypeDefs = `#graphql
     naming anything else stays as written, so a relative tag naming a node
     left behind refuses with INCLUDE_TARGET_UNAVAILABLE (a URN tag to a memory
     the copier can read passes unchanged). A relative tag outside the subtree
-    whose loc equals a rebased loc also refuses (R188), and is never rewritten. A tag that closes a cycle refuses
+    whose loc equals a rebased loc also refuses, and is never rewritten. A tag that closes a cycle refuses
     with INCLUDE_CYCLE. Either refusal names the tag as it stands in the copy,
     and nothing is created or moved.
 
@@ -4780,6 +4843,8 @@ export const coreTypeDefs = `#graphql
     because both the slug and node locs change, other URN references among the
     moved nodes WILL break; and
     unresolved PendingEdges within the subtree are dropped.
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (re-run the same call).
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 
@@ -4859,7 +4924,7 @@ export const coreTypeDefs = `#graphql
 
     """
     #1334 — the deliberate step before a rule a required template LOCKED can be
-    edited or deleted (Holger, 2026-09-27: nobody changes a locked rule through
+    edited or deleted (nobody changes a locked rule through
     an ordinary edit). Needs lock authority: an org ADMIN/OWNER of the memory's
     org; on a personal/private or org-less memory, its manager. Anyone else who
     manages the memory gets RULE_LOCKED. Visible: bumps revision and stamps

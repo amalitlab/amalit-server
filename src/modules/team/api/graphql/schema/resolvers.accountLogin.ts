@@ -114,7 +114,7 @@ export const accountLoginMutations = {
           let may = false;
           for (const memoryId of await resolveAppTeamSpaceMemoryIds(txCtx.db, app.id)) {
             try {
-              await requireMemoryWriteAccess(txCtx as Context, memoryId);
+              await requireMemoryWriteAccess(txCtx, memoryId);
               may = true;
               break;
             } catch (e) {

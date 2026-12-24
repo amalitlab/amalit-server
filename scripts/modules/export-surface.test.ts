@@ -6,8 +6,8 @@
  * (`src/modules/platform/mcp/server.sharedToolShapes2260.test.ts`) and the SDL checks do that.
  */
 import { describe, expect, it } from 'vitest';
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,23 +16,43 @@ import { buildSchema } from 'graphql';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { MCP_SURFACE_PRINCIPALS } from '../../src/shared/test/mcpSurfacePrincipals.js';
+import { notPartOf } from './sdl-subset.js';
 import { buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson, type McpServerInstance } from './export-surface.js';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 /** The tool golden: for each principal, `[tool name, hash]` in the order the server lists the tools. */
 const GOLDEN = new URL('../../src/composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 const PROBE = 'hadron_surface_probe_6865';
+const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', 'graphql-owners.json', 'graphql.sdl', 'mcp-tools.json'];
+/**
+ * #7978: the budget of a test that builds the whole surface twice in this process (every principal's MCP server, the
+ * schema and the owner table). That takes about 2 s here and over 6 s on a loaded CI runner, past vitest's 5000 ms
+ * default; the budget is about ten times the slowest CI run seen, so a slow runner does not fail the test.
+ */
+const TWO_SURFACES_MS = 60_000;
 
 describe('#6865 pnpm modules:surface', () => {
-  it('writes the three files, and a second run gives the same bytes', async () => {
+  it('writes the six files, and a second run gives the same bytes', async () => {
     const first = await collectSurface();
     const second = await collectSurface();
-    expect(Object.keys(first).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
+    expect(Object.keys(first).sort()).toEqual(SURFACE_FILES);
     expect(second).toEqual(first);
     // Both schema files are schemas, and auth's own endpoint is a part of the whole.
     expect(buildSchema(first['graphql.sdl']).getQueryType()).toBeTruthy();
     expect(buildSchema(first['auth-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['auth-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    // #7910: core's own endpoint is a part of the whole too, and it has more than auth's.
+    expect(buildSchema(first['core-v1.sdl']).getQueryType()).toBeTruthy();
+    expect(first['core-v1.sdl'].length).toBeGreaterThan(first['auth-v1.sdl'].length);
+    expect(first['core-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    // #7926: length alone would pass an empty or a wrong schema. Core's endpoint states core's own types, and each one is a
+    // part of the whole schema's (#8065: by kind, field types, arguments, enum values, union members, inputs and scalars).
+    const core = buildSchema(first['core-v1.sdl']);
+    const whole = buildSchema(first['graphql.sdl']);
+    expect(core.getType('Memory')).toBeTruthy();
+    expect(core.getType('Node')).toBeTruthy();
+    expect(notPartOf(core, whole)).toEqual([]);
+    expect(JSON.parse(first['graphql-owners.json'])).toHaveProperty('Query.memory', 'core');
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
     // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.
     const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Record<string, Array<[name: string, hash: string]>>;
@@ -42,7 +62,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(list.length, principal).toBeGreaterThan(0);
       expect(list.map((tool) => tool.name), principal).toEqual(golden[principal].map(([name]) => name).sort());
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('runs as a command with an empty environment and no database, and two runs write the same bytes', async () => {
     // Two processes, so nothing one run left in memory can make the other agree. Neither has an environment beyond
@@ -56,11 +76,11 @@ describe('#6865 pnpm modules:surface', () => {
         run(['--out', join(root, 'a', 'nested')], {}),
         run([`--out=${join(root, 'b')}`], { DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' }),
       ]);
-      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      expect(readdirSync(join(root, 'b')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      for (const file of ['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']) {
+      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(SURFACE_FILES);
+      expect(readdirSync(join(root, 'b')).sort()).toEqual(SURFACE_FILES);
+      for (const file of SURFACE_FILES) {
         const bytes = readFileSync(join(root, 'a', 'nested', file));
         expect(bytes.length, file).toBeGreaterThan(0);
         expect(bytes.equals(readFileSync(join(root, 'b', file))), `${file}: the two runs differ`).toBe(true);
@@ -86,12 +106,12 @@ describe('#6865 pnpm modules:surface', () => {
       expect(added.map((tool) => [tool.name, tool.description])).toEqual([[PROBE, 'A tool only this test registers.']]);
       expect(probed[principal]).toHaveLength(plain[principal].length + 1);
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('lists a tool with its name, description and input schema, sorted by name', async () => {
     const list = (await mcpToolList(buildMcpServer(MCP_SURFACE_PRINCIPALS.user))) as Array<Record<string, unknown>>;
     expect(list.map((tool) => tool.name)).toEqual(list.map((tool) => tool.name).sort());
-    const info = list.find((tool) => tool.name === 'hadron_server_info');
+    const info = list.find((tool) => tool.name === 'amalit_server_info');
     expect(info).toBeDefined();
     expect(typeof info!.description).toBe('string');
     expect(info!.inputSchema).toMatchObject({ type: 'object' });
@@ -154,38 +174,158 @@ describe('#6865 pnpm modules:surface', () => {
   });
 });
 
-// #7548: the README's `surface_diff` recipe is a shell function people paste; these pins read it as text, so a later edit cannot drop a step unseen.
-describe('#7548 the README surface_diff recipe', () => {
+// #7548, #7849: the README's `surface_diff` recipe is a shell function people paste. It is run here, as pasted, against stub `git`, `pnpm` and `diff`
+// that log every call and fail on request, so what it does is checked and not the words it is written in.
+describe('#7548 the README surface_diff recipe, run against stubs', () => {
   const readme = readFileSync(join(REPO, 'scripts/modules/README.md'), 'utf8');
   const recipe = /^surface_diff\(\) \{\n[\s\S]*?\n\}\n/m.exec(readme)?.[0] ?? '';
 
-  it('installs after each switch, so a branch that changes the lockfile exports with its own dependencies', () => {
+  const STUBS: Record<string, string> = {
+    // `git status --porcelain` prints STUB_DIRTY; a switch is logged; the rest succeeds
+    git: `#!/bin/bash
+echo "git $*" >> "$STUB_LOG"
+if [ "$1 $2" = "switch $STUB_FAIL_SWITCH" ]; then exit 1; fi
+case "$1" in
+  status) printf '%s' "$STUB_DIRTY" ;;
+  merge-base) echo base0000 ;;
+esac
+exit 0
+`,
+    // the Nth install fails when STUB_FAIL_INSTALL is N; an export writes its --out directory unless STUB_FAIL_EXPORT is its ordinal
+    pnpm: `#!/bin/bash
+echo "pnpm $*" >> "$STUB_LOG"
+if [ "$1" = install ]; then
+  n=$(grep -c '^pnpm install' "$STUB_LOG")
+  if [ "$n" = "$STUB_FAIL_INSTALL" ]; then echo "ERR_PNPM_LOCKFILE_MISSING_DEPENDENCY"; exit 1; fi
+  exit 0
+fi
+n=$(grep -c '^pnpm -s modules:surface' "$STUB_LOG")
+if [ "$n" = "$STUB_FAIL_EXPORT" ]; then exit 1; fi
+mkdir -p "$4"
+exit 0
+`,
+    diff: `#!/bin/bash
+echo "diff $*" >> "$STUB_LOG"
+exit "$STUB_DIFF_EXIT"
+`,
+  };
+
+  // `left` is what the run leaves in its own TMPDIR, where `mktemp -d` makes the recipe's directory (#7899)
+  const run = (env: Record<string, string> = {}): { status: number | null; out: string; calls: string[]; left: string[] } => {
+    const dir = mkdtempSync(join(tmpdir(), 'recipe-stub-'));
+    try {
+      mkdirSync(join(dir, 'bin'));
+      const tmp = join(dir, 'tmp');
+      mkdirSync(tmp);
+      for (const [name, body] of Object.entries(STUBS)) writeFileSync(join(dir, 'bin', name), body, { mode: 0o755 });
+      writeFileSync(join(dir, 'recipe.sh'), recipe);
+      const log = join(dir, 'calls.log');
+      writeFileSync(log, '');
+      const r = spawnSync('bash', ['-c', 'source "$RECIPE"; surface_diff'], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+        env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RECIPE: join(dir, 'recipe.sh'), STUB_LOG: log, TMPDIR: tmp, STUB_FAIL_SWITCH: '', STUB_DIRTY: '', STUB_DIFF_EXIT: '0', STUB_FAIL_INSTALL: '', STUB_FAIL_EXPORT: '', ...env },
+      });
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(log, 'utf8').split('\n').filter(Boolean), left: readdirSync(tmp).map((n) => join(tmp, n)) };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  // the calls of a run that gets as far as the diff, in order, with the --out directory of an export reduced to its last name
+  const shape = (calls: string[]): string[] => calls.map((c) => c.replace(/--out \S*\/(base|branch)$/, '--out …/$1').replace(/^diff -r \S*\/base \S*\/branch$/, 'diff base branch'));
+
+  it('is found in the README', () => {
     expect(recipe).not.toBe('');
-    const lines = recipe.split('\n');
-    const at = (match: (l: string) => boolean): number => {
-      const i = lines.findIndex(match);
-      expect(i, 'a line of the recipe is missing').toBeGreaterThanOrEqual(0);
-      return i;
-    };
-    const installs = lines.filter((l) => l.includes('pnpm install --frozen-lockfile'));
-    expect(installs).toHaveLength(2);
-    for (const l of installs) expect(l).toMatch(/pnpm install --frozen-lockfile --silent && pnpm -s modules:surface/);
-    // the first install is on the base side (after the detach), the second on the branch (after switching back), each before its export
-    const detach = at((l) => l.includes('git switch --detach'));
-    const back = at((l) => /^\s*git switch - \|\| return 1$/.test(l));
-    const base = at((l) => l === installs[0]);
-    const branch = at((l) => l === installs[1]);
-    expect(detach).toBeLessThan(base);
-    expect(base).toBeLessThan(back);
-    expect(back).toBeLessThan(branch);
-    // a base failure still switches back before it returns
-    expect(back).toBeLessThan(at((l) => l.includes('the base install or export failed')));
   });
 
-  it('reports diff exit 0 as unchanged, 1 as CHANGED and anything else as a failure, not as CHANGED', () => {
-    expect(recipe).toMatch(/0\) echo "surface unchanged"/);
-    expect(recipe).toMatch(/1\) echo "surface CHANGED/);
-    expect(recipe).toMatch(/\*\) echo "diff failed \(exit \$d\)[^"]*"; return 1/);
-    expect(recipe).not.toMatch(/&& echo "surface unchanged" \|\|/);
+  it('installs on each side before its export, switches back between them, and compares the two exports', () => {
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(shape(r.calls)).toEqual([
+      'git status --porcelain',
+      'git fetch origin main',
+      'git merge-base origin/main HEAD',
+      'git switch --detach base0000',
+      'pnpm install --frozen-lockfile',
+      'pnpm -s modules:surface --out …/base',
+      'git switch -',
+      'pnpm install --frozen-lockfile',
+      'pnpm -s modules:surface --out …/branch',
+      'diff base branch',
+    ]);
+    expect(r.out).toContain('surface unchanged');
+  });
+
+  it('writes both exports into a directory of its own (not a fixed path) and names it when the surface changed', () => {
+    const r = run({ STUB_DIFF_EXIT: '1' });
+    expect(r.status).toBe(0);
+    const out = r.calls.filter((c) => c.startsWith('pnpm -s modules:surface')).map((c) => c.split('--out ')[1]!);
+    expect(out).toHaveLength(2);
+    expect(out[0]).not.toMatch(/^\/tmp\/surface-/);
+    expect(out[0]!.replace(/base$/, '')).toBe(out[1]!.replace(/branch$/, ''));
+    expect(r.out).toContain('surface CHANGED');
+    expect(r.out).toContain(out[0]!.replace(/\/base$/, ''));
+  });
+
+  it('reports a diff that failed as a failure, not as CHANGED', () => {
+    const r = run({ STUB_DIFF_EXIT: '2' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('diff failed (exit 2)');
+    expect(r.out).not.toContain('surface CHANGED');
+    expect(r.out).not.toContain('surface unchanged');
+  });
+
+  it.each([
+    ['an install', { STUB_FAIL_INSTALL: '1' }, 'install'],
+    ['an export', { STUB_FAIL_EXPORT: '1' }, 'export'],
+  ])('%s that fails on the base side switches back, names the side and the cause, and says to install on the branch', (_name, env, what) => {
+    const r = run(env);
+    expect(r.status).not.toBe(0);
+    expect(r.calls.at(-1)).toBe('git switch -');
+    expect(r.calls.filter((c) => c.startsWith('pnpm -s modules:surface'))).toHaveLength(what === 'export' ? 1 : 0);
+    expect(r.out).toContain(`the ${what} on the BASE side failed`);
+    expect(r.out).toContain('run pnpm install here');
+    expect(r.calls.some((c) => c.startsWith('diff'))).toBe(false);
+  });
+
+  it('an install that fails on the branch side is named and stops before the export', () => {
+    const r = run({ STUB_FAIL_INSTALL: '2' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('the install on the BRANCH side failed');
+    expect(r.calls.filter((c) => c.startsWith('pnpm -s modules:surface'))).toHaveLength(1);
+    expect(r.calls.some((c) => c.startsWith('diff'))).toBe(false);
+  });
+
+  it('removes its temporary directory when the surface is unchanged (#7899)', () => {
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(r.left).toEqual([]);
+  });
+
+  it.each([
+    ['a changed surface', { STUB_DIFF_EXIT: '1' }],
+    ['a diff that failed', { STUB_DIFF_EXIT: '2' }],
+    ['a base-side install that failed', { STUB_FAIL_INSTALL: '1' }],
+    ['a branch-side install that failed', { STUB_FAIL_INSTALL: '2' }],
+    ['a branch-side export that failed', { STUB_FAIL_EXPORT: '2' }],
+    ['a switch back that failed', { STUB_FAIL_SWITCH: '-' }],
+  ])('keeps the directory after %s and says how to delete it (#7899)', (_name, env) => {
+    const r = run(env);
+    expect(r.left).toHaveLength(1);
+    expect(r.out).toContain(`rm -rf '${r.left[0]}'`);
+  });
+
+  it('leaves no directory behind when it cannot leave the branch (#7899)', () => {
+    const r = run({ STUB_FAIL_SWITCH: '--detach' });
+    expect(r.status).not.toBe(0);
+    expect(r.left).toEqual([]);
+  });
+
+  it('refuses uncommitted changes before touching anything', () => {
+    const r = run({ STUB_DIRTY: '?? new.ts' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('commit or set aside your changes first');
+    expect(r.calls).toEqual(['git status --porcelain']);
   });
 });

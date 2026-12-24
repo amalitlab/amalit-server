@@ -10,6 +10,8 @@ import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor } from './branchRead.js';
+import { mcpValidationReadCtx } from './callContext.js';
+import { loadGatedActorRef } from '../api/graphql/schema/actorRefGate.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
 import { inheritedEdges } from '../lib/memoryInheritance.js';
@@ -30,7 +32,7 @@ import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-c
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
 import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { edgeDisplayOrder } from '../lib/edgeOrder.js';
@@ -43,7 +45,7 @@ import { memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult } from './urnResolution
  * #696: the fragment addresses a resource OF the node, and neither read tool
  * projects one separately — so returning the parent's projection unannotated
  * answers a question the caller did not ask (hadron-server#994's harm on a read
- * surface). ONE spelling, shared by hadron_get_node and hadron_get_nodes,
+ * surface). ONE spelling, shared by amalit_get_node and amalit_get_nodes,
  * because cor:api:040:01 makes their per-node output the same thing and two
  * copies of a notice drift (PR #1088 review, Codex P2 — the batch dropped it).
  */
@@ -57,7 +59,7 @@ export function noteFragment(projection: string, fragment: string | undefined): 
 
 /**
  * Shared single-node read projection — the meta block + contentScope-driven
- * body that `hadron_get_node` returns. Extracted so `hadron_get_nodes` (batch) emits
+ * body that `amalit_get_node` returns. Extracted so `amalit_get_nodes` (batch) emits
  * the *identical* per-node projection (spec cor:api:040:01 — "the per-node
  * projection is identical to the single-node read"); the two surfaces share
  * one renderer and cannot drift. Pure formatting — the caller fetches the
@@ -129,7 +131,7 @@ export async function loadCurrentReadProjection(
   byBranch = false,
 ): Promise<ReadProjectionNode | null> {
   return withReconciledNodeRead(db, nodeId, authorizedMemoryId, async (tx, mayReconcile) => {
-    let fresh: Context;
+    let fresh: ContextBase;
     try {
       fresh = await (mayReconcile ? liveTxContext : liveReadSnapshotContext)({ ...auth, db }, tx);
     } catch (error) {
@@ -301,29 +303,25 @@ export async function renderSignatureLine(status: NodeSignatureStatusView, names
 // #1610: one name/URN lookup per actor per batch read.
 export const actorLabelCaches = new WeakMap<object, Map<string, Promise<string | null>>>();
 
-/** The Worker (else Agent) behind a write, as `name (urn)`; '' when none. */
+/**
+ * The Worker (else Agent) behind a write, as `name (urn)`; '' when none, and '' when the caller may not read that Worker or Agent
+ * (the same reads the GraphQL fields answer to, actorRefGate.ts). `auth` is the caller: without it nothing is named. A `batch`'s cache
+ * is one call's, so its caller is fixed.
+ */
 export async function actorMetaLine(
-  client: typeof db,
   label: string,
   workerId: string | null,
   agentId: string | null,
+  auth: AuthContext | undefined,
   batch?: object,
 ): Promise<string> {
   const kind = workerId ? 'worker' : agentId ? 'agent' : null;
   const id = workerId ?? agentId;
-  if (!kind || !id) return '';
+  if (!kind || !id || !auth) return '';
   const lookup = async (): Promise<string | null> => {
-    if (kind === 'worker') {
-      const w = await client.worker.findUnique({
-        where: { id }, select: { name: true, slug: true, app: { select: { urn: true } } },
-      });
-      if (!w) return null;
-      let urn: string | null = null;
-      try { urn = composeWorkerUrn(normalizeUrnForLookup(w.app.urn), w.slug); } catch { urn = null; }
-      return urn ? `${w.name} (${urn})` : w.name;
-    }
-    const a = await client.agent.findUnique({ where: { id }, select: { name: true, urn: true } });
-    return a ? `${a.name} (${safeCanonicalUrn('agent', a.urn)})` : null;
+    const ref = await loadGatedActorRef(mcpValidationReadCtx(auth), kind, id);
+    if (!ref) return null;
+    return ref.urn ? `${ref.name} (${ref.urn})` : ref.name;
   };
   let pending: Promise<string | null>;
   if (batch) {
@@ -692,13 +690,13 @@ export async function renderNodeReadProjection(
   if (inheritedFrom) {
     // The base's comment threads are the base tenant's; none are shown.
   } else if (node.nodeType === COMMENT_NODE_TYPE) {
-    feedbackLine = 'Feedback: this node is a comment — reader feedback on another node, not authoritative content (read it with hadron_get_comment)';
+    feedbackLine = 'Feedback: this node is a comment — reader feedback on another node, not authoritative content (read it with amalit_get_comment)';
   } else {
     const counts = opts.batch ? opts.batch.feedback.get(node.id) : (await openThreadCounts(db, [node.id])).get(node.id);
     if (counts && counts.comments > 0) {
       feedbackLine = `Feedback: ${counts.openThreads} open thread${counts.openThreads === 1 ? '' : 's'}, `
         + `${counts.resolvedThreads} resolved, ${counts.comments} comment${counts.comments === 1 ? '' : 's'} — `
-        + 'reader feedback beside this node, not part of its content (read with hadron_list_comments)';
+        + 'reader feedback beside this node, not part of its content (read with amalit_list_comments)';
     }
   }
 
@@ -710,8 +708,8 @@ export async function renderNodeReadProjection(
 
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
-  const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
-  const updatedByLine = await actorMetaLine(db, 'Last edited by', node.updatedByWorkerId, node.updatedByAgentId, opts.batch);
+  const createdByLine = await actorMetaLine('Created by', node.createdByWorkerId, node.createdByAgentId, opts.auth, opts.batch);
+  const updatedByLine = await actorMetaLine('Last edited by', node.updatedByWorkerId, node.updatedByAgentId, opts.auth, opts.batch);
 
   // #186: surface nodeType so callers can tell `parent` from `info`.
   const meta = [
@@ -748,7 +746,7 @@ export async function renderNodeReadProjection(
     node.role ? `Role: ${node.role}` : '',
     node.isRunnable ? 'Runnable: true' : '',
     opts.locked
-      ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)'
+      ? 'Locked: encrypted memory — call amalit_unlock_memory to read/write its content (spec 041)'
       : '',
     isFallback ? 'Source: abstract-fallback' : '',
     includeStaleMarker ? 'Source: abstract-stale' : '',
@@ -822,7 +820,7 @@ export async function renderBranchOnlyProjection(
     `Type: ${node.nodeType}`,
     node.role ? `Role: ${node.role}` : '',
     node.isRunnable ? 'Runnable: true' : '',
-    opts.locked ? 'Locked: encrypted memory — call hadron_unlock_memory to read/write its content (spec 041)' : '',
+    opts.locked ? 'Locked: encrypted memory — call amalit_unlock_memory to read/write its content (spec 041)' : '',
     isFallback ? 'Source: abstract-fallback' : '',
     includeStaleMarker ? 'Source: abstract-stale' : '',
     node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',

@@ -22,6 +22,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { LEAVE_APP_REFUSAL } from './resolvers.mutation.app.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -66,8 +67,8 @@ const createdSince = <T extends { id: string }>(before: T[], after: T[]): T[] =>
   const known = new Set(before.map((e) => e.id));
   return after.filter((e) => !known.has(e.id));
 };
-const grantName = (door: Door) => (door === 'add' || door === 'remove' || door === 'leave' ? 'APP_MEMBERS' : 'WORKERS_STAFF');
-const storedName = (door: Door) => (grantName(door) === 'APP_MEMBERS' ? 'app.members' : 'workers.staff');
+/** The signed Grant action a door needs (#6242: these names are Grant actions only; they are no longer AppGrant names). */
+const storedName = (door: Door) => (door === 'add' || door === 'remove' || door === 'leave' ? 'app.members' : 'workers.staff');
 const give = async (door: Door, workerId = f.worker.id, action = storedName(door)) => {
   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
   await ensureTestAction(action);
@@ -187,11 +188,11 @@ describe('#3347 each locked grant predicate is isolated (name, grantee)', () => 
     // (trg_app_grants_same_app, constraint chk_app_grants_same_app) refuses it, so a one-site mutant dropping only that
     // filter has no row to be fooled by. (app_grants_live_uniq is a different guard: one live grant per App, grantee and name.)
     const otherApp = await db.app.create({ data: { organizationId: f.org.id, name: 'Elsewhere', urn: 'pins3347.test:elsewhere' } });
-    await expect(db.appGrant.create({ data: { appId: otherApp.id, granteeWorkerId: f.worker.id, name: 'workers.staff', grantedBy: f.holder.id } }))
+    await expect(db.appGrant.create({ data: { appId: otherApp.id, granteeWorkerId: f.worker.id, name: 'ticker.subscribe-workers', grantedBy: f.holder.id } }))
       .rejects.toThrow(/is not in the App|chk_app_grants_same_app/);
     expect(await db.appGrant.count({ where: { appId: otherApp.id } })).toBe(0);
     // positive control: the same row in the worker's OWN App is accepted, so the refusal above is the App site, not the shape
-    await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: 'workers.staff', grantedBy: f.holder.id } });
+    await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: 'ticker.subscribe-workers', grantedBy: f.holder.id } });
     expect(await db.appGrant.count({ where: { appId: f.app.id, granteeWorkerId: f.worker.id } })).toBe(1);
   });
 });
@@ -256,7 +257,7 @@ describe('#3347 preflight-to-locked Session-principal substitution (the doors ca
   const REMOVAL = 'Forbidden: only org admins, App owners, or the user themselves can remove members';
   const refusal: Record<SubstitutionDoor, string> = {
     retire: WORKERS, delete: WORKERS, deletePreview: WORKERS,
-    add: 'Forbidden: only org admins or App owners can manage members', remove: REMOVAL, leave: REMOVAL,
+    add: 'Forbidden: only org admins or App owners can manage members', remove: REMOVAL, leave: LEAVE_APP_REFUSAL, // #6602: leaveApp's locked re-check answers with leaveApp's own fixed sentence, not the removal text
   };
   // #4740 N2: what each control's act did, as a before/after diff of the App's rows (not only RESOLVED). `deletePreview` writes
   // nothing and returns its attestation payload; the others change exactly the rows named here.

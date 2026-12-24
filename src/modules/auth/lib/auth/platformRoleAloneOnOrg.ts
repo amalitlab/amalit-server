@@ -10,17 +10,17 @@
  * LIVE membership of the organization at ADMIN or OWNER. A member at a lower role is in the same position: the platform
  * role is what lets them manage, and raising their own role would hand them access they did not have. False for everyone
  * else: an organization ADMIN or OWNER (who may also be a platform admin) keeps today's behaviour, with one exception that
- * lives in `updateOrgMember`, not here: their OWN change to or from OWNER is judged without the platform role, so an ADMIN
- * who is also a platform admin cannot raise themselves to OWNER (#7261, security P2-1). A caller without the platform role
- * is decided by the role gate as before.
+ * lives in `updateOrgMember`, not here: their own change to or from OWNER is judged on their organization role alone, so an
+ * ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner (#7261 P2-1). A caller
+ * without the platform role is decided by the role gate as before.
  *
  * Pass a transaction context (`txCtx`) to decide on the live roles and memberships; the request's roles come from the token.
  */
-import type { AuthRequest } from './authRequest.js';
+import type { AuthRequestBase } from './authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 import { isPlatformAdmin } from './platformRole.js';
 
-export async function managesOrgOnlyByPlatformRole(ctx: Pick<AuthRequest, 'db' | 'userId' | 'impersonation' | 'roles'>, orgId: string): Promise<boolean> {
+export async function managesOrgOnlyByPlatformRole(ctx: Pick<AuthRequestBase, 'db' | 'userId' | 'impersonation' | 'roles'>, orgId: string): Promise<boolean> {
   if (!ctx.userId || ctx.impersonation || !isPlatformAdmin(ctx)) return false;
   const own = await ctx.db.orgMember.findFirst({
     where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

@@ -13,13 +13,25 @@ export const DESCRIBED_ACT_ACTION = 'act.described';
 export const ACT_TEXT_TYPE = 'act-text';
 /** The bound of the words, in Unicode code points. */
 export const ACT_TEXT_MAX_CHARACTERS = 2000;
+/**
+ * What {@link isActText} refuses, in words, for the two texts that tell a caller (GraphQL `CreateGrantInput.values`, the MCP
+ * `amalit_create_grant` `values`; #7742 item 3). The MCP text interpolates this sentence; the SDL text repeats it as a literal, because
+ * typeDefs.ts must not import this file (the SDL export's import closure, scripts/sdl-export-files.txt, is what hadron-cli builds from).
+ * typeDefs.actTextWords7742.test.ts pins that BOTH texts contain it character for character, and that each group it names is refused by
+ * {@link isActText} while the characters next to those groups are not. Never the bare "no invisible character": some characters that
+ * can show nothing are admitted and shown to the signer as escapes.
+ */
+export const ACT_TEXT_REFUSED_WORDS =
+  'no control character but a line feed (so no tab), no lone surrogate, no line or paragraph separator (U+2028, U+2029), no interlinear annotation mark (U+FFF9 to U+FFFB), no default-ignorable character (an invisible or direction-changing one), and no private-use or unassigned code point';
 
 /**
  * What the words may not hold: every control character but a line feed (so no tab and no carriage return), the line and paragraph
- * separators, the interlinear annotation marks, a lone surrogate, and every character Unicode calls default-ignorable (invisible or
- * direction-changing). Stricter than a use's note (recordUse.ts), which admits a tab, a carriage return and four invisible characters.
+ * separators, the interlinear annotation marks, a lone surrogate, every character Unicode calls default-ignorable (invisible or
+ * direction-changing), every private-use code point (`Co`) and every one unassigned in this runtime's Unicode version (`Cn`,
+ * noncharacters such as U+FDD0 and U+FFFF included): a font may draw those as nothing or as a placeholder box (#7736; Holger QUU
+ * `refuse`, 2026-12-21; cor:acl:140:02). Stricter than a use's note (recordUse.ts), which admits a tab, a carriage return and four invisible characters.
  */
-const REFUSED = /[\p{Cs}\u2028\u2029\ufff9-\ufffb\p{Default_Ignorable_Code_Point}]|(?!\n)\p{Cc}/u;
+const REFUSED = /[\p{Cs}\p{Co}\p{Cn}\u2028\u2029\ufff9-\ufffb\p{Default_Ignorable_Code_Point}]|(?!\n)\p{Cc}/u;
 /** White space and U+2800 (blank braille, a visible-class character that shows nothing). */
 const BLANKS = /[\s\u2800]/gu;
 

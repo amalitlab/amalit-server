@@ -1,5 +1,5 @@
 /**
- * #719 — the `where` structured predicate on the MCP hadron_find_nodes tool.
+ * #719 — the `where` structured predicate on the MCP amalit_find_nodes tool.
  * Delegates to resolvers.Query.findNodes (validated + executed there); this
  * pins the MCP surface: the predicate filters, the datetime guard drops junk,
  * and a malformed tree surfaces as tool-error text (not a crash).
@@ -16,7 +16,7 @@ let adminId: string;
 let memUrn: string;
 let memId: string;
 const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
-const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('hadron_find_nodes', args);
+const call = (args: Record<string, unknown>) => createTestableMcpServer(adminAuth()).callToolText('amalit_find_nodes', args);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -38,7 +38,7 @@ beforeEach(async () => {
   await mk('insight.c', 'Substack junk', { sourceKind: 'substack', extractedAt: 'not-a-date' });
 });
 
-describe('hadron_find_nodes — where predicate (#719)', () => {
+describe('amalit_find_nodes — where predicate (#719)', () => {
   it('survey/browse + where filters by a property', async () => {
     const text = await call({ query: '*', memoryUrn: memUrn, where: { path: ['sourceKind'], eq: 'substack' } });
     expect(text).toContain('insight.a');

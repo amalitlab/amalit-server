@@ -30,7 +30,7 @@ import {
   type FieldCandidate,
 } from './match.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-import { ANY_SCHEME, urnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import type { GlobalSearchHit, SearchEntityType, SearchField, SearchPrincipal } from './types.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { canSeeUserPersonalFields, type UserVisibilityCtx } from '../../../auth/lib/auth/userVisibility.js';
@@ -298,7 +298,7 @@ async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     });
     if (encCount > 0) {
       ctx.degraded.push(
-        `Content search skipped ${encCount} encrypted ${encCount === 1 ? 'memory' : 'memories'} — substring search cannot read encrypted content. Use semantic search (nodeSearch / hadron_find_nodes).`,
+        `Content search skipped ${encCount} encrypted ${encCount === 1 ? 'memory' : 'memories'} — substring search cannot read encrypted content. Use semantic search (nodeSearch / amalit_find_nodes).`,
       );
     }
   }
@@ -739,7 +739,7 @@ async function admitTaskApps(
 }
 
 /** The scheme and type prefix a task URN query may carry; ignored like every other URN's (cor:api:050:01). */
-const TASK_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:+agenttask:+`, 'i');
+const TASK_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:+agenttask:+`, 'i');
 
 /**
  * #3950: the URN term a task is matched against: the query with any `hrn:`/`urn:` scheme and the `agenttask` type

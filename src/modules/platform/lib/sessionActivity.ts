@@ -68,7 +68,7 @@ export function sessionActivityAt(
   // Activity cannot POSTDATE the end. `updateSession` deliberately permits
   // writes after `endedAt` — a merge lands days after the stint that produced
   // it — and usage events can be attributed late for the same reason
-  // (`hadron_record_work` takes an ended session on purpose). Both advance
+  // (`amalit_record_work` takes an ended session on purpose). Both advance
   // timestamps on a session nobody is driving.
   const end = session.endedAt?.getTime();
   return new Date(end !== undefined && end < at ? end : at);
@@ -240,7 +240,7 @@ export async function isSessionLiveNow(
  * but never its promised expiry.
  *
  * {@link isSessionLive} also checks the expiry's exclusive boundary, so the deadline a reader
- * is SHOWN (`Session.lapsesAt`, `hadron_whoami`) and the predicate the post and
+ * is SHOWN (`Session.lapsesAt`, `amalit_whoami`) and the predicate the post and
  * bind gates ENFORCE are one computation (`cor:agt:020:11`). A value in the
  * past means the session has already lapsed.
  */
@@ -437,7 +437,7 @@ export async function usageEventCountsAsActivity(
   db: {
     session: { findUnique: (args: { where: { id: string }; select: Record<string, true> }) => Promise<unknown> };
   } & LastEventDb,
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
   sessionId: string | null | undefined,
   now: Date = new Date(),
 ): Promise<boolean> {
@@ -461,7 +461,7 @@ export async function usageEventCountsAsActivity(
     // startAgentSession chatbot session that carries its end user's id, so an
     // App driving such a session keeps it live. Only DY-1's RESUME narrows to
     // person-less worker sessions; counting a drive does not.
-    if (!ownsSession(principal, s)) return false;
+    if (!ownsSession(principal, { ...s, id: sessionId })) return false;
     return await isSessionLiveNow(db, { ...s, id: sessionId }, now);
   } catch {
     return false;

@@ -34,6 +34,7 @@ import { validateNodeAgainstSchema, NodeSchemaViolation } from '../../lib/valida
 import { normalizeObjectType } from '../../lib/enforceNodeSchema.js';
 import type { MemorySchema } from '../../lib/memorySchema.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
+import { isDeadlockVictim } from '../../lib/memoryLockConflict.js';
 import { placeholderFillPatch } from '../../lib/placeholder.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
@@ -131,6 +132,12 @@ export interface MergeMemoryArgs {
    * add nothing, and a merge inside one owner is never judged.
    */
   ownerLimitCaller: { userId: string } | null;
+  /**
+   * hadron-internal#157: asked in every writing batch, under its memory row locks. The caller's claim on the source's
+   * content, judged on the transaction's client. REQUIRED, so a new call site cannot skip it by omission: `null` only for a
+   * caller whose own gates inside the transaction already judge the source (`cloneAgent`), or that acts for no caller.
+   */
+  authorizeSource: ((tx: Prisma.TransactionClient) => Promise<void>) | null;
   /** Nodes folded / edges drained per inner transaction. Test seam; defaults to MERGE_BATCH_SIZE. */
   batchSize?: number;
   /** Source nodes scanned per classify+relocate page. Test seam; defaults to CLASSIFY_PAGE. */
@@ -263,7 +270,14 @@ export async function mergeMemoryGraph(
   const progress: MergeMemoryResult = { relocatedCount: 0, foldedCount: 0, edgesMovedCount: 0, edgesDroppedCount: 0 };
   try {
     return await runMerge(db, args, progress);
-  } catch (error) {
+  } catch (rawError) {
+    // #1777 D1777-fence: a deadlock victim answers the retryable MEMORY_WRITE_CONFLICT (memoryId names the source, the
+    // first operand), keeping `partialMerge` when batches had already committed.
+    const error = isDeadlockVictim(rawError)
+      ? new GraphQLError('Memory write conflicted with a concurrent operation; retry.', {
+        extensions: { code: 'MEMORY_WRITE_CONFLICT', memoryId: args.sourceMemoryId },
+      })
+      : rawError;
     const committed = progress.relocatedCount + progress.foldedCount + progress.edgesMovedCount + progress.edgesDroppedCount;
     if (committed === 0) throw error;
     const remainingSourceNodes = await db.node
@@ -340,6 +354,7 @@ async function runMerge(
       }
       urns.set(id, memory.urn);
     }
+    await args.authorizeSource?.(tx);
     return urns;
   };
 
@@ -579,13 +594,13 @@ async function runMerge(
               ];
             }),
           );
-          // Lock node rows before Memory rows, matching moveNodeSubtree's
-          // order. The resolver's one-time flag check can go stale between
-          // batches, so pin both flags before reconciliation mints history.
+          // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and the other writers pinned in memoryBeforeNodeOrder1777.test.ts (the
+          // channel lock and the address set are already held). The resolver's one-time flag check can go stale
+          // between batches, so pin both flags before reconciliation mints history.
+          await lockMergeMemoryRows(tx);
           for (const id of [...ids].sort()) {
             await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
           }
-          await lockMergeMemoryRows(tx);
           rows = await tx.node.findMany({
             where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
           });
@@ -759,12 +774,12 @@ async function runMerge(
         ...srcRows.map((row) => [row.id, sourceMemoryId] as const),
         ...tgtRows.map((row) => [row.id, targetMemoryId] as const),
       ]);
-      // Lock all node rows first, as on other move paths; then recheck both
-      // flags before the first drift reconciliation snapshot.
+      // #1777 D1777-fence: Memory rows first (both flags pinned before the first drift reconciliation snapshot),
+      // then the node rows in id order, as in the other writers pinned in memoryBeforeNodeOrder1777.test.ts.
+      await lockMergeMemoryRows(tx);
       for (const id of foldIds) {
         await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
       }
-      await lockMergeMemoryRows(tx);
       // #1468 — the folded source rows are deleted below: authoritative here.
 
       // #2043 — boot-prompt guard on the node-locked source+target rows BEFORE reconciliation

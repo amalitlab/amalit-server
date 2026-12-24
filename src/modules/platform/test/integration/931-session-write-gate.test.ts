@@ -1,7 +1,7 @@
 /**
  * #931/#932 — the MCP session write gate, exercised through the real tools.
  *
- * The MCP `hadron_end_session` gate is a hand-rolled duplicate of
+ * The MCP `amalit_end_session` gate is a hand-rolled duplicate of
  * `requireSessionWriteAccess` (the tool predates the delegate-to-resolvers
  * convention), so it can regress independently — these tests pin it at the
  * tool level (Copilot review on PR #932). Covered: the start→end round trip
@@ -34,7 +34,7 @@ function appKeyAuth(): AuthContext {
 
 async function startSessionAs(auth: AuthContext): Promise<string> {
   const srv = createTestableMcpServer(auth);
-  const out = await srv.callToolText('hadron_start_session', {
+  const out = await srv.callToolText('amalit_start_session', {
     description: 'gate test session',
   });
   const m = /Session started: (\S+)/.exec(out);
@@ -59,7 +59,7 @@ beforeEach(async () => {
   });
 });
 
-describe('MCP hadron_start_session → hadron_end_session write gate (#931)', () => {
+describe('MCP amalit_start_session → amalit_end_session write gate (#931)', () => {
   it('stamps userId on start and lets the attributed user end their own session', async () => {
     const sessionId = await startSessionAs(hybridAuth(alice.id));
     const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
@@ -67,7 +67,7 @@ describe('MCP hadron_start_session → hadron_end_session write gate (#931)', ()
     expect(row.appId).toBe(app.id);
 
     const srv = createTestableMcpServer(hybridAuth(alice.id));
-    const out = await srv.callToolText('hadron_end_session', { id: sessionId, summary: 'done' });
+    const out = await srv.callToolText('amalit_end_session', { id: sessionId, summary: 'done' });
     expect(out).toContain('Session ended');
     const ended = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
     expect(ended.endedAt).not.toBeNull();
@@ -78,7 +78,7 @@ describe('MCP hadron_start_session → hadron_end_session write gate (#931)', ()
     const sessionId = await startSessionAs(hybridAuth(alice.id));
 
     const srv = createTestableMcpServer(hybridAuth(bob.id));
-    const out = await srv.callToolText('hadron_end_session', { id: sessionId, summary: 'hijack' });
+    const out = await srv.callToolText('amalit_end_session', { id: sessionId, summary: 'hijack' });
     expect(out).toContain('Forbidden');
     const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
     expect(row.endedAt).toBeNull(); // untouched
@@ -89,13 +89,13 @@ describe('MCP hadron_start_session → hadron_end_session write gate (#931)', ()
     // App-key-started session (userId null): the App ends it — #932's purpose.
     const ownSession = await startSessionAs(appKeyAuth());
     const srv = createTestableMcpServer(appKeyAuth());
-    expect(await srv.callToolText('hadron_end_session', { id: ownSession })).toContain('Session ended');
+    expect(await srv.callToolText('amalit_end_session', { id: ownSession })).toContain('Session ended');
 
     // A user-attributed session of the SAME App: a person is behind it, so the
     // App may not end it (Holger's ruling A via Vera, team chat #11860,
     // reversing #932's "absence of a userId on the CALLER only" rule).
     const userSession = await startSessionAs(hybridAuth(alice.id));
-    expect(await srv.callToolText('hadron_end_session', { id: userSession })).toContain('Forbidden');
+    expect(await srv.callToolText('amalit_end_session', { id: userSession })).toContain('Forbidden');
     expect((await db.session.findUniqueOrThrow({ where: { id: userSession } })).endedAt).toBeNull();
   });
 
@@ -108,7 +108,7 @@ describe('MCP hadron_start_session → hadron_end_session write gate (#931)', ()
       data: { id: generateId(), organizationId: org2.id, name: 'gate-app2', urn: `${org2.urn}::gate-app2` },
     });
     const srv = createTestableMcpServer({ appId: foreignApp.id, clientId: `app:${foreignApp.id}` });
-    const out = await srv.callToolText('hadron_end_session', { id: sessionId });
+    const out = await srv.callToolText('amalit_end_session', { id: sessionId });
     expect(out).toContain('Forbidden');
   });
 });

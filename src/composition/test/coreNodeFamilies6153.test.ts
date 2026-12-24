@@ -146,6 +146,9 @@ describe('the question refusal keeps the words the doors passed', () => {
     'edit-history': "Editing a question's history",
     'delete-revision': "Deleting a question's revision",
     'clear-history': "Clearing a question's history",
+    // #7499 PR 4: the MCP move's two, as `src/composition/mcp/server.ts` passed them at `main` 5df43ffcef.
+    rename: 'Renaming this node',
+    overwrite: 'Overwriting this node',
   };
   const OPS = Object.keys(WORDS) as KeptRecordOp[];
 

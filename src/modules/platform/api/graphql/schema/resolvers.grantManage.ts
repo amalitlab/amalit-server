@@ -18,14 +18,18 @@
  * being a participant, so `revokeGrant` admits them through `managesWithoutParticipating` when `resolveTaskActor` (which asks
  * participation) refuses, and runs the same judge in `inOutsideManagerTx`. Only the revoke opens: the list already admitted
  * them, and creating, issuing or signing a grant and reading or blanking a use note ('content') stay refused.
+ * DEPENDENCY (#7733): "the admin sees no uses" rests on `managesApp(..., 'content')` being false for a platform admin on a PERSON's
+ * App (PLATFORM_ADMIN_ACTS.content in appManagement.ts). Make that act true and the revoke hands the admin the grant's use notes;
+ * the pins A1 and A2 in resolvers.grantRevokePlatformAdmin7632.test.ts fail first.
  *
  * ISSUER. The issuer arm is deliberately narrower than the text of cor:acl:140:05 (Vera's FIT, the gate): an issuer revokes only
  * while still a LIVE member of the App's Org. Whether an issuer who left the Org may still revoke is an open ruling; this
  * door does not widen it.
  */
 import { GraphQLError } from 'graphql';
+import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
@@ -74,7 +78,7 @@ export function agentOwnRequest(row: Pick<LockedGrant, 'requestedByRunId' | 'req
 }
 
 /** An App by id or URN, or null when it is missing, malformed or soft-deleted (all one answer). Never an uninstalled-App distinction. */
-export async function resolveLiveApp(ctx: Context, appRef: string): Promise<TaskApp | null> {
+export async function resolveLiveApp(ctx: ContextBase, appRef: string): Promise<TaskApp | null> {
   let id: string;
   try {
     ({ id } = await resolveAppRef(ctx.db, appRef));
@@ -90,7 +94,7 @@ export async function resolveLiveApp(ctx: Context, appRef: string): Promise<Task
  * The person and the App, when this request is a person acting as themselves who manages the App; null otherwise (the caller turns
  * that into its own concealing answer). Used by the list, and, before its locks, by the manager arm of create.
  */
-export async function resolveGrantManager(ctx: Context, appRef: string | null | undefined): Promise<{ userId: string; app: TaskApp } | null> {
+export async function resolveGrantManager(ctx: ContextBase, appRef: string | null | undefined): Promise<{ userId: string; app: TaskApp } | null> {
   if (!appRef) return null;
   const userId = await resolveGrantPerson(ctx);
   if (!userId) return null;
@@ -100,7 +104,7 @@ export async function resolveGrantManager(ctx: Context, appRef: string | null | 
 }
 
 /** Whether `userId` is still a live member of the App's Org (any role): the issuer arm. A user-owned App has no Org: its issuer revokes as its manager. */
-async function issuerStillMember(ctx: Context, app: TaskApp, userId: string): Promise<boolean> {
+async function issuerStillMember(ctx: ContextBase, app: TaskApp, userId: string): Promise<boolean> {
   if (!app.organizationId) return false;
   const member = await ctx.db.orgMember.findFirst({ where: { organizationId: app.organizationId, userId, ...LIVE_ORG_MEMBERSHIP }, select: { userId: true } });
   return member !== null;
@@ -115,13 +119,22 @@ export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: strin
 }
 
 /**
+ * #7733 B-F1 (the outside-manager judge runs once for an unknown grant, as for a non-manager's): the App
+ * `managesWithoutParticipating` is asked about when the grant is unknown or its App deleted. Only the judge call is equalised, not the
+ * whole path or its cost (an unknown grant also skips `loadApp` and `resolveTaskActor`, and an organization's App costs the
+ * refusal two more membership reads); the answer is discarded. Read-safe: `managesApp` reads
+ * only by this id and these two owner fields, and an empty id matches no App, membership or credential row.
+ */
+const ABSENT_APP = { id: '', organizationId: null, ownerUserId: null } as const;
+
+/**
  * #7632 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QNL: "They may still revoke a grant or a key scope"): whether the caller
  * is a person acting as themselves ({@link resolveGrantPerson}: not an App key, a run, an impersonated session or a worker session,
  * so QMD's "platform-admin powers stay with the person" holds) who manages the App by the one shared predicate. Asked only when
  * `resolveTaskActor` refused, which needs participation: a platform admin manages a person's App (and an organization's, #7044)
  * without taking part in it. The revoke's own judge decides again in the transaction.
  */
-async function managesWithoutParticipating(ctx: Context, app: TaskApp): Promise<boolean> {
+async function managesWithoutParticipating(ctx: ContextBase, app: Pick<TaskApp, 'id' | 'organizationId' | 'ownerUserId'>): Promise<boolean> {
   return (await resolveGrantPerson(ctx)) !== null && managesApp(ctx, app, 'manage');
 }
 
@@ -132,30 +145,37 @@ async function managesWithoutParticipating(ctx: Context, app: TaskApp): Promise<
  * 'manage')` with the memberships locked), so it is not asked twice here; the person half reads only the request's own shape. The
  * outcome, the event and the view are then the participant manager's, `'content'` deciding the uses as for everyone.
  */
-async function inOutsideManagerTx<T>(ctx: Context, app: TaskApp, write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp) => Promise<T>): Promise<T> {
+async function inOutsideManagerTx<T>(ctx: Context, app: TaskApp, write: (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp) => Promise<T>): Promise<T> {
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: app.id },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
     ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
   ];
-  let fresh: TaskApp | null = null;
+  // The gate hands the App it re-read to the write through this holder, not a `let` and a cast (#7733 B-F2): `withAuthorizedTx`
+  // runs the gate first, and a write that finds the holder empty fails loudly.
+  const gated: { app?: TaskApp } = {};
   try {
     return await withAuthorizedTx(
       ctx,
       anchors,
       async (txCtx) => {
-        fresh = await loadApp(txCtx, app.id);
+        const fresh = await loadApp(txCtx, app.id);
         if (!fresh || fresh.deletedAt) throw notManager();
         try {
           requireWritable(txCtx, fresh, { allowUninstalled: true });
         } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+        gated.app = fresh;
       },
-      (tx, txCtx) => write(tx, txCtx, fresh as TaskApp),
+      (tx, txCtx) => {
+        if (!gated.app) throw new Error('inOutsideManagerTx: the write ran before the gate');
+        return write(tx, txCtx, gated.app);
+      },
       { allowUninstalledApp: true },
     );
   } catch (e) {
-    // The anchor check's own refusal (an App deleted meanwhile) answers as every other refusal here does.
-    if (e instanceof Error && e.message === 'Forbidden') throw notManager();
+    // The anchor check's own refusal (an App or its organization deleted meanwhile) answers as every other refusal here does.
+    // Matched by its code, not its text (#7733 B-F3): `authorizationDenied` is a FORBIDDEN-coded GraphQLError.
+    if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) throw notManager();
     throw e;
   }
 }
@@ -177,7 +197,11 @@ export const grantManageMutations = {
     const app = found ? await loadApp(ctx, found.appId) : null;
     const actor = app ? await resolveTaskActor(ctx, app) : null;
     // #7632: a person who manages the App without taking part in it (a platform admin on a person's App, cor:dmo:050:12).
-    const outsideManager = app && !app.deletedAt && !actor && !isRunPrincipal(ctx) ? await managesWithoutParticipating(ctx, app) : false;
+    // The judge is asked of every caller that is not a participant or a run, an unknown grant's included (#7733 B-F1: the same
+    // judge call count); the answer counts only for a live App.
+    const live = app && !app.deletedAt ? app : null;
+    const judgedOutside = !actor && !isRunPrincipal(ctx) ? await managesWithoutParticipating(ctx, live ?? ABSENT_APP) : false;
+    const outsideManager = live !== null && judgedOutside;
     // A NEW door: no headless run is admitted (the gate: no headless or impersonation bypass; Xanthos' keep-runs carve-out is for main's
     // older doors). A run, and every write precondition (impersonation, refused binding), answers as a non-manager does. #4167
     // (hrn:node:hadronmemory.com:specs:cor:acl:140:05, Holger 2026-11-14) is the one exception: an UNINSTALLED (not deleted) App no
@@ -187,7 +211,7 @@ export const grantManageMutations = {
       requireWritable(ctx, app, { allowUninstalled: true });
     } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
     try {
-      const revoke = async (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp) => {
+      const revoke = async (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp) => {
         // The caller's session row is fenced before the judgement, so a session end cannot commit between it and the write.
         await lockCallerSession(tx, txCtx.sessionId);
         await lockAppManagerMemberships(tx, txCtx.userId, fresh);
@@ -373,7 +397,7 @@ export const grantManageMutations = {
 
 /**
  * #4767 (Grants R6; cor:acl:140:03 item 5, ruling 0255 item 21): a headless run of agent A withdraws a PENDING grant A's
- * own run asked for (`requested_by_run_id`). The run tool `hadron_withdraw_grant` is the one door onto this; GraphQL
+ * own run asked for (`requested_by_run_id`). The run tool `amalit_withdraw_grant` is the one door onto this; GraphQL
  * `withdrawGrant` keeps refusing a run principal (its worker-session arm is the R6 door for sessions, above).
  *
  * The requester is the ROW's fact — its holder agent plus its run column — never the calling run's identity: a later run of

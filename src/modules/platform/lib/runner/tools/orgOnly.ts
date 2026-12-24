@@ -7,8 +7,8 @@
 import { type OwnerRef, orgIdOf } from '../../../../auth/lib/owner.js';
 
 const ORG_ONLY_RUN_TOOLS: ReadonlySet<string> = new Set([
-  'hadron_send_sms',
-  'hadron_send_email',
+  'amalit_send_sms',
+  'amalit_send_email',
   'web_poll_start',
   'web_poll_cancel',
   'web_poll_list',

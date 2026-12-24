@@ -1,8 +1,8 @@
 /**
  * #2972 — the MCP spelling of "a nested `register:` loc is not an entry".
  *
- * The `Action URN:` projection line (single `hadron_get_node` and batch
- * `hadron_get_nodes`, cor:api:040:01 parity) must be absent QUIETLY for a
+ * The `Action URN:` projection line (single `amalit_get_node` and batch
+ * `amalit_get_nodes`, cor:api:040:01 parity) must be absent QUIETLY for a
  * nested `register:a:b` loc in a live Agent's system memory: it is a writable
  * namespace loc (reading (i)), not an entry needing repair. The single-atom
  * drift case keeps its warn.
@@ -35,9 +35,9 @@ let teamMemoryUrn: string;
 const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const getNode = (ref: string) =>
-  createTestableMcpServer(auth(admin.id)).callToolText('hadron_get_node', { urn: ref });
+  createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_node', { urn: ref });
 const getNodes = (refs: string[]) =>
-  createTestableMcpServer(auth(admin.id)).callToolText('hadron_get_nodes', { refs });
+  createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_nodes', { refs });
 
 async function rawNode(memoryId: string, loc: string) {
   return db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: '# x' } });
@@ -65,7 +65,7 @@ afterEach(() => {
   process.env.FRONTEND_URL = '';
 });
 
-describe('#2972 — Action URN line, nested register: locs (hadron_get_node)', () => {
+describe('#2972 — Action URN line, nested register: locs (amalit_get_node)', () => {
   it('is absent QUIETLY for register:a:b — no line, and no repair warn', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await rawNode(teamMemoryId, 'register:a:b');
@@ -96,7 +96,7 @@ describe('#2972 — Action URN line, nested register: locs (hadron_get_node)', (
   });
 });
 
-describe('#2972 — Action URN line, batch (hadron_get_nodes)', () => {
+describe('#2972 — Action URN line, batch (amalit_get_nodes)', () => {
   it('a mixed batch serves the real entry\'s line, omits the nested loc\'s, and never warns for its own nodes (evidence: main\'s batch catch is already quiet)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await rawNode(teamMemoryId, `register:${CODE}`);

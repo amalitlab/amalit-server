@@ -32,7 +32,7 @@ for (const operation of ['moveNode', 'mcp'] as const) {
       if (operation === 'mcp') {
         const server = createTestableMcpServer({ userId: ctx.userId, roles: [], clientId: `user:${ctx.userId}` },
           { sessionId: 'move-links-session', cachedAppResolution: { kind: 'multi-app' } });
-        const result = await server.callTool('hadron_move_node', {
+        const result = await server.callTool('amalit_move_node', {
           urn: 'hrn:node:links-own:source:moving', targetUrn: 'hrn:node:links-own:destination:moving',
         });
         expect(result).not.toHaveProperty('isError', true);
@@ -121,7 +121,7 @@ describe('server-authored move reference fallback', () => {
     const visible = await createDbNode(db, { memoryId: destinationId, loc: 'two' });
     for (const node of [hidden, visible]) await db.urnAlias.create({ data: { entityType: 'NODE', entityId: node.id, urn: target, reason: 'RENAME' } });
     const result = await db.$transaction(tx => moveNodeSubtree(tx, {
-      ownerLimitCaller: null,
+      ownerLimitCaller: null, principal: null,
       source: root, destLoc: 'moving', destMemoryId: destinationId, editor: { info: 'server' },
     }));
     expect(result.linkWarnings).toMatchObject([{ target, status: 'AMBIGUOUS' }]);
@@ -135,7 +135,7 @@ describe('server-authored move reference fallback', () => {
       await db.urnAlias.create({ data: { entityType: 'NODE', entityId: node.id, urn: target, reason: 'RENAME' } });
     }
     const result = await db.$transaction(tx => moveNodeSubtree(tx, {
-      ownerLimitCaller: null,
+      ownerLimitCaller: null, principal: null,
       source: root, destLoc: 'moving', destMemoryId: destinationId, editor: { info: 'server' },
     }));
     expect(result.linkWarnings).toMatchObject([{ target, status: 'MISSING' }]);

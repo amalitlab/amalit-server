@@ -30,7 +30,7 @@ export const AUTHORED_WITH_ARG = z.object({
 }).optional().describe('The role task this write followed; a worker session names one of its Agent\'s tasks, or "none" with a reason. Required where the node\'s role rule names an author task. The server checks and records it; it does not prove the task was followed.');
 
 /**
- * #6360 — the claim a rename takes: `hadron_move_node` is outside the slice (it records and enforces no task, follow-up),
+ * #6360 — the claim a rename takes: `amalit_move_node` is outside the slice (it records and enforces no task, follow-up),
  * so it keeps the argument it always had, the compare-only claim of a role rule (#1328). `none` and `reason` are not
  * offered where nothing would record them.
  */
@@ -105,7 +105,7 @@ export const SHAPE_HADRON_CREATE_SCOPE = {
 };
 
 export const SHAPE_HADRON_UPDATE_SCOPE = {
-  scope: z.string().describe('The scope id (from hadron_list_scopes).'),
+  scope: z.string().describe('The scope id (from amalit_list_scopes).'),
   name: z.string().optional(),
   description: z.string().optional(),
   memoryUrns: z.array(z.string()).min(1).optional().describe('The NEW ordered list — replaces, never merges.'),
@@ -121,7 +121,7 @@ export const SHAPE_HADRON_SCOPE_EXPLAIN = {
 };
 
 export const SHAPE_HADRON_SET_ACTIVE_SCOPE = {
-  scope: z.string().optional().describe('A scope id, or a scope NAME resolved in the active App\'s context (App › Agent › organization). See hadron_list_scopes.'),
+  scope: z.string().optional().describe('A scope id, or a scope NAME resolved in the active App\'s context (App › Agent › organization). See amalit_list_scopes.'),
   clear: z.boolean().optional().describe('true = drop the selection; the ladder falls through to the active App / organization.'),
 };
 
@@ -141,14 +141,14 @@ export const SHAPE_HADRON_FIND_NODES = {
   memoryUrns: z.array(z.string()).min(1).optional().describe('Scope search to this SET of memories (each a fully-qualified memory URN, hrn:mem:<root>:<slug>) — a targeted multi-memory search. Must be non-empty (for "everything", use allMemories). Mutually exclusive with memoryUrn and allMemories.'),
   allMemories: z.boolean().optional().describe('Search across ALL memories you can read — the org-wide "does anyone know about X?" probe (stemmed + relevance-ranked in keyword mode). The explicit, self-documenting form of omitting a memory scope. Mutually exclusive with memoryUrn / memoryUrns.'),
   hasOpenThreads: z.boolean().optional().describe('#3494 — NodeFilter.hasOpenThreads: true selects nodes with live open root comments, false selects nodes with none, omitted leaves the filter off. Applies before ranking/paging in every mode, with existing access and content scope. Deleted stubs do not count. Inherited projections have zero summary. Timestamp is GraphQL-only; hit output is unchanged.'),
-  isRunnable: z.boolean().optional().describe('Filter by runnable status (applies in every mode). true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate hadron_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to ignore runnable status. true is also an explicit ask for instructions: it keeps nodes of every type but chat-message, so it is not narrowed to info (the memory-class default stays). Spec cor:api:060.'),
+  isRunnable: z.boolean().optional().describe('Filter by runnable status (applies in every mode). true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate amalit_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to ignore runnable status. true is also an explicit ask for instructions: it keeps nodes of every type but chat-message, so it is not narrowed to info (the memory-class default stays). Spec cor:api:060.'),
   role: z.string().optional().describe('Filter by Node.role family in every mode. Segment-boundary prefix semantics: "spec" matches "spec" and dotted descendants such as "spec.rule", but never "special" or "specification" (#1322). Node.role remains an open string; this is a query filter, not role validation. A role in an instruction family (task, process, prompt, chatbot, and their dotted descendants) is an explicit ask for instructions and keeps every type but chat-message, exactly as naming a nodeType decides the type (the memory-class default stays).'),
   nodeType: z.string().optional().describe('#331 — exact-match node-type facet (free-form, e.g. "task" / "parent" / "info"): only nodes whose nodeType equals this. Applies in every mode; with query "*" it lists all nodes of one type. Orthogonal to objectType. Without it, and without nodeTypes or allNodeTypes, only info nodes are searched (#5452): record, task, parent, system, chat-message and any other type stay out until named (isRunnable: true or an instruction role keeps every type but chat-message); "comment" searches comments as the engine documents. Negation and multi-value are not supported here; use nodeTypes for a list of types.'),
   objectType: z.string().optional().describe('#725 — collection facet: only nodes whose objectType equals this (the domain-object discriminator, e.g. "competitor" / "insight"). Orthogonal to nodeType. Composes with query/mode + where.'),
   nodeTypes: z.array(z.string()).nullish().describe('#3113 — an explicit LIST of node types (GraphQL: NodeFilter.nodeTypes; null is the same as omitted), a union: only nodes whose nodeType is one of them. Applies in every mode. It narrows, ANDs the other filters and, being explicit, replaces the info-only node-type default (#5452); it never lifts the memory-class default, access, deleted rows or inheritance. Values are exact and case-sensitive; an unknown value matches nothing. Refused: an empty list, nodeType together with nodeTypes, more than 20 entries (counted before duplicates are dropped), and a list containing "comment" (search comments with nodeType or nodeKind). Vector and hybrid have no candidate cap (cor:api:090:04): the filters run inside the vector query, so an offset is a true page up to an offset+limit window of 20000 rows, past which the search reports stopped_early.'),
-  nodeKind: z.enum(['CONTENT', 'COMMENTS', 'ALL']).optional().describe('#1608/#1678 — which KIND of node to search (GraphQL: NodeFilter.contentScope). CONTENT (default): content nodes only. COMMENTS: comment nodes only (feedback about other nodes), found exhaustively in every mode before ranking and limits. ALL: both. A comment hit is labelled COMMENT and is never content of, or verified fact about, its target. Not hadron_get_node\'s contentScope, which picks the parts of one node to return.'),
+  nodeKind: z.enum(['CONTENT', 'COMMENTS', 'ALL']).optional().describe('#1608/#1678 — which KIND of node to search (GraphQL: NodeFilter.contentScope). CONTENT (default): content nodes only. COMMENTS: comment nodes only (feedback about other nodes), found exhaustively in every mode before ranking and limits. ALL: both. A comment hit is labelled COMMENT and is never content of, or verified fact about, its target. Not amalit_get_node\'s contentScope, which picks the parts of one node to return.'),
   childrenOf: z.string().optional().describe('#2832 — list only the DIRECT children of this loc (GraphQL: NodeFilter.childrenOf). A direct child is a node whose loc is exactly this loc plus one more segment (no further colon); "" means the top-level nodes. It reads loc strings only (not edges, not parentRel), so a loc whose parent has no node of its own is still listed. Applies in every mode, with the same access and default exclusions as the rest of the search, and pairs with memoryUrn (loc is per memory). With no query and no sort the order is the sibling order (positioned nodes first, then by loc). Unlike parentRel, which scopes the WHOLE subtree.'),
-  locs: z.array(z.string()).nullish().describe('#5556 — an explicit LIST of locs (GraphQL: NodeFilter.locs; null is the same as omitted), a union of exact loc equality: only nodes whose loc is one of them (never a prefix or a child). Built to read the node data behind one hadron_list_nodes segment page and join on (memory, loc). Applies in every mode and ANDs every other filter, under the same access and defaults (soft-deleted and comment nodes left out, and only info nodes unless nodeTypes names more). A loc can match one node per memory in scope, so pair it with memoryUrn or page. Refused: an empty list, more than 200 entries (counted before duplicates are dropped), and an entry that is not a well-formed loc; a refusal never echoes a value.'),
+  locs: z.array(z.string()).nullish().describe('#5556 — an explicit LIST of locs (GraphQL: NodeFilter.locs; null is the same as omitted), a union of exact loc equality: only nodes whose loc is one of them (never a prefix or a child). Built to read the node data behind one amalit_list_nodes segment page and join on (memory, loc). Applies in every mode and ANDs every other filter, under the same access and defaults (soft-deleted and comment nodes left out, and only info nodes unless nodeTypes names more). A loc can match one node per memory in scope, so pair it with memoryUrn or page. Refused: an empty list, more than 200 entries (counted before duplicates are dropped), and an entry that is not a well-formed loc; a refusal never echoes a value.'),
   scope: z.string().optional().describe('Spec 049: search under a named scope — a scope id, a scope NAME (resolved in the active App\'s context), "app" (the active App\'s attached memories), or "global" (your active organization\'s view). Omitted with no memory selector: the ladder applies (active scope › active App › active organization), and the result says which. An explicit memoryUrn / memoryUrns / allMemories outranks the ambient scope but still intersects with one named here.'),
   brief: z.boolean().optional().describe('Return index info only: name, description, edges'),
   limit: z.number().int().optional().describe('Max primary results: integer clamped to 1–200 (default 10 for a query; 20 for survey mode "*"/""). Expansion neighbors are additional.'),
@@ -187,7 +187,7 @@ export const SHAPE_HADRON_GET_NODES = {
   contentScope: z
     .enum(['content', 'abstract', 'all'])
     .optional()
-    .describe("Per-node projection scope, as on hadron_get_node. Default 'content'."),
+    .describe("Per-node projection scope, as on amalit_get_node. Default 'content'."),
   raw: z
     .boolean()
     .optional()
@@ -207,7 +207,7 @@ export const SHAPE_HADRON_LIST_NODES = {
   parentRel: z.string().optional().describe('Parent loc (for example notes:ideas) with memoryUrn, or a fully qualified hrn:node: parent URN. If both references are provided, they must name the same memory. A bare loc without memoryUrn searches discovery scope only; use an explicit reference for your personal/private memories. Omit to list from memory root.'),
   memoryUrn: z.string().optional().describe('Fully qualified Memory URN. Scopes a bare parentRel; required when parentRel is omitted. No active-memory fallback.'),
   depth: z.number().optional().describe('Max depth to traverse (default: 1)'),
-  isRunnable: z.boolean().optional().describe('Filter the tree to runnable status. true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate hadron_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to list every node. Spec cor:api:060.'),
+  isRunnable: z.boolean().optional().describe('Filter the tree to runnable status. true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate amalit_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to list every node. Spec cor:api:060.'),
 };
 
 export const SHAPE_HADRON_UNLOCK_MEMORY = {
@@ -224,8 +224,8 @@ export const SHAPE_HADRON_CREATE_NODE = {
   name: z.string().describe('Node name'),
   nodeType: z.string().optional().describe(`Node classification (free-form; canonical values: ${ORDINARY_NODE_TYPES_TEXT}; the platform also writes ${PLATFORM_DEFINED_NODE_TYPES_TEXT}). Running is gated by isRunnable, independent of nodeType.`),
   objectType: z.string().optional().describe('#725 — collection this node belongs to (the domain-object discriminator, e.g. "competitor" / "insight"), orthogonal to nodeType. On a memory with a property schema, it MUST name a declared collection and the node\'s properties are validated against it; free-form on an unschema\'d memory. Omit for an ordinary node.'),
-  isRunnable: z.boolean().optional().describe('#1201 — REFUSED on this tool if true: a write producing a runnable node must go through hadron_create_task, because authoring something the platform will EXECUTE is not the same act as writing prose. Accepted only as false/omitted (the default). Independent of nodeType — a runnable node may carry any nodeType.'),
-  role: z.string().optional().describe('#1201/#1322 — what this node is FOR (open string). NOT nodeType (the platform-kind axis) and NOT objectType (the collection discriminator); role does not affect default ranking, though hadron_find_nodes can filter by its dotted family. Most values are inert, but the GOVERNED families — "review" / "review.*", "spec" / "spec.*" and "question" / "question.*" — are refused on this tool. Use hadron_create_review for a review; a spec is authored with the `amalit spec` CLI, its only authoring surface; a question is asked with the GraphQL askQuestion operation (#1641). The same applies to isRunnable — this tool cannot create a runnable node; use hadron_create_task.'),
+  isRunnable: z.boolean().optional().describe('#1201 — REFUSED on this tool if true: a write producing a runnable node must go through amalit_create_task, because authoring something the platform will EXECUTE is not the same act as writing prose. Accepted only as false/omitted (the default). Independent of nodeType — a runnable node may carry any nodeType.'),
+  role: z.string().optional().describe('#1201/#1322 — what this node is FOR (open string). NOT nodeType (the platform-kind axis) and NOT objectType (the collection discriminator); role does not affect default ranking, though amalit_find_nodes can filter by its dotted family. Most values are inert, but the GOVERNED families — "review" / "review.*", "spec" / "spec.*" and "question" / "question.*" — are refused on this tool. Use amalit_create_review for a review; a spec is authored with the `amalit spec` CLI, its only authoring surface; a question is asked with the GraphQL askQuestion operation (#1641). The same applies to isRunnable — this tool cannot create a runnable node; use amalit_create_task.'),
   description: z.string().optional().describe('Short description'),
   abstract: z.string().optional().describe('The node\'s discovery summary: shown in search results and used for meaning-based search in memories that index summaries. Write one when the content is short or pointer-only, the title is opaque, or the node should be findable by paraphrase; skip it for trivial or short-lived nodes. Without one, meaning-based search reaches the node only through its content chunks (a memory with no vector index matches on words alone). Paragraph-length (max 2000 chars); for the long form use `content`. Optional. Empty + whitespace-only values normalize to null.'),
   content: z.string().optional().describe('Markdown content'),
@@ -249,10 +249,10 @@ export const SHAPE_HADRON_CREATE_NODE = {
   }).optional().describe('#2044 — write into an App\'s INSTALL MEMORY (where it keeps its customisation of an installed Agent, cor:agt:040:06) instead of a memory named by `urn`. When set, `urn` is just the node\'s LOC (e.g. "prompts:lane"), not a URN. The first create finds-or-creates the install memory in the same step as the write; later calls reuse it. Only whoever manages the App may write, while the App is live and the Agent installed. Not supported with `edges`, `isRunnable` or `abstractStillAccurate`.'),
 };
 
-/** #4929: the most items one hadron_update_node call may name in each of `addEdges` and `removeEdges`; a longer list is refused whole, before any work. */
+/** #4929: the most items one amalit_update_node call may name in each of `addEdges` and `removeEdges`; a longer list is refused whole, before any work. */
 export const UPDATE_NODE_EDGE_LIST_MAX = 200;
 
-/** #860: one outgoing-edge item, the shape `edges` and `addEdges` share on hadron_update_node. */
+/** #860: one outgoing-edge item, the shape `edges` and `addEdges` share on amalit_update_node. */
 const UPDATE_NODE_EDGE_ITEM = z.object({
   targetUrn: z.string().describe('Target node fully-qualified URN'),
   name: z.string().optional().describe('Relationship name (was "label"), e.g. depends-on, documents'),
@@ -265,14 +265,14 @@ const UPDATE_NODE_EDGE_ITEM = z.object({
 export const SHAPE_HADRON_UPDATE_NODE = {
   authoredWith: AUTHORED_WITH_ARG,
   urn: z.string().describe('Fully-qualified node URN, e.g. "hrn:node:acme.com:mmdata:review:sort-imports"'),
-  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A stale token is refused atomically with [node_write_conflict] and no edges are applied. An inline-edge-only write checks a current token without consuming it: the node\'s revision does not advance and the same token remains valid. Omit for backward-compatible last-write-wins behavior.'),
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from amalit_get_node. A stale token is refused atomically with [node_write_conflict] and no edges are applied. An inline-edge-only write checks a current token without consuming it: the node\'s revision does not advance and the same token remains valid. Omit for backward-compatible last-write-wins behavior.'),
   name: z.string().optional().describe('New node name'),
   nodeType: z.string().optional().describe(`Node classification (free-form; canonical values: ${ORDINARY_NODE_TYPES_TEXT}; the platform also writes ${PLATFORM_DEFINED_NODE_TYPES_TEXT}). Changing nodeType does NOT change isRunnable or properties (e.g. claudeSkill). Running is gated by isRunnable, not nodeType.`),
   objectType: z.string().optional().describe('#725 — collection this node belongs to (e.g. "competitor" / "insight"), orthogonal to nodeType. On a schema-governed memory it must name a declared collection and the resulting properties are validated against it. Omit to preserve.'),
-  isRunnable: z.boolean().optional().describe('#1201 — REFUSED on this tool: making a node runnable, and RETIRING a runnable one, both go through hadron_update_task. Editing a node that is already runnable is refused here too, whatever this field says, because the result is still a runnable node. Omit to preserve. Independent of nodeType — retyping the node never changes this flag.'),
-  role: z.string().nullable().optional().describe('#1201/#1322 — what this node is FOR (open string). NOT nodeType and NOT objectType. Omit to preserve; null to clear. GOVERNED families ("review" / "review.*", "spec" / "spec.*", "question" / "question.*") are refused here — use hadron_update_review, the `amalit spec` CLI for a spec, or the question operations (amendQuestion, …) for a question — and so is EDITING a node that already carries one — the gate reads the resulting state, not the change — because a governed node must not be rewritable through the generic surface.'),
+  isRunnable: z.boolean().optional().describe('#1201 — REFUSED on this tool: making a node runnable, and RETIRING a runnable one, both go through amalit_update_task. Editing a node that is already runnable is refused here too, whatever this field says, because the result is still a runnable node. Omit to preserve. Independent of nodeType — retyping the node never changes this flag.'),
+  role: z.string().nullable().optional().describe('#1201/#1322 — what this node is FOR (open string). NOT nodeType and NOT objectType. Omit to preserve; null to clear. GOVERNED families ("review" / "review.*", "spec" / "spec.*", "question" / "question.*") are refused here — use amalit_update_review, the `amalit spec` CLI for a spec, or the question operations (amendQuestion, …) for a question — and so is EDITING a node that already carries one — the gate reads the resulting state, not the change — because a governed node must not be rewritable through the generic surface.'),
   description: z.string().optional().describe('New short description'),
-  abstract: z.string().nullable().optional().describe('The node\'s discovery summary: shown in search results and used for meaning-based search in memories that index summaries. Write one when the content is short or pointer-only, the title is opaque, or the node should be findable by paraphrase; skip it for trivial or short-lived nodes. Without one, meaning-based search reaches the node only through its content chunks (a memory with no vector index matches on words alone). New paragraph-length summary (max 2000 chars); for the long form use `content`. Pass `null` to clear; omit to preserve. Empty + whitespace-only normalize to null. Surfaced on hadron_get_node via contentScope. STALENESS: the abstract is fingerprinted against the content AS OF THIS CALL, so passing `abstract` and `content` TOGETHER keeps them in sync and needs no ordering. If you instead change `content` in a LATER call, this abstract is marked `abstract-stale` on read until you re-save it (re-sending the identical text is enough) or assert `abstractStillAccurate`. It also arms for an abstract that was NEVER fingerprinted — one saved against an empty node, where a body arrived later (#1128). Read the ABSENCE of the marker narrowly: it means "checked against this exact content" ONLY on a read that could have shown it — `contentScope` of `abstract` or `all`, on a memory that is unencrypted or unlocked. Under the default `content` scope, or on a locked memory, no marker is emitted either way and its absence says nothing at all.'),
+  abstract: z.string().nullable().optional().describe('The node\'s discovery summary: shown in search results and used for meaning-based search in memories that index summaries. Write one when the content is short or pointer-only, the title is opaque, or the node should be findable by paraphrase; skip it for trivial or short-lived nodes. Without one, meaning-based search reaches the node only through its content chunks (a memory with no vector index matches on words alone). New paragraph-length summary (max 2000 chars); for the long form use `content`. Pass `null` to clear; omit to preserve. Empty + whitespace-only normalize to null. Surfaced on amalit_get_node via contentScope. STALENESS: the abstract is fingerprinted against the content AS OF THIS CALL, so passing `abstract` and `content` TOGETHER keeps them in sync and needs no ordering. If you instead change `content` in a LATER call, this abstract is marked `abstract-stale` on read until you re-save it (re-sending the identical text is enough) or assert `abstractStillAccurate`. It also arms for an abstract that was NEVER fingerprinted — one saved against an empty node, where a body arrived later (#1128). Read the ABSENCE of the marker narrowly: it means "checked against this exact content" ONLY on a read that could have shown it — `contentScope` of `abstract` or `all`, on a memory that is unencrypted or unlocked. Under the default `content` scope, or on a locked memory, no marker is emitted either way and its absence says nothing at all.'),
   content: z.string().nullable().optional().describe('New markdown content. Pass `null` to clear; omit to preserve. Spec 032 widened the schema from string-only to allow null per the consistent partial-update convention; clearing content interacts with abstractOriginHash maintenance (FR-006/FR-007). Changing content WITHOUT also passing `abstract` arms the `abstract-stale` marker on this node — that is intended (the abstract was written against the old content and may no longer describe it). Pass both together, or assert `abstractStillAccurate` if you have re-read the abstract and it survives the edit.'),
   appendContent: z.string().optional().describe('#340 — text to ADD at the END of the existing content, without reading it first: the server joins it to the body as stored when this write lands (under the node lock), so two concurrent appends both survive. Cannot be combined with `content` (a full replace). May be combined with `prependContent` (result: prepend, separator, existing, separator, append), `abstract` and every other field. A `null` or empty body gets just the new text, with no stray separator; an empty string contributes nothing, and a call that changes nothing writes no revision. Every side effect of a `content` replace applies to the joined result: one undoable revision, re-embedding, and abstract staleness exactly as if you had sent that text as `content`. Refused on an encrypted memory and with `install`. NOT IDEMPOTENT: a retry after a timeout or a lost response appends the text a second time. Pass `expectedRevision` (the revision you read, so read the node first) to make a retry safe: the retry is refused with NODE_WRITE_CONFLICT if the first call landed. The same guard also refuses it when ANY other writer changed the node meanwhile; re-read and decide.'),
   prependContent: z.string().optional().describe('#340 — text to ADD at the START of the existing content. Same rules as `appendContent`, including that it is NOT IDEMPOTENT: pass `expectedRevision` so a retry cannot prepend twice.'),
@@ -281,7 +281,7 @@ export const SHAPE_HADRON_UPDATE_NODE = {
   seq: z.number().optional().describe('New sort order among siblings'),
   tags: tagsInputSchema.optional().describe('Replace tags'),
   properties: jsonObjectInput().optional().describe('Structured key-value properties'),
-  data: jsonObjectInput().nullable().optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config). REPLACES the whole data bag; null clears it and omission preserves it. To merge in a few keys while preserving the rest, use hadron_update_node_data instead.'),
+  data: jsonObjectInput().nullable().optional().describe('Runtime data (e.g. stageOrder, promptRef, extractionSpec for chat config). REPLACES the whole data bag; null clears it and omission preserves it. To merge in a few keys while preserving the rest, use amalit_update_node_data instead.'),
   llmModel: z.string().optional().describe('LLM model used'),
   aiAgent: z.string().optional().describe('AI agent tool used'),
   edges: z.array(z.object({
@@ -291,14 +291,14 @@ export const SHAPE_HADRON_UPDATE_NODE = {
     description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
     isRunnable: z.boolean().optional().describe('Whether this edge can be run/executed (task/conversation flows)'),
     type: z.string().optional().describe(EDGE_TYPE_DOC),
-  })).optional().describe('REPLACES the node\'s ENTIRE outgoing edge set — it does NOT merge. Any existing edge you do not re-supply here is DELETED, silently and without a diff. Unlike every other argument on this tool (omit `content` and content is preserved, omit `tags` and tags are preserved), omitting an edge does not preserve it. To change ONE edge, use hadron_update_edge instead; to add one without touching the others, use hadron_create_edge. If you must use this argument, read the node first and re-supply every edge you want to keep.'),
+  })).optional().describe('REPLACES the node\'s ENTIRE outgoing edge set — it does NOT merge. Any existing edge you do not re-supply here is DELETED, silently and without a diff. Unlike every other argument on this tool (omit `content` and content is preserved, omit `tags` and tags are preserved), omitting an edge does not preserve it. To change ONE edge, use amalit_update_edge instead; to add one without touching the others, use amalit_create_edge. If you must use this argument, read the node first and re-supply every edge you want to keep.'),
   addEdges: z.array(UPDATE_NODE_EDGE_ITEM).max(UPDATE_NODE_EDGE_LIST_MAX, `addEdges takes at most ${UPDATE_NODE_EDGE_LIST_MAX} items.`).optional().describe('#860 — outgoing edges to ADD, leaving every other edge on the source node alone (the safe counterpart of `edges`). Each item is what `edges` takes. Re-adding an edge that already exists (same loc, target and fields) is a no-op reported as unchanged. A target that does not resolve refuses the whole call. Cannot be combined with `edges`.'),
-  removeEdges: z.array(z.string()).max(UPDATE_NODE_EDGE_LIST_MAX, `removeEdges takes at most ${UPDATE_NODE_EDGE_LIST_MAX} items.`).optional().describe('#860 — outgoing edges of THIS node to REMOVE, each by edge ID or fully-qualified edge URN (as hadron_delete_edge takes), leaving every other edge alone. An unknown edge, another node\'s edge and an edge you cannot read all answer the same "Edge not found"; one refused item refuses the whole call and nothing is written. A derived include edge or a comment anchor is refused as hadron_delete_edge refuses it. A pending edge (its target does not exist yet) can only be dropped by an `edges` replace. Removals run first, then additions, in one transaction. Cannot be combined with `edges`.'),
+  removeEdges: z.array(z.string()).max(UPDATE_NODE_EDGE_LIST_MAX, `removeEdges takes at most ${UPDATE_NODE_EDGE_LIST_MAX} items.`).optional().describe('#860 — outgoing edges of THIS node to REMOVE, each by edge ID or fully-qualified edge URN (as amalit_delete_edge takes), leaving every other edge alone. An unknown edge, another node\'s edge and an edge you cannot read all answer the same "Edge not found"; one refused item refuses the whole call and nothing is written. A derived include edge or a comment anchor is refused as amalit_delete_edge refuses it. A pending edge (its target does not exist yet) can only be dropped by an `edges` replace. Removals run first, then additions, in one transaction. Cannot be combined with `edges`.'),
   reason: z.string().optional().describe('Why this change was made (stored in revision history). An inline-edge-only write appends no revision, so it creates no history row on which to record this reason.'),
   install: z.object({
     app: z.string().describe('The App: its ID or fully-qualified URN.'),
     agent: z.string().describe('The Agent the App customises: its ID or fully-qualified URN.'),
-  }).optional().describe('#2044 — write into an App\'s INSTALL MEMORY (where it keeps its customisation of an installed Agent, cor:agt:040:06) instead of a memory named by `urn`. When set, `urn` is just the node\'s LOC (e.g. "prompts:lane"), not a URN. The first create finds-or-creates the install memory in the same step as the write; later calls reuse it. Only whoever manages the App may write, while the App is live and the Agent installed. Creates nothing: the memory exists once the first hadron_create_node with `install` has run. Not supported with `edges`, `isRunnable` or `abstractStillAccurate`.'),
+  }).optional().describe('#2044 — write into an App\'s INSTALL MEMORY (where it keeps its customisation of an installed Agent, cor:agt:040:06) instead of a memory named by `urn`. When set, `urn` is just the node\'s LOC (e.g. "prompts:lane"), not a URN. The first create finds-or-creates the install memory in the same step as the write; later calls reuse it. Only whoever manages the App may write, while the App is live and the Agent installed. Creates nothing: the memory exists once the first amalit_create_node with `install` has run. Not supported with `edges`, `isRunnable` or `abstractStillAccurate`.'),
 };
 
 export const SHAPE_HADRON_UPDATE_NODES = {
@@ -367,7 +367,7 @@ export const SHAPE_HADRON_REPLACE_TEXT = {
 
 export const SHAPE_HADRON_CREATE_EDGE = {
   sourceUrn: z.string().describe('Source node, as an ID-shape PK (preferred — immutable across move/rename) OR a fully-qualified URN, e.g. "hrn:node:acme.com:mmdata:services:db-helper". The source node must already exist; this tool will not create it.'),
-  targetUrn: z.string().describe('Target node, as an ID-shape PK (preferred) OR a fully-qualified URN. The target must already exist; use hadron_create_node first if it does not.'),
+  targetUrn: z.string().describe('Target node, as an ID-shape PK (preferred) OR a fully-qualified URN. The target must already exist; use amalit_create_node first if it does not.'),
   name: z.string().optional().describe('Relationship name (was "label"), e.g. "depends-on", "documents", "supersedes". Optional — loc is the identity.'),
   loc: z.string().optional().describe('Explicit edge loc (its identity + URN suffix hrn:edge:<root>:<memory>:<loc>). Omit to derive <sourceLoc>:<name>:<targetLoc>.'),
   description: z.string().optional().describe(EDGE_DESCRIPTION_DOC),
@@ -416,4 +416,78 @@ export const SHAPE_HADRON_CHECK_NODE_SCHEMA = {
 
 export const SHAPE_HADRON_SYNC_GRAPH = {
   memoryUrn: z.string().describe('Fully-qualified memory URN, e.g. "acme.com:mmdata"'),
+};
+
+// The governed doors' shapes (#1201; #7499 PR 3: moved beside their tools out of the composition's MCP server).
+
+const governedDoorArgs = {
+  authoredWith: AUTHORED_WITH_ARG,
+  urn: z.string().describe('Fully-qualified node URN (hrn:node:<root>:<memory>:<loc>).'),
+  name: z.string().optional().describe('Node name. Required when creating.'),
+  description: z.string().optional().describe('Short description'),
+  abstract: z.string().optional().describe('Paragraph-length summary (max 2000 chars); for the long form use `content`.'),
+  content: z.string().optional().describe('Markdown content'),
+  // The same lenient schema as the generic node tools ("a,b" or an array),
+  // so a call the generic tool accepted replays through the door
+  // unchanged (@codex, PR #1305).
+  tags: tagsInputSchema.optional().describe('Tags'),
+  nodeType: z.string().optional().describe('Node classification. Distinct from the governed kind — see Node.role.'),
+  seq: z.number().optional().describe('Sort order among siblings (lower values first)'),
+  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
+  data: jsonObjectInput().optional().describe('Runtime data bag'),
+};
+
+/** #4864: the CREATE door's own arguments, beside the shared ones. Absent from the update door: an edit never lists a task. */
+export const taskCreateArgs = {
+  ...governedDoorArgs,
+  agent: z.string().optional().describe('The Agent (ID or URN) whose tasks index lists this task. Give it with `trigger`; the task must be created in that Agent\'s own system memory.'),
+  trigger: z.string().optional().describe('The trigger label of the tasks-index edge: what the Agent\'s task list shows for this task. One line of at most 200 characters. Give it with `agent`.'),
+  skill: z
+    .object({ name: z.string(), description: z.string() })
+    .optional()
+    .describe('Opt-in skill export: writes an enabled properties.exports.claudeSkill block with this name and description, checked by the skill lint (an error refuses the whole call). Omit it and no block is written.'),
+};
+
+/**
+ * The UPDATE doors additionally accept their own governed signal, so a
+ * governed node can be RETIRED through the door that owns it. Absent from the
+ * create args on purpose — there the tool is the statement of intent.
+ */
+//
+// PER KIND, not shared (@copilot, PR #1203). A single arg set carrying both
+// signals reads as if both are actionable on both tools, and they are not:
+// `isRunnable` through the review door is refused by the gate every time,
+// because the review door owns the review kind and not the task kind. A
+// description that promises an argument the gate always refuses is worse than
+// no argument.
+export const taskUpdateArgs = {
+  ...governedDoorArgs,
+  mergeExports: z
+    .boolean()
+    .optional()
+    .describe('Merge instead of replace (#1291). When true, the WHOLE `properties` is a PATCH, not only `exports`: named keys are replaced whole, except `exports`, which merges per host and per field (null removes a host); keys you do not name are kept, and the merge is atomic against concurrent edits. `properties` must then be an object. Omit or false: `properties` replaces the whole bag, as before.'),
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from amalit_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  isRunnable: z
+    .boolean()
+    .optional()
+    .describe('Set false to RETIRE this task — it stops being runnable. Omit to preserve. This door is the only way to change it: the generic surface is refused, because clearing the signal is how a governed node is un-governed.'),
+};
+
+export const reviewUpdateArgs = {
+  ...governedDoorArgs,
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from amalit_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  role: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Set null to RETIRE this node from the review kind. Omit to preserve. This door is the only way to change it, including moving it between "review" and a dotted "review.<sub-role>" (#1322). Setting it to another GOVERNED family ("spec" / "spec.*") is refused — that kind has its own door.'),
+};
+
+// #1345 review (@codex): the review family is authored here, sub-roles included.
+export const reviewCreateArgs = {
+  ...governedDoorArgs,
+  role: z
+    .string()
+    .optional()
+    .describe('Which member of the review family to create: "review" (the default) or a dotted sub-role such as "review.security" (#1322). Anything outside the review family is refused.'),
 };

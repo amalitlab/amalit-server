@@ -72,7 +72,7 @@ describe('#721 default, omitted and explicit type (pin 2)', () => {
       .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });
 
-  it('the MCP hadron_create_edge writer stores the type, refuses an empty one, and a replay with another type is a conflict', async () => {
+  it('the MCP amalit_create_edge writer stores the type, refuses an empty one, and a replay with another type is a conflict', async () => {
     const auth = { userId, roles: ['ADMIN'], clientId: null } as any;
     const ok = await addEdge({ sourceUrn: a.id, targetUrn: b.id, name: 'uses', type: ' mentions ', auth });
     expect('error' in ok).toBe(false);
@@ -168,7 +168,7 @@ describe('#721 the type travels (pin 5)', () => {
     await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, type: 'mentions' }, ctx());
     await M.createEdge(null, { sourceRef: a.id, targetRef: c.id, name: 'uses' }, ctx());
     const result = await db.$transaction((tx) => cloneMemoryGraphInTx(tx, {
-      ownerLimitCaller: null, sourceMemoryId: memoryId, name: 'copy', newUrn: 'edgetype721.example:copy', targetOrganizationId: orgId,
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: memoryId, name: 'copy', newUrn: 'edgetype721.example:copy', targetOrganizationId: orgId,
       ownerUserId: null, groupOwnerUserId: null, actorId: null, copierReadableMemoryIds: null,
     }));
     const copied = await db.edge.findMany({ where: { memoryId: result.memoryId }, orderBy: { loc: 'asc' } });

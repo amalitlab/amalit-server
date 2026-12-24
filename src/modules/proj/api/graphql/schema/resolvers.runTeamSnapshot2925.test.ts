@@ -56,9 +56,9 @@ async function mintRun(userId: string | null = null, forApp = appId): Promise<Ap
 }
 const toolCtx = (run: AppRun) => ({ db, run, principal: runContext(db, run), log: vi.fn() });
 function snapshotTool() {
-  const found = resolveRunTools(['hadron_team_snapshot']);
+  const found = resolveRunTools(['amalit_team_snapshot']);
   expect(found.unknown, 'new run tool must exist').toEqual([]);
-  return found.tools.find(t => t.name === 'hadron_team_snapshot')!;
+  return found.tools.find(t => t.name === 'amalit_team_snapshot')!;
 }
 async function denied(p: Promise<unknown>, code: string) {
   const e = await p.then(() => null, error => error);
@@ -193,7 +193,7 @@ it.each([undefined, null, '', 'r', 'ru', 'run', 'run:', 'other:run'])('#3352 mal
 it('registers one cost-zero snapshot tool with no caller-App or credential arguments', () => {
   const tool = snapshotTool();
   expect(tool.cost).toBe(0);
-  expect(tool.policyAction ?? `tool.${tool.name}`).toBe('tool.hadron_team_snapshot');
+  expect(tool.policyAction ?? `tool.${tool.name}`).toBe('tool.amalit_team_snapshot');
   expect(Object.keys((tool.inputSchema as any).properties).sort()).toEqual(['cursor', 'limit', 'since', 'until']);
   expect(tool.description).toMatch(/untrusted/i);
 });
@@ -443,7 +443,7 @@ it('a source failure is typed and never returns a partial snapshot or echoes dat
     expect(err?.extensions?.code).toBe('TEAM_SNAPSHOT_SOURCE_FAILED');
     expect(err.message).not.toContain('private-source-sentinel');
     expect(JSON.stringify(err)).not.toContain('private-source-sentinel');
-    expect(privateLog).toHaveBeenCalledWith('[run-tool] internal_fault', expect.objectContaining({ error: original, requestId: expect.any(String), site: 'hadron_team_snapshot' }));
+    expect(privateLog).toHaveBeenCalledWith('[run-tool] internal_fault', expect.objectContaining({ error: original, requestId: expect.any(String), site: 'amalit_team_snapshot' }));
     expect(err.cause).toBe(original);
   } finally { spy.mockRestore(); privateLog.mockRestore(); }
 });

@@ -24,7 +24,7 @@ import { stampEmbeddingObligation } from '../../../services/embedding/obligation
 import { enqueueNodeEmbedding } from '../../../services/embedding/enqueue.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 import {
   isMemoryHiddenForWrite,
   isMemoryReadableCached,
@@ -32,11 +32,12 @@ import {
   requireMemoryManageAccess,
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { loadActorRef } from './resolvers.nodeAttribution.js';
+import { loadGatedActorRef, mayNameUsers } from './actorRefGate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import type { EncryptionKey } from '../../../../../shared/lib/crypto.js';
@@ -45,7 +46,6 @@ import { approvalFieldsOf } from '../../../lib/nodeApproval.js';
 import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
 import { computeApprovalHash } from '../../../lib/approvalHash.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
-import { safeCanonicalUrn } from './resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import {
   COMMENT_NODE_TYPE,
@@ -219,7 +219,7 @@ function requireCommentAuthor(ctx: Context): string {
 }
 
 /** The comment write gate: write access to the memory (`cor:dmo:110:03`). */
-async function mayComment(ctx: Context, memoryId: string): Promise<void> {
+async function mayComment(ctx: ContextBase, memoryId: string): Promise<void> {
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (error) {
@@ -237,7 +237,7 @@ async function mayComment(ctx: Context, memoryId: string): Promise<void> {
  * any/all comments"). A platform admin never reaches a personal memory's
  * comments: the read gate conceals them first.
  */
-async function mayModerate(ctx: Context, memoryId: string): Promise<void> {
+async function mayModerate(ctx: ContextBase, memoryId: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
     select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true },
@@ -253,7 +253,7 @@ async function mayModerate(ctx: Context, memoryId: string): Promise<void> {
 }
 
 /** Whether the caller may delete others' comments in the memory (no throw). */
-async function isModerator(ctx: Context, memoryId: string): Promise<boolean> {
+async function isModerator(ctx: ContextBase, memoryId: string): Promise<boolean> {
   try {
     await mayModerate(ctx, memoryId);
     return true;
@@ -271,7 +271,7 @@ async function isModerator(ctx: Context, memoryId: string): Promise<boolean> {
  * (comment_meta_immutable), and the locked row re-decides the delete's cause
  * on the transaction.
  */
-async function mayDeleteComment(ctx: Context, memoryId: string, authorKey: string, commentId: string): Promise<void> {
+async function mayDeleteComment(ctx: ContextBase, memoryId: string, authorKey: string, commentId: string): Promise<void> {
   if (await isModerator(ctx, memoryId)) return;
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
@@ -358,7 +358,7 @@ async function prepareWrite(ctx: Context, ref: string, kind: 'target' | 'comment
 }
 
 /** Run `write` under the memory's authority lock, re-running the gate on the transaction. */
-function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: Context) => Promise<T>): Promise<T> {
+function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return withAuthorizedMemoryTx(ctx, memoryId, [], (txCtx) => gateOf(gate)(txCtx, memoryId), write);
 }
 
@@ -385,7 +385,7 @@ function encrypted<T extends { content?: string | null; data?: unknown }>(fields
   return key ? encryptNodeFieldsWithKey(fields, key) : fields;
 }
 
-function actorCreatedBy(ctx: Context): string | null {
+function actorCreatedBy(ctx: ContextBase): string | null {
   return ctx.userId ?? ctx.clientId ?? null;
 }
 
@@ -424,7 +424,7 @@ function isOpenThreadUniqueViolation(error: unknown): boolean {
  */
 async function anchorFields(
   tx: Tx,
-  txCtx: Context,
+  txCtx: ContextBase,
   target: { id: string; memoryId: string; revSeq: number; name: string; abstract: string | null; content: string | null },
   revision: number,
   key: EncryptionKey | null,
@@ -464,7 +464,7 @@ async function anchorFields(
 /** Insert one comment (node + meta + governed edge) inside the caller's transaction. */
 async function insertComment(
   tx: Tx,
-  ctx: Context,
+  ctx: ContextBase,
   args: {
     memoryId: string;
     targetNodeId: string;
@@ -562,7 +562,7 @@ function requireRevision(row: { revSeq: number }, expectedRevision: number): voi
  */
 async function reviseComment(
   tx: Tx,
-  ctx: Context,
+  ctx: ContextBase,
   row: LockedComment,
   key: EncryptionKey | null,
   op: CommentOp,
@@ -620,7 +620,7 @@ async function changeComment(
   ref: string,
   gate: Gate,
   op: CommentOp,
-  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: Context) => CommentChange | Promise<CommentChange>,
+  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: ContextBase) => CommentChange | Promise<CommentChange>,
   expectedRevision: number,
 ): Promise<CommentView> {
   const { authorKey, node, key } = await prepareWrite(ctx, ref, 'comment', gate);
@@ -662,7 +662,7 @@ type CommentChange = {
  */
 async function deleteLockedComment(
   tx: Tx,
-  txCtx: Context,
+  txCtx: ContextBase,
   row: LockedComment,
   actorKey: string,
   key: EncryptionKey | null,
@@ -826,7 +826,7 @@ function liveReplyCount(tx: Tx, rootId: string): Promise<number> {
  * reply under a stub, the stub goes too ("a stub disappears once its last
  * reply is deleted", Holger, team chat #7636).
  */
-async function vanishComment(tx: Tx, txCtx: Context, row: LockedComment, actorKey: string, cause: 'AUTHOR' | 'MANAGER'): Promise<void> {
+async function vanishComment(tx: Tx, txCtx: ContextBase, row: LockedComment, actorKey: string, cause: 'AUTHOR' | 'MANAGER'): Promise<void> {
   const deletedBy = actorCreatedBy(txCtx);
   await deleteThreadsInTx(tx, [row.id], { actorKey, deletedBy, cause });
   const rootId = row.commentMeta!.threadRootId;
@@ -1037,7 +1037,7 @@ export const commentMutations = {
  * (nodeRevisions, nodeRevision, a noderev URN) asks this. #1721: comments
  * write no revisions any more, so this guards only revisions written before.
  */
-export async function isConcealedCommentHistory(ctx: Context, nodeId: string): Promise<boolean> {
+export async function isConcealedCommentHistory(ctx: ContextBase, nodeId: string): Promise<boolean> {
   const row = await ctx.db.node.findUnique({
     where: { id: nodeId },
     select: { nodeType: true, memoryId: true, commentMeta: { select: { retractedAt: true } } },
@@ -1139,16 +1139,18 @@ export function loadCommentActor(ctx: Context, kind: 'user' | 'worker' | 'agent'
   let pending = cache.get(cacheKey);
   if (!pending) {
     pending = (async (): Promise<CommentActorRef | null> => {
-      if (kind === 'worker' || kind === 'agent') {
-        const ref = await loadActorRef(ctx, kind, id);
-        return ref ? { id: ref.id, name: ref.name, handle: null, urn: ref.urn } : null;
-      }
       if (kind === 'user') {
+        // Nobody is named to a caller with neither a user nor an App key (hadron-internal#195, QXH B).
+        if (!mayNameUsers(ctx)) return null;
         const user = await ctx.db.user.findUnique({ where: { id }, select: { id: true, name: true, handle: true } });
-        return user ? { id: user.id, name: user.name, handle: user.handle, urn: null } : null;
+        if (!user) return null;
+        // hadron-internal#139 (cor:acl:070:01): a name is the person's, a platform admin's and a co-member's; null for anyone else.
+        const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [user.id]);
+        return { id: user.id, name: nameVisible.has(user.id) ? user.name : null, handle: user.handle, urn: null };
       }
-      const app = await ctx.db.app.findUnique({ where: { id }, select: { id: true, name: true, urn: true } });
-      return app ? { id: app.id, name: app.name, handle: null, urn: safeCanonicalUrn('app', app.urn) } : null;
+      // A worker, an Agent and an App each answer as their own read does, null when it refuses (actorRefGate.ts).
+      const ref = await loadGatedActorRef(ctx, kind, id);
+      return ref ? { id: ref.id, name: ref.name, handle: null, urn: ref.urn } : null;
     })();
     cache.set(cacheKey, pending);
   }

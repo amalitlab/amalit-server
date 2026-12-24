@@ -26,8 +26,8 @@ import {
   getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess,
-  withoutRequestCaches, type Context,
+  agentRowReadable, canReadApp, canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireAppRead, requireMemoryManageAccess, requireMemoryWriteAccess,
+  withoutRequestCaches, type Context, type ContextBase,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
@@ -66,16 +66,22 @@ const fullRow = (name: string) => db.memory.findUniqueOrThrow({ where: { id: w[n
 // The callers with no user (#6153 S5).
 /** The organization's App's key bound to a session of its Agent (an App and a session, no user). */
 const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.app}` }) as AuthContext;
+/** #1880 (S4): a worker session's credential of `userId` (the holder). The rule narrows after the holder's gates, except at the record gate and the write and manage gates' entry, where it is asked first. */
+const credOf = (userId: string) =>
+  ({ ...userAuth(userId), roles: [], appId: w.app!, sessionId: w.session!, workerCredential: { id: 'credential', sessionId: w.session!, workerId: 'worker' } }) as AuthContext;
+/** The organization's App as the App read gate takes it. */
+const appOf = () => db.app.findUniqueOrThrow({ where: { id: w.app! }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
+const agentOf = () => db.agent.findUniqueOrThrow({ where: { id: w.agent! }, select: { id: true, visibility: true, organizationId: true, ownerUserId: true } });
 /** A run of the organization's App with no user: holds the App's read grants and its write grant. */
 let userless: AuthContext;
 /** The key of solo's App (a person's App): reads solo's personal memory by the personal App key rule. */
 const soloKey = () => ({ appId: w.soloApp!, appKeyId: w.soloAppKey!, clientId: `app:${w.soloApp}` }) as AuthContext;
 /** The node a userless run's write names: under its App's write grant's prefix `w`. */
 const DEST = { loc: 'w:x', verb: 'create' } as const;
-const listedAll = async (ctx: Context) =>
+const listedAll = async (ctx: ContextBase) =>
   (await Q.memories!({}, { filter: { memoryClasses: ['knowledge', 'group', 'personal', 'private', 'app', 'system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<{ items: Array<{ id: string }> }>>;
-const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
+const listed = async (ctx: ContextBase) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
 const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
@@ -101,9 +107,9 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['definitionManagers.manages, MCP canWriteToMemory, a person-owned definition', () => canWriteToMemory(db, padmin(), w['sys:solo']!)],
   ['definitionManagers.manages, GraphQL requireMemoryWriteAccess, an org-owned definition', () => requireMemoryWriteAccess(ctxOf(admin()), w['sys:org']!)],
   ['definitionManagers.manages, GraphQL requireMemoryWriteAccess, a person-owned definition', () => requireMemoryWriteAccess(ctxOf(padmin()), w['sys:solo']!)],
-  ['definitionManagers.definitions, MCP canReadMemory, a platform admin on an org-owned definition', () => canReadMemory(db, padmin(), w['sys:org']!)],
-  ['definitionManagers.definitions, MCP canWriteToMemory, a platform admin on an org-owned definition', () => canWriteToMemory(db, padmin(), w['sys:org']!)],
-  ['definitionManagers.definitions, GraphQL requireMemoryWriteAccess, a platform admin on an org-owned definition', () => requireMemoryWriteAccess(ctxOf(padmin()), w['sys:org']!)],
+  ['definitionManagers.liveAgentDefinitionMemoryIds, MCP canReadMemory, a platform admin on an org-owned definition', () => canReadMemory(db, padmin(), w['sys:org']!)],
+  ['definitionManagers.liveAgentDefinitionMemoryIds, MCP canWriteToMemory, a platform admin on an org-owned definition', () => canWriteToMemory(db, padmin(), w['sys:org']!)],
+  ['definitionManagers.liveAgentDefinitionMemoryIds, GraphQL requireMemoryWriteAccess, a platform admin on an org-owned definition', () => requireMemoryWriteAccess(ctxOf(padmin()), w['sys:org']!)],
   ['definitionManagers.managed, getOrgReadableMemoryIds', () => getOrgReadableMemoryIds(db, w.admin!)],
   ['definitionManagers.managed, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(admin()), w['sys:org']!)],
   ['strictOwnerHold.legacyRowHeld, MCP canWriteToMemory', () => canWriteToMemory(db, run, w.legacy!)],
@@ -136,6 +142,20 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['boundSessionReach.reach, MCP getMemoryAccess', () => getMemoryAccess(db, bound())],
   ['boundSessionReach.writes, MCP canWriteToMemory', () => canWriteToMemory(db, bound(), w['mem:session']!)],
   ['boundSessionReach.ids, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)],
+  ['sessionCredentialReach.allows, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(credOf(w.member!)), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL canReadMemoryRecord (first)', async () => canReadMemoryRecord(ctxOf(credOf(w.member!)), await fullRow('k:app'))],
+  ['sessionCredentialReach.allows, GraphQL filterReadableMemoryRecords (once for the list)', async () => filterReadableMemoryRecords(ctxOf(credOf(w.member!)), [await fullRow('k:app'), await fullRow('team')])],
+  ['sessionCredentialReach.allows, Query.memories', () => Q.memories!({}, { limit: 100 }, ctxOf(credOf(w.member!)))],
+  ['sessionCredentialReach.allows, MCP getMemoryAccess', () => getMemoryAccess(db, credOf(w.member!))],
+  ['sessionCredentialReach.allows, MCP canReadMemory', () => canReadMemory(db, credOf(w.member!), w.team!)],
+  ['sessionCredentialReach.allows, MCP canWriteToMemory', () => canWriteToMemory(db, credOf(w.owner!), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryWriteAccess (entry, before the install memory\'s own audience)', () => requireMemoryWriteAccess(ctxOf(credOf(w.owner!)), w.install!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryManageAccess (entry)', async () => requireMemoryManageAccess(ctxOf(credOf(w.owner!)), await fullRow('team'))],
+  // hadron-internal#202: the App read gate, after the holder's arms (the App's member is admitted by them).
+  ['sessionCredentialReach.appsReached, GraphQL requireAppRead', async () => requireAppRead(ctxOf(credOf(w.member!)), await appOf())],
+  ['sessionCredentialReach.appsReached, GraphQL canReadApp', async () => canReadApp(ctxOf(credOf(w.member!)), await appOf())],
+  // hadron-internal#203: the Agent read predicate, after its READER arm (the organization's CONTRIBUTOR is admitted by it).
+  ['sessionCredentialReach.agentsReached, agentRowReadable', async () => agentRowReadable(ctxOf(credOf(w.owner!)), await agentOf())],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],
@@ -268,6 +288,7 @@ const KEYS = {
   personOwnedAppIdMembers: { kind: 'app-row', operation: ['read', 'write'], effect: 'widens' },
   appIdMemberRecord: { kind: 'any-row', operation: ['record'], effect: 'widens' },
   boundSessionReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'replaces' },
+  sessionCredentialReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'narrows' },
   readGrantReach: { kind: 'any-row', operation: ['read', 'list', 'record'], effect: 'widens' },
   runWriteGrant: { kind: 'any-row', operation: ['write'], effect: 'widens' },
   ownAppIdMemory: { kind: 'app-row', operation: ['read', 'list'], effect: 'widens' },
@@ -275,7 +296,7 @@ const KEYS = {
   systemRecordAudience: { kind: 'system-row', operation: ['record'], effect: 'replaces' },
 };
 const MEMBERS = {
-  definitionManagers: ['manages', 'managed', 'definitions'],
+  definitionManagers: ['manages', 'managed', 'liveAgentDefinitionMemoryIds'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
@@ -283,12 +304,13 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
+  sessionCredentialReach: ['appliesTo', 'allows', 'appsReached', 'agentsReached'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
   personalKeyReach: ['reach'],
   systemRecordAudience: ['opens', 'batch'],
-  writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
+  writeAuthorityLocks: ['first', 'allFirst', 'definition', 'anchors'],
 };
 /** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
 const keysOf = (rules: MemoryAccessRules) => Object.fromEntries(Object.entries(rules).filter(([, rule]) => 'kind' in rule).map(([name, rule]) => {
@@ -355,7 +377,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ...p.definitionManagers,
         manages: (ask) => { clients.push(ask.db); return p.definitionManagers.manages(ask); },
         managed: (ask) => { clients.push(ask.db); return p.definitionManagers.managed(ask); },
-        definitions: (ask) => { clients.push(ask.db); return p.definitionManagers.definitions(ask); },
+        liveAgentDefinitionMemoryIds: (ask) => { clients.push(ask.db); return p.definitionManagers.liveAgentDefinitionMemoryIds(ask); },
       },
       strictOwnerHold: {
         ...p.strictOwnerHold,
@@ -388,6 +410,12 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       appIdMemberRecord: {
         ...p.appIdMemberRecord,
         memberApp: (ask) => { clients.push(ask.db); return p.appIdMemberRecord.memberApp(ask); },
+      },
+      sessionCredentialReach: {
+        ...p.sessionCredentialReach,
+        allows: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.allows(ask); },
+        appsReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.appsReached(ask); },
+        agentsReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.agentsReached(ask); },
       },
       boundSessionReach: {
         ...p.boundSessionReach,
@@ -422,6 +450,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       writeAuthorityLocks: {
         first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
         allFirst: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.allFirst(ask); },
+        definition: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.definition(ask); },
         anchors: (ask) => { clients.push(ask.db); return p.writeAuthorityLocks.anchors(ask); },
       },
     };
@@ -793,7 +822,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
     swap({
-      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, definitions: fail },
+      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, liveAgentDefinitionMemoryIds: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
       appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
@@ -801,12 +830,13 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
+      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail, appsReached: fail, agentsReached: fail },
       readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },
       personalKeyReach: { ...platformMemoryAccessRules.personalKeyReach, reach: fail },
       systemRecordAudience: { ...platformMemoryAccessRules.systemRecordAudience, opens: fail, batch: () => { throw fault; } },
-      writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
+      writeAuthorityLocks: { first: fail, allFirst: fail, definition: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
   });
@@ -818,7 +848,7 @@ describe('the memory-only record', () => {
     expect(await r.definitionManagers.manages({ db, caller: padmin(), memoryId: w['sys:solo']! })).toBe(false);
     expect(await r.definitionManagers.managed({ db, userId: w.admin! })).toEqual([]);
     // #6715: with no Agents to ask, every `system` row it is asked about is taken for an Agent's instructions.
-    expect(await r.definitionManagers.definitions({ db, memoryIds: [w['sys:org']!, w['sys:solo']!] })).toEqual([w['sys:org']!, w['sys:solo']!]);
+    expect(await r.definitionManagers.liveAgentDefinitionMemoryIds({ db, memoryIds: [w['sys:org']!, w['sys:solo']!] })).toEqual([w['sys:org']!, w['sys:solo']!]);
     expect(await r.strictOwnerHold.legacyRowHeld({ db, callAppId: w.app!, userMemoryOfAgentId: w.agent! })).toBe(false);
     expect(await r.strictOwnerHold.ownerHolds({ db, userId: w.owner!, userMemoryOfAgentId: w.agent! })).toBe(false);
     const batch = await r.strictOwnerHold.batch({ db, appId: w.app!, userId: w.owner!, rows: [] });

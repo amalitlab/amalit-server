@@ -1,5 +1,5 @@
 /**
- * hadron-server#7217 (cor:api:120:04, cor:api:090:04): `hadron_find_nodes` passes `FindNodesResult.hasMore` on and
+ * hadron-server#7217 (cor:api:120:04, cor:api:090:04): `amalit_find_nodes` passes `FindNodesResult.hasMore` on and
  * takes an `offset`, so an agent can tell a full last page from a page with more behind it and fetch the next one.
  *
  * - `hasMore: true` prints `[has_more]` with the offset to send next; `false` prints no paging note; `null` (vector,
@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../modules/core/api/graphql/schema/resolvers.query.node.js';
 import { createTestableMcpServer } from './server.js';
 
 const MEM = 'hrn:mem:fn7217:m';
@@ -27,7 +27,7 @@ let memId: string;
 const nodeIds: string[] = [];
 
 const call = (args: Record<string, unknown>): Promise<string> =>
-  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('hadron_find_nodes', {
+  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_find_nodes', {
     memoryUrn: MEM,
     brief: true,
     ...args,
@@ -40,11 +40,15 @@ const nextOffset = (text: string): number | null => {
 };
 const hitCount = (text: string): number => (text.match(/^- \*\*hrn:node:/gm) ?? []).length;
 
-/** Wrap the real findNodes and let `edit` change its envelope; returns the spy so a test can read the args sent. */
+/**
+ * Wrap the real findNodes and let `edit` change its envelope; returns the spy so a test can read the args sent.
+ * #7499: the tool calls core's own map (`nodeQueries`), the very function the composed map serves
+ * (moduleResolverMapsMatchComposed.test.ts), so the spy sits there.
+ */
 function wrapFindNodes(edit: (r: Record<string, any>, args: Record<string, any>) => Record<string, any>) {
-  const real = resolvers.Query.findNodes.bind(resolvers.Query);
+  const real = nodeQueries.findNodes.bind(nodeQueries);
   return vi
-    .spyOn(resolvers.Query as any, 'findNodes')
+    .spyOn(nodeQueries as any, 'findNodes')
     .mockImplementation(async (p: unknown, a: any, c: unknown) => edit({ ...(await (real as any)(p, a, c)) }, a));
 }
 
@@ -154,8 +158,8 @@ describe('#7217 hasMore null: [has_more_unknown], never the false output', () =>
 
   it('vector mode: [has_more_unknown]', async () => {
     // The real resolver answers this memory with no_vector_index; serve the keyword page as the ranked page instead.
-    const real = resolvers.Query.findNodes.bind(resolvers.Query);
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockImplementation(async (p: unknown, a: any, c: unknown) => {
+    const real = nodeQueries.findNodes.bind(nodeQueries);
+    vi.spyOn(nodeQueries as any, 'findNodes').mockImplementation(async (p: unknown, a: any, c: unknown) => {
       const r = await (real as any)(p, { ...a, mode: 'keyword' }, c);
       return { ...r, hasMore: null, reason: null };
     });
@@ -185,7 +189,7 @@ describe('#7217 passage pages (granularity: chunk)', () => {
   });
 
   it('a passage page prints the passages, then [has_more_unknown] with the next offset', async () => {
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+    vi.spyOn(nodeQueries as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [passage(0), passage(1)], total: null, hasMore: null, reason: null, degraded: null,
     });
     const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk', limit: 2, offset: 4 });
@@ -196,7 +200,7 @@ describe('#7217 passage pages (granularity: chunk)', () => {
   });
 
   it('a passage page with hasMore true prints [has_more]', async () => {
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+    vi.spyOn(nodeQueries as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [passage(2)], total: null, hasMore: true, reason: null, degraded: null,
     });
     const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk', limit: 1, offset: 2 });
@@ -205,7 +209,7 @@ describe('#7217 passage pages (granularity: chunk)', () => {
   });
 
   it('an empty passage page from the search prints the note too', async () => {
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+    vi.spyOn(nodeQueries as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [], total: null, hasMore: null, reason: null, degraded: null,
     });
     const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk' });
@@ -277,7 +281,7 @@ describe('#7217 empty pages that are terminal for a stated reason are unchanged'
     ['stopped_early', /\[stopped_early\]\n\nFound 0 node\(s\)\.$/],
     ['embedding_unavailable', /\[embedding_unavailable\]\n\nFound 0 node\(s\)\.$/],
   ])('%s prints no paging note', async (reason, tail) => {
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+    vi.spyOn(nodeQueries as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [], total: 0, hasMore: null, reason, degraded: null,
     });
     const text = await call({ query: 'pagerprobe', mode: 'vector' });
@@ -286,7 +290,7 @@ describe('#7217 empty pages that are terminal for a stated reason are unchanged'
   });
 
   it.each(['no_vector_index', 'stopped_early', 'embedding_unavailable'])('a passage search ended by %s prints no paging note', async (reason) => {
-    vi.spyOn(resolvers.Query as any, 'findNodes').mockResolvedValue({
+    vi.spyOn(nodeQueries as any, 'findNodes').mockResolvedValue({
       hits: [], passages: [], total: null, hasMore: null, reason, degraded: null,
     });
     const text = await call({ query: 'pagerprobe', mode: 'vector', granularity: 'chunk' });
@@ -310,8 +314,8 @@ describe('#7217 the tool description names offset and both notes', () => {
   it('lists offset in the input shape and [has_more] / [has_more_unknown] in the description', async () => {
     const { SHAPE_HADRON_FIND_NODES } = await import('../../modules/core/mcp/coreToolShapes.js');
     expect(Object.keys(SHAPE_HADRON_FIND_NODES)).toContain('offset');
-    const src = (await import('node:fs')).readFileSync(new URL('./server.ts', import.meta.url), 'utf8');
-    const desc = /server\.tool\(\s*'hadron_find_nodes',\s*'([^]*?)',\s*SHAPE_HADRON_FIND_NODES/.exec(src)?.[1] ?? '';
+    const src = (await import('node:fs')).readFileSync(new URL('../../modules/core/mcp/nodeFindTools.ts', import.meta.url), 'utf8'); // #7499: the tool's own file
+    const desc = /server\.tool\(\s*'amalit_find_nodes',\s*'([^]*?)',\s*SHAPE_HADRON_FIND_NODES/.exec(src)?.[1] ?? '';
     expect(desc).toContain('`offset`');
     expect(desc).toContain('[has_more]');
     expect(desc).toContain('[has_more_unknown]');

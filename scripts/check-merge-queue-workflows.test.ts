@@ -38,6 +38,7 @@ const DECISIONS: Record<string, Decision> = {
   'object-store-import-boundary.yml': { queue: true, why: 'advisory in the queue (not required): a whole-tree guard that failed on the merged result in the #4653 with #905 clash, so it would have caught that clash but does NOT block a merge unless the ruleset requires it (unfiltered and about 0.2 minutes, so it is a safe candidate; Holger\'s call)' },
   'sdl-export-manifest.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree guard on the merged tree, so a PR adding an SDL-export import and one changing the manifest are judged together; unfiltered, seconds after install' },
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
+  'no-gitlinks.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree check of the index for a mode-160000 entry (#8136), so a gitlink a merge brings in is caught on the merged tree; git only, seconds' },
   'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
   'module-boundaries.yml': { queue: true, why: 'REQUIRED (#6868): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree; about a minute' },
@@ -56,6 +57,8 @@ const DECISIONS: Record<string, Decision> = {
     queue: false,
     why: 'NOT in the queue yet: its base logic is event-specific. On a non-pull_request event it compares with HEAD^ and looks up the MERGED PR\'s labels by commit SHA to learn whether baseline growth was approved; a queue commit has no associated PR, so a growth the change manager approved by label would fail in the queue. It needs a merge_group branch of its own (the queue\'s base_sha, and a label source), not a one-line trigger.',
   },
+  'memory-only-server.yml': { queue: false, why: 'NOT in the queue (#6899 PR 4): advisory, pull_request only; it starts the memory-only server on a freshly migrated database, reads what it serves, checks that no table of a module above core was written and that a database recording a module it lacks is refused, then runs the memory-only tests, which test.yml runs too. A queue run adds nothing a PR-head run does not show.' },
+  'core-level-tests.yml': { queue: false, why: 'NOT in the queue (#6897): advisory, pull_request only; it runs auth, core and shared at AMALIT_TEST_FILLERS=core and prints the counts of failing tests and test files, always exiting 0 on a test failure. A queue run adds nothing a PR-head run does not show.' },
   'graphql-breaking-report.yml': { queue: false, why: 'PR-only advisory summary; a merge-group has no PR to report to' },
   'graphql-sdl-parse.yml': {
     queue: false,
@@ -117,10 +120,12 @@ describe('merge queue workflow contract (#4819)', () => {
   // passing, a matrix renames the context to `name (1)`, and an expression in `name:` changes the string. A job whose
   // `needs:` dependency is skipped is skipped too, so a required job with needs must be a guarded aggregator
   // (`if: always()` plus a check of every needed result).
-  // ONE exception (#5765): the Unit Tests aggregator is skipped on a DRAFT pull request, with the jobs it reads. Only
-  // this exact string, only for that file. It is true on merge_group by its first term (the event name is not pull_request).
+  // TWO exceptions (#5765, #7859): the Unit Tests aggregator and the `tsc` job are skipped on a DRAFT pull request. Only
+  // these exact strings, only for those files. It is true on merge_group by its first term (the event name is not pull_request).
   const ADMITTED_IF: Record<string, string> = {
     'test.yml': "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)",
+    // #7859: the type check is skipped on a DRAFT pull request too (the first term is already true on merge_group and on a push).
+    'tsc.yml': "github.event_name != 'pull_request' || github.event.pull_request.draft != true",
   };
   const EVENT_CONTEXT = /github\.event_name|github\.event\.|github\.base_ref|github\.head_ref|github\.ref\b/;
   type Job = { if?: unknown; name?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: Array<Record<string, unknown>> };

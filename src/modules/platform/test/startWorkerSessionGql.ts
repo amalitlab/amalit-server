@@ -1,7 +1,7 @@
 /**
  * #3082 — a worker session for a test, started the way the CLI starts one: through the GraphQL `startSession` resolver.
  * A suite that needs a worker-attributed MCP connection starts the session here and then PRESENTS it, by the `session`
- * argument or the `X-Amalit-Session` header (#1081). `hadron_start_session` binds a worker too (#7430), through this same
+ * argument or the `X-Amalit-Session` header (#1081). `amalit_start_session` binds a worker too (#7430), through this same
  * resolver plus the MCP bind gate; that door has its own suite (server.startSessionAgent7430.test.ts).
  */
 import { db } from '../../../shared/integrations/db/client.js';

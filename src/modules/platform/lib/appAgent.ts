@@ -9,8 +9,9 @@ import { appInstallationWhere, listAppInstallationCandidates, listAppInstallatio
 
 import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { isLifecycleActive, type LifecycleLike } from '@hadron-memory/access-control';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** Legacy null uses the read default; unknown persisted strings grant nothing. */
 export function isGrantedAgentMemoryRole(role: string | null | undefined): boolean {
@@ -120,7 +121,7 @@ export async function hasActiveAgentInstallLicense(
 
 /** Resolve one Agent's live licenses across candidate Apps in bounded queries. */
 export async function activeAppInstallLicenseIdsForAgent(
-  db: PrismaClient,
+  db: DbClient,
   agentId: string,
   appIds: string[],
 ): Promise<Set<string>> {
@@ -136,13 +137,17 @@ export type AppInstallUnusableReason =
   | 'LICENSE_EXPIRED'
   | 'LICENSE_NOT_YET_ACTIVE';
 
-/** A grant or subscription row, read as `isLifecycleActive` reads it: null exactly when the row is active. */
-function lifecycleReason(row: LifecycleLike | null | undefined, now: Date): AppInstallUnusableReason | null {
+/**
+ * A grant or subscription row, read as `isLifecycleActive` reads it: null exactly when the row is active. The answer to "active"
+ * is `isLifecycleActive`'s own, so the two cannot drift (#7728 F7); only the reason a row is not active is spelled here, in the
+ * order revoked, expired, not yet active. A row that expires at `now` is expired, as there.
+ */
+export function lifecycleReason(row: LifecycleLike | null | undefined, now: Date): AppInstallUnusableReason | null {
   if (!row) return 'LICENSE_MISSING';
+  if (isLifecycleActive(row, now)) return null;
   if (row.revokedAt !== null) return 'LICENSE_REVOKED';
   if (row.expiresAt !== null && row.expiresAt <= now) return 'LICENSE_EXPIRED';
-  if (row.activatedAt === null) return 'LICENSE_NOT_YET_ACTIVE';
-  return null;
+  return 'LICENSE_NOT_YET_ACTIVE';
 }
 
 /**
@@ -154,7 +159,7 @@ function lifecycleReason(row: LifecycleLike | null | undefined, now: Date): AppI
  * twice. The licence is the App holder's own, never an importer's. A physical row in the Agent's own organization needs no grant.
  */
 export async function appInstallVerdictsForAgents(
-  db: PrismaClient,
+  db: DbClient,
   agentIds: readonly string[],
   appIds: string[],
 ): Promise<Map<string, Map<string, AppInstallUnusableReason | null>>> {
@@ -225,7 +230,7 @@ export async function appInstallVerdictsForAgents(
  * reason. The licence is the App holder's own, never an importer's.
  */
 export async function activeAppInstallLicenseIdsForAgents(
-  db: PrismaClient,
+  db: DbClient,
   agentIds: readonly string[],
   appIds: string[],
 ): Promise<Map<string, Set<string>>> {
@@ -241,7 +246,7 @@ export async function activeAppInstallLicenseIdsForAgents(
  * {@link listAppInstallationCandidates}; {@link activeAppInstallLicenseIdsForAgents} decides each.
  */
 export async function countUsableAppInstallations(
-  db: PrismaClient,
+  db: DbClient,
   agentIds: readonly string[],
 ): Promise<Map<string, number>> {
   // One Agent takes the one-statement form; an Agent installed nowhere then costs nothing more.
