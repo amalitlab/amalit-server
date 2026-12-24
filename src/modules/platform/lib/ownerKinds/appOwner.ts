@@ -16,6 +16,8 @@ import { resolveAppRef } from '../entityRef/appRef.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { listAppInstallationsWithDerivedLicense } from '../appAgent.js';
 import { allowed } from '../../../core/lib/auth/allowed.js';
+import { credentialIsNarrowed } from '../../../core/lib/auth/credentialReach.js';
+import { sessionCredentialAppWhere } from '../auth/sessionCredentialReach.js';
 
 /**
  * An owner that is gone owns nothing a manager can reach. An organization's soft delete keeps its membership rows
@@ -34,6 +36,49 @@ async function managesForScope(ctx: Context, id: string): Promise<boolean> {
   });
   if (!app) return false;
   return allowed(() => requireOwnerOrOrgRole(ctx, app, 'ADMIN'));
+}
+
+type ReadableAsk = Parameters<NonNullable<OwnerKind['scope']>['readableWhere']>[0];
+
+/** The holder's own answer: what the App kind lists for a caller before a worker session's credential narrows it. */
+async function holderReadableWhere({ ctx, memberOrgIds, platformAdmin }: ReadableAsk): Promise<Prisma.ScopeWhereInput | null> {
+  // Platform admin: every LIVE App's scope but a user-owned App's that is not theirs (spec 047 strict ownership — the
+  // same carve-out the memory gate makes). A soft-deleted App's scope is not listed (#6373): `canReadScope` hides it.
+  if (platformAdmin) return { appId: { not: null }, app: { deletedAt: null }, NOT: { app: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
+  // App participation = AppMember at any role, org CONTRIBUTOR+, or user-owner.
+  //
+  // Under IMPERSONATION (#876 / #1094): `ctx.userId` is the TARGET, so the
+  // identity-keyed arms below would answer about the target's memberships
+  // ANYWHERE. Bound exactly as `isAppParticipant` / `isOwnerOrOrgMember` are —
+  // `memberOrgIds` is already the one shared org (resolveOrgScope), the App arm
+  // is confined to Apps of that org, and the user-owned arms (identity-scoped,
+  // invisible to a support view) are dropped.
+  const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
+  const contributorOrgIds = (
+    await ctx.db.orgMember.findMany({
+      where: {
+        userId: ctx.userId,
+        ...LIVE_ORG_MEMBERSHIP,
+        role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] },
+        organizationId: { in: [...memberOrgIds] },
+      },
+      select: { organizationId: true },
+    })
+  ).map((m) => m.organizationId);
+  const memberAppIds = (
+    await ctx.db.appMember.findMany({ where: { userId: ctx.userId }, select: { appId: true } })
+  ).map((m) => m.appId);
+  return {
+    app: {
+      deletedAt: null,
+      ...(ctx.impersonation ? { organizationId: { in: [...memberOrgIds] } } : {}),
+      OR: [
+        { id: { in: memberAppIds } },
+        ...identityArms,
+        ...(contributorOrgIds.length ? [{ organizationId: { in: contributorOrgIds } }] : []),
+      ],
+    },
+  };
 }
 
 export const appOwnerKind: OwnerKind = {
@@ -65,44 +110,14 @@ export const appOwnerKind: OwnerKind = {
       });
       return !!app && (await isAppParticipant(ctx, app));
     },
-    async readableWhere({ ctx, memberOrgIds, platformAdmin }) {
-      // Platform admin: every LIVE App's scope but a user-owned App's that is not theirs (spec 047 strict ownership — the
-      // same carve-out the memory gate makes). A soft-deleted App's scope is not listed (#6373): `canReadScope` hides it.
-      if (platformAdmin) return { appId: { not: null }, app: { deletedAt: null }, NOT: { app: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
-      // App participation = AppMember at any role, org CONTRIBUTOR+, or user-owner.
-      //
-      // Under IMPERSONATION (#876 / #1094): `ctx.userId` is the TARGET, so the
-      // identity-keyed arms below would answer about the target's memberships
-      // ANYWHERE. Bound exactly as `isAppParticipant` / `isOwnerOrOrgMember` are —
-      // `memberOrgIds` is already the one shared org (resolveOrgScope), the App arm
-      // is confined to Apps of that org, and the user-owned arms (identity-scoped,
-      // invisible to a support view) are dropped.
-      const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
-      const contributorOrgIds = (
-        await ctx.db.orgMember.findMany({
-          where: {
-            userId: ctx.userId,
-            ...LIVE_ORG_MEMBERSHIP,
-            role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] },
-            organizationId: { in: [...memberOrgIds] },
-          },
-          select: { organizationId: true },
-        })
-      ).map((m) => m.organizationId);
-      const memberAppIds = (
-        await ctx.db.appMember.findMany({ where: { userId: ctx.userId }, select: { appId: true } })
-      ).map((m) => m.appId);
-      return {
-        app: {
-          deletedAt: null,
-          ...(ctx.impersonation ? { organizationId: { in: [...memberOrgIds] } } : {}),
-          OR: [
-            { id: { in: memberAppIds } },
-            ...identityArms,
-            ...(contributorOrgIds.length ? [{ organizationId: { in: contributorOrgIds } }] : []),
-          ],
-        },
-      };
+    async readableWhere(ask) {
+      const where = await holderReadableWhere(ask);
+      // hadron-internal#210 (cor:dmo:050:12): a worker session's credential keeps, of those, the Apps of its own App's owner (as
+      // `isAppParticipant` narrows the point read), on every arm, the platform administrator's too; none when it reaches no App.
+      if (!where || !credentialIsNarrowed(ask.ctx)) return where;
+      const reach = ask.ctx.workerCredential?.id ? await sessionCredentialAppWhere(ask.ctx.db, ask.ctx.workerCredential.id) : null;
+      // Closed on none: the Agent kind keeps its PUBLIC arm, an App has none.
+      return reach ? { ...where, AND: [...[where.AND ?? []].flat(), { app: reach }] } : { id: { in: [] } };
     },
     inOrganizationWhere: async ({ organizationId }) => ({ app: { organizationId } }),
   },

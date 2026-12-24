@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import type { RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
@@ -57,12 +57,31 @@ export function validatePolicy(p: RateLimitPolicy): RateLimitPolicy {
     [p.principalLimit,p.keyLimit,p.ipLimit,p.version].some(n => !Number.isSafeInteger(n) || n < 1 || n > 2147483647)) throw new RateConfigurationError();
   return p;
 }
-/** Boot/first admin use only. Env seeds missing rows, never overwrites DB state; invalid configured keys refuse readiness. */
-export async function seedRateConfig(tx: RateTx) {
+/**
+ * #8344: a RATE_LIMIT_CREDENTIALS_MODE that is SET and differs from the stored CREDENTIALS row's mode. Both are checked
+ * enum values (`readCredentialsSeedMode` refuses anything else, `validatePolicy` the row), so this carries no raw text.
+ */
+export interface CredentialsModeDifference { configured: EnforcementMode; stored: EnforcementMode }
+/**
+ * #8344 (Riana's F1 on #8336): fixed text naming only the two modes. The variable seeds the row only when it is created
+ * (#8333), so a value set after the first boot does nothing; this line says so at boot. Never changes the row.
+ */
+export function credentialsModeDiffersLine(d: CredentialsModeDifference): string {
+  return `rate_limit_credentials_mode_differs: RATE_LIMIT_CREDENTIALS_MODE is ${d.configured} but the stored CREDENTIALS policy row is ${d.stored}; `
+    + 'the row is unchanged (the variable applies only when the row is created; change the row with setRateLimitPolicy)';
+}
+/**
+ * Boot/first admin use only. Env seeds missing rows, never overwrites DB state; invalid configured keys refuse readiness.
+ * #8344: returns the CREDENTIALS mode difference (null when the variable is unset, equal, or the row was just created);
+ * it logs nothing itself, because the admin read calls it on every read. `assertRateReadiness` logs it once per boot.
+ */
+export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffers: CredentialsModeDifference | null }> {
   await configFence(tx, true);
   const ring = readRateKeys();
   // #8333: judged before the first write, so a bad value refuses with nothing seeded; used only by a create below.
   const credentialsMode = readCredentialsSeedMode();
+  const credentialsModeSet = process.env.RATE_LIMIT_CREDENTIALS_MODE !== undefined;
+  let credentialsModeDiffers: CredentialsModeDifference | null = null;
   const manifest = await tx.rateLimitManifest.findUnique({ where: { id: 'global' } });
   if (!manifest && (await tx.rateLimitPolicy.count() || await tx.rateLimitBucket.count() || await tx.rateLimitPolicyAudit.count())) throw new RateConfigurationError();
   if (!manifest) await tx.rateLimitManifest.create({ data: { id: 'global', keyIds: [ring.current], fingerprints: { [ring.current]: keyFingerprint(ring.keys.get(ring.current)!) } } });
@@ -73,14 +92,22 @@ export async function seedRateConfig(tx: RateTx) {
       await tx.rateLimitPolicy.create({ data: { fieldClass, ...seedLimits(fieldClass),
         ...(fieldClass === 'CREDENTIALS' ? { enforcementMode: credentialsMode } : {}) } });
     }
-    else validatePolicy(exists);
+    else {
+      validatePolicy(exists);
+      if (fieldClass === 'CREDENTIALS' && credentialsModeSet && exists.enforcementMode !== credentialsMode) {
+        credentialsModeDiffers = { configured: credentialsMode, stored: exists.enforcementMode as EnforcementMode };
+      }
+    }
   }
   if (await tx.rateLimitPolicy.count() !== RATE_CLASSES.length) throw new RateConfigurationError();
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
+  return { credentialsModeDiffers };
 }
 export async function assertRateReadiness(db: PrismaClient) {
   readRateKeys();
-  await db.$transaction(seedRateConfig);
+  const { credentialsModeDiffers } = await db.$transaction(seedRateConfig);
+  // #8344: after the commit, so a refused readiness logs nothing; a warning, never a refusal: the row is the authority.
+  if (credentialsModeDiffers) console.warn(credentialsModeDiffersLine(credentialsModeDiffers));
 }
 /** Read-only health/readiness validation, including a manifest changed by a live overlap transition. */
 export async function checkRateConfiguration(db: PrismaClient): Promise<void> {

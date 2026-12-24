@@ -154,6 +154,7 @@ import {
   getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
+import { searchCredentialOwner } from '../../modules/platform/lib/global-search/credentialOwner.js';
 import {
   normalizeEntityTypes,
   normalizeFields,
@@ -1690,6 +1691,8 @@ export function createMcpServerInstance(
         leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,
+        // hadron-internal#207: the same owner bound as the GraphQL surface for a worker session's credential.
+        credentialOwner: await searchCredentialOwner(db, auth),
       };
 
       const { hits, degraded } = await globalSearch(

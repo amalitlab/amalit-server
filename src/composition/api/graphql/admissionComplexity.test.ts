@@ -67,6 +67,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.automationApprovals",
   "Query.automationTeamSnapshotGrants", // #3350: pageTake default20/cap200; common omitted100 is conservative.
   "Query.calendarEvents",
+  "Query.calendarsPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.channelMessageSearch", // #2299: default 20, cap 50, scan 1,000 (teamChatSearch.ts); under the shared 100 default.
   "Query.channelMessages",
   "Query.channels",
@@ -85,6 +86,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.dueWakes",
   "Query.edges",
   "Query.exchangeConnectionsPage",
+  "Query.exchangeFoldersPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.exchangeMessages",
   "Query.findNodes",
   "Query.findObjects",
@@ -101,6 +103,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.marketplaceAgents",
   "Query.marketplaceMemories",
   "Query.marketplaceOrganizations",
+  "Query.mcpServerToolsPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.mcpServers",
   "Query.memories",
   "Query.memoryAssets",

@@ -44,7 +44,7 @@ import {
   STAMP_GROUP,
 } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
-import { type Moved, scannable } from './keep-organizations/rename.js';
+import { type Moved, newUrnOf, scannable } from './keep-organizations/rename.js';
 import { type Rule, RULES } from './keep-organizations/rules.js';
 import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
@@ -687,6 +687,37 @@ describe('keep-organizations: the wipe', () => {
   });
 });
 
+/** A scratch directory with the command, a file writer, and the INPUT and SAFE files (hoisted: two describes use it, #8302). */
+function cli() {
+  const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
+  const command = (to: string, ...args: string[]) => {
+    const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: to },
+      encoding: 'utf8',
+    });
+    // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
+    if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
+    return run;
+  };
+  const file = (name: string, value: unknown) => {
+    writeFileSync(join(dir, name), JSON.stringify(value));
+    return join(dir, name);
+  };
+  const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
+  return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
+}
+
+// #8302 item 8: one formula for where a URN goes; a URN with no owner part refuses (`slice(-1)` kept its last character).
+describe('newUrnOf', () => {
+  it('keeps the part from the first colon, and refuses a URN with no owner part', () => {
+    expect(newUrnOf('gone.test:top:sub', 'client.test')).toBe('client.test:top:sub');
+    for (const bad of ['nocolon', ':x', ''])
+      expect(() => newUrnOf(bad, 'client.test')).toThrow('the URN has no owner part to rename');
+    expect(() => newUrnOf('gone.test:', 'client.test')).toThrow('the URN has nothing after its owner part to rename');
+  });
+});
+
 /**
  * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
  * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
@@ -909,6 +940,69 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:agent': 'client.test:top-base' } }, SAFE),
       ).rejects.toThrow('agent gone.test:agent and agent gone.test:top would both become client.test:top-base');
     });
+
+    // #8302 items 4 and 5.
+    it('refuses two keys that name one new URN in different letter case, and a mapped URN another moved row would take by default', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(
+        plan(url, { ...SHARED, renames: { 'gone.test:top': 'client.test:Top-Base', 'gone.test:agent-sys': 'client.test:top-base' } }, SAFE),
+      ).rejects.toThrow(/agent gone\.test:top and memory gone\.test:agent-sys would both become client\.test:(Top-Base|top-base)|memory gone\.test:agent-sys and agent gone\.test:top would both become client\.test:(Top-Base|top-base)/i);
+      // gone.test:agent moves to client.test:agent unless named; naming gone.test:top there makes the two clash.
+      await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:agent' } }, SAFE)).rejects.toThrow(
+        'agent gone.test:agent and agent gone.test:top would both become client.test:agent',
+      );
+    });
+
+    it('refuses two moved rows that share one old URN, since a key could name only one of them (#8302 item 3)', async () => {
+      // The Agent's own system memory takes the Agent's URN in another letter case: both move, and a key names either.
+      await seed(`${TOP}; ${CHILD};
+        INSERT INTO memories (id, name, urn, class, organization_id, updated_at) VALUES ('s-dup', 'd', 'GONE.TEST:top', 'system', 'gone', now());
+        UPDATE agents SET system_memory_id = 's-dup' WHERE id = 'gone-top'`);
+      await expect(plan(url, MAPPED, SAFE)).rejects.toThrow(
+        /moves rows the renames map could not tell apart[^\n]*:\n.*(agent gone\.test:top and memory GONE\.TEST:top|memory GONE\.TEST:top and agent gone\.test:top) share one old URN/,
+      );
+    });
+
+    it('check refuses a plan file whose mapped new URN was edited; an edit to renamedByMap alone changes nothing (#8302 item 1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, file, safe, done } = cli();
+      try {
+        const p = JSON.parse(JSON.stringify(await plan(url, MAPPED, SAFE)));
+        const input = file('mapped.json', MAPPED);
+        const mappedRow = (row: { old: string }) => row.old === 'gone.test:top';
+        const editedNew = { ...p, moved: p.moved.map((m: Moved) => (mappedRow(m) ? { ...m, new: 'client.test:top-edited' } : m)) };
+        const refused = command(url, 'check', input, safe, file('edited.json', editedNew));
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('moved was edited: make the plan again');
+        // renamedByMap is information only: check answers an edit to that list alone exactly as it answers the plan as written.
+        const asWritten = command(url, 'check', input, safe, file('written.json', p));
+        const listOnly = command(url, 'check', input, safe, file('listonly.json', { ...p, renamedByMap: ['agent gone.test:top -> client.test:other'] }));
+        expect(listOnly.stderr).not.toContain('was edited');
+        expect([listOnly.status, listOnly.stderr]).toEqual([asWritten.status, asWritten.stderr]);
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
+
+    it('a key named twice in input.json is not an error: the last one wins, and renamedByMap shows the result (#8302 item 5)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, dir, safe, done } = cli();
+      try {
+        const doubled = join(dir, 'doubled.json');
+        const text = JSON.stringify(MAPPED).replace(
+          '"gone.test:top":"client.test:top-base"',
+          '"gone.test:top":"client.test:top-old","gone.test:top":"client.test:top-base"',
+        );
+        expect(text).toContain('top-old');
+        writeFileSync(doubled, text);
+        const out = join(dir, 'doubled-plan.json');
+        const run = command(url, 'plan', doubled, safe, out);
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(out, 'utf8')).renamedByMap).toContain('agent gone.test:top -> client.test:top-base');
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
   });
 
   it('refuses a new URN that an Agent, memory, App or kept alias holds already, naming both', async () => {
@@ -1079,6 +1173,29 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`,
       ),
     ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
+    // #8302 item 6: after the run no vector names a moved URN, and check says so; a passage that does again is reported.
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+    await sql(
+      url,
+      `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text)
+       VALUES ('v-back', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys')`,
+    );
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([
+      expect.stringContaining('node_embeddings.chunk_text'),
+    ]);
+  });
+  // #8302 item 7: the only hit is a stale passage, so no node is rewritten; the node is still embedded again.
+  it('a stale passage alone, with no node rewritten, still drops its node\'s vectors and asks for new ones', async () => {
+    await seed(`${TOP};
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-only', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-only2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([2, { before: 2, keep: 0 }]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    expect(
+      await sql(url, `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending FROM nodes WHERE id = 'n-s-child'`),
+    ).toEqual([{ rev_seq: 1, pending: true }]);
   });
   it('keeps the vector of an encrypted memory: it holds no passage, so nothing names a moved URN (#8266 acceptance 7)', async () => {
     await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
@@ -1490,25 +1607,6 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
   /** The command as a process, with a directory of its own for its files; each spawn starts `tsx`, so use few. */
-  function cli() {
-    const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) => {
-      const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
-        cwd: ROOT,
-        env: { ...process.env, DATABASE_URL: to },
-        encoding: 'utf8',
-      });
-      // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
-      if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
-      return run;
-    };
-    const file = (name: string, value: unknown) => {
-      writeFileSync(join(dir, name), JSON.stringify(value));
-      return join(dir, name);
-    };
-    const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
-    return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
-  }
   it('the command checks its files, and hides the text of a database error', () => {
     const { dir, command, file, good, safe, done } = cli();
     try {
