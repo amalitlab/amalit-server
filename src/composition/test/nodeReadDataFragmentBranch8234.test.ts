@@ -20,7 +20,12 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 type NodeOut = { id: string; loc: string };
 type Body = {
-  data?: { node?: NodeOut | null; nodeBatch: { nodes: NodeOut[]; unavailable: string[]; truncated: boolean; omitted: number } } | null; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
+  data?: {
+    node?: NodeOut | null;
+    nodeBatch?: { nodes: NodeOut[]; unavailable: string[]; truncated: boolean; omitted: unknown };
+  } | null;
+  errors?: Array<{ message: string; extensions?: Record<string, unknown> }>;
+};
 async function gql(query: string, variables: Record<string, unknown>): Promise<Body> {
   const res = await server.executeOperation({ query, variables }, { contextValue: keyCtx() });
   if (res.body.kind !== 'single') throw new Error('incremental');
@@ -52,8 +57,8 @@ describe('#8234: a branch-only caller reads a #data address as the plain address
     expect(single.data!.node?.id).toBe(inside.id);
     const b = await refs([ref]);
     expect(b.errors).toBeUndefined();
-    expect(b.data!.nodeBatch.nodes.map((n) => n.id)).toEqual([inside.id]);
-    expect(b.data!.nodeBatch.unavailable).toEqual([]);
+    expect(b.data!.nodeBatch!.nodes.map((n) => n.id)).toEqual([inside.id]);
+    expect(b.data!.nodeBatch!.unavailable).toEqual([]);
   });
 
   it('a node outside the branch answers through <node>#data exactly as a missing node does, on both reads', async () => {
@@ -64,8 +69,8 @@ describe('#8234: a branch-only caller reads a #data address as the plain address
     expect((await one(denied)).data!.node).toBeNull();
     const d = await refs([denied]);
     const n = await refs([missing]);
-    expect(d.data!.nodeBatch.nodes).toEqual([]);
-    expect(d.data!.nodeBatch.unavailable).toEqual([denied]);
+    expect(d.data!.nodeBatch!.nodes).toEqual([]);
+    expect(d.data!.nodeBatch!.unavailable).toEqual([denied]);
     expect(JSON.stringify(d).replaceAll(denied, 'REF')).toBe(JSON.stringify(n).replaceAll(missing, 'REF'));
   });
 });
@@ -74,11 +79,17 @@ describe('#8234: the plain address is the control for the #data address', () => 
   it('an address inside the branch reads, and one outside it answers as a missing one, with no #data', async () => {
     const { urn, inside } = await branchWorld();
     expect((await one(urn('docs:api'))).data!.node?.id).toBe(inside.id);
-    expect((await refs([urn('docs:api')])).data!.nodeBatch.nodes.map((n) => n.id)).toEqual([inside.id]);
+    expect((await refs([urn('docs:api')])).data!.nodeBatch!.nodes.map((n) => n.id)).toEqual([inside.id]);
     const denied = urn('other');
     const missing = urn('nothing8234');
-    expect((await one(denied)).data!.node).toBeNull();
-    expect(JSON.stringify(await refs([denied])).replaceAll(denied, 'REF')).toBe(JSON.stringify(await refs([missing])).replaceAll(missing, 'REF'));
+    // `other` exists outside the `docs` branch (branchWorld); `nothing8234` exists nowhere. Whole bodies, errors included.
+    const single = await one(denied);
+    expect(single).toEqual({ data: { node: null } });
+    expect(single).toEqual(await one(missing));
+    const batched = await refs([denied]);
+    expect(batched.data!.nodeBatch!.nodes).toEqual([]);
+    expect(batched.data!.nodeBatch!.unavailable).toEqual([denied]);
+    expect(JSON.stringify(batched).replaceAll(denied, 'REF')).toBe(JSON.stringify(await refs([missing])).replaceAll(missing, 'REF'));
   });
 });
 
@@ -97,7 +108,7 @@ describe('#8234: a literal <loc>#data row across the branch boundary from its pa
     expect(single.data!.node?.id).toBe(parent.id);
     const b = await refs([ref]);
     expect(b.errors).toBeUndefined();
-    expect(b.data!.nodeBatch.nodes.map((n) => n.id)).toEqual([parent.id]);
+    expect(b.data!.nodeBatch!.nodes.map((n) => n.id)).toEqual([parent.id]);
     expect(JSON.stringify([single, b])).not.toContain(literal.id);
   });
 
@@ -110,7 +121,7 @@ describe('#8234: a literal <loc>#data row across the branch boundary from its pa
     await activeGrant({ memory: m.id, branch: 'docs' });
     const ref = `${emitNodeUrnV2(m.urn, 'docs:x')}#data`;
     expect((await one(ref)).data!.node?.id).toBe(literal.id);
-    expect((await refs([ref])).data!.nodeBatch.nodes.map((n) => n.id)).toEqual([literal.id]);
+    expect((await refs([ref])).data!.nodeBatch!.nodes.map((n) => n.id)).toEqual([literal.id]);
     expect((await one(emitNodeUrnV2(m.urn, 'docs:x'))).data!.node?.id).toBe(parent.id);
   });
 });

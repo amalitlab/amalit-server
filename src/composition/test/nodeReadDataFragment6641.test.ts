@@ -371,7 +371,8 @@ describe('#8234: the loc as given keeps every fragment', () => {
   // Through a read: the inherited lookups use `memoryAndLocAsGiven`, which rests on that strict split, so an address with an
   // empty fragment answers as a missing node, on the single and the batch read, and never as the node `a`.
   it('a trailing # is never read as the plain address, on node(ref:) and nodeBatch', async () => {
-    await node('a', 'A');
+    const plain = await node('a', 'A');
+    expect((await read(urn('a')))?.id).toBe(plain.id); // control: the plain address reads
     const single = await read(urn('a#')).then((n) => n?.id ?? null, refusal);
     const batched = await batch([urn('a#')]).then((b) => b.nodes.map((n: { id: string }) => n.id), refusal);
     expect(single).toBeNull();
