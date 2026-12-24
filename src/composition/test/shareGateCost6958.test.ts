@@ -33,6 +33,15 @@ const loggedClient = () => new PrismaClient({ datasourceUrl: process.env.DATABAS
 let logged: ReturnType<typeof loggedClient>;
 const counter = new QueryCount3638();
 const sqlSeen: string[] = [];
+/**
+ * #8324: Prisma's connection pool checks a connection that has sat idle with a bare `SELECT 1` before it hands it out (seen
+ * now and then after a 2 s pause, on most calls after 11 s, and on 13 of 300 back-to-back calls under full CPU load). The
+ * gates never send it, so it is not counted: a pass that met one counted a statement the other did not (`{all: 21}` against
+ * `{all: 20}` on the person path).
+ */
+const POOL_CHECK = /^\s*SELECT 1\s*$/i;
+/** #8324: each measured call's statements, by pass and measure, so a mismatch names the statement that differs. */
+const passSql: Record<string, string[]> = {};
 
 let orgId: string;
 let grantee: string, adminGrantee: string;
@@ -64,12 +73,25 @@ async function grow(): Promise<void> {
 }
 
 /** The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares. */
-async function sent(f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
+async function sent(label: string, f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
   await f();
   sqlSeen.length = 0;
   counter.begin();
   await f();
-  return { all: counter.end().sqlCount, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+  const all = counter.end().sqlCount;
+  passSql[label] = [...sqlSeen];
+  return { all, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+}
+
+/** #8324: the statements one pass of a measure sent and the other did not (a bind list of any length reads as one). */
+function sqlDiff(measure: string): { onlySmall: string[]; onlyLarge: string[] } {
+  const shape = (q: string) => q.replace(/\$\d+(?:\s*,\s*\$\d+)*/g, '$n');
+  const minus = (a: string[], b: string[]) => {
+    const left = b.map(shape);
+    return a.map(shape).filter((q) => { const i = left.indexOf(q); if (i < 0) return true; left.splice(i, 1); return false; });
+  };
+  const small = passSql[`small.${measure}`] ?? [], large = passSql[`large.${measure}`] ?? [];
+  return { onlySmall: minus(small, large), onlyLarge: minus(large, small) };
 }
 
 /** The Prisma operations one MCP tool call sends, counted in a work scope as the request line counts them. */
@@ -81,14 +103,14 @@ async function toolOps(auth: AuthContext, tool: string, args: Record<string, unk
   return scope.dbOps;
 }
 
-async function costs() {
+async function costs(pass: 'small' | 'large') {
   const person = signIn(grantee), admin = signIn(adminGrantee, ['ADMIN']);
   return {
     listMemories: await toolOps(person, 'amalit_list_memories', {}),
     adminListMemories: await toolOps(admin, 'amalit_list_memories', {}),
-    accessible: await sent(() => getAccessibleMemoryIds(logged as never, person)),
-    adminAccessible: await sent(() => getAccessibleMemoryIds(logged as never, admin)),
-    shared: await sent(() => readableSharedMemoryIds(logged as never, person)),
+    accessible: await sent(`${pass}.accessible`, () => getAccessibleMemoryIds(logged as never, person)),
+    adminAccessible: await sent(`${pass}.adminAccessible`, () => getAccessibleMemoryIds(logged as never, admin)),
+    shared: await sent(`${pass}.shared`, () => readableSharedMemoryIds(logged as never, person)),
   };
 }
 
@@ -114,7 +136,10 @@ function listedLevels(text: string): Map<string, string> {
 beforeAll(async () => {
   await cleanDb(db);
   logged = loggedClient();
-  logged.$on('query', (e) => { counter.record(e.query); sqlSeen.push(e.query); });
+  logged.$on('query', (e) => {
+    if (POOL_CHECK.test(e.query)) return;
+    counter.record(e.query); sqlSeen.push(e.query);
+  });
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org6958.example' } })).id;
   grantee = (await db.user.create({ data: { handle: 'grantee6958' } })).id;
   adminGrantee = (await db.user.create({ data: { handle: 'admin6958', roles: ['ADMIN'] as never } })).id;
@@ -124,15 +149,16 @@ beforeAll(async () => {
 describe('#6958 the MCP share gates read the shares once and cost the same at any number of shares', () => {
   it('amalit_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
     for (let i = 0; i < UNITS; i++) await grow();
-    const small = await costs();
+    const small = await costs('small');
     for (let i = 0; i < UNITS; i++) await grow();
-    const large = await costs();
+    const large = await costs('large');
     const why = JSON.stringify({ small, large });
     expect(large.listMemories, why).toBe(small.listMemories);
     expect(large.adminListMemories, why).toBe(small.adminListMemories);
-    expect(large.accessible, why).toEqual(small.accessible);
-    expect(large.adminAccessible, why).toEqual(small.adminAccessible);
-    expect(large.shared, why).toEqual(small.shared);
+    const whySql = (measure: string) => JSON.stringify({ small, large, ...sqlDiff(measure) });
+    expect(large.accessible, whySql('accessible')).toEqual(small.accessible);
+    expect(large.adminAccessible, whySql('adminAccessible')).toEqual(small.adminAccessible);
+    expect(large.shared, whySql('shared')).toEqual(small.shared);
     // The caller's share rows are read once per call, and passed on.
     expect(large.accessible.shares, why).toBe(1);
     expect(large.adminAccessible.shares, why).toBe(1);
