@@ -123,6 +123,8 @@ export function psqlEnvFromUrl(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
   const host = u.searchParams.get('host') || decodeURIComponent(u.hostname);
   if (host) out.PGHOST = host;
+  // The port is read from the authority only. On the socket-form URL a non-default port still belongs there
+  // (`postgresql://holger@localhost:5433/db?host=/var/run/postgresql`): libpq names the socket file `.s.PGSQL.<port>`.
   if (u.port) out.PGPORT = u.port;
   if (u.username) out.PGUSER = decodeURIComponent(u.username);
   if (u.password) out.PGPASSWORD = decodeURIComponent(u.password);
