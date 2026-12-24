@@ -1968,6 +1968,25 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
   // such line in the range is found once, on the first question, so each later one is a comparison (Jorge's BLIND delta at f093476c: a scan
   // per tab-break line made `a` / `_\t__` repeated quadratic).
+  // Whether the line above the range opens an HTML block that CommonMark runs down to a blank line, and one follows the line ending at `e`
+  // (anywhere in the text, past the range too): CommonMark then holds that line as HTML, where marked may read a thematic break with tabs
+  // (E001's LOCAL delta at a99c4fdc: `</textarea>` / `- -\t-` / `  ```` / blank / ` ````). Both found once per walk; the blank as the last one.
+  let lastBlank: number | undefined;
+  const htmlAbove = from >= 0 && text[from] === '\n' && ((above: string): boolean => HTML_BLOCK_START_LINE.test(above) ||
+    HTML_ONE_TAG_LINE.test(above.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '')))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
+  const htmlHoldsLine = (e: number): boolean => {
+    if (!htmlAbove || e === -1) return false;
+    if (lastBlank === undefined) {
+      lastBlank = -1;
+      for (let end = text.length; ;) {
+        const st = text.lastIndexOf('\n', end - 1);
+        if (st === -1) break;
+        if (end < text.length && /^[ \t]*\r?$/.test(text.slice(st + 1, end))) { lastBlank = st + 1; break; }
+        end = st;
+      }
+    }
+    return lastBlank > e;
+  };
   let lastUnderline: number | undefined;
   const underlineAhead = (e: number): boolean => {
     if (lastUnderline === undefined) {
@@ -2076,7 +2095,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // item ends there, and its paragraph with it: `- \t` / `  x` / `-\t--`).
     const shapeAt = line.slice(indent);
     let endsShape = ENDS_ITEM_SHAPE.exec(shapeAt);
-    if (endsShape === null && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
+    if (endsShape === null && !htmlHoldsLine(e) && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
       const top = ENDS_TOP_SHAPE.exec(shapeAt);
       if (top !== null && !(underParagraph && !ownParagraph && !noLazy && (listed.length === 0 || indent >= listed.at(-1)!) && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
     }

@@ -870,6 +870,12 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['F3: `>` / `*` / an item fence, then a fence pair', '</textarea>\n>\n*\n  ```\n```\n```'],
     ['F3: `1. <y>` / `</pre>` / an item fence, then a fence pair', '1. <y>\n</pre>\n   ```\n```\n```'],
     ['F3: `- --` / `[b]:` / a fence / `[b]:`', '- --\n[b]:\n  ```\n[b]:'],
+    // E001's LOCAL delta at a99c4fdc (issuecomment-8018643571): no thematic break with tabs where the end tag's line opens an HTML block that
+    // CommonMark runs down to a later blank line (CommonMark holds the line as HTML there).
+    ['a tab break under the end tag, a blank line after: 1', "</textarea>\n- -\t-\n  ```\n\n ```"],
+    ['a tab break under the end tag, a blank line after: 2', "</textarea>\n-\t--\n- \n  ```\n\n ```"],
+    ['a tab break under the end tag, a blank line after: 3', "</textarea>\n- -\t--\n   ```\n\n<br> x\n-  \t--\n   ```\n<y></y>"],
+    ['a tab break under the end tag, a blank line after: 4', "</textarea>\n-\t--\n- \n  ```\n-\t--\n\n- \t-\t--\n> <div>\n<y></y>\n   ```\nx"],
     // #6600 item 10 after a break that no paragraph text came before: `-  ` opens an empty item there (marked's list rule comes before
     // `lheading`, and no paragraph is open), so this body main loses in marked is now kept.
     ['item 10 after a break: `***` / `-  `', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],
@@ -884,5 +890,40 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     const start = performance.now();
     neutraliseBodyEnd(body, () => undefined);
     expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
+
+// Xabat's ruling at #8210 (https://github.com/amalitlab/amalit-server/issues/6600#issuecomment-8020297689): option B. These 19 synthetic bodies
+// from E001's LOCAL delta at a99c4fdc (issuecomment-8018643571) lose a reader that main keeps, each in one of four named rule classes, and are
+// carried to #8211. Each is pinned with the readers it loses here, so a fix shows as a change, and a new loss outside these is a new finding.
+describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => {
+  it.each([
+    ["closed-fence walk-past", "</textarea>\n~~~\n~~~\n````\n[b]:\n<y>\n```", ["marked"]],
+    ["item-10 empty item", "</textarea>\n***\n[b]:\n*  \n  ```", ["marked"]],
+    ["dash exclusion", "</textarea>\n--\n- \t--\n-  \n  ```\n```", ["marked"]],
+    ["closed-fence walk-past", "</textarea>\n```\n```\n~~~\n\n1) \t\n   ```\n```", ["commonmark", "markdownIt", "marked"]],
+    ["setext", "*\t-\n</div>\n~~~\n\nx\n-\n  ~~~", ["marked"]],
+    ["dash exclusion", "</textarea>\n-\t--\n- \n-  \n  ```\n```", ["marked"]],
+    ["item-10 empty item", "</textarea>\na\n-\n[b]:\n*  \n  ```", ["marked"]],
+    ["item-10 empty item", "</textarea>\n- \t```\n[b]:\n> |\n-  **\n* * *\n [b]:\n*  \n   ```", ["marked"]],
+    ["closed-fence walk-past", "</textarea>\n> <y>\nx\n0) </div>\n> \n*\n  ```\n-- \n<?x\n   ```\n```\n<y>", ["marked"]],
+    ["dash exclusion", "</textarea>\n1. ~~~\n*\n--\n-  \t--\n-  \n  ```\n```\n[b]:", ["marked"]],
+    ["item-10 empty item", "</textarea>\n*  \t**\n0) \n*  \n  ~~~\n</y>\n```\n ~~~\n--\n* =", ["marked"]],
+    ["item-10 empty item", "</textarea>\n1.\t\n- \t\n  ```\n</div>\n\ta\n-\t--\n```\n[a]: /u", ["marked"]],
+    ["item-10 empty item", "==\n</pre>\n+ \n\ta\n*  \n   ```", ["commonmark", "markdownIt"]],
+    ["closed-fence walk-past", "</textarea>\n ~~~\n ~~~\n> <y>\n*  \t**\n>\n````\n[b]:\n<y>\n1.\t~~~\n```\n=", ["marked"]],
+    ["setext", "</textarea>\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
+    ["setext", "- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
+    ["setext", "</textarea> x\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
+    ["dash exclusion", "</textarea>\n-  -\t--\n- \n-  \n   ```\n0) <y>\n  |\n</textarea>\n#\n`\n```\nx", ["marked"]],
+    ["item-10 empty item", "</textarea>\n-- \n> -\t--\n- \ta\n   - \n    -  \n  [b]:\n*  \n   ```", ["marked"]],
+  ] as const)('%s: %j', (_class, body, lost) => {
+    expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(lost);
+  });
+});
+
+describe('#6600: a tab break under the end tag, a blank line after, where main loses marked', () => {
+  it('loses marked only, as on main (E001\'s LOCAL delta at a99c4fdc)', () => {
+    expect(losers(neutraliseBodyEnd("</textarea>\n- \t-\n+ \n- -\t--\n  ```\n-  _\t__\n\n   ```\n_\t__\n~~~\n==", () => undefined))).toEqual(['marked']);
   });
 });
