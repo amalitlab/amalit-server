@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import type { Client } from 'pg';
+import { defaultTestDbUrl } from './defaultTestDbUrl.js';
 
 /**
  * Per-worker test-database plumbing so the vitest suite can run files in
@@ -84,9 +85,9 @@ export function testMaxWorkers(raw: string | undefined): number | undefined {
   return n;
 }
 
-/** The template DB URL (CI/dev override via TEST_DATABASE_URL). */
+/** The template DB URL: `TEST_DATABASE_URL`, else the socket URL where the socket exists, else TCP (#8236, `defaultTestDbUrl`). */
 export function baseTestDbUrl(): string {
-  return process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test';
+  return defaultTestDbUrl();
 }
 
 /** Rewrite only the database name (last path segment) of a pg connection string. */
@@ -267,8 +268,8 @@ export function runTemplateUrl(runId: string, base = baseDbName()): string {
  * machine assumption. Remote DBs remain unsupported.
  */
 export function isLocalDbHost(url = baseTestDbUrl()): boolean {
-  const host = new URL(url).hostname;
-  return (
+  const u = new URL(url);
+  const isLocalName = (host: string): boolean => (
     host === '' ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
@@ -276,6 +277,20 @@ export function isLocalDbHost(url = baseTestDbUrl()): boolean {
     host === '::1' ||
     host.endsWith('.localhost')
   );
+  if (!isLocalName(u.hostname)) return false;
+  // libpq reads the target from a service entry too (`service`, `servicefile`); the merge train refuses them, and so does this.
+  if (u.searchParams.has('service') || u.searchParams.has('servicefile')) return false;
+  // #8236: a `host=` (or `hostaddr=`) parameter replaces the URL's host for node-postgres and libpq, so
+  // `postgresql://holger@localhost/db?host=db.example` connects to db.example, and a comma-separated value is a LIST of hosts. Every
+  // element must be a socket directory (an absolute path) or a local name; an empty value falls back to the URL's own host, already judged.
+  for (const key of ['host', 'hostaddr']) {
+    for (const value of u.searchParams.getAll(key)) {
+      for (const h of value.split(',')) {
+        if (h !== '' && !h.startsWith('/') && !isLocalName(h)) return false;
+      }
+    }
+  }
+  return true;
 }
 
 /** Postgres NAMEDATALEN - 1. Longer identifiers are TRUNCATED, not rejected. */
