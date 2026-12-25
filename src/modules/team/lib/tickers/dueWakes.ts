@@ -59,7 +59,7 @@ import { mayReadAppTasks } from '../../../proj/api/graphql/schema/resolvers.agen
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
-import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, WAKE_BUDGET_ALARM_HANDLE, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -166,11 +166,10 @@ function withoutTasks(wake: WorkerWake): WorkerWake | null {
 
 /**
  * #6571 (cor:agt:080:15 r17, S8): the daily budget alarm's own wake, alone. The alarm's task reason is the one the
- * budget-alarm route writes (`WAKEBUDGET`, `ALARM`); `exempt` covers a whole wake, so the exemption is carried by a wake
+ * budget-alarm route writes (`WAKE_BUDGET_ALARM_HANDLE`, `ALARM`); `exempt` covers a whole wake, so the exemption is carried by a wake
  * rebuilt from that reason ONLY: no channel, no tick, no other task, no stop. Whatever else the worker is due is not in it,
  * is never delivered by it and stays due. Null when the wake holds no budget alarm.
  */
-const WAKE_BUDGET_ALARM_HANDLE = 'WAKEBUDGET';
 function budgetAlarmOnly(wake: WorkerWake): WorkerWake | null {
   const alarm = wake.reasons.filter((r) => r.kind === 'TASK' && r.event === 'ALARM' && r.handle === WAKE_BUDGET_ALARM_HANDLE);
   if (alarm.length === 0) return null;
