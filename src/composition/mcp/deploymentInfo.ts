@@ -765,7 +765,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.140.0';
+// 0.142.0 — BEHAVIOUR (GraphQL and MCP; no SDL shape change) (hadron-internal#125, cor:dmo:050:12): the owner role on an
+// organization's App counts for a live member of that organization, on every read of the role. A user-owned App is unchanged.
+// No migration. (0.141.0 is claimed by an open PR.)
+export const HADRON_SERVER_VERSION = '0.142.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
