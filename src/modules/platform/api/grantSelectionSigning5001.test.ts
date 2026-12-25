@@ -252,7 +252,7 @@ describe('P4: one touch activates every offered grant, each with its own record'
       const rec = await db.grantSignature.findMany({ where: { grantId: g } });
       expect(rec).toHaveLength(1);
       expect(rec[0]!.selectionSignatureId).toBe(touches[0]!.id);
-      expect(rec[0]!.payloadVersion).toBe('hadron-grant-selection-signature-v1');
+      expect(rec[0]!.payloadVersion).toBe('amalit-grant-selection-signature-v1');
     }
     expect(await counterOf(admin.id)).toBe(before + 1);
     expect(await selState(sel.id)).toBe('completed');
@@ -692,7 +692,7 @@ describe('P3 + P5 + P12: each record re-verifies alone, from the touch record\'s
       expect(st.integrityProblems, g).toBe(0);
       expect(st.state, g).toBe('CURRENT');
       expect(st.signatures).toHaveLength(1);
-      expect(st.signatures[0]!.payloadVersion).toBe('hadron-grant-selection-signature-v1');
+      expect(st.signatures[0]!.payloadVersion).toBe('amalit-grant-selection-signature-v1');
     }
   });
 
@@ -726,14 +726,16 @@ describe('P3 + P5 + P12: each record re-verifies alone, from the touch record\'s
     const cred = { credentialId: Buffer.from(rec.passkey.credentialId), publicKey: Buffer.from(rec.passkey.publicKey), counter: 0n };
     const items = (rec.selectionSignature!.items as Array<{ grantId: string; version: number; termsHash: string }>);
     const selection = { selectionId: sel.id, items };
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(true);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(true);
+    // #8431: the record was signed under the amalit-* tag; the same bytes under the hadron-* tag are other bytes, so it does not verify.
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(false);
     // No kept item list: it cannot be judged, and it is never judged as v1.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1' }, cred, rec.rpId)).toBe(false);
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-signature-v1' }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1' }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-signature-v1' }, cred, rec.rpId)).toBe(false);
     // A one-grant record that names a selection is refused; the selection builder is never reached by a v1 version.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-signature-v1', selection }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-signature-v1', selection }, cred, rec.rpId)).toBe(false);
     // A kept list that does not hold the record's own pins is refused.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection: { selectionId: sel.id, items: items.filter((i) => i.grantId !== gs[0]) } }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1', selection: { selectionId: sel.id, items: items.filter((i) => i.grantId !== gs[0]) } }, cred, rec.rpId)).toBe(false);
   });
 
   it('P12: an activated grant\'s terms cannot change (append-only), and a later end of one grant leaves every record verifying from what was signed', async () => {

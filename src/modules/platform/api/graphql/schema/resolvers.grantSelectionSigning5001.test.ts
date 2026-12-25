@@ -17,7 +17,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../../lib/grants/terms.js';
 import { GRANT_SELECTION_CAP } from '../../../lib/signing/grantSelectionPayload.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
@@ -92,12 +92,12 @@ describe('R1: one selection, one item per grant, each pinned on its own', () => 
     const r = await asWorker(REQUEST, { g: [...ids].sort().reverse() });
     expect(r.errors).toBeUndefined();
     const sel = r.data.requestGrantSelectionSignature;
-    expect(sel).toMatchObject({ payloadVersion: 'hadron-grant-selection-signature-v1', state: 'OPEN', requestedBy: { userId: w.userId, workerId: w.workerId, sessionId } });
+    expect(sel).toMatchObject({ payloadVersion: 'amalit-grant-selection-signature-v1', state: 'OPEN', requestedBy: { userId: w.userId, workerId: w.workerId, sessionId } });
     expect(sel.ceremonyUrl.endsWith(`/grant-selection-signing/${sel.id}`)).toBe(true);
     expect(sel.items.map((i: any) => i.grantId)).toEqual([...ids].sort());
     for (const i of sel.items) {
       const grant = await db.grant.findUniqueOrThrow({ where: { id: i.grantId } });
-      expect(i).toMatchObject({ version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant)), payloadVersion: 'hadron-grant-selection-signature-v1', selectionId: sel.id, state: 'OPEN' });
+      expect(i).toMatchObject({ version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT), payloadVersion: 'amalit-grant-selection-signature-v1', selectionId: sel.id, state: 'OPEN' });
       // An item signs on its selection's page, never a one-grant page of its own.
       expect(i.ceremonyUrl).toBe(sel.ceremonyUrl);
     }

@@ -14,7 +14,7 @@
  * and its items (grant, then selection: the order the guards take). Withdrawal locks the same grants, then the selection.
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { signingRequestTtlSeconds } from '../../../auth/lib/signing/config.js';
 import { CURRENT_GRANT_SELECTION_PAYLOAD_VERSION, GRANT_SELECTION_CAP } from './grantSelectionPayload.js';
 import { GrantSigningRefusal } from './grantRequests.js';
@@ -41,6 +41,11 @@ export function normalizeSelectionRefs(refs: readonly string[]): string[] {
 }
 
 /** `FOR UPDATE` each grant of `appId`, ascending, one statement each (so a race pin can pause between them). */
+/** Null only for a tag no terms tag follows; the current tag is in the closed list, so this is a code fault, never a request's. */
+function failNoTermsTag(): never {
+  throw new Error('the current selection payload version implies no terms tag');
+}
+
 async function lockGrantsAscending(tx: Prisma.TransactionClient, ids: readonly string[], appId: string): Promise<void> {
   for (const id of ids) await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} AND app_id = ${appId} FOR UPDATE`;
 }
@@ -71,10 +76,11 @@ export async function createGrantSelectionInTransaction(
     try {
       pins.push({
         id, version: g.version,
-        termsHash: grantTermsHash(grantTermsFromRow({
+        // #8431: the terms tag follows the selection's payload tag (one tag for every item; the database refuses an item that differs).
+        termsHash: grantTermsHashForPayload(grantTermsFromRow({
           appId: g.app_id, userId: g.user_id, agentId: g.agent_id, workerId: g.worker_id, granteeAppId: g.grantee_app_id,
           action: g.action, values: g.action_values, startsAt: g.starts_at, expiresAt: g.expires_at, maxUses: g.max_uses, reason: g.reason,
-        })),
+        }), CURRENT_GRANT_SELECTION_PAYLOAD_VERSION) ?? failNoTermsTag(),
       });
     } catch (error) {
       if (error instanceof GrantTermsError) {
