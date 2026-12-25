@@ -1,5 +1,5 @@
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261220170000_grant_event_detail_blanking) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261225140000_grant_secret_deleted) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
@@ -24,6 +24,13 @@
 --     a row already revoked, departed, expired or spent (an ACTIVATED row past its expiry or at its count) is not stamped (ruling 0259).
 --     A departure records its CAUSE (holder_departure_reason, #4180) in the same statement, never afterwards; the cause must
 --     fit the holder's kind and what happened to the holder. A stamp with no cause is admitted (the previous image's) and stays so;
+--   * it ends ONCE more, when the App secret it names is DELETED (#8528, cor:acl:140:03, Vera V2(c); QACO = A): secret_deleted_at is
+--     stamped (NULL to a time, never back) by deleteLockedAppSecret in the deleting transaction, AFTER the secret row is gone, and only on a
+--     secret.reveal or secret.use grant whose secret row no longer exists; a row already revoked, departed, expired or spent is not
+--     stamped, and a stamped row takes no revoke or departure stamp afterwards (the first end stands, ruling 0259);
+--     ROLLOUT ONLY: an old-image revoke or departure UPDATE that reaches a row already stamped SECRET_DELETED is skipped (the row is left
+--     as it is, the rest of the statement completes), as the current image's own `secret_deleted_at IS NULL` filter does. Drop the skip
+--     once no old image serves (#8528).
 --   * an erased issuer's or requester's link goes: issuer_user_id or requested_by_user_id becomes NULL and the reason stays (cor:acl:140:08), and only when that
 --     person is ERASED (the users row is soft-deleted, or gone), never for a live person;
 --   * along a user merge ALREADY recorded in user_merges (mergeUsers writes that row before it rewrites links; the
@@ -149,7 +156,8 @@ LANGUAGE plpgsql AS $$
 DECLARE
   -- Columns that may differ between OLD and NEW; each is judged by its own rule below.
   movable text[] := ARRAY['updated_at', 'use_count', 'user_id', 'issuer_user_id', 'requested_by_user_id', 'verified_by', 'revoked_at', 'revoked_by',
-                          'holder_departed_at', 'holder_departure_reason', 'activated_at', 'verification_kind', 'signature_id', 'withdrawn_at'];
+                          'holder_departed_at', 'holder_departure_reason', 'activated_at', 'verification_kind', 'signature_id', 'withdrawn_at',
+                          'secret_deleted_at'];
   db_now timestamp(3) := (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -162,7 +170,8 @@ BEGIN
     IF NEW.activated_at IS NOT NULL OR NEW.verification_kind IS NOT NULL OR NEW.verified_by IS NOT NULL
        OR NEW.signature_id IS NOT NULL OR NEW.revoked_by IS NOT NULL
        -- (a personless revoked_at is refused by chk_grants_shape's end pairing)
-       OR NEW.use_count <> 0 OR NEW.version <> 1 OR NEW.holder_departed_at IS NOT NULL OR NEW.withdrawn_at IS NOT NULL THEN
+       OR NEW.use_count <> 0 OR NEW.version <> 1 OR NEW.holder_departed_at IS NOT NULL OR NEW.withdrawn_at IS NOT NULL
+       OR NEW.secret_deleted_at IS NOT NULL THEN
       -- (#4180: a departure cause cannot arrive either: chk_grants_shape admits one only beside the departure stamp refused here)
       RAISE EXCEPTION 'grants must arrive pending' USING ERRCODE = '23514';
     END IF;
@@ -193,7 +202,7 @@ BEGIN
   -- so the revocation, departure, expiry and count read here are the row's newest.
   IF NEW.use_count IS DISTINCT FROM OLD.use_count THEN
     IF NEW.use_count IS DISTINCT FROM OLD.use_count + 1
-       OR OLD.activated_at IS NULL OR OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL
+       OR OLD.activated_at IS NULL OR OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL OR OLD.secret_deleted_at IS NOT NULL
        OR (OLD.starts_at IS NOT NULL AND OLD.starts_at > db_now)
        OR (OLD.expires_at IS NOT NULL AND OLD.expires_at <= db_now)
        OR (OLD.max_uses IS NOT NULL AND OLD.use_count >= OLD.max_uses)
@@ -211,12 +220,12 @@ BEGIN
   -- The signer becomes the issuer; the time is the database's. The caller holds the grant row (FOR UPDATE) when it writes this,
   -- so the revocation, departure and expiry read here are the row's newest.
   IF OLD.activated_at IS NULL AND NEW.activated_at IS NOT NULL THEN
-    IF OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL
+    IF OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL OR OLD.secret_deleted_at IS NOT NULL
        OR (OLD.expires_at IS NOT NULL AND OLD.expires_at <= db_now)
        OR OLD.verification_kind IS NOT NULL OR OLD.signature_id IS NOT NULL OR OLD.verified_by IS NOT NULL
        OR NEW.verification_kind IS DISTINCT FROM 'passkey' OR NEW.verified_by IS NULL OR NEW.signature_id IS NULL
-       OR ROW(NEW.user_id, NEW.requested_by_user_id, NEW.revoked_at, NEW.revoked_by, NEW.holder_departed_at)
-          IS DISTINCT FROM ROW(OLD.user_id, OLD.requested_by_user_id, OLD.revoked_at, OLD.revoked_by, OLD.holder_departed_at)
+       OR ROW(NEW.user_id, NEW.requested_by_user_id, NEW.revoked_at, NEW.revoked_by, NEW.holder_departed_at, NEW.secret_deleted_at)
+          IS DISTINCT FROM ROW(OLD.user_id, OLD.requested_by_user_id, OLD.revoked_at, OLD.revoked_by, OLD.holder_departed_at, OLD.secret_deleted_at)
        OR NOT EXISTS (SELECT 1 FROM grant_signatures s JOIN grant_signing_requests r ON r.id = s.signing_request_id
                        WHERE s.id = NEW.signature_id AND s.grant_id = OLD.id AND r.grant_id = OLD.id
                          AND s.version = OLD.version AND r.version = OLD.version
@@ -230,10 +239,22 @@ BEGIN
   IF ROW(NEW.activated_at, NEW.verification_kind, NEW.signature_id) IS DISTINCT FROM ROW(OLD.activated_at, OLD.verification_kind, OLD.signature_id) THEN
     RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
   END IF;
+  -- #8528, ROLLOUT ONLY: a revoke or a departure stamp aimed at a row its secret's deletion already ended is SKIPPED, not refused. The
+  -- current image never aims one (its enders filter on secret_deleted_at); the PREVIOUS image's set-based enders do not know the column,
+  -- and one stamped row in their statement would otherwise abort the whole statement (account erasure, worker retire, App delete) until
+  -- that image drains. The first end stands (ruling 0259), so skipping is what a filter would have done. Narrow on purpose: only a
+  -- NULL-to-time revoke or departure, moving nothing else, on a row whose stamp stays as it is. Any other change to a stamped row, and
+  -- every direct stamp, clear or move of the stamp, still reaches the refusals below. Drop this block once no old image serves.
+  IF OLD.secret_deleted_at IS NOT NULL AND NEW.secret_deleted_at IS NOT DISTINCT FROM OLD.secret_deleted_at AND (
+       (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL AND NEW.holder_departed_at IS NOT DISTINCT FROM OLD.holder_departed_at)
+    OR (OLD.holder_departed_at IS NULL AND NEW.holder_departed_at IS NOT NULL AND NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at)) THEN
+    RETURN NULL;
+  END IF;
   -- The one revoke: stamped once, together with its revoker (the shape CHECK pairs the two). #4767: a run-withdrawn row has
   -- revoked_by NULL, so the already-ended test is on revoked_at itself, not on the revoker the row may not carry.
   IF NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
-    IF NEW.revoked_at IS NULL OR OLD.revoked_at IS NOT NULL THEN
+    -- #8528: a grant its secret's deletion ended keeps that first end: no revoke is stamped on it.
+    IF NEW.revoked_at IS NULL OR OLD.revoked_at IS NOT NULL OR OLD.secret_deleted_at IS NOT NULL THEN
       RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
     END IF;
   ELSIF NEW.revoked_by IS DISTINCT FROM OLD.revoked_by THEN
@@ -251,7 +272,21 @@ BEGIN
   -- The departure of the holder: stamped once (NULL to a time), only on a grant not already ended, never cleared or moved.
   -- A row the holder left cannot be re-pointed (the person link below also refuses it).
   IF NEW.holder_departed_at IS DISTINCT FROM OLD.holder_departed_at
-     AND (OLD.holder_departed_at IS NOT NULL OR NEW.holder_departed_at IS NULL OR OLD.revoked_at IS NOT NULL) THEN
+     AND (OLD.holder_departed_at IS NOT NULL OR NEW.holder_departed_at IS NULL OR OLD.revoked_at IS NOT NULL OR OLD.secret_deleted_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
+  END IF;
+  -- #8528: the secret's deletion ends a grant ONCE: stamped (NULL to a time, never moved or cleared) only on a secret.reveal or
+  -- secret.use grant not already ended, in a statement that moves no other end stamp, and only once the secret it names is GONE (the
+  -- deleting door stamps after its DELETE, in the same transaction), so a stamp by hand on a live secret is refused. The time may be
+  -- PAST (the backfill #8536 stamps at the deletion's own time, even on a row whose expiry has since passed) and never in the future.
+  IF NEW.secret_deleted_at IS DISTINCT FROM OLD.secret_deleted_at AND (
+       OLD.secret_deleted_at IS NOT NULL OR NEW.secret_deleted_at IS NULL
+    OR OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL
+    OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at OR NEW.holder_departed_at IS DISTINCT FROM OLD.holder_departed_at
+    OR OLD.action NOT IN ('secret.reveal', 'secret.use')
+    OR NEW.secret_deleted_at > db_now
+    OR OLD.action_values->>'secret' IS NULL
+    OR EXISTS (SELECT 1 FROM secrets sd WHERE sd.id = OLD.action_values->>'secret')) THEN
     RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
   END IF;
   -- The stamp is a FACT, so it needs its cause: the sealed holder has actually gone (the row is gone, soft-deleted, or the worker
@@ -321,12 +356,12 @@ BEGIN
   -- Lock first, judge second (two statements, as endHeldGrants): a grant that expired while this delete waited for the row lock
   -- must be judged on the clock AFTER the lock, so it keeps its first end instead of being stamped.
   EXECUTE format(
-    'SELECT 1 FROM grants WHERE %I = $1 AND holder_departed_at IS NULL AND revoked_at IS NULL
+    'SELECT 1 FROM grants WHERE %I = $1 AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
         AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) ORDER BY id FOR UPDATE', TG_ARGV[0]) USING OLD.id;
   EXECUTE format(
     'UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE ''UTC''), updated_at = (clock_timestamp() AT TIME ZONE ''UTC''),
         holder_departure_reason = hadron_fit_departure_cause($2, grants.user_id, grants.worker_id, grants.agent_id)
-      WHERE %I = $1 AND holder_departed_at IS NULL AND revoked_at IS NULL
+      WHERE %I = $1 AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
         AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
         AND NOT (activated_at IS NOT NULL AND ((expires_at IS NOT NULL AND expires_at <= (clock_timestamp() AT TIME ZONE ''UTC''))
           OR (max_uses IS NOT NULL AND use_count >= max_uses)
@@ -380,14 +415,14 @@ BEGIN
   -- (FOR KEY SHARE) alone. The #4172 code doors share this gap (agents FOR SHARE only): a follow-up, not widened here.
   PERFORM 1 FROM agents WHERE id = OLD.imported_agent_id FOR NO KEY UPDATE;
   PERFORM 1 FROM grants
-   WHERE agent_id = OLD.imported_agent_id AND holder_departed_at IS NULL AND revoked_at IS NULL
+   WHERE agent_id = OLD.imported_agent_id AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
      AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
      AND NOT hadron_agent_installed_in_app(grants.app_id, grants.agent_id)
    ORDER BY id FOR UPDATE;
   -- #4180: the cause is the importer's hard delete; an imported agent that is itself already deleted records that instead.
   UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), updated_at = (clock_timestamp() AT TIME ZONE 'UTC'),
        holder_departure_reason = hadron_fit_departure_cause('AGENT_IMPORTER_DELETED', NULL, NULL, grants.agent_id)
-   WHERE agent_id = OLD.imported_agent_id AND holder_departed_at IS NULL AND revoked_at IS NULL
+   WHERE agent_id = OLD.imported_agent_id AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL
      AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
      AND NOT hadron_agent_installed_in_app(grants.app_id, grants.agent_id)
      AND NOT (activated_at IS NOT NULL AND ((expires_at IS NOT NULL AND expires_at <= (clock_timestamp() AT TIME ZONE 'UTC'))

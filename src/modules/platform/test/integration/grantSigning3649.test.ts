@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { checkBlocks, pre8231SigningSql } from '../../../../shared/test/pre8231SigningSql.js';
+import { checkBlocks, pre8231SigningSql, pre8528GrantSigningSql } from '../../../../shared/test/pre8231SigningSql.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
@@ -67,17 +67,21 @@ async function insertSignature(requestId: string, grantId: string, over: Record<
 }
 
 describe('prisma/grant-signing-invariants.sql parity', () => {
-  it('the newest migration to carry it (20261125130000_grant_selection_signing, #5001) holds a byte-identical copy, and post-push includes the file after the grant guard', () => {
-    const current = readFileSync(new URL('../../../../../prisma/grant-signing-invariants.sql', import.meta.url), 'utf8');
-    // #8231 widened two CHECKs in the file; the 5001 migration keeps the text it shipped with, #8231's carries the two blocks.
-    const sql = pre8231SigningSql(current, 4);
-    const m8231 = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
+  it('the newest migration to carry it (20261225140000_grant_secret_deleted, #8528) holds a byte-identical copy before the grant guard file; the older 5001 migration holds it as it stood; post-push includes it after the grant guard', () => {
+    const read = (p: string) => readFileSync(new URL(`../../../../../${p}`, import.meta.url), 'utf8');
+    const current = read('prisma/grant-signing-invariants.sql');
+    // #8231 widened two CHECKs and #8528 added the secret_deleted_at reads; the 5001 migration keeps the text it shipped with.
+    const older = pre8528GrantSigningSql(pre8231SigningSql(current, 4));
+    const m8231 = read('prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql');
     const blocks = checkBlocks(current, ['chk_grant_signing_request_shape', 'chk_grant_signature_shape']);
     expect(blocks).toHaveLength(2);
     for (const b of blocks) expect(m8231.split(b).length - 1, 'exactly one copy').toBe(1);
-    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261125130000_grant_selection_signing/migration.sql', import.meta.url), 'utf8');
-    expect(migration.includes(sql)).toBe(true);
-    const postPush = readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8');
+    expect(read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql').includes(older)).toBe(true);
+    // The newest carrier holds the current file exactly once, and the grant guard file after it (the order post-push.sql applies them).
+    const newest = read('prisma/migrations/20261225140000_grant_secret_deleted/migration.sql');
+    expect(newest.split(current).length - 1, 'exactly one copy').toBe(1);
+    expect(newest.indexOf(current)).toBeLessThan(newest.indexOf(read('prisma/grant-invariants.sql')));
+    const postPush = read('prisma/post-push.sql');
     expect(postPush.indexOf('\\ir grant-signing-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir grant-invariants.sql'));
   });
 });

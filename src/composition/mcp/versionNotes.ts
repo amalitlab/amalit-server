@@ -10,15 +10,15 @@ import { fileURLToPath } from 'node:url';
  *
  * Each contract change adds exactly one file `version-notes/<pr number>.md` next to `deploymentInfo.ts`. A note is NEVER
  * deleted or renamed (CI checks it; scripts/check-server-version-claim.mjs), so the count only rises, the number moves in
- * the commit that adds the note, and a revert adds a new note: the number never goes back and is never reused. 137 is the
- * last number set by hand: the log in deploymentInfo.ts is the history up to 0.137.0, and `scripts/server-version-map.mjs`
+ * the commit that adds the note, and a revert adds a new note: the number never goes back and is never reused. 138 is the
+ * last number set by hand: the log in deploymentInfo.ts is the history up to 0.138.0, and `scripts/server-version-map.mjs`
  * prints which note got which number from there on. A PR's own text never states its number (unknown before it merges).
  *
  * Where the notes are read from: the image copies `src/` and runs `node dist/composition/index.js`, and `tsc` emits no `.md`,
  * so the directory is found next to this file (tests and tsx run from `src/`) and, from `dist/`, at the same path under
  * `src/`. If neither holds a note, this THROWS: a missing or empty directory must never fall back to a stale number.
  */
-export const LAST_HAND_SET_MINOR = 137;
+export const LAST_HAND_SET_MINOR = 138;
 export const VERSION_NOTES_DIR = 'version-notes';
 /** A note's file name: its PR number. The README in the directory is the only other file allowed (a dotfile is ignored at runtime, not in CI). */
 export const VERSION_NOTE_FILE = /^[0-9]+\.md$/;

@@ -112,7 +112,7 @@ describe('#5761 (i) a plain outside member reads an organization\'s App, with th
     expect(Array.isArray(a.viewerAppUserMemoryClasses)).toBe(true);
   });
   it('a stranger (no row) is still refused', async () => {
-    await expect(Q.app({}, { ref: app.id }, as(stranger.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(Q.app({}, { ref: app.id }, as(stranger.id))).resolves.toBeNull();
   });
 });
 
@@ -229,11 +229,11 @@ describe('#5761 (v) no reach past the record for the plain outside member', () =
 describe('#5761 (vi) an impersonated session holding the member row is refused', () => {
   it('app(ref:), resolveUrn and the list refuse it', async () => {
     const imp = as(cook.id, { impersonation: { orgId: 'other-org' } } as never);
-    await expect(Q.app({}, { ref: app.id }, imp)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(Q.app({}, { ref: app.id }, imp)).resolves.toBeNull();
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, imp)).toBeNull();
     expect((await Q.apps({}, {}, imp)).items.map((a: any) => a.id)).not.toContain(app.id);
     const impBoss = as(boss.id, { impersonation: { orgId: 'other-org' } } as never);
-    await expect(Q.app({}, { ref: app.id }, impBoss)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(Q.app({}, { ref: app.id }, impBoss)).resolves.toBeNull();
   });
   it('the row filter and the install lists refuse it too (the list prefilter\'s own impersonation check)', async () => {
     const impBoss = as(boss.id, { impersonation: { orgId: 'other-org' } } as never);
@@ -274,7 +274,7 @@ describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
   it('a member whose row is gone is refused on the next read (point query)', async () => {
     expect((await Q.app({}, { ref: app.id }, as(cook.id)))?.id).toBe(app.id);
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: cook.id } } });
-    await expect(Q.app({}, { ref: app.id }, as(cook.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(Q.app({}, { ref: app.id }, as(cook.id))).resolves.toBeNull();
     expect(await Q.resolveUrn(null, { urn: `hrn:app:${app.urn}` }, as(cook.id))).toBeNull();
     expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).not.toContain(app.id);
   });
@@ -319,7 +319,7 @@ describe('#5761 (viii) an outside owner-role member reads the manager\'s view', 
     expect((r.data as any).app).toEqual({ id: app.id, sessionTimeoutSeconds: null, aiProvider: null, memberCount: null });
     expect((await readApp('keys { id }', as(boss.id))).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
-    await expect(Q.app({}, { ref: app.id }, as(boss.id))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(Q.app({}, { ref: app.id }, as(boss.id))).resolves.toBeNull();
   });
 });
 

@@ -56,6 +56,8 @@ export interface GrantView {
   verifiedBy: string | null;
   signatureId: string | null;
   revokedAt: Date | null;
+  /** #8528: when the App secret the grant names was deleted (state SECRET_DELETED); null otherwise. A stamp on a grant the reader can already read, so every read carries it. */
+  secretDeletedAt: Date | null;
   /** #3711 (V56): the revoker and the holder's departure, filled ONLY on a manager's read ({@link listGrantsForManager}); undefined elsewhere. */
   revokedBy?: string | null;
   holderDepartedAt?: Date | null;
@@ -83,7 +85,7 @@ interface Row {
   requested_by_agent_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; use_count: number;
   reason: string; created_at: Date; activated_at: Date | null; verification_kind: string | null; verified_by: string | null;
-  signature_id: string | null; revoked_at: Date | null; revoked_by: string | null; holder_departed_at: Date | null; allows: boolean; state: GrantState;
+  signature_id: string | null; revoked_at: Date | null; revoked_by: string | null; holder_departed_at: Date | null; secret_deleted_at: Date | null; allows: boolean; state: GrantState;
   holder_departure_reason: DepartureReason | null;
 }
 
@@ -103,7 +105,7 @@ function view(r: Row, manager = false): GrantView {
     issuerUserId: r.issuer_user_id, requestedByUserId: r.requested_by_user_id, requestedByWorkerId: r.requested_by_worker_id,
     requestedBySessionId: r.requested_by_session_id, requestedByAgentId: r.requested_by_agent_id, startsAt: r.starts_at, expiresAt: r.expires_at, maxUses: r.max_uses,
     useCount: r.use_count, reason: r.reason, createdAt: r.created_at, activatedAt: r.activated_at, verificationKind: r.verification_kind,
-    verifiedBy: r.verified_by, signatureId: r.signature_id, revokedAt: r.revoked_at, allows: r.allows, state: r.state,
+    verifiedBy: r.verified_by, signatureId: r.signature_id, revokedAt: r.revoked_at, secretDeletedAt: r.secret_deleted_at, allows: r.allows, state: r.state,
     holderDepartureReason: r.holder_departed_at === null ? null : r.holder_departure_reason ?? REASON_NOT_RECORDED,
   };
 }
@@ -130,7 +132,7 @@ const COLUMNS = Prisma.sql`g.id, g.app_id, a.urn AS app_urn, g.user_id, g.agent_
   g.signature_id, g.revoked_at,
   -- #3711: the revoker is a person; an erased account reads null, as issuer_user_id does (read-side mapping, never written).
   (SELECT u.id FROM users u WHERE u.id = g.revoked_by AND u.deleted_at IS NULL) AS revoked_by,
-  g.holder_departed_at, g.holder_departure_reason, ${grantLiveSql('g')} AS allows, ${grantStateSql('g')} AS state`;
+  g.holder_departed_at, g.secret_deleted_at, g.holder_departure_reason, ${grantLiveSql('g')} AS allows, ${grantStateSql('g')} AS state`;
 
 /** The reader's grants, newest first. `take` 0 is count-only. The caller clamps `take` and `skip`. */
 export async function listGrantsForWorker(db: Db, reader: GrantReader, page: { take?: number; skip?: number }): Promise<{ items: GrantView[]; total: number }> {
