@@ -33,7 +33,7 @@ describe('amalit_get_nodes link cap, an inherited node (#2854)', () => {
   let openDoc: string;
   let closedDoc: string;
   let childUrn: string;
-  const call = (refs: string[]) => createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` })
+  const call = (refs: string[]) => createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` })
     .callTool('amalit_get_nodes', { refs }) as Promise<ToolResult>;
 
   beforeEach(async () => {
@@ -110,7 +110,7 @@ describe('amalit_get_nodes link cap, a branch-only read (#5412, #2854)', () => {
     const whole = await memory();
     await grant({ memory: branch.m.id, branch: 'docs' });
     await grant({ memory: whole.m.id });
-    const mcp = () => createTestableMcpServer({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+    const mcp = () => createTestableMcpServer({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
     const viaBranch = await mcp().callTool('amalit_get_nodes', { refs: [emitNodeUrnV2(branch.m.urn, 'docs')] }) as ToolResult;
     expect(viaBranch.isError).toBeFalsy();
     expect(text(viaBranch)).toContain('returned 1 node(s)');

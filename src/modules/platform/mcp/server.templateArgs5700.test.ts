@@ -29,8 +29,8 @@ let ownerId: string;
 let memId: string;
 let memUrn: string;
 
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: ownerId, clientId: `user:${ownerId}` });
-const auth = (): AuthContext => ({ userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: ownerId, clientId: `user:${ownerId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` });
 const nodeUrn = (loc: string): string => `hrn:node:${memUrn}:${loc}`;
 
 type Args = Record<string, unknown>;

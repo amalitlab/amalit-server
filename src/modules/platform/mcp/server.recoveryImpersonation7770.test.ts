@@ -25,16 +25,16 @@ describe('an impersonating administrator over MCP is refused recovery, and a pla
   const stillDeleted = async () => (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).deletedAt !== null;
 
   it('amalit_restore_node under impersonation is refused, changes nothing, and the same caller without it restores', async () => {
-    const imp = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}`, impersonation: { ...impersonation, actorUserId: adminId, orgId: 'imp-org' } });
+    const imp = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}`, impersonation: { ...impersonation, actorUserId: adminId, orgId: 'imp-org' } });
     expect(await imp.callTool('amalit_restore_node', { nodeRef: nodeId })).toMatchObject({ isError: true });
     expect(await stillDeleted()).toBe(true);
-    const plain = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
+    const plain = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });
     expect(JSON.parse(await plain.callToolText('amalit_restore_node', { nodeRef: nodeId }))).toMatchObject({ id: nodeId, deletedAt: null });
   });
   it('the recovery reads are refused under impersonation too', async () => {
-    const imp = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}`, impersonation: { ...impersonation, actorUserId: adminId, orgId: 'imp-org' } });
+    const imp = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}`, impersonation: { ...impersonation, actorUserId: adminId, orgId: 'imp-org' } });
     expect(await imp.callTool('amalit_get_recovery_node', { nodeRef: nodeId })).toMatchObject({ isError: true });
-    const plain = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
+    const plain = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });
     expect(JSON.parse(await plain.callToolText('amalit_get_recovery_node', { nodeRef: nodeId }))).toMatchObject({ id: nodeId });
   });
 });

@@ -978,7 +978,7 @@ export const commentMutations = {
     // concealed COMMENT_NOT_FOUND, so the resolution stays no-oracle.
     let id: string;
     try {
-      ({ id } = await resolveNodeRefForCaller(ctx, args.commentRef));
+      ({ id } = await resolveNodeRefForCaller(ctx, args.commentRef, undefined, { concealUnreadable: false }));
     } catch (error) {
       if (error instanceof NodeNotFoundError) throw commentMissing();
       throw error;

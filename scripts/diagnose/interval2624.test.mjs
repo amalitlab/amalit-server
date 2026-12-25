@@ -6,7 +6,7 @@
 // explicitly); the effective interval appears in config output; the slack derives from it; and a non-default
 // interval is pinned with a stale/abort control. The runner-level controls are in runner4448.test.mjs.
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -34,7 +34,7 @@ const preloadRows = (dir, sampleMs, aliveMs = 1300) => {
   const out = join(dir, 'samples.jsonl');
   const env = { ...process.env, DIAG_SAMPLES_PATH: out, DIAG_SNAPSHOT_DIR: '' };
   if (sampleMs === undefined) delete env.DIAG_SAMPLE_MS; else env.DIAG_SAMPLE_MS = sampleMs;
-  const r = spawnSync(process.execPath, ['--import', join(here, 'preload.mjs'), join(srv, 'index.ts')], { env, encoding: 'utf8', timeout: 20_000 });
+  const r = boundedSpawnSync(process.execPath, ['--import', join(here, 'preload.mjs'), join(srv, 'index.ts')], { env, timeout: 20_000 });
   expect(r.status, r.stderr).toBe(0);
   return readFileSync(out, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 };
@@ -61,7 +61,7 @@ test('an invalid container value records the default it falls back to, never a N
 /** validate-samples <file> --until <now>: exit status and the fixed line, for a file holding `text`. */
 const until = (text, now) => withDir((dir) => {
   const f = join(dir, 's.jsonl'); writeFileSync(f, text);
-  return spawnSync(process.execPath, [validator, f, '--until', String(now)], { encoding: 'utf8' });
+  return boundedSpawnSync(process.execPath, [validator, f, '--until', String(now)]);
 });
 const cfg = (ms) => JSON.stringify({ kind: 'config', sampleMs: ms });
 const sample = (at) => JSON.stringify({ kind: 'sample', at });
@@ -82,13 +82,13 @@ test('--until refuses a missing, empty, whitespace or non-decimal timestamp inst
   for (const bad of ['', ' ', '  ', '1e6', '-5', '0x10', '1.5', 'now']) {
     const r = withDir((dir) => {
       const f = join(dir, 's.jsonl'); writeFileSync(f, text);
-      return spawnSync(process.execPath, [validator, f, '--until', bad], { encoding: 'utf8' });
+      return boundedSpawnSync(process.execPath, [validator, f, '--until', bad]);
     });
     expect(r.status, JSON.stringify(bad)).toBe(5);
   }
   const missing = withDir((dir) => {
     const f = join(dir, 's.jsonl'); writeFileSync(f, text);
-    return spawnSync(process.execPath, [validator, f, '--until'], { encoding: 'utf8' });
+    return boundedSpawnSync(process.execPath, [validator, f, '--until']);
   });
   expect(missing.status).toBe(5);
 });

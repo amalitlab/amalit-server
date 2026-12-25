@@ -23,8 +23,8 @@ const ago = (h: number) => new Date(Date.now() - h * HOUR);
 let appId: string, otherAppId: string, agentId: string, orgId: string;
 let ownerId: string, orgAdminId: string, orgOwnerId: string, platformAdminId: string, memberId: string, outsiderId: string;
 let keyId: string;
-const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
-const keyCtx = (): Context => ({ db, appId, appKeyId: keyId, roles: [] });
+const ctx = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
+const keyCtx = (): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, roles: [] });
 
 const failure = async (p: Promise<unknown>) => {
   try { await p; return null; } catch (e) {

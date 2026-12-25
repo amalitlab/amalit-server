@@ -37,7 +37,7 @@ const TRACKER_EXPR = JSON.stringify({ or: [{ and: [{ in: ['github.com/acme', { v
 /** The task's own weight is its weight. */
 const OWN_WEIGHT_EXPR = JSON.stringify({ var: 'task.weight' });
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string };
 let admin: { id: string };

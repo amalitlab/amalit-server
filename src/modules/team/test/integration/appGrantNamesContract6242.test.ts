@@ -45,7 +45,7 @@ async function fixture() {
   return { holder, org, app, agent, worker, second };
 }
 beforeEach(async () => { await cleanDb(db); f = await fixture(); });
-const person = (): Context => ({ db, userId: f.holder.id, roles: ['READER'] });
+const person = (): Context => ({ workerCredential: null, db, userId: f.holder.id, roles: ['READER'] });
 
 /** One GraphQL operation as a client would send it: the real schema validation and the server's own error boundary (formatError). */
 async function run(query: string, variables: Record<string, unknown> = {}) {

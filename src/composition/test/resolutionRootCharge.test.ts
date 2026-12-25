@@ -17,7 +17,7 @@ import {
 
 let memoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ db, userId: reader.id, roles: [], workerCredential: null });
 const mk = (loc: string, content: string | null) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content } });
 

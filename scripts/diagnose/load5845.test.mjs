@@ -1,7 +1,7 @@
 // #5845: the active workload driven against sessionless /mcp, and the figures the L report reads. Injected clock, sleep and
 // fetchImpl; no server, stack or private anything is touched (run.sh is only run to its argument refusals).
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IN_FLIGHT_LIMIT_CODE, loadRecordOk, parseServingMode, run, shedOf, workloadValid } from './load.mjs';
@@ -190,7 +190,7 @@ test('the load-window line reduces only the samples inside the load window', () 
 });
 
 test('run.sh refuses a bad serving mode or bound before it reserves or stages anything', () => {
-  const sh = (env, workload = 'active') => spawnSync('bash', [join(here, 'run.sh'), 'diagtest', '1', '2', workload, '1'], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const sh = (env, workload = 'active') => boundedSpawnSync('bash', [join(here, 'run.sh'), 'diagtest', '1', '2', workload, '1'], { env: { ...process.env, ...env } });
   for (const [env, wl, msg] of [
     [{ DIAG_SERVING_MODE: 'stateless' }, 'active', /must be sessionful or sessionless/],
     [{ DIAG_SERVING_MODE: 'sessionless' }, 'held', /active workload only/],

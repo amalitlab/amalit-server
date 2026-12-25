@@ -24,7 +24,7 @@ let agent: { id: string };
 let systemMemory: { id: string };
 
 function adminCtx(userId?: string): Context {
-  return { db, roles: ['ADMIN'], userId: userId ?? adminUser.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: userId ?? adminUser.id };
 }
 
 beforeEach(async () => {

@@ -81,7 +81,7 @@ describe('the person-owned App door (appRef alone)', () => {
   const denied: Array<[string, () => Context]> = [
     ['an ordinary member', () => ctxOf(ordinary)],
     ['another user', () => ctxOf(stranger)],
-    ["the App's own key (no user)", () => ({ db, roles: [], appId: personApp.id }) as Context],
+    ["the App's own key (no user)", () => ({ workerCredential: null, db, roles: [], appId: personApp.id }) as Context],
     ['an impersonated session of the owner', () => ctxOf(owner, { impersonation: { sessionId: 's', actorUserId: admin.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) } } as never)],
     ['a run acting for the owner', () => ({ ...ctxOf(owner), clientId: 'run:abc', appId: personApp.id }) as Context],
     ['the owner as a non-admin outside any session (no user)', () => ctxOf(null)],

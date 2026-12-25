@@ -21,7 +21,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function gql(query: string, c: Context, variables?: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: c });

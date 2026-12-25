@@ -11,7 +11,7 @@ useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 
 
 let appId:string,userId:string;
 const T=Date.UTC(2026,10,1);
-const context=():Context=>({db,userId,roles:['READER']});
+const context=():Context=>({ workerCredential: null,db,userId,roles:['READER']});
 const event=(at:number)=>db.agentTeamEvent.create({data:{appId,type:'task.created',createdAt:new Date(at)}});
 const settle=()=>settleTeamEventHorizon(db);
 beforeEach(async()=>{

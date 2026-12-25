@@ -59,7 +59,7 @@ beforeEach(async () => {
   kit = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Kit', slug: 'kit' }, select: { id: true } });
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'orca1' }, select: { id: true } });
-  hostCtx = { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context;
+  hostCtx = { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context;
   await joinHostForKey(db, key.id, 'orca1');
   await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca One', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'glm' }] } }, hostCtx);

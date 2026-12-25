@@ -31,7 +31,7 @@ let edgeA: { id: string; loc: string };
 let agentA: { id: string; urn: string };
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 beforeEach(async () => {
   await cleanDb(db);

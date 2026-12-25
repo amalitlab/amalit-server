@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 function ctx(): Context {
-  return { db, userId: 'u1', roles: ['READER'] };
+  return { workerCredential: null, db, userId: 'u1', roles: ['READER'] };
 }
 
 describe('Worker.portalUrl (#1026)', () => {

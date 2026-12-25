@@ -338,9 +338,19 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   const entryReals = new Set();
   try { for (const e of readdirSync(realHome)) { try { entryReals.add(realpathSync(join(realHome, e))); } catch { /* a dangling entry has no real path */ } } }
   catch { /* the listing below reports it */ }
-  const shallow = bound.filter((forms) => forms.some((b) => entryReals.has(b) || homes.some((h) =>
-    (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h))));
-  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it, or contain${shallow.length === 1 ? 's' : ''} it` };
+  const atHome = (forms) => forms.some((b) => homes.some((h) => (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h)));
+  const shallow = bound.filter((forms) => atHome(forms) || forms.some((b) => entryReals.has(b)));
+  // #8280 item 4: the two refusals keep their own reasons: a path that IS (or contains) HOME or a direct entry of it, and one whose
+  // real path is a direct entry's real path (a HOME entry that is a link out resolves to it). The set of refused paths is the same as before the split.
+  if (shallow.length) {
+    const atHomeCount = shallow.filter(atHome).length, sameRealCount = shallow.length - atHomeCount;
+    const plural = (n, one, many) => `${n} bound path${n === 1 ? ' ' + one : 's ' + many}`;
+    const parts = [
+      atHomeCount && `${plural(atHomeCount, 'is', 'are')} the operator's home directory or a direct entry of it, or contain${atHomeCount === 1 ? 's' : ''} it`,
+      sameRealCount && `${plural(sameRealCount, 'resolves', 'resolve')} to the same real path as a direct entry of the operator's home directory`,
+    ].filter(Boolean);
+    return { ok: false, reason: `no execution boundary: ${parts.join('; ')}` };
+  }
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
   try { entries = readdirSync(realHome); }

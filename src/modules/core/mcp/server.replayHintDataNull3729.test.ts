@@ -21,6 +21,7 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 let admin: { id: string };
 let memory: { id: string; urn: string };
 const auth = (): AuthContext => ({
+  workerCredential: null,
   userId: admin.id,
   roles: ['ADMIN'],
   clientId: `user:${admin.id}`,

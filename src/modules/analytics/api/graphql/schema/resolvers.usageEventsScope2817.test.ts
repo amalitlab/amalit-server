@@ -184,11 +184,18 @@ describe('#2817 review — what an App key\'s resource read discloses', () => {
     expect(ids((await page({ nodeRef: `${pubMem.urn}:${n.loc}` }, asKey())).items)).toEqual([pub]);
   });
 
-  it('naming an exact node in a memory the key cannot read still answers nothing (no widening)', async () => {
+  it('naming an exact node in a memory the key cannot read answers as a missing node does (no widening)', async () => {
     const n = await db.node.create({ data: { id: generateId(), memoryId: memB.id, loc: 'b-node', name: 'B node' } });
     await db.usageEvent.create({ data: { ...ev({ userId: other.id, memoryId: memB.id, nodeLoc: n.loc }), nodeId: n.id } });
-    expect(await list({ nodeRef: n.id }, asKey())).toEqual([]);
-    expect(await page({ nodeRef: n.id }, asKey())).toEqual({ items: [], total: 0, hasMore: false });
+    const answer = async (run: () => Promise<unknown>) => run().then(() => 'resolved', (e: Error) => e.message.replaceAll(n.id, '<ref>'));
+    const gone = generateId();
+    const missingAnswer = async (run: () => Promise<unknown>) => run().then(() => 'resolved', (e: Error) => e.message.replaceAll(gone, '<ref>'));
+    const missingList = await missingAnswer(() => list({ nodeRef: gone }, asKey()));
+    expect(missingList).not.toBe('resolved');
+    expect(await answer(() => list({ nodeRef: n.id }, asKey()))).toBe(missingList);
+    const missingPage = await missingAnswer(() => page({ nodeRef: gone }, asKey()));
+    expect(missingPage).not.toBe('resolved');
+    expect(await answer(() => page({ nodeRef: n.id }, asKey()))).toBe(missingPage);
   });
 });
 

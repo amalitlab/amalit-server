@@ -64,6 +64,7 @@ async function makeOrgWithMember(userId: string, role: 'OWNER' | 'ADMIN' | 'READ
 /** Context for a user credential (JWT-shaped: userId + global roles). */
 function userCtx(user: { id: string; roles?: string[] }): Context {
   return {
+    workerCredential: null,
     db,
     userId: user.id,
     roles: (user.roles ?? ['READER']) as Context['roles'],
@@ -154,7 +155,7 @@ describe('Mutation.deleteUser — self-delete happy path (org-less user)', () =>
 
     // Deleted users no longer authenticate (middleware keys on deletedAt +
     // revokedAt) — the exact contract the iOS app relies on post-deletion.
-    expect(await credentialContextOf(bearerReq(rawKey), db)).toEqual({});
+    expect(await credentialContextOf(bearerReq(rawKey), db)).toEqual({ workerCredential: null });
   });
 
   it('a still-valid JWT of the deleted user stops authenticating immediately', async () => {
@@ -167,7 +168,7 @@ describe('Mutation.deleteUser — self-delete happy path (org-less user)', () =>
 
     await resolvers.Mutation.deleteUser({}, {}, userCtx(user));
 
-    expect(await credentialContextOf(bearerReq(jwt), db)).toEqual({});
+    expect(await credentialContextOf(bearerReq(jwt), db)).toEqual({ workerCredential: null });
   });
 });
 
@@ -401,7 +402,7 @@ describe('Mutation.deleteUser — authorization', () => {
   });
 
   it('App-key caller → UNAUTHENTICATED', async () => {
-    const appKeyCtx: Context = { db, appId: generateId(), roles: [] };
+    const appKeyCtx: Context = { workerCredential: null, db, appId: generateId(), roles: [] };
     try {
       await resolvers.Mutation.deleteUser({}, {}, appKeyCtx);
       throw new Error('expected deleteUser to throw');

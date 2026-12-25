@@ -12,7 +12,7 @@
 import { GraphQLError } from 'graphql';
 import { composeGrantUrn } from '../../entityRef/grantRef.js';
 import { listGrantsForRunAgent, type GrantView } from '../../grants/read.js';
-import { GrantCreateRefusal } from '../../grants/create.js';
+import { GrantCreateRefusal, MAX_GRANT_USES_TEXT } from '../../grants/create.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { RUN_UNREACHED_ACTIONS } from '../../grants/actions.js';
 import { createGrantForRun } from '../../../api/graphql/schema/resolvers.grantCreate.js';
@@ -93,14 +93,15 @@ export const amalitCreateGrant: RunToolDef = {
   name: 'amalit_create_grant', cost: 1,
   description: 'Ask for a grant for THIS agent in THIS App. The grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. ' +
     'Name the action, its values (exactly the action\'s declared parameters), and a reason that tells the signer why. Optionally give startsAt, expiresAt (ISO date-times) and maxUses. ' +
-    'You cannot name another holder or App, nor ask for an act described in words (act.described: only a worker can use one). Never put a secret in values or reason. Costs one action.',
+    'You cannot name another holder or App, nor ask for an act described in words (act.described: only a worker can use one). Never put a secret in values or reason. ' +
+    'If this agent already has 50 pending grants from runs in this App, or the App has 500, the ask is refused GRANT_LIMIT_REACHED: withdraw one you no longer need first. Costs one action.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'values', 'reason'], properties: {
     action: { type: 'string', description: 'A registered grant action, e.g. schedule.create.' },
     values: { type: 'object', description: 'The action\'s declared parameters, each with a value.' },
     reason: { type: 'string', description: 'Why the grant is needed, shown to the person who signs.' },
     startsAt: { type: 'string', description: 'ISO date-time the grant starts.' },
     expiresAt: { type: 'string', description: 'ISO date-time the grant expires.' },
-    maxUses: { type: 'integer', minimum: 1, description: 'The most times the grant may be used.' },
+    maxUses: { type: 'integer', minimum: 1, description: `The most times the grant may be used: a positive integer, at most ${MAX_GRANT_USES_TEXT} (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE).` },
   } },
   execute: async (ctx, args) => {
     const { run, principal } = ctx;

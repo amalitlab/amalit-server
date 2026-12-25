@@ -497,7 +497,7 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
 });
 
 describe('#6360 MCP node writes', () => {
-  const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+  const mcp = () => createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
   const tool = async (name: string, args: Record<string, unknown>) => {
     const r = await mcp().callTool(name, { ...args, session: sessionId }) as { content: Array<{ text: string }>; isError?: boolean };
     return { isError: r.isError === true, text: r.content.map((c) => c.text).join('\n') };
@@ -594,7 +594,7 @@ describe('#6360 MCP node writes', () => {
 describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
   /** Who reads which task, answered by each door for one user key principal. */
   async function answers(userId: string, who: Who, task: string, loc: string): Promise<{ graphql: boolean; mcp: boolean }> {
-    const mcp = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
     const g = await gql(who, UPDATE, { input: { memoryRef: notesId, loc, content: 'by graphql', authoredWith: claim(task) } });
     if (g.errors) expect(codeOf(g)).toBe('TASK_USED_NOT_IN_LIST');
     const m = await mcp.callTool('amalit_update_node', {
@@ -634,7 +634,7 @@ describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
 });
 
 describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)', () => {
-  const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+  const mcp = () => createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
 
   it('the overwrite snapshot of a tombstone (takeOverwriteSnapshot in createNode, and amalit_create_node) carries the claim', async () => {
     const gone = async (loc: string) => {
@@ -657,7 +657,7 @@ describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)'
 
 describe('#6360 amalit_move_node is outside the slice (Jamir P2)', () => {
   const move = async (from: string, to: string, extra: Record<string, unknown>) => {
-    const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
     const r = await mcp.callTool('amalit_move_node', {
       urn: `hrn:node:${ORG}:notes:${from}`, targetUrn: `hrn:node:${ORG}:notes:${to}`, session: sessionId, ...extra,
     }) as { isError?: boolean; content: Array<{ text: string }> };
@@ -685,7 +685,7 @@ describe('#6360 amalit_move_node is outside the slice (Jamir P2)', () => {
 
   it('takes the compare-only claim and stores no updatedUsing', async () => {
     await seeded('mv');
-    const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
     const r = await mcp.callTool('amalit_move_node', {
       urn: `hrn:node:${ORG}:notes:mv`, targetUrn: `hrn:node:${ORG}:notes:mv2`, authoredWith: { task: listedId, revision: 1 }, session: sessionId,
     }) as { isError?: boolean; content: Array<{ text: string }> };

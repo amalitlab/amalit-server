@@ -235,7 +235,7 @@ describe('#3509 OVERDUE is measured from a delivered wake', () => {
 });
 
 describe('#3509 the response column and the acknowledgement write path', () => {
-  const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
+  const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
   const proof = (tickerId: string, k: number, issuedAt: number, wakeKey: string) => signWakeProof({
     v: 3, kind: 'wake-proof', appId: app.id, workerId: worker.id, requester: { userId: user.id },
     channels: [], ticks: [{ tickerId, k }], tasks: [], exempt: false, issuedAt, wakeKey,

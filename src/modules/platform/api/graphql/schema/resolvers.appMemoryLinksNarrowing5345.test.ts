@@ -36,8 +36,8 @@ let orgApp: { id: string }; // the org's App
 let userApp: { id: string }; // otto's App
 
 const asUser = (userId: string): Context => ({ db, userId, roles: [] } as unknown as Context);
-const keyAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` } as AuthContext);
-const runAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: 'run:r1' } as AuthContext);
+const keyAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: `app:${appId}` } as AuthContext);
+const runAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: 'run:r1' } as AuthContext);
 const keyCtx = (appId: string, auth: AuthContext = keyAuth(appId)): Context => ({ db, ...auth } as unknown as Context);
 /** #5321: a pure key of `appId` holding the `grant:read` scope (what a `memory.read` grant needs to reach a key). */
 async function scopedKey(appId: string): Promise<AuthContext> {

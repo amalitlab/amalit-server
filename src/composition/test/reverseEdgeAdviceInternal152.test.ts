@@ -28,7 +28,7 @@ let server: ApolloServer<Context>;
 
 const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
-  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+  return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
 const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
 const edgeUrnOf = (loc: string) => `hrn:edge:${short(memoryUrn)}:${loc}`;
@@ -51,8 +51,8 @@ const otherAppsMemory = async () => (await db.memory.create({ data: {
 type Caller = 'plain' | 'app-selected';
 const gqlCtx = async (who: Caller): Promise<Context> => who === 'plain' ? ownerCtx() : { ...(await ownerCtx()), appId, clientId: `app:${appId}` };
 const mcpClient = (who: Caller) => createTestableMcpServer(who === 'plain'
-  ? { userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` }
-  : { userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never);
+  ? { workerCredential: null, userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` }
+  : { workerCredential: null, userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never);
 
 /** Each writer saves b→a (the reverse of the existing a→b) and returns the named reverse links it was advised of. */
 const WRITERS: Array<[string, (who: Caller) => Promise<string>]> = [

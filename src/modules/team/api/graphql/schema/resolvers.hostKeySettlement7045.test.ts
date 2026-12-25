@@ -25,7 +25,7 @@ let w: World;
 let manager: { id: string };
 let keyId: string;
 
-const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
+const ctxFor = (): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
 const rows = async () =>
   (await db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: [{ usedAt: 'asc' }, { id: 'asc' }] })).map((r) => [r.action, r.count, r.refusedCode]);
 const store = () => ({ doorRecorded: false, txRows: [], settles: true });

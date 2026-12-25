@@ -21,7 +21,7 @@ import { testRunAgentId } from '../../../test/runAgent.js';
 const R = resolvers.AppRun as any;
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 let orgA: { id: string; urn: string };
 let orgB: { id: string; urn: string };

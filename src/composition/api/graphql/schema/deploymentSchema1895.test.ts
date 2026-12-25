@@ -36,7 +36,7 @@ describe('#1895 off-state discovery and execution', () => {
     expect(surface.resolvers.Node).not.toHaveProperty('signatureStatus');
     expect(surface.resolvers.Node).not.toHaveProperty('signingRequests');
     expect(surface.resolvers.Node).not.toHaveProperty('signingRequestsPage');
-    const mcp = createTestableMcpServer({ roles: [] });
+    const mcp = createTestableMcpServer({ workerCredential: null, roles: [] });
     for (const name of tools) {
       expect(mcp.toolNames()).not.toContain(name);
       await expect(mcp.callToolText(name, {})).rejects.toThrow(`Tool not registered: ${name}`);
@@ -50,7 +50,7 @@ describe('#1895 off-state discovery and execution', () => {
     const schema = buildSchema(deploymentSchema().typeDefs);
     expect(schema.getQueryType()?.getFields()).toHaveProperty('signingRequest');
     expect(schema.getMutationType()?.getFields()).toHaveProperty('requestNodeSignature');
-    const mcp = createTestableMcpServer({ roles: [] });
+    const mcp = createTestableMcpServer({ workerCredential: null, roles: [] });
     expect(mcp.toolNames()).toEqual(expect.arrayContaining(tools));
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
     expect(signingSurfacePolicy()).toEqual({ signing: true, registration: true });

@@ -202,7 +202,7 @@ describe('#3401 refusals answer as an unknown memory on both surfaces', () => {
       const mem = await sessionMemory({ cls, appId: null });
       await expectRefused(keyAuth(await session(mem.id)), mem);
       // Its owner still reads it directly, with no App.
-      const owner = { userId: mia, roles: [] } as AuthContext;
+      const owner = { workerCredential: null, userId: mia, roles: [] } as AuthContext;
       expect(await canReadMemory(db, owner, mem.id)).toBe(true);
       expect((await getAccessibleMemoryIds({ db, ...owner } as unknown as Context)).includes(mem.id)).toBe(true);
     });
@@ -321,6 +321,6 @@ describe('#3401 controls: writes and the user path are unchanged', () => {
 
   it('the owner reads her own session memory directly through the App', async () => {
     const mem = await sessionMemory({ cls: 'personal' });
-    expect(await canReadMemory(db, { userId: mia, appId: appX, roles: [] } as AuthContext, mem.id)).toBe(true);
+    expect(await canReadMemory(db, { workerCredential: null, userId: mia, appId: appX, roles: [] } as AuthContext, mem.id)).toBe(true);
   });
 });

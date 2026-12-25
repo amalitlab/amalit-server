@@ -31,7 +31,7 @@ let org: { id: string; urn: string };
 let reader: string;
 let kb: { id: string; urn: string };
 let sysMem: { id: string };
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 const mcp = () => createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` } as never);
 const locsOf = (res: { hits: Array<{ node: { loc: string } }> }) => res.hits.map((h) => h.node.loc).sort();
 const find = (args: Record<string, unknown>) => Q.findNodes(null, { limit: 100, ...args }, ctx());

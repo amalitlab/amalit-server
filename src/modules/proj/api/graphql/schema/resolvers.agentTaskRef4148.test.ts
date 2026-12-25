@@ -37,7 +37,7 @@ const T = (resolvers as any).AgentTask as Record<string, (t: any, a: unknown, c:
 let api: ApolloServer<Context>;
 let user: { id: string }; let app: { id: string; urn: string };
 let parent: { id: string }; let child: { id: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 
 async function run(query: string, variables: Record<string, unknown> = {}) {
   const res = await api.executeOperation({ query, variables }, { contextValue: ctx() });

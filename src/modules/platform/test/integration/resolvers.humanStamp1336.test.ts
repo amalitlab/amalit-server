@@ -23,7 +23,7 @@ let otherUserId: string;
 let memoryId: string;
 let taskId: string;
 let configId: string;
-const ctx = (): Context => ({ db, roles: [], userId }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, roles: [], userId }) as Context;
 const portal = (): Context => ({ ...ctx(), portalHumanUserId: userId }) as Context;
 const claim = () => ({ task: taskId, revision: 1 });
 const create = (loc: string, extra: Record<string, unknown> = {}, c: Context = ctx()) =>
@@ -154,7 +154,7 @@ describe('#1336 carry and clear sites never mint', () => {
 describe('#1336 paired controls and read side', () => {
   it('a portal user with no write access is refused as before and mints nothing', async () => {
     await create('a', { authoredWith: claim() });
-    const outsider = { db, roles: [], userId: otherUserId, portalHumanUserId: otherUserId } as Context;
+    const outsider = { workerCredential: null, db, roles: [], userId: otherUserId, portalHumanUserId: otherUserId } as Context;
     await update('a', { content: 'nope' }, outsider).then(() => { throw new Error('expected refusal'); }, () => undefined);
     expect(await stored('a')).toMatchObject({ content: 'body', authorshipKind: 'TASK', authoredByHuman: null });
   });
@@ -166,7 +166,7 @@ describe('#1336 paired controls and read side', () => {
     });
     await update('a', { content: 'by hand' }, portal());
     const current = await stored('a');
-    const reader = { db, roles: [], userId } as Context;
+    const reader = { workerCredential: null, db, roles: [], userId } as Context;
     expect((await typeResolvers.Node.authorship(current as never, null, reader))).toMatchObject({
       kind: 'HUMAN', taskRef: null, taskRevision: null, human: { handle: 'human-admin' },
     });

@@ -161,7 +161,7 @@ describe('memoryUsageSummary access control (#250)', () => {
 
   it('a caller with no role is rejected by the READER gate', async () => {
     await expect(
-      resolvers.Query.memoryUsageSummary(null, { memoryRef: memory.id }, { db, roles: [] } as Context),
+      resolvers.Query.memoryUsageSummary(null, { memoryRef: memory.id }, { workerCredential: null, db, roles: [] } as Context),
     ).rejects.toThrow('Forbidden');
   });
 });

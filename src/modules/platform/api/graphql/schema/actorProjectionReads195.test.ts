@@ -253,7 +253,7 @@ describe('hadron-internal#195 Question actors: each id goes with its gated ref',
     const del = await db.app.findFirstOrThrow({ where: { name: 'AppDel' } });
     expect(await loadCommentActor({ ...ctxOf.member }, 'app', del.id)).toBeNull();
     expect(await loadCommentActor({ ...ctxOf.admin }, 'app', del.id)).toBeNull();
-    expect(await loadCommentActor({ db, appId: del.id }, 'app', del.id)).toBeNull();
+    expect(await loadCommentActor({ workerCredential: null, db, appId: del.id }, 'app', del.id)).toBeNull();
   });
 });
 
@@ -264,7 +264,7 @@ describe('hadron-internal#195 the previous session and the handoff author', () =
     // An App member who is not an org member sees the continuity (App participation) and fails the session read.
     const participant = await db.user.create({ data: { id: generateId(), githubId: 195_777_000 + Math.floor(Math.random() * 999), githubUsername: `part-${ids.node.slice(-6)}`, handle: `part-${ids.node.slice(-6)}`, name: 'p', roles: ['READER'] } });
     await db.appMember.create({ data: { appId: ids.orgApp, userId: participant.id, role: 'member' } });
-    const c = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+    const c = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
     const q = `query($r:ID!){ worker(ref:$r){ continuity { status previousSession { id } } } }`;
     const read = async (who: Context) => {
       const r = await api.executeOperation({ query: q, variables: { r: ids.liveWorker } }, { contextValue: who });
@@ -276,7 +276,7 @@ describe('hadron-internal#195 the previous session and the handoff author', () =
     await db.orgMember.create({ data: { id: generateId(), organizationId: ids.orgH, userId: contributor.id, role: 'CONTRIBUTOR' } });
     const asParticipant = await read(c(participant.id));
     const asContributor = await read(c(contributor.id));
-    const asKey = await read({ db, appId: ids.orgApp });
+    const asKey = await read({ workerCredential: null, db, appId: ids.orgApp });
     for (const r of [asContributor, asKey]) {
       expect(r.errors).toBeUndefined();
       expect((r.data as any)?.worker?.continuity?.previousSession?.id).toBe(ids.sessionOfApp);

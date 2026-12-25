@@ -11,7 +11,7 @@ let dependencyOrg: { id: string; urn: string };
 let installerAdmin: { id: string };
 
 function ctx(): Context {
-  return { db, userId: installerAdmin.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: installerAdmin.id, roles: ['READER'] };
 }
 
 async function agent(org: { id: string; urn: string }, slug: string, visibility: 'PUBLIC' | 'ORGANIZATION') {

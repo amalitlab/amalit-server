@@ -128,7 +128,7 @@ export async function systemMemoryReadGrants(
  */
 async function installMemoryGrants(
   db: DbClient,
-  principal: { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null },
+  principal: { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null; workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null },
   memory: { id: string; class: string; appId: string | null; installOfAgentId: string | null; isInstallMemory: boolean; organizationId: string | null; ownerUserId: string | null },
 ): Promise<GrantWithCaps[]> {
   const audience = await installMemoryAudience(db, principal, memory);

@@ -18,7 +18,7 @@ const consentRequired = { extensions: { code: 'MERGE_CONSENT_REQUIRED' } };
 
 /** An ordinary person's unbound sign-in JWT context: no platform role. */
 const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
-  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+  ({ workerCredential: null, db, userId, roles: ['READER'], signInCredential: true, ...extra });
 const freshLogin = async (proof: string, userId: string): Promise<AuthRequest> => {
   const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
   return person(userId, { login: { at: c.createdAt.getTime(), method: 'email' } });

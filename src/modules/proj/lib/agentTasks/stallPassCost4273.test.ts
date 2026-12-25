@@ -28,7 +28,7 @@ import { evaluateStalls, loadStallInputs, raiseStallAlarm, stallCandidates, STAL
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
 
 let appId: string;

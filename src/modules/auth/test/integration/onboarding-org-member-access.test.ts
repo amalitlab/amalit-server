@@ -30,11 +30,11 @@ let fx: Fx;
 // Org member, NO AppMember, NO platform roles, NO active App — the
 // freshly-onboarded shape. appId/sessionId intentionally absent.
 function memberAuth(): AuthContext {
-  return { userId: fx.member.id, roles: [], clientId: `user:${fx.member.id}` };
+  return { workerCredential: null, userId: fx.member.id, roles: [], clientId: `user:${fx.member.id}` };
 }
 // A user on the platform but NOT in the org — the negative control.
 function outsiderAuth(): AuthContext {
-  return { userId: fx.outsider.id, roles: [], clientId: `user:${fx.outsider.id}` };
+  return { workerCredential: null, userId: fx.outsider.id, roles: [], clientId: `user:${fx.outsider.id}` };
 }
 
 beforeEach(async () => {
@@ -51,7 +51,7 @@ beforeEach(async () => {
 
   // Org-owned knowledge memory with one readable node. Created by an ADMIN ctx
   // so the mutation's own authz passes; access under test is the MEMBER's.
-  const adminCtx: Context = { db, roles: ['ADMIN'], userId: member.id };
+  const adminCtx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: member.id };
   const memory = await resolvers.Mutation.createMemory(
     {},
     { orgRef: org.id, name: 'mmdata' },

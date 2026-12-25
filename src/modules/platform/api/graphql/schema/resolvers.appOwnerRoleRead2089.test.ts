@@ -130,7 +130,7 @@ describe('#2089 parent admission — Query.app', () => {
   });
 
   it('refuses a pure App key (no new arm for credentials)', async () => {
-    await expect(eager({ db, appId: app.id, roles: [] } as Context)).resolves.toBeNull();
+    await expect(eager({ workerCredential: null, db, appId: app.id, roles: [] } as Context)).resolves.toBeNull();
   });
 
   it('uses CURRENT membership: a demoted owner-role member loses the roster on the very next read, a removed one is refused', async () => {

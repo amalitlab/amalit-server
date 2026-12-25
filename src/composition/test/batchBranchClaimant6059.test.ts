@@ -27,7 +27,7 @@ let readableId: string;
 let names: string[];
 
 const at = (addr: string) => `hrn:node:${addr}:docs`;
-const mcp = () => createTestableMcpServer({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const mcp = () => createTestableMcpServer({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function batch(refs: string[]): Promise<string> {
   try {
     return JSON.stringify(await mcp().callToolText('amalit_get_nodes', { refs }));

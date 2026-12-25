@@ -27,7 +27,7 @@ let taskUrn: string;
 let entryUrn: string;
 let targetMemoryId: string;
 
-const ctx = (userId = adminId): Context => ({ db, roles: ['READER'], userId, clientId: `user:${userId}` });
+const ctx = (userId = adminId): Context => ({ workerCredential: null, db, roles: ['READER'], userId, clientId: `user:${userId}` });
 const reserved = (p: Promise<unknown>, path: string) =>
   p.then(
     () => { throw new Error(`expected RUN_INPUT_KEY_RESERVED at ${path}`); },

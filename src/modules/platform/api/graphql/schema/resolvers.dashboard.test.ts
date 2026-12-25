@@ -28,7 +28,7 @@ const M = resolvers.Mutation as any;
 
 let user: { id: string };
 let other: { id: string };
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** The full placement shape the portal always sends (span/rowSpan are non-null). */
 const w = (over: Record<string, unknown> = {}) => ({
@@ -340,7 +340,7 @@ describe('dashboardWidgetData — combined data', () => {
         name: 'dw-agent-admin-own',
       },
     });
-    const adminCtx: Context = { db, userId: user.id, roles: ['ADMIN'] };
+    const adminCtx: Context = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
     await M.setDashboardWidgets(null, { widgets: [w({ type: 'AGENT_STATS' })] }, adminCtx);
 
     const data = await Q.dashboardWidgetData(null, {}, adminCtx);

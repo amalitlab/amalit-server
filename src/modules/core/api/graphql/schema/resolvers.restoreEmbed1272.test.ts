@@ -38,7 +38,7 @@ let nodeId: string;
 let priorId: string;
 
 function ownerCtx(): Context {
-  return { db, roles: ['READER'], userId: owner.id };
+  return { workerCredential: null, db, roles: ['READER'], userId: owner.id };
 }
 
 /** encryptMemory refuses an indexed memory without an inversion ack; turn the index off first. */

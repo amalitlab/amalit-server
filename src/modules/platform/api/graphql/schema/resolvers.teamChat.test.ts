@@ -39,7 +39,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -842,7 +842,7 @@ describe('teamChatMessages — pagination + sinceSeq', () => {
       data: { id: generateId(), organizationId: org.id, name: 'Fresh App', urn: `${org.urn}:fresh` },
     });
     const page = await Q.teamChatMessages({}, { appRef: app2.id }, ctx(admin.id));
-    expect(page).toEqual({ items: [], total: 0 });
+    expect(page).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
   });
 });
 
@@ -943,7 +943,7 @@ describe('auth matrix — one case per principal shape', () => {
     // Gate check via read (no bootstrap on reads): owner gets the empty page,
     // anyone else — even a platform org admin — is refused.
     const page = await Q.teamChatMessages({}, { appRef: userApp.id }, ctx(owner.id));
-    expect(page).toEqual({ items: [], total: 0 });
+    expect(page).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
     await expectCode(Q.teamChatMessages({}, { appRef: userApp.id }, ctx(admin.id)), 'APP_NOT_FOUND');
   });
 });
