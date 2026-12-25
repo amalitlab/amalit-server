@@ -275,7 +275,7 @@ describe('#8502 the worker setup file', () => {
   // the flag set; the e2e script scripts/test-harness/keep-failed-clone-check.sh runs a passing file for the same reason).
   it('takes a destructuring pattern first in both hooks', () => {
     expect(setup).toMatch(/beforeEach\(\(\{ onTestFailed \}\)/);
-    expect(setup).toMatch(/afterAll\(\(\{\}, suite\)/);
+    expect(setup).toMatch(/afterAll\(async \(\{\}, suite\) => \{ if \(failed\(suite as unknown as Task\)\) await mark\(\)/);
   });
   it('registers nothing without the flag, and is listed in vitest.config.ts', () => {
     expect(setup).toMatch(/if \(PARALLEL_DBS && keepFailedCloneEnabled\(\)\) \{/);
