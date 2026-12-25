@@ -13,7 +13,7 @@ export interface MemberAppCaller {
   membershipReadsCache?: MembershipReads;
 }
 
-export async function selectMemberApp(ctx: MemberAppCaller, agentId: string) {
+export async function selectMemberApp(ctx: MemberAppCaller, agentId: string, opts: { refuseUnavailable?: boolean } = {}) {
   if (!ctx.userId) return null;
   const participation = await participantAppWhere(ctx.db, ctx, { includeMemberships: true });
   const apps = participation ? await ctx.db.app.findMany({
@@ -24,6 +24,8 @@ export async function selectMemberApp(ctx: MemberAppCaller, agentId: string) {
   }) : [];
   const licensed = await activeAppInstallLicenseIdsForAgent(ctx.db, agentId, apps.map(a => a.id));
   const eligible = apps.filter(a => licensed.has(a.id));
+  // A caller that names an App and finds it unavailable is refused, unless the door has refusals of its own (startChat's).
+  if (ctx.appId && !eligible.length && opts.refuseUnavailable === false) return null;
   if (ctx.appId && !eligible.length) throw new GraphQLError('The selected App is unavailable.', { extensions: { code: 'FORBIDDEN' } });
   if (eligible.length > 1) throw new GraphQLError('Select an App before continuing.', {
     extensions: { code: 'APP_SELECTION_REQUIRED', eligibleApps: eligible.map(({ id, urn, name }) => ({ id, urn, name })) },

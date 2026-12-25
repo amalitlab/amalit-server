@@ -2,6 +2,7 @@ import { readSentByApp } from './appKeyChatTurn.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { readChatEngineStates } from '../../../lib/chatRootEngineState.js';
 import { readChatCounters } from '../../../lib/chatRootCounters.js';
+import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { chatChosenByAgentWhere, legacyChatHomeAgents } from '../../../lib/chatHomeAgent.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
@@ -67,15 +68,12 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // enforced at the query layer (no application-side post-filter).
   const readableMemoryIds: string[] = [];
 
-  // An App member holding (internal#5) is the caller's own holding in that App; the No-App per-user home is the
-  // separately scoped path, so an App's rows are never read through it.
+  // An App member holding (internal#5) is the caller's own holding in that App; every other memory is main's rule: the
+  // caller's own memory for this Agent (a per-Agent personal home or an App session memory).
   const personalMemories = await ctx.db.memory.findMany({
     where: { deletedAt: null, OR: [
       { userId: ctx.userId, appMemberHolding: true, ...(ctx.appId ? { appId: ctx.appId } : {}) },
-      { appId: null, userMemoryOfAgentId: resolvedAgentId, OR: [
-        { class: { in: ['personal', 'private'] }, userId: ctx.userId },
-        { class: { notIn: ['personal', 'private'] }, createdBy: ctx.userId },
-      ] },
+      { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId },
     ] }, select: { id: true },
   });
   readableMemoryIds.push(...personalMemories.map(m => m.id));
@@ -130,7 +128,11 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
     deletedAt: null,
     OR: [
       groupMemberMemoryWhere(ctx.userId),
-      { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+      {
+        class: { in: ['personal', 'private'] as never }, userId: ctx.userId,
+        // internal#5: a member holding is the caller's in ONE App; under a selected App another App's holding is not listed.
+        ...(ctx.appId ? { OR: [{ appMemberHolding: false }, { appId: ctx.appId }] } : {}),
+      },
     ],
   };
 
@@ -226,6 +228,12 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
         orderBy: [{ seq: 'asc' as const }, { createdAt: 'asc' as const }, { loc: 'asc' as const }],
         select: { content: true },
       });
+      // An encrypted home's first message is plaintext only under the session's key; without one the chat keeps no title.
+      const homeEnc = await getMemoryEncryptionInfo(ctx.db, top.memoryId);
+      if (firstMsg && homeEnc.isEncrypted) {
+        const key = sessionKeyCache.getByMemoryId(top.memoryId);
+        return [top.loc, key ? decryptNodeFieldsWithKey(firstMsg, key).content ?? null : null] as const;
+      }
       return [top.loc, firstMsg?.content ?? null] as const;
     }),
   );

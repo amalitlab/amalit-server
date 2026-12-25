@@ -724,11 +724,11 @@ describe('encryptMemory', () => {
 
 describe('linkMemoryToUser with encryption', () => {
   it('refuses encrypted promotion over an existing canonical holding without touching the anonymous row', async () => {
-    const registered=await resolvers.Mutation.startAgentSession({}, {agentId:agent.id,externalUserId:'existing-member'},appCtx(plaintextApp.id));
-    const anon=await resolvers.Mutation.startAgentSession({}, {agentId:agent.id},appCtx(plaintextApp.id));
+    const registered=await resolvers.Mutation.startAgentSession({}, {agentRef:agent.id,externalUserId:'existing-member'},appCtx(plaintextApp.id));
+    const anon=await resolvers.Mutation.startAgentSession({}, {agentRef:agent.id},appCtx(plaintextApp.id));
     const before=await db.memory.findUniqueOrThrow({where:{id:anon.memoryId!}});
     await expect(withTestOperationKey(generateDataKey().raw.toString('base64'),plaintextApp.id,()=>resolvers.Mutation.linkMemoryToUser(
-      {},{memoryId:anon.memoryId!,externalUserId:'existing-member'},appCtx(plaintextApp.id),
+      {},{memoryRef:anon.memoryId!,externalUserId:'existing-member'},appCtx(plaintextApp.id),
     ))).rejects.toMatchObject({extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
     expect(await db.memory.findUniqueOrThrow({where:{id:anon.memoryId!}})).toMatchObject({urn:before.urn,isEncrypted:false,userId:null,appMemberHolding:false});
     expect((await db.memory.findUniqueOrThrow({where:{id:registered.memoryId!}})).appMemberHolding).toBe(true);
@@ -841,11 +841,11 @@ describe('linkMemoryToUser with encryption', () => {
     expect(mem?.class).toBe('private');
     expect(mem?.userId).toBeTruthy();
     const resumed = await withTestOperationKey(key, plaintextApp.id, () => resolvers.Mutation.startAgentSession(
-      {}, { agentId: agent.id, externalUserId: 'mm-registered' }, appCtx(plaintextApp.id),
+      {}, { agentRef: agent.id, externalUserId: 'mm-registered' }, appCtx(plaintextApp.id),
     ));
     expect(resumed.memoryId).toBe(anonSession.memoryId);
     await expect(withTestOperationKey(generateDataKey().raw.toString('base64'),plaintextApp.id,()=>resolvers.Mutation.startAgentSession(
-      {},{agentId:agent.id,externalUserId:'mm-registered'},appCtx(plaintextApp.id),
+      {},{agentRef:agent.id,externalUserId:'mm-registered'},appCtx(plaintextApp.id),
     ))).rejects.toMatchObject({extensions:{code:'WRONG_KEY'}});
     expect(mem?.appMemberHolding).toBe(true);
 
@@ -882,10 +882,10 @@ describe('linkMemoryToUser with encryption', () => {
 });
 
 it('refuses a SECRET session over an existing plaintext canonical holding',async()=>{
- const first=await resolvers.Mutation.startAgentSession({}, {agentId:agent.id,externalUserId:'mode-switch'},appCtx(plaintextApp.id));
+ const first=await resolvers.Mutation.startAgentSession({}, {agentRef:agent.id,externalUserId:'mode-switch'},appCtx(plaintextApp.id));
  await db.app.update({where:{id:plaintextApp.id},data:{identifyUserMethod:'SECRET'}});
  await expect(withTestOperationKey(generateDataKey().raw.toString('base64'),plaintextApp.id,()=>resolvers.Mutation.startAgentSession(
-  {},{agentId:agent.id,externalUserId:'mode-switch'},appCtx(plaintextApp.id),
+  {},{agentRef:agent.id,externalUserId:'mode-switch'},appCtx(plaintextApp.id),
  ))).rejects.toMatchObject({extensions:{code:'APP_MEMBER_HOLDING_ENCRYPTION_CONFLICT'}});
  expect((await db.memory.findUniqueOrThrow({where:{id:first.memoryId!}})).isEncrypted).toBe(false);
 });

@@ -136,7 +136,7 @@ describe('#5380 controls', () => {
     await db.appAgent.create({ data: { appId, agentId: solo.id } });
     await db.appMember.create({ data: { appId, userId: adminId, role: 'member' } });
     const knowledge = await homeOf((await startSolo()).chatId);
-    await db.memory.update({ where: { id: knowledge }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: knowledge }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     const fresh = await homeOf((await startSolo()).chatId);
     expect(fresh).not.toBe(knowledge);
     expect(await db.memory.findUniqueOrThrow({ where: { id: fresh }, select: { class: true, appId: true, userId: true } }))

@@ -641,18 +641,19 @@ export const chatMutations = {
         // never lands in it. Refused through the same null as any unreadable target, so nothing is disclosed.
         // (#3301 moved this check below the branch chain so every branch shares it.)
       } else if (ctx.userId) {
-        const selectedApp = await selectMemberApp(ctx, resolvedAgentId);
+        // internal#5: the App is the one the call identified (#5394), never searched for; when the caller takes part in it
+        // and its licence serves this Agent, the chat's home is the member's canonical holding in it.
+        const selectedApp = await selectMemberApp({ ...ctx, appId: chatAppId }, resolvedAgentId, { refuseUnavailable: false });
         if (selectedApp) {
           targetMemoryId = await withAuthorizedTx(
             ctx, [{ kind: 'app', id: selectedApp.id }, { kind: 'agent', id: resolvedAgentId }],
             async txCtx => {
-              const chosen = await selectMemberApp({ ...txCtx, appId: selectedApp.id }, resolvedAgentId);
+              const chosen = await selectMemberApp({ ...txCtx, appId: chatAppId }, resolvedAgentId, { refuseUnavailable: false });
               if (!chosen) throw authorizationDenied();
             },
             async tx => (await findOrCreateAppMemberHolding(tx, { appId: selectedApp.id, userId: ctx.userId!, agentId: resolvedAgentId })).id,
           );
         } else {
-        // No eligible App: preserve the existing, separately scoped No-App path.
         // No eligible App: the App-identified path (#5394) below, unchanged.
         // #5380 (cor:cht:010:02): createMemoryInApp stamps the Agent on a person's private memory too (#5183), and a
         // private memory is never a chat home (validateChatScopeInvariants refuses it at the first send), so the lookup

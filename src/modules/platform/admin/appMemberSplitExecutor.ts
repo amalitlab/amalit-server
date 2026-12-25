@@ -375,6 +375,12 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       const stamped={data:{...data,agentId:source.userMemoryOfAgentId!,appId:mapping.appId}};
       const fields=target.isEncrypted?encryptNodeFieldsWithKey(stamped,(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`))!):stamped;
       await tx.node.update({where:{id:original.id},data:{data:fields.data as Prisma.InputJsonValue,revisionContentHash:revisionStateHashRefreshMarker()}});
+      // #5027: a chat is attributed to an Agent by its root's counter row, and a canonical holding carries no per-Agent
+      // pointer. Record the source home's Agent there; a chat that already recorded one keeps it.
+      {
+        await tx.chatRootCounter.upsert({where:{chatRootNodeId:original.id},create:{chatRootNodeId:original.id,agentId:source.userMemoryOfAgentId!},update:{}});
+        await tx.chatRootCounter.updateMany({where:{chatRootNodeId:original.id,agentId:null},data:{agentId:source.userMemoryOfAgentId!}});
+      }
     }
     for(const a of m.assets){
       const asset=state.assets.find(x=>x.id===a.assetId)!,source=state.sources.find(x=>x.id===a.sourceMemoryId)!,target=destinations.get(a.appId)!;

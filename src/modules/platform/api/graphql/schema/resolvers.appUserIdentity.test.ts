@@ -25,6 +25,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 
 // Synthetic fixtures only. Run through the provisioning surface.
 let orgId: string;
@@ -35,7 +36,7 @@ let secondAgentId: string;
 let userId: string;
 const ctx = (): Context => ({ db, appId, organizationId: orgId, roles: [], workerCredential: null });
 const start = (id = agentId) => resolvers.Mutation.startAgentSession(
-  {}, { agentId: id, externalUserId: 'member' }, ctx(),
+  {}, { agentRef: id, externalUserId: 'member' }, ctx(),
 );
 
 beforeEach(async () => {
@@ -126,16 +127,17 @@ async function chatFixture() {
       ['prompt', null, `Script for ${a}`],
     ] as const) await db.node.create({ data: { memoryId: mem.id, loc, name: loc, nodeType: 'system', data: data as never, content } });
   }
+  await serveEveryAgent(db);
 }
 const userCtx = (selected?: string): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...(selected ? { appId: selected } : {}) });
 async function chat(agent = agentId, selected?: string) {
-  return resolvers.Mutation.startChat({}, { agentId: agent }, userCtx(selected));
+  return resolvers.Mutation.startChat({}, { agentRef: agent }, userCtx(selected));
 }
 
 describe('chat App selection', () => {
   beforeEach(chatFixture);
-  it('requires caller selection when multiple eligible Apps exist', async () => {
-    await expect(chat()).rejects.toMatchObject({ extensions: { code: 'APP_SELECTION_REQUIRED', eligibleApps: expect.arrayContaining([{ id: appId, urn: expect.any(String), name: 'First' }, { id: otherAppId, urn: expect.any(String), name: 'Second' }]) } });
+  it('needs the App named: a call that names none is refused, whatever Apps the caller is in (#5394)', async () => {
+    await expect(chat()).rejects.toMatchObject({ name: 'ChatScopeError' });
   });
   it('keeps selected Apps separate and shares one App holding across Agents', async () => {
     const a = await chat(agentId, appId);
@@ -147,14 +149,10 @@ describe('chat App selection', () => {
     expect(cn.data).toMatchObject({ appId, agentId: secondAgentId });
     expect(bn.data).toMatchObject({ appId: otherAppId, agentId });
   });
-  it('uses the sole eligible App with no selection', async () => {
-    await db.app.update({ where: { id: otherAppId }, data: { uninstalledAt: new Date() } });
-    const node = await chatNodeByLocOrThrow(db, (await chat()).chatId);
-    expect(node.data).toMatchObject({ appId });
-  });
   it('does not fall back from an ineligible explicit selection', async () => {
     await db.appAgent.delete({ where: { appId_agentId: { appId: otherAppId, agentId } } });
-    await expect(chat(agentId, otherAppId)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    // #4046: an App that does not install the Agent answers as an unknown Agent; no other App is tried.
+    await expect(chat(agentId, otherAppId)).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
   });
 });
 
@@ -384,7 +382,9 @@ it('filters encrypted holding chats by decrypted Agent before pagination',async(
  sessionKeyCache.set(generateId(),memory.id,key);
  for(const [id,stamp] of [[agentId,1],[secondAgentId,2]] as const){
   const encrypted=encryptNodeFieldsWithKey({data:{scope:'private',agentId:id,appId}},key);
-  await db.node.create({data:{memoryId:memory.id,loc:`chats:${id}`,name:'encrypted',nodeType:'chat',createdBy:userId,data:encrypted.data as never,updatedAt:new Date(1700000000000+stamp)}});
+  const root=await db.node.create({data:{memoryId:memory.id,loc:`chats:${id}`,name:'encrypted',nodeType:'chat',createdBy:userId,data:encrypted.data as never,updatedAt:new Date(1700000000000+stamp)}});
+  // The Agent a chat root recorded decides whose chat it is (#5027); the encrypted data names none in plaintext.
+  await db.chatRootCounter.create({data:{chatRootNodeId:root.id,agentId:id}});
  }
  const encryptedMessage=encryptNodeFieldsWithKey({content:'Readable private title'},key);
  await db.node.create({data:{memoryId:memory.id,loc:`chats:${agentId}:messages:one`,name:'message',content:encryptedMessage.content}});
@@ -397,7 +397,7 @@ it('keeps the canonical App holding when one of its Agents is revoked',async()=>
  const first=await start();
  await start(secondAgentId);
  await db.orgMember.create({data:{organizationId:orgId,userId,role:'OWNER'}});
- await resolvers.Mutation.revokeAgentSubscription({}, {agentId,userId}, {...userCtx(appId),roles:['ADMIN']});
+ await resolvers.Mutation.revokeAgentSubscription({}, {agentRef:agentId,userRef:userId}, {...userCtx(appId),roles:['ADMIN']});
  expect(await db.memory.findUnique({where:{id:first.memoryId!}})).not.toBeNull();
  expect((await start(secondAgentId)).memoryId).toBe(first.memoryId);
 });
@@ -406,6 +406,9 @@ it('keeps a user-owned App owner out of another members canonical holding',async
  await chatFixture();
  const appOwner=await db.user.create({data:{handle:`app-owner-${generateId()}`}});
  await db.agentSubscription.create({data:{userId:appOwner.id,agentId,activatedAt:new Date()}});
+ // A personal App's organization Agent is licensed to an owner who is a current member of its organization (#1148).
+ await db.orgMember.create({data:{organizationId:orgId,userId:appOwner.id,role:'CONTRIBUTOR'}});
+ await db.agent.update({where:{id:agentId},data:{visibility:'ORGANIZATION'}});
  await db.app.update({where:{id:appId},data:{organizationId:null,ownerUserId:appOwner.id}});
  const memory=await holding({organizationId:null,ownerUserId:appOwner.id});
  expect(await canReadMemory(db,{userId,appId},memory.id)).toBe(true);
