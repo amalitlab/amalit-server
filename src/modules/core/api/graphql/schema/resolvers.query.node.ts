@@ -105,6 +105,7 @@ import { type Context,
   CONTENT_RAW_DEFAULT,
   nonNegativeTake,
   nodeBranchScopes, type ContextBase } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
@@ -2651,7 +2652,7 @@ export const nodeQueries = {
       const rows = await ctx.db.nodeEdgeRemoval.findMany({
         where: { sourceId: scope.nodeId, memoryId: { in: scope.accessible } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: nonNegativeTake(limit),
+        take: nonNegativeTake(limit), // #8601: no ceiling: the CLI documents no upper bound and there is no page sibling to reach the rest
       });
       // The deleted target's address is another node's identity, and the edge's own loc is derived from both
       // endpoints: show neither where the target's memory is not readable.
@@ -2668,7 +2669,7 @@ export const nodeQueries = {
       const revisions = await ctx.db.nodeRevision.findMany({
         where: { nodeId },
         orderBy: { createdAt: 'desc' },
-        take: nonNegativeTake(limit),
+        take: clampListTake(limit), // #8601: at most LIST_PAGE_MAX; the page answer is nodeRevisionsPage
       });
       // Drop snapshots captured while the node lived in a memory the caller
       // can't read. Legacy rows (memoryId NULL) fall back to the node's current
