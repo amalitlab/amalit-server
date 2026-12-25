@@ -10,7 +10,7 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 
 const M = resolvers.Mutation as any;
 let managerId: string, consumerId: string, agentOrgId: string, agentId: string, systemId: string, appId: string;
-const context = (userId: string, client: typeof db = db): Context => ({ db: client, userId, roles: ['READER'] });
+const context = (userId: string, client: typeof db = db): Context => ({ workerCredential: null, db: client, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -153,7 +153,7 @@ describe('#4112 retained App-less turns require Agent management', () => {
 });
 
 describe('#4120 admission pins', () => {
-  const adminCtx = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] });
+  const adminCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 
   it('an Agent with no system memory: the response helper returns none and the send helper refuses as an unknown Agent, for a platform ADMIN as for anyone (as-built defensive behaviour, not a ruled refusal)', async () => {
     const admin = await db.user.create({ data: { handle: 'managers4120-admin', roles: ['ADMIN'] } });

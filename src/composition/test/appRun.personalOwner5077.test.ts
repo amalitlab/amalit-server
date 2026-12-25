@@ -365,7 +365,11 @@ describe('#5077 acceptance 8: organization-only tools', () => {
   }
 
   // #8289: a node declaring both names of one tool, in either order, is refused once, under the first name it declared.
-  for (const declared of [['hadron_send_sms', 'amalit_send_sms'], ['amalit_send_sms', 'hadron_send_sms']]) { // rename:keep
+  const declaredBoth: Array<[declared: string[], label: string]> = [ // rename:keep
+    [['hadron_send_sms', 'amalit_send_sms'], 'hadron_send_sms (amalit_send_sms)'], // rename:keep
+    [['amalit_send_sms', 'hadron_send_sms'], 'amalit_send_sms'], // rename:keep
+  ];
+  for (const [declared, label] of declaredBoth) {
     it(`a node declaring ${declared.join(' then ')} is refused once, labelled by the first`, async () => {
       const a = await person('pa5077');
       await db.aiServiceConfig.create({ data: { name: 'default', appId: a.app.id, provider: 'test', model: 'test' } });
@@ -373,7 +377,6 @@ describe('#5077 acceptance 8: organization-only tools', () => {
       const run = await mintFor(a, { userId: a.user.id });
       await executeAppRun(db, run.id, { ...makeProdRunDeps(db), llm: vi.fn(), llmWithTools: vi.fn(), writeOutput: vi.fn(async () => null) } as never);
       const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
-      const label = declared[0] === 'amalit_send_sms' ? 'amalit_send_sms' : 'hadron_send_sms (amalit_send_sms)'; // rename:keep
       expect((after.failure as { message: string }).message).toBe(`Tool(s) not available to an App a person owns: ${label}.`);
     });
   }

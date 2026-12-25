@@ -232,7 +232,12 @@ import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadSta
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
 import {
   markOwnTeamChatRead,
-  maybeAdvanceOwnChannelRead,
+  reportOwnChannelRead,
+  describeReadMark,
+  READ_MARK_CHANNEL_CHANGED,
+  READ_MARK_FAILED,
+  READ_MARK_NOT_APPLICABLE,
+  type ReadMarkReport,
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
@@ -3362,9 +3367,10 @@ export function createMcpServerInstance(
         { channelRef, replyToSeq: args.replyToSeq ?? null, sinceSeq: args.sinceSeq ?? null, beforeSeq: args.beforeSeq ?? null, mentionsRef: args.mentions ?? null, teamHeadRef: args.teamHeadRef ?? null, untagged: args.untagged ?? null, limit: args.limit ?? null, offset: args.offset ?? null, expectedIncarnation: args.expectedIncarnation ?? null },
         resolverCtx,
       );
+      let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
       if (captured && args.session) {
         try {
-          await maybeAdvanceOwnChannelRead(chatCtx(), {
+          readMark = await reportOwnChannelRead(chatCtx(), {
             channelId: captured.id,
             capturedHead: captured.lastSeq,
             sessionRef: args.session,
@@ -3386,10 +3392,12 @@ export function createMcpServerInstance(
           // is best-effort bookkeeping: never discard a successful read and
           // invite the caller to retry it because the follow-up write failed.
           console.warn('[amalit_channel_read] pilot read-state advance failed:', error);
+          readMark = READ_MARK_FAILED;
         }
       }
       // #2181: the envelope line a caller pins its next read or mark to (additive final line).
-      const envelope = page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
+      // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
+      const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
       if (page.total === 0) return textResult(`The Channel has no matching messages.${envelope}`);
       const lines = page.items.map((m) => {
         const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';
@@ -3952,9 +3960,12 @@ export function createMcpServerInstance(
         const stillServed = captured && pilotAppId
           ? (await locateTeamChatChannel(resolverCtx, pilotAppId))?.rootId === captured.rootId
           : false;
+        let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
+        // A root that changed mid-read is not "no own session": say the channel changed.
+        if (captured && session && !stillServed) readMark = READ_MARK_CHANNEL_CHANGED;
         if (captured && session && stillServed) {
           try {
-            await maybeAdvanceOwnChannelRead(chatCtx(), {
+            readMark = await reportOwnChannelRead(chatCtx(), {
               channelId: captured.channelId,
               capturedHead: captured.lastSeq,
               sessionRef: session,
@@ -3970,9 +3981,11 @@ export function createMcpServerInstance(
             });
           } catch (error) {
             console.warn('[amalit_team_chat_read] pilot read-state advance failed:', error);
+            readMark = READ_MARK_FAILED;
           }
         }
-        const envelope = page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
+        // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
+        const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
         if (page.total === 0) return textResult(`The team chat has no matching messages.${envelope}`);
         const lines = page.items.map((m) => {
           const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';

@@ -20,7 +20,7 @@ import { postgresRetrievalProvider } from './postgres.js';
 const ring = { current: 'k1', keys: { k1: '3'.repeat(64) } };
 let memoryId: string;
 let userA: string; let userB: string;
-const ctxOf = (userId: string): Context => ({ db, userId, roles: [] });
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const find = (args: Record<string, unknown>, ctx: Context) => (resolvers.Query as any).findNodes(null, args, ctx);
 const base = (q: string) => ({ query: q, mode: 'regex', filter: { memoryRefs: [memoryId] }, limit: 5 });

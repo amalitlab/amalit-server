@@ -200,7 +200,7 @@ it('conceals object totals from a caller outside the memory scope (#2514)', asyn
   await createObject({ memoryRef: memId, type: 'competitor', fields: { name: 'Hidden' } });
   const outsider = await db.user.create({ data: { githubId: 7732, githubUsername: 'obj-outsider' } });
   const result = await Q().findObjects(null, { memoryRef: memId, type: 'competitor' },
-    { db, roles: [], userId: outsider.id } as Context);
+    { workerCredential: null, db, roles: [], userId: outsider.id } as Context);
   expect(result).toMatchObject({ objects: [], total: 0 });
 });
 

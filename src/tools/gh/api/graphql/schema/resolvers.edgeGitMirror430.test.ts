@@ -87,7 +87,7 @@ describe('#430 edge writes mirror their source node', () => {
       sourceUrn: sourceId,
       targetUrn: targetId,
       name: 'cites',
-      auth: { userId: context.userId, roles: ['ADMIN'], clientId: context.clientId },
+      auth: { workerCredential: null, userId: context.userId, roles: ['ADMIN'], clientId: context.clientId },
     });
     expect(result).not.toHaveProperty('error');
     await vi.waitFor(() => expect(mirror).toHaveBeenCalledTimes(1));

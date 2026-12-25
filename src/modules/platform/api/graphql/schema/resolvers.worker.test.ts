@@ -39,7 +39,7 @@ const F = resolvers as any; // payload field resolvers (#1073)
 
 /** Minimal resolver Context for a given principal shape. */
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 /** Assert a rejection carrying the given extensions.code. */
@@ -708,6 +708,7 @@ describe('castWorker — auth matrix (one case per principal shape)', () => {
 
   it('an impersonation session never staffs — support views are read-only', async () => {
     const imp: Context = {
+      workerCredential: null,
       db,
       userId: admin.id,
       roles: [],
@@ -765,7 +766,7 @@ describe('castWorker — user-owned App (spec 047)', () => {
       M.castWorker({}, { appRef: personalApp.id, agentRef: personalAgent.id, name: 'Zoe' }, ctx(outsider.id)),
       'APP_NOT_FOUND',
     );
-    const platformAdmin: Context = { db, userId: outsider.id, roles: ['ADMIN'] };
+    const platformAdmin: Context = { workerCredential: null, db, userId: outsider.id, roles: ['ADMIN'] };
     await expectCode(
       M.castWorker({}, { appRef: personalApp.id, agentRef: personalAgent.id, name: 'Zoe' }, platformAdmin),
       'APP_NOT_FOUND',
@@ -859,7 +860,7 @@ describe('worker / workers queries', () => {
     expect(w.name).toBe('Iris');
     expect(await W.prompt(w, {}, ctx(outsider.id))).toBeNull();
     // An anonymous caller is still refused like an absent worker (#1742).
-    await expectCode(Q.worker({}, { ref: iris.id }, { db, roles: [] } as Context), 'WORKER_NOT_FOUND');
+    await expectCode(Q.worker({}, { ref: iris.id }, { workerCredential: null, db, roles: [] } as Context), 'WORKER_NOT_FOUND');
   });
 
   it('a pure App-key reads its OWN App staff; a foreign App key is denied', async () => {
@@ -873,6 +874,7 @@ describe('worker / workers queries', () => {
 
   it("impersonation reads are bounded to the support session's org (#876 class)", async () => {
     const impSame: Context = {
+      workerCredential: null,
       db,
       userId: contrib.id,
       roles: [],
@@ -881,6 +883,7 @@ describe('worker / workers queries', () => {
     const worker = await Q.worker({}, { ref: iris.id }, impSame);
     expect(worker.name).toBe('Iris');
     const impOther: Context = {
+      workerCredential: null,
       db,
       userId: contrib.id,
       roles: [],
@@ -1015,7 +1018,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
 
     // Platform authority applies to org Apps, never to another user's
     // strict-owner App (spec 047).
-    const platformAdmin: Context = { db, userId: outsider.id, roles: ['ADMIN'] };
+    const platformAdmin: Context = { workerCredential: null, db, userId: outsider.id, roles: ['ADMIN'] };
     const platformView = await Q.heldWorkers({}, { userRef: appMember.id }, platformAdmin);
     expect(platformView.items.map((row: { id: string }) => row.id)).toEqual([orgWorker.id]);
   });
@@ -1172,7 +1175,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     const orgHeld = await createHeld(app.id, 'Imp Org', admin.id);
     await createHeld(personal.id, 'Imp Personal', admin.id);
     const imp = (orgId: string): Context =>
-      ({ db, userId: contrib.id, roles: [], impersonation: { sessionId: 'imp', actorUserId: outsider.id, orgId, expiresAt: new Date(Date.now() + 60_000) } }) as Context;
+      ({ workerCredential: null, db, userId: contrib.id, roles: [], impersonation: { sessionId: 'imp', actorUserId: outsider.id, orgId, expiresAt: new Date(Date.now() + 60_000) } }) as Context;
     // Unimpersonated, contrib reads both: the org App as a CONTRIBUTOR, the personal App as its owner.
     expect((await Q.heldWorkers({}, { userRef: admin.id }, ctx(contrib.id))).total).toBe(2);
     const inOrg = await Q.heldWorkers({}, { userRef: admin.id }, imp(org.id));
@@ -1245,7 +1248,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     const workers = new Map<string, string>();
     for (const [shape, a] of Object.entries(shapes)) workers.set((await createHeld(a.id, `Diff ${shape}`, admin.id)).id, shape);
     const imp = (userId: string, orgId: string): Context =>
-      ({ db, userId, roles: [], impersonation: { sessionId: 'imp', actorUserId: outsider.id, orgId, expiresAt: new Date(Date.now() + 60_000) } }) as Context;
+      ({ workerCredential: null, db, userId, roles: [], impersonation: { sessionId: 'imp', actorUserId: outsider.id, orgId, expiresAt: new Date(Date.now() + 60_000) } }) as Context;
     const principals: Record<string, Context> = {
       orgAdmin: ctx(admin.id),
       contributor: ctx(contrib.id),
@@ -1253,7 +1256,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
       appMember: ctx(appMember.id),
       appReader: ctx(appReader.id),
       outsider: ctx(outsider.id),
-      platformAdmin: { db, userId: outsider.id, roles: ['ADMIN'] },
+      platformAdmin: { workerCredential: null, db, userId: outsider.id, roles: ['ADMIN'] },
       appKey: ctx(undefined, app.id),
       foreignAppKey: ctx(undefined, shapes.otherOrg.id),
       hybrid: ctx(appMember.id, shapes.otherOrg.id),

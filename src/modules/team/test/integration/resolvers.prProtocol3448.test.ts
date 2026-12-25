@@ -19,7 +19,7 @@ const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>
 const Q = settledTeamEventQueries(resolvers.Query, db) as Record<string, (...args: any[]) => Promise<any>>;
 const H = 'a'.repeat(40), H2 = 'b'.repeat(40);
 let owner: any, author: any, reviewer: any, other: any, outsider: any, app: any, build: any;
-const ctx = (userId = owner.id) => ({ db, userId, roles: ['READER' as const] });
+const ctx = (userId = owner.id) => ({ workerCredential: null, db, userId, roles: ['READER' as const] });
 const error = (code: string) => ({ extensions: { code } });
 async function command(name: string, args: Record<string, unknown>, who = owner.id) {
   expect(M[name], `${name} must exist`).toBeTypeOf('function');

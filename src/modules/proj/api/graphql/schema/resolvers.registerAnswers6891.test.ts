@@ -36,7 +36,7 @@ let opened: Opened[];
 let appId: string;
 let userId: string;
 const agentId = generateId();
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asAgent = <T>(fn: () => Promise<T>) => runAsActor({ workerId: null, agentId, userId }, fn);
 
 /** Fill the slot with a recorder whose lookups answer through `answer`, and whose team memory is `team` (an id, or null for an App with none). */

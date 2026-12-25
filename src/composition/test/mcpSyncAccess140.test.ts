@@ -28,10 +28,10 @@ const graphQLAs = async (contextValue: Context) => {
   if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
   return res.body.singleResult;
 };
-const graphQL = (userId: string) => graphQLAs({ db, userId, roles: ['READER'] });
+const graphQL = (userId: string) => graphQLAs({ workerCredential: null, db, userId, roles: ['READER'] });
 const mcpAs = (auth: AuthContext) => createTestableMcpServer(auth)
   .callToolText('amalit_sync_graph', { memoryUrn: `hrn:mem:${groupMemory.urn}` });
-const mcp = (userId: string) => mcpAs({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcp = (userId: string) => mcpAs({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -86,8 +86,8 @@ describe('#140 on-demand sync, MCP beside GraphQL', () => {
     await db.memory.update({ where: { id: groupMemory.id }, data: { class: 'knowledge' } });
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: groupMemory.id, role: 'read-write' } });
     const before = await snapshot();
-    expect((await graphQLAs({ db, appId: app.id, roles: [] })).errors?.[0]?.message).toContain('MEMORY_NOT_FOUND');
-    expect(await mcpAs({ appId: app.id, roles: [], clientId: `app:${app.id}` })).toContain('Memory not found.');
+    expect((await graphQLAs({ workerCredential: null, db, appId: app.id, roles: [] })).errors?.[0]?.message).toContain('MEMORY_NOT_FOUND');
+    expect(await mcpAs({ workerCredential: null, appId: app.id, roles: [], clientId: `app:${app.id}` })).toContain('Memory not found.');
     expect(getInstallationToken).not.toHaveBeenCalled();
     expect(await snapshot()).toEqual(before);
   });

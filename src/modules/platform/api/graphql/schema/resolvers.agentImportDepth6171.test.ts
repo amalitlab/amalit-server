@@ -49,7 +49,7 @@ let otherOrg: { id: string; urn: string };
 let admin: string;
 let A: string; let B: string; let C: string; let D: string; let E: string;
 let secret: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function agent(o: { id: string; urn: string }, slug: string, visibility: 'ORGANIZATION' | 'PUBLIC' = 'ORGANIZATION'): Promise<string> {
   const mem = await db.memory.create({ data: { class: 'system', organizationId: o.id, name: `${slug} system`, urn: `${o.urn}:${slug}-system` } });

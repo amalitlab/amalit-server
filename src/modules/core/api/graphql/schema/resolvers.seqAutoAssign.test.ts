@@ -19,10 +19,10 @@ let memoryUrn: string;
 let adminId: string;
 
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
 }
 function adminAuth(): AuthContext {
-  return { userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
+  return { workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` };
 }
 
 async function seedSibling(loc: string, seq: number | null) {

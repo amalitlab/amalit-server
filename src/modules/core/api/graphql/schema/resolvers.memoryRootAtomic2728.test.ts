@@ -11,7 +11,7 @@ import * as orgDefaults from './resolvers.memoryConfigOrgDefault.js';
 afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
 let org: any, admin: any;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 const inject = () => vi.spyOn(orgDefaults, 'applyOrgDefaultsAtCreation').mockRejectedValueOnce(new Error('injected failure'));
 const createMemory = () => M.createMemory({}, { name: 'Notes2728', orgRef: org.id }, ctx());
 const counts = async () => ({ memories: await db.memory.count(), nodes: await db.node.count() });
@@ -43,7 +43,7 @@ it('createMemory with class group keeps its owner row and rolls it back with the
 
 it('the MCP amalit_create_memory door inherits the rollback', async () => {
   inject();
-  const auth = { userId: admin.id, roles: ['READER'] as any[], clientId: `user:${admin.id}` };
+  const auth = { workerCredential: null, userId: admin.id, roles: ['READER'] as any[], clientId: `user:${admin.id}` };
   const text = await createTestableMcpServer(auth).callToolText('amalit_create_memory', { name: 'Mcp2728', org: org.id });
   expect(text).toMatch(/internal_server_error/i); // the boundary redacts the message
   expect(await counts()).toEqual({ memories: 0, nodes: 0 });

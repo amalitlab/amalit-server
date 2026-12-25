@@ -47,7 +47,7 @@ const snapshot = async () => ({
 });
 async function invoke(surface: 'graphql' | 'mcp', worker: boolean, filter: Record<string, unknown>, userId = f.holder.id) {
   const claim = worker ? { instruction } : {};
-  const context: Context = { db, userId, roles: ['READER'], ...(worker ? { sessionId: f.session.id } : {}) };
+  const context: Context = { db, userId, roles: ['READER'], ...(worker ? { sessionId: f.session.id } : {}), workerCredential: null };
   if (surface === 'graphql') {
     const result = await server.executeOperation({
       query: 'query($app:ID!,$kind:String,$id:ID,$instruction:ActInstructionInput,$revoked:Boolean,$limit:Int,$offset:Int){automationTeamSnapshotGrants(appRef:$app,triggerKind:$kind,triggerId:$id,instruction:$instruction,includeRevoked:$revoked,limit:$limit,offset:$offset){items{id} total hasMore}}',

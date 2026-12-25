@@ -18,7 +18,7 @@ let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
 let node: { id: string; loc: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const transfer = (input: Record<string, unknown>, userId = owner.id) =>
   resolvers.Mutation.transferMemoryOwnership(null, input as never, ctx(userId));
 

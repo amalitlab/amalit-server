@@ -27,7 +27,7 @@ let manyMentions: string;
 let oneMention: string;
 let urnQuoter: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: [] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const findNodes = (args: Record<string, unknown>, userId = reader) => (resolvers.Query as any).findNodes(null, args, ctx(userId));
 const ids = (r: { hits: { node: { id: string } }[] }) => r.hits.map((h) => h.node.id);
 

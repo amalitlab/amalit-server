@@ -23,7 +23,7 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 let ownerId: string; let orgId: string; let appId: string; let secretId: string;
 let workerId: string; let otherWorkerId: string; let clientId: string; let grantId: string;
-const ctx = (userId = ownerId, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const ctx = (userId = ownerId, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], workerCredential: null, ...extra });
 const asWorker = <T>(id: string | null, fn: () => Promise<T>) => runAsActor({ workerId: id, agentId: null }, fn);
 
 async function issue(holderRef = workerId, issuer = ownerId) {
@@ -267,7 +267,7 @@ describe('#3998 B+C blind-review pins (Eli P2 2, 3, 5)', () => {
     };
     const noDatabase = new Proxy({}, { get: (_, name) => { throw new Error(`the database was reached: ${String(name)}`); } }) as Context['db'];
     for (const [who, base] of Object.entries({
-      anonymous: { db: noDatabase, roles: [] } as Context,
+      anonymous: { workerCredential: null, db: noDatabase, roles: [] } as Context,
       appKey: ctx(ownerId, { db: noDatabase, appId, appKeyId: 'test-key' }),
       run: ctx(ownerId, { db: noDatabase, appId, clientId: 'run:test' }),
       impersonation: ctx(ownerId, { db: noDatabase, impersonation: { by: 'operator' } } as unknown as Partial<Context>),

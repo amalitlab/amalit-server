@@ -18,12 +18,23 @@
  * pass; one more fails. An entry with no hit is shown as `accepted: 0 of M allowed` (#8132) and does not fail.
  * A round that `apply` refuses on this scan costs one full `apply` (#8349): the refusal lists every column over its
  * allowance with its count, not only the first (`removedValues` in keep-organizations/apply.ts reads every column and
- * `apply` refuses with all their lines at once; pinned in keep-organizations.test.ts), and rolls everything back. Read those columns, restore the same dump
- * and carry each as `table.column:count` into `allowReferences` for the next round. The counts hold only for the same
- * dump and the same input: a new dump, a changed plan or a changed `renames` changes them, so read them again. Do not
- * take them from `plan`, which reads the rows before the wipe and the renames. The scan stays in `apply`.
+ * `apply` refuses with all their lines at once; pinned in keep-organizations.test.ts), and rolls everything back.
+ * Read those columns, restore the same dump and carry each as `table.column:count` into `allowReferences` for the next
+ * round. The counts hold only for the same dump and the same input: a new dump, a changed plan or a changed `renames`
+ * changes them, so read them again. Do not take them from `plan`, which reads the rows before the wipe and the
+ * renames. The scan stays in `apply`.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
  * text, other spellings): run the search for mentions.
+ * The scan reads a removed organization's URN as a URN segment (#8342; `orgUrnPatterns` in
+ * keep-organizations/apply.ts), not as a substring as it did before, so a count carried from an older round can only
+ * fall. It gives these forms up (#8359, Xan's gate): a bare root (`company`, no `.` or `:`) inside a longer atom
+ * (`company-x`, `acme-sub`: another organization's slug may begin with it), in prose (`the company is`), after `=`
+ * (`org=company`), before a `/` with no `/` in front of it (`company/x`; `x/company` and `https://company/x` hit), in
+ * single quotes or brackets (`'company'`, `[company]`) and as a whole value padded with spaces (` company `); and any
+ * removed URN percent-encoded (`hrn%3Anode%3Acompany%3Ax`). A bare root in double quotes counts, a JSON key or prose
+ * alike (`He said "company"`). A removed URN with a `.` or `:` counts as a segment anywhere, prose included
+ * (`visit gone.test today`, `see hrn:org:company now`); one with a `.` also counts as a host under it (`srv.gone.test`,
+ * `a@mail.gone.test`). The search for mentions covers what the scan gives up.
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
  * URN. A moved Agent or memory becomes `<serverOrganization>:<slug>`; where that URN is taken, `renames` in input.json
  * names its new one, old URN -> new URN (#8266), and the plan lists it under `renamedByMap`.

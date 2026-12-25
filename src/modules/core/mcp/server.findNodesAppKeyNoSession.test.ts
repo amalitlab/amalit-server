@@ -34,12 +34,12 @@ let fx: Fixture;
 
 function appKeyAuth(): AuthContext {
   // App-Key, NO session — no userId, no roles. (#1376: a bare key no longer folds item-linked org knowledge.)
-  return { appId: fx.appId, organizationId: undefined };
+  return { workerCredential: null, appId: fx.appId, organizationId: undefined };
 }
 
 // The positive user control has independent home-org read authority (#3305).
 function memberAuth(): AuthContext {
-  return { appId: fx.appId, userId: fx.userId, organizationId: undefined };
+  return { workerCredential: null, appId: fx.appId, userId: fx.userId, organizationId: undefined };
 }
 
 beforeEach(async () => {

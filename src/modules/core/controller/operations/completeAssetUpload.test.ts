@@ -116,7 +116,7 @@ describe('completeAssetUpload', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
 
@@ -155,7 +155,7 @@ describe('completeAssetUpload', () => {
       }, { db, userId: transferAdmin.id, roles: ['ADMIN'] });
     });
 
-    await expect(completeAssetUpload(db, { userId: user.id }, { uploadId: entry.uploadId }))
+    await expect(completeAssetUpload(db, { workerCredential: null, userId: user.id }, { uploadId: entry.uploadId }))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(await db.asset.count({ where: { memoryId: memory.id } })).toBe(0);
     expect(deleteObjectMock).toHaveBeenCalledWith(entry.storageKey);
@@ -166,7 +166,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: 'never-recorded' },
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -177,7 +177,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: 'different-user' },
+        { workerCredential: null, userId: 'different-user' },
         { uploadId: entry.uploadId },
       ),
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
@@ -193,7 +193,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: entry.uploadId },
       ),
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
@@ -210,7 +210,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: entry.uploadId },
       ),
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
@@ -223,7 +223,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: entry.uploadId },
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -248,7 +248,7 @@ describe('completeAssetUpload', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
     expect(asset.storageKey).not.toBe(entry.storageKey);
@@ -272,7 +272,7 @@ describe('completeAssetUpload', () => {
     await expect(
       completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: entry.uploadId },
       ),
     ).rejects.toMatchObject({ code: 'MEMORY_ENCRYPTED_NO_KEY' });
@@ -296,7 +296,7 @@ describe('completeAssetUpload', () => {
     readObjectPrefixMock.mockResolvedValueOnce(Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
 
     await expect(
-      completeAssetUpload(db, { userId: user.id }, { uploadId: entry.uploadId }),
+      completeAssetUpload(db, { workerCredential: null, userId: user.id }, { uploadId: entry.uploadId }),
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
 
     // The bytes must not survive a rejected upload.
@@ -318,7 +318,7 @@ describe('completeAssetUpload', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
     expect(asset.mimeType).toBe('text/plain');
@@ -336,7 +336,7 @@ describe('completeAssetUpload', () => {
     readObjectPrefixMock.mockResolvedValueOnce(Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
 
     await expect(
-      completeAssetUpload(db, { userId: user.id }, { uploadId: entry.uploadId }),
+      completeAssetUpload(db, { workerCredential: null, userId: user.id }, { uploadId: entry.uploadId }),
     ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
 
     expect(copyObjectMock).not.toHaveBeenCalled();
@@ -368,7 +368,7 @@ describe('completeAssetUpload', () => {
     });
 
     await expect(
-      completeAssetUpload(db, { userId: user.id }, { uploadId: entry.uploadId }),
+      completeAssetUpload(db, { workerCredential: null, userId: user.id }, { uploadId: entry.uploadId }),
     ).rejects.toBeTruthy();
 
     expect(copyObjectMock).toHaveBeenCalledWith(entry.stagingKey, entry.storageKey);
@@ -387,7 +387,7 @@ describe('completeAssetUpload', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
     expect(asset.id).toBe(entry.assetId);
@@ -414,7 +414,7 @@ describe('completeAssetUpload — inline malware scan (#896)', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
 
@@ -436,7 +436,7 @@ describe('completeAssetUpload — inline malware scan (#896)', () => {
 
       const asset = await completeAssetUpload(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { uploadId: entry.uploadId },
       );
 
@@ -458,7 +458,7 @@ describe('completeAssetUpload — inline malware scan (#896)', () => {
     });
 
     await expect(
-      completeAssetUpload(db, { userId: user.id }, { uploadId: entry.uploadId }),
+      completeAssetUpload(db, { workerCredential: null, userId: user.id }, { uploadId: entry.uploadId }),
     ).rejects.toMatchObject({ code: 'MALWARE_BLOCKED' });
 
     const row = await db.asset.findUniqueOrThrow({
@@ -481,7 +481,7 @@ describe('completeAssetUpload — inline malware scan (#896)', () => {
 
     const asset = await completeAssetUpload(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { uploadId: entry.uploadId },
     );
 

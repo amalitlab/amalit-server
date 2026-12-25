@@ -42,7 +42,7 @@ vi.mock('../../../integrations/localFs/saveNodeToFs.js', async original => {
 afterAll(() => rmSync(fixture.root, { recursive: true, force: true }));
 const M = resolvers.Mutation;
 let org: { id: string; urn: string }, app: { id: string }, agent: { id: string }, admin: { id: string }, plain: { id: string };
-const context = (userId: string): Context => ({ db, userId, roles: [] });
+const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 type Door = 'personal' | 'organization' | 'app' | 'installed';
 async function create(door: Door, name: string, denied = false) {
   const ctx = context(denied || door === 'personal' ? plain.id : admin.id);

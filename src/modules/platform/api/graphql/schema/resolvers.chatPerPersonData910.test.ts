@@ -29,7 +29,7 @@ let agent: { id: string };
 let systemMemoryId: string;
 let appId: string;
 
-const ctxFor = (userId: string): Context => ({ db, roles: ['READER'], userId });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, roles: ['READER'], userId });
 
 /** The scope stage's prompt, which every startChat/sendChatMessage compiles. */
 const PROMPT = 'industry={{industry}};region={{region}};legacy={{legacyField}};listed={{listedField}};others={{users}}';

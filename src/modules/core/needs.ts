@@ -855,6 +855,8 @@ export interface NodeUser {
   appKeyId?: string | null;
   /** Set during an administrator's impersonation of the user. */
   impersonation?: unknown;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140): session ownership and activity read it. */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 /** A committed move of nodes: the memory they left, the one they are in, and every node relocated. */
@@ -1013,6 +1015,8 @@ export interface InstalledRowCaller {
   clientId?: string | null;
   appId?: string | null;
   sessionId?: string | null;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140): the App manager predicate bounds it. */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 /**
@@ -1076,6 +1080,8 @@ export interface SystemRecordCaller {
   roles?: readonly string[];
   impersonation?: { orgId: string } | null;
   clientId?: string | null;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140). */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 declare const systemRecordMemoBrand: unique symbol;

@@ -19,7 +19,7 @@ let org: { id: string; urn: string };
 let reader: string;
 let base: { id: string; mem: string; memUrn: string };
 let child: { id: string; mem: string; memUrn: string };
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 
 async function agent(slug: string, baseId?: string) {
   const memUrn = `${org.urn}:${slug}-system`;

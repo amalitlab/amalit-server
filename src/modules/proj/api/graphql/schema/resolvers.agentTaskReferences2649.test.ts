@@ -15,7 +15,7 @@ import { normalizeTaskReferences, referenceKind, TaskReferenceError } from '../.
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let org: any, app: any, other: any, owner: any, manager: any, member: any, assignee: any, outsider: any;
-const ctx = (userId: string = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const ISSUE = 'https://github.com/amalitlab/hadron-server/issues/2649';
 const PR = 'https://github.com/amalitlab/hadron-server/pull/3104';

@@ -11,7 +11,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 let user: { id: string };
 
 function meCtx(): Context {
-  return { db, userId: user.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: user.id, roles: ['READER'] };
 }
 
 beforeEach(async () => {

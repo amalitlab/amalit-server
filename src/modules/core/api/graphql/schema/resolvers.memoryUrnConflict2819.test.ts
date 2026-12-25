@@ -15,7 +15,7 @@ let orgId: string;
 let userId: string;
 let otherId: string;
 
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const M = resolvers.Mutation as any;
 
 /** The refusal exactly as a client would see it: code, message, extensions. */

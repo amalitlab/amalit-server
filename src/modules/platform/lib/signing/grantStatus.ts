@@ -16,7 +16,7 @@
  * No grant lifecycle state is derived here (this is the signature's state): the grant's own state is src/modules/platform/lib/grants/state.ts
  * (#4173) and `Grant.allows` is the live allow/deny.
  */
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload, type GrantTerms } from '../grants/terms.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState } from '../../../core/lib/signing/state.js';
 import { grantSignatureRecordVerifies } from './grantRecordVerify.js';
 
@@ -49,18 +49,18 @@ import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient
 
 type HolderKind = 'user' | 'agent' | 'worker' | 'app';
 
-interface GrantPins { version: number; termsHash: string | null; holder: { kind: HolderKind; id: string } | null }
+interface GrantPins { version: number; terms: GrantTerms | null; holder: { kind: HolderKind; id: string } | null }
 
-/** The row's version, its terms hash (null when the terms cannot be written as hadron-grant-terms-v1) and its holder. */
+/** The row's version, its terms (null when they cannot be written as a grant-terms document) and its holder. A record's terms hash is judged by its own payload tag (`grantTermsHashForPayload`). */
 function pinsOf(g: {
   appId: string; userId: string | null; agentId: string | null; workerId: string | null; granteeAppId: string | null;
   action: string; values: unknown; startsAt: Date | null; expiresAt: Date | null; maxUses: number | null; reason: string; version: number;
 }): GrantPins {
   try {
     const terms = grantTermsFromRow(g);
-    return { version: g.version, termsHash: grantTermsHash(terms), holder: terms.holder };
+    return { version: g.version, terms, holder: terms.holder };
   } catch (e) {
-    if (e instanceof GrantTermsError) return { version: g.version, termsHash: null, holder: null };
+    if (e instanceof GrantTermsError) return { version: g.version, terms: null, holder: null };
     throw e;
   }
 }
@@ -115,7 +115,7 @@ export async function loadGrantSignatureStatuses(db: Db, grantIds: string[]): Pr
     // never changes (merge refuses a live one and rewrites neither id; erasure keeps it), so a mismatch can only be a
     // record changed in storage. Checked on every read, outside the cached assertion verdict.
     const bound = r.signerId === r.passkey.ownerId;
-    const current = r.version === row.version && row.termsHash !== null && r.termsHash === row.termsHash;
+    const current = r.version === row.version && row.terms !== null && grantTermsHashForPayload(row.terms, r.payloadVersion) === r.termsHash;
     const consistent = !current || (row.holder !== null && r.holderKind === row.holder.kind && r.holderId === row.holder.id);
     const state = deriveSignatureState({
       verifiedAt: r.verifiedAt, valid: verifies && consistent && bound, passkey: r.passkey,

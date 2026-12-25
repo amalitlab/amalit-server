@@ -29,7 +29,7 @@ beforeEach(async () => {
 describe('MCP node writes while Memory ownership transfers', () => {
   it.each(['amalit_create_parent_node', 'amalit_create_node', 'amalit_update_node'] as const)(
     'refuses a former owner through %s after the pending Memory lock resolves', async (tool) => {
-      const server = createTestableMcpServer({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
+      const server = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
       const loc = tool === 'amalit_update_node' ? 'entry' : `late-${tool}`;
       const args = { urn: `hrn:node:${memory.urn}:${loc}`, name: 'Late', content: 'late write' };
       let pending: Promise<string> | undefined;
@@ -49,7 +49,7 @@ describe('MCP node writes while Memory ownership transfers', () => {
 
   it.each(['amalit_delete_node', 'amalit_move_node'] as const)(
     'refuses a former owner through %s after the pending Memory lock resolves', async (tool) => {
-      const server = createTestableMcpServer({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
+      const server = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
       const urn = `hrn:node:${memory.urn}:entry`;
       const args = tool === 'amalit_move_node'
         ? { urn, targetUrn: `hrn:node:${memory.urn}:moved` }
@@ -71,7 +71,7 @@ describe('MCP node writes while Memory ownership transfers', () => {
   );
 
   it('refuses a same-slot leaf rename by a former owner after transfer', async () => {
-    const server = createTestableMcpServer({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
     const urn = `hrn:node:${memory.urn}:entry`;
     let pending: Promise<string> | undefined;
     await db.$transaction(async (tx) => {

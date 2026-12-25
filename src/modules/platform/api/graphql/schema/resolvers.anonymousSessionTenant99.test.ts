@@ -31,7 +31,7 @@ async function agentOf(o: { id: string; urn: string }, name: string) {
 }
 
 async function sessionOn(app: { id: string }, appKeyId: string, agentId: string) {
-  const key: Context = { db, appId: app.id, appKeyId, roles: [] };
+  const key: Context = { workerCredential: null, db, appId: app.id, appKeyId, roles: [] };
   const session = await resolvers.Mutation.startAgentSession(null, { agentRef: agentId }, key);
   const bound: Context = { ...key, sessionId: session.id };
   const memory = await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } });
@@ -71,7 +71,7 @@ describe('hadron-internal#99 the anonymous session memory carries the App\'s ten
       const agent = await agentOf(agentOrg, `link-agent-${name}`);
       await createDbAppAgent(db, app.id, agent.id);
       const { memory } = await sessionOn(app, appKey.id, agent.id);
-      const key: Context = { db, appId: app.id, appKeyId: appKey.id, roles: [] };
+      const key: Context = { workerCredential: null, db, appId: app.id, appKeyId: appKey.id, roles: [] };
       await resolvers.Mutation.linkMemoryToUser(null, { memoryRef: memory.id, externalUserId: `ext-${name}` }, key);
       const after = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
       expect({ name, org: after.organizationId }).toEqual({ name, org: org.id });
@@ -90,7 +90,7 @@ describe('hadron-internal#99 the anonymous session memory carries the App\'s ten
     });
     const agent = await agentOf(other, 'public-org-agent');
     await createDbAppAgent(db, app.id, agent.id);
-    const key: Context = { db, appId: app.id, appKeyId: appKey.id, roles: [] };
+    const key: Context = { workerCredential: null, db, appId: app.id, appKeyId: appKey.id, roles: [] };
     return { app, agent, key };
   }
   const counts = async () => ({

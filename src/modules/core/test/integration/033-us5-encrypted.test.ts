@@ -75,7 +75,7 @@ afterAll(() => {
 });
 
 function adminCtx(): GqlContext {
-  return { db, roles: ['ADMIN'], userId: adminId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId };
 }
 
 /**

@@ -58,7 +58,7 @@ let plainKey: { id: string };
 let revokedScopeKey: { id: string };
 
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 async function refusal(p: Promise<unknown>): Promise<{ message: string; extensions: Record<string, unknown> }> {
   try { await p; } catch (e) {
@@ -514,7 +514,7 @@ describe('#4224 who reads a host\'s desired state', () => {
     expect(mine).toEqual(registrations);
     const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` }, select: { id: true } });
     const foreign = await db.appKey.create({ data: { id: generateId(), appId: otherApp.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
-    expect(await code(state({ db, appId: otherApp.id, appKeyId: foreign.id, roles: [] } as Context))).toBe('APP_NOT_FOUND');
+    expect(await code(state({ workerCredential: null, db, appId: otherApp.id, appKeyId: foreign.id, roles: [] } as Context))).toBe('APP_NOT_FOUND');
   });
 
   it('a host key\'s read is recorded as a use', async () => {

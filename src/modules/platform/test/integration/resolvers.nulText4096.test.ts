@@ -21,8 +21,8 @@ const SECRET = 'SECRETVALUE';
 const nul = `${SECRET}\0tail`;
 let admin: any, outsider: any, memory: any, memoryUrn: string, app: any, org: any;
 const rolesOf = (userId: string) => (userId === outsider?.id ? [] : ['ADMIN']) as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: rolesOf(userId), clientId: `user:${userId}` });
-const mcp = (userId: string) => createTestableMcpServer({ userId, roles: ['ADMIN'] as any, clientId: `user:${userId}` });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: rolesOf(userId), clientId: `user:${userId}` });
+const mcp = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'] as any, clientId: `user:${userId}` });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -189,7 +189,7 @@ describe('#4096 MCP node tools (parity: typed refusal with the code, no row writ
     const reader = await db.user.create({ data: { githubId: 409603, githubUsername: 'reader4096', roles: [] } });
     await db.memory.update({ where: { id: memory.id }, data: { class: 'knowledge', userId: null, ownerUserId: null, organizationId: org.id } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' as any } });
-    const asReader = createTestableMcpServer({ userId: reader.id, roles: [] as any, clientId: `user:${reader.id}` });
+    const asReader = createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [] as any, clientId: `user:${reader.id}` });
     for (const [tool, args] of [['amalit_create_node', { urn: urn('n9'), name: 'N', content: nul }], ['amalit_update_node', { urn: urn('n1'), content: nul }]] as [string, any][]) {
       const text = await asReader.callToolText(tool, args);
       expect(text).not.toMatch(/bad_user_input/i);

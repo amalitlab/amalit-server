@@ -58,17 +58,17 @@ async function snapshot() {
   };
 }
 
-const ownerCtx = (overrides: Partial<Context> = {}): Context => ({ db, userId: ownerId, roles: ['READER'], ...overrides });
+const ownerCtx = (overrides: Partial<Context> = {}): Context => ({ db, userId: ownerId, roles: ['READER'], workerCredential: null, ...overrides });
 
 describe('#1644 encryption authority', () => {
   it.each(['same-org App key', 'bound App key', 'sibling App key', 'org admin', 'platform admin', 'App member', 'impersonated owner'])('%s cannot convert a registered private memory', async kind => {
     const callers: Record<string, Context> = {
-      'same-org App key': { db, appId, roles: [] },
-      'bound App key': { db, appId, sessionId, roles: [] },
-      'sibling App key': { db, appId: otherAppId, roles: [] },
-      'org admin': { db, userId: otherId, roles: ['READER'] },
-      'platform admin': { db, userId: otherId, roles: ['ADMIN'] },
-      'App member': { db, userId: otherId, appId, roles: ['READER'] },
+      'same-org App key': { workerCredential: null, db, appId, roles: [] },
+      'bound App key': { workerCredential: null, db, appId, sessionId, roles: [] },
+      'sibling App key': { workerCredential: null, db, appId: otherAppId, roles: [] },
+      'org admin': { workerCredential: null, db, userId: otherId, roles: ['READER'] },
+      'platform admin': { workerCredential: null, db, userId: otherId, roles: ['ADMIN'] },
+      'App member': { workerCredential: null, db, userId: otherId, appId, roles: ['READER'] },
       'impersonated owner': ownerCtx({ impersonation: { orgId, actorUserId: otherId } as Context['impersonation'] }),
     };
     const before = await snapshot();
@@ -98,7 +98,7 @@ describe('#1644 encryption authority', () => {
     const before = await snapshot();
     // appCompletionOnly needs memory.isEncrypted: with the argument gone, that arm is the only thing that
     // keeps an operation key (completion only) from becoming a first encryption.
-    await expect(withTestOperationKey(dataKey, appId, () => resolvers.Mutation.encryptMemory({}, { memoryRef: memoryId }, { db, appId, roles: [] } as Context)))
+    await expect(withTestOperationKey(dataKey, appId, () => resolvers.Mutation.encryptMemory({}, { memoryRef: memoryId }, { workerCredential: null, db, appId, roles: [] } as Context)))
       .rejects.toMatchObject({ code: 'MEMORY_NOT_FOUND' });
     expect(await snapshot()).toEqual(before);
     expect(before.memory.isEncrypted).toBe(false);
@@ -107,7 +107,7 @@ describe('#1644 encryption authority', () => {
   it('an App key cannot complete a free-standing encrypted holding even with the correct key', async () => {
     await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ownerCtx());
     const before = await snapshot();
-    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { db, appId, roles: [] }))
+    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { workerCredential: null, db, appId, roles: [] }))
       .rejects.toMatchObject({ code: 'MEMORY_NOT_FOUND' });
     expect(await snapshot()).toEqual(before);
   });
@@ -174,7 +174,7 @@ describe('#1644 encryption authority', () => {
       return rows;
     }) as typeof db.node.findMany);
     try {
-      await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, change === 'App' ? { db, appId, roles: [] } : ownerCtx())).rejects.toThrow();
+      await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, change === 'App' ? { workerCredential: null, db, appId, roles: [] } : ownerCtx())).rejects.toThrow();
     } finally { scan.mockRestore(); }
     expect(changed).toBe(true);
     const after = await snapshot();
@@ -219,7 +219,7 @@ describe('#1644 encryption authority', () => {
     const before = await snapshot();
     const usersBefore = await db.user.count();
     const ctx: Context = { db, appId, roles: [], ...(denial === 'impersonation'
-      ? { impersonation: { orgId, actorUserId: otherId } as Context['impersonation'] } : {}) };
+      ? { impersonation: { orgId, actorUserId: otherId } as Context['impersonation'] } : {}), workerCredential: null };
     await expect(withTestOperationKey(promotionKey, (ctx).appId, () => resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memoryId, externalUserId: 'denied-user' }, ctx))).rejects.toThrow();
     expect(await snapshot()).toEqual(before);
     expect(await db.user.count()).toBe(usersBefore);
@@ -289,6 +289,7 @@ describe('#1644 encryption authority', () => {
     const ctx: Context = { db, appId: kind === 'sibling App' ? otherAppId : appId, roles: [],
       ...(kind === 'user selecting App' ? { userId: otherId } : {}),
       ...(kind === 'impersonation' ? { impersonation: { orgId, actorUserId: otherId } as Context['impersonation'] } : {}),
+      workerCredential: null,
     };
     const call = encryptWithSecret({}, kind === 'passphrase' ? { memoryRef: memoryId, passphrase: 'app-key-must-use-existing-data-key' } : { memoryRef: memoryId, dataKey: kind === 'wrong key' ? generateDataKey().raw.toString('base64') : dataKey }, ctx);
     if (kind === 'owning App') {
@@ -318,7 +319,7 @@ describe('#1644 encryption authority', () => {
   it.each([undefined, null, ''])('a missing or empty user identity never owns an ownerless memory (%s)', async userId => {
     await db.memory.update({ where: { id: memoryId }, data: { class: 'knowledge', userId: null } });
     const before = await snapshot();
-    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { db, userId, roles: [] } as Context))
+    await expect(encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { workerCredential: null, db, userId, roles: [] } as Context))
       .rejects.toThrow();
     expect(await snapshot()).toEqual(before);
   });
@@ -336,7 +337,7 @@ describe('#1644 encryption authority', () => {
 
   it('an ownerless anonymous memory never grants public encryption to an App key', async () => {
     const anon = await db.memory.create({ data: { name: 'Ownerless', urn: 'enc-owner.test:ownerless', organizationId: orgId, appId, class: 'app' } });
-    await expect(encryptWithSecret({}, { memoryRef: anon.id, dataKey }, { db, appId, roles: [] }))
+    await expect(encryptWithSecret({}, { memoryRef: anon.id, dataKey }, { workerCredential: null, db, appId, roles: [] }))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await db.memory.findUniqueOrThrow({ where: { id: anon.id } })).toEqual(anon);
   });
@@ -355,7 +356,7 @@ describe('#1644 encryption authority', () => {
     await expect(withTestOperationKey(dataKey, ({ db, appId, roles: [] }).appId, () => resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memoryId, externalUserId: 'recovery-owner' }, { db, appId, roles: [] })))
       .rejects.toMatchObject({ code: 'MEMORY_NOT_FOUND' });
     expect(await snapshot()).toEqual(claimed);
-    await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { db, appId, roles: [] });
+    await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, { workerCredential: null, db, appId, roles: [] });
     const recovered = await snapshot();
     for (const revision of recovered.revisions) expect(isAuthenticatedStringEnvelope(revision.content, parseDataKey(dataKey))).toBe(true);
   });

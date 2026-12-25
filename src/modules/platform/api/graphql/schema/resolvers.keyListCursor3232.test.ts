@@ -28,8 +28,8 @@ async function refusal(p: Promise<unknown>): Promise<{ code: unknown; message: s
 
 describe('key list cursors (#3232)', () => {
   let user: string; let other: string; let admin: string; let appId: string; let otherAppId: string;
-  const uctx = (userId = user): Context => ({ db, userId, roles: ['READER'] });
-  const actx = (userId = admin): Context => ({ db, userId, roles: ['READER'] });
+  const uctx = (userId = user): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+  const actx = (userId = admin): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
   const appKey = (i: number, over: Record<string, unknown> = {}) => ({ id: `k${String(i).padStart(3, '0')}`, appId, keyHash: generateId(), keyPreview: 't', createdAt: at(i), ...over });
   const userKey = (i: number, over: Record<string, unknown> = {}) => ({ id: `u${String(i).padStart(3, '0')}`, userId: user, keyHash: generateId(), keyPreview: 't', oauthScopes: [], createdAt: at(i), ...over });

@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as ts from 'typescript';
 import { ANCESTOR_STEPS, ancestorPids, exitIfTrainQuietHold, liveTrainQuietHold } from './trainQuietGate.js';
 
 let dir: string;
@@ -34,23 +35,53 @@ function liveStranger(): number {
 }
 
 describe('#7535 the refusal is one line on screen', () => {
-  it('a one-file vitest run under a live hold prints the refusal once, with no missing-file framing and no stack, and exits 1', () => {
-    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
-    const run = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'src/shared/test/trainQuietGate7502.test.ts'], {
+  /**
+   * #8491: a bare node child (a nested `vitest run` overran its timeout on a loaded host). It runs the entry point
+   * `globalSetup` calls, so it pins what is printed and the exit code; that vitest runs that entry point is pinned by the
+   * two `globalSetup` tests below, which read the config and the file.
+   */
+  const runGate = (gateModule: string) => {
+    const script = join(dir, 'gate.mts');
+    writeFileSync(script, `import { exitIfTrainQuietHold } from ${JSON.stringify(gateModule)};\nexitIfTrainQuietHold();\nprocess.stdout.write('GATE-PASSED\\n');\n`);
+    return spawnSync(process.execPath, ['--import', 'tsx', script], {
       encoding: 'utf8',
-      timeout: 120_000,
+      timeout: 60_000,
       env: { ...process.env, TRAIN_QUIET_DIR: dir, TRAIN_QUIET_OVERRIDE: undefined, FORCE_COLOR: '0' },
     });
+  };
+  const gateUrl = new URL('./trainQuietGate.ts', import.meta.url).href;
+
+  it('a run under a live hold prints the refusal once, with no stack, and exits 1', () => {
+    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
+    const run = runGate(gateUrl);
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(1);
     const output = strip(`${run.stdout}${run.stderr}`);
     expect(output.split(REFUSAL)).toHaveLength(2); // exactly once
-    expect(output).not.toMatch(/No test files found/);
-    expect(output).not.toMatch(/Unhandled Error/);
+    expect(output).not.toMatch(/GATE-PASSED/); // the process stopped at the gate
     expect(output).not.toMatch(/^\s*(at |❯)/m); // no stack
-    expect(output).not.toMatch(/filter:|include:|exclude:/);
-  }, 130_000);
+  }, 90_000);
+
+  it('with no hold the same child runs past the gate (the refusal above is the hold, not the harness)', () => {
+    const run = runGate(gateUrl);
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    expect(strip(run.stdout)).toContain('GATE-PASSED');
+    expect(strip(run.stderr)).not.toContain('train-quiet:');
+  }, 90_000);
 });
+
+/**
+ * Does this vitest config text list `src/shared/test/globalSetup.ts` under `globalSetup`? #8509: the text is parsed and
+ * printed again without its comments first, so a commented-out entry does not count. The config is read, never imported
+ * (importing it in a test hung the run), and the parser, not a regex, decides what is a comment, so a `//` inside a string,
+ * a template or a regex literal is kept.
+ */
+function registersGlobalSetup(config: string): boolean {
+  const source = ts.createSourceFile('vitest.config.ts', config, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const live = ts.createPrinter({ removeComments: true }).printFile(source);
+  return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(live);
+}
 
 describe('#7535 globalSetup calls the gate', () => {
   const source = readFileSync(new URL('./globalSetup.ts', import.meta.url), 'utf8');
@@ -59,6 +90,22 @@ describe('#7535 globalSetup calls the gate', () => {
     expect(m, `globalSetup.ts must contain ${needle}`).not.toBeNull();
     return m!.index;
   };
+
+  it('the vitest config registers that file as a globalSetup', () => {
+    const config = readFileSync(new URL('../../../vitest.config.ts', import.meta.url), 'utf8');
+    expect(registersGlobalSetup(config)).toBe(true);
+  });
+
+  // #8509: the pin reads the config's text, so a commented-out entry must not satisfy it.
+  it.each([
+    ['a live entry in a multi-line array', true, `  globalSetup: [\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['a live entry beside a comment that names another file', true, `  globalSetup: [\n    // './src/other.ts'\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with // inside a multi-line array', false, `  globalSetup: [\n    // './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with /* */ inside the array', false, `  globalSetup: [/* './src/shared/test/globalSetup.ts' */],`],
+    ['the whole line commented out', false, `  // globalSetup: ['./src/shared/test/globalSetup.ts'],`],
+  ])('a config with %s registers it: %s', (_what, registered, config) => {
+    expect(registersGlobalSetup(config)).toBe(registered);
+  });
 
   it('calls the gate after the host test hold and before anything is provisioned', () => {
     const hold = at(/await waitForTestHold\(\);/);

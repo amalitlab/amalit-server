@@ -184,7 +184,7 @@ async function askDoors(): Promise<Record<string, unknown>> {
 
   // The MCP read of an inherited node: `core`'s read projection resolves its edges through the child. Recorded: the
   // two edge sections, line by line (they name each edge and the address of its other end).
-  const mcp = createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` });
+  const mcp = createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` });
   const edgeLines = (text: string) => {
     const lines = text.split('\n');
     const section = (head: string) => {
@@ -290,7 +290,7 @@ describe('#6153 who answers what a memory inherits', () => {
     // reader's, who reads the plain memory and not the closed one. (A second check after it conceals the same ends.)
     let gate: ((memoryId: string) => Promise<boolean>) | null = null;
     fillWith({ ...agentBaseInheritance, inheritedEdges: (async (client: InheritedEdgesReader, ask: InheritedEdgesAsk) => { gate = ask.canReadMemory; return agentBaseInheritance.inheritedEdges(client, ask); }) as MemoryInheritance['inheritedEdges'] });
-    await createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('amalit_get_node', { urn: childUrn('processes:release') });
+    await createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('amalit_get_node', { urn: childUrn('processes:release') });
     expect(gate).not.toBeNull();
     expect([await gate!(plain.id), await gate!(closed.id), await gate!(backend.mem), await gate!(engineer.mem)]).toEqual([true, false, true, false]);
 

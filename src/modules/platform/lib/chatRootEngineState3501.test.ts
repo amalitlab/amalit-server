@@ -202,7 +202,7 @@ it.each(['encrypt', 'promote'])('12/11: real %s commits on a second connection b
     const app = await db.app.create({ data: { id: generateId(), name: 'promotion3501', urn: `promotion3501:${generateId()}`, organizationId: memory.organizationId!, identifyUserMethod: 'SECRET', createUserPermission: 'IMPLICIT' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: memory.userMemoryOfAgentId! } });
     await db.memory.update({ where: { id: memory.id }, data: { class: 'app', appId: app.id, userId: null, createdBy: null, anonymousExpiresAt: new Date(Date.now() + 86400000) } });
-    flip = () => withTestOperationKey(key.raw.toString('base64'), app.id, () => memoryMutations.linkMemoryToUser(null, { memoryRef: memory.id, externalUserId: '3501-synthetic' }, { db, appId: app.id, roles: [] } as Context));
+    flip = () => withTestOperationKey(key.raw.toString('base64'), app.id, () => memoryMutations.linkMemoryToUser(null, { memoryRef: memory.id, externalUserId: '3501-synthetic' }, { workerCredential: null, db, appId: app.id, roles: [] } as Context));
   }
   let observedAtPromotionCommit = false;
   const originalCompletion = memoryMutations.encryptMemory;

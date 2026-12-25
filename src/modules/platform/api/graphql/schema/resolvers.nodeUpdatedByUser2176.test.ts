@@ -41,7 +41,7 @@ const stamps = async () => {
 };
 // hadron-internal#195: a user is named to a signed-in caller or an App key, never to an anonymous one.
 const READER = 'signed-in-reader';
-const wire = (c: Context = { db, userId: READER, roles: ['READER'] }) =>
+const wire = (c: Context = { workerCredential: null, db, userId: READER, roles: ['READER'] }) =>
   db.node.findUniqueOrThrow({ where: { id: node.id } }).then((r) => N.updatedByUser(r, {}, c));
 
 beforeEach(async () => {
@@ -152,7 +152,7 @@ describe('Node.updatedByUser on the wire', () => {
     }
     const rows = await db.node.findMany({ where: { memoryId: memory.id } });
     const spy = vi.spyOn(db.user, 'findFirst');
-    const ctx: Context = { db, userId: READER, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: READER, roles: ['READER'] };
     const out = await Promise.all(rows.map((r) => N.updatedByUser(r, {}, ctx)));
     expect(out.every((o) => o !== null)).toBe(true);
     expect(spy).toHaveBeenCalledTimes(2);

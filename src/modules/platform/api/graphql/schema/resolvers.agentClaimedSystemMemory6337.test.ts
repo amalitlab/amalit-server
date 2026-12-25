@@ -16,7 +16,7 @@ const M = resolvers.Mutation as any;
 const CLAIMED = 'This memory is already the system memory of another agent';
 // A typed not-found carries `code` on the error, a GraphQLError carries it in `extensions` (the formatter makes both one wire code).
 const codeOf = (e: unknown): string | undefined => (e as any)?.extensions?.code ?? (e as any)?.code;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
   try { await p; } catch (e) { return e as GraphQLError; }

@@ -112,7 +112,8 @@ async function signerStillEligible(q: Q, issuerUserId: string | null, own: OwnNo
   if (!issuerUserId) return false;
   const user = await q.user.findFirst({ where: { id: issuerUserId, deletedAt: null }, select: { id: true, roles: true } });
   if (!user) return false;
-  const ctx = { db: q, userId: user.id, roles: user.roles };
+  // The grant's ISSUER is judged here, not a caller, so no worker credential (hadron-internal#190; #8140).
+  const ctx = { workerCredential: null, db: q, userId: user.id, roles: user.roles };
   const app = await q.app.findFirst({ where: { id: own.appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) return false;
   if (own.scope !== 'AGENT_SYSTEM') return true;

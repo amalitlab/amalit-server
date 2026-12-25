@@ -28,7 +28,7 @@ const Q = resolvers.Query as any;
 const F = resolvers as any;
 
 function ctx(userId?: string, extra: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...extra };
+  return { db, userId, roles: ['READER'], workerCredential: null, ...extra };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -152,7 +152,7 @@ describe('tickers — create, read, URN, slug', () => {
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
     await joinHostForKey(db, key.id, 'orca1');
     await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
-    await expectCode(createTicker({ db, appId: app.id, appKeyId: key.id, roles: [] }), 'APP_NOT_FOUND');
+    await expectCode(createTicker({ workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] }), 'APP_NOT_FOUND');
   });
 
   it('a live name is compared as written: only the same name, ignoring case, is taken', async () => {

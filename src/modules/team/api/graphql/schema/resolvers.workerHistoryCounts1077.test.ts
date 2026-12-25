@@ -11,7 +11,7 @@ import { serveAgentBootPrompt } from '../../../../platform/test/servedBootPrompt
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;
 let org: any, app: any, agent: any, admin: any, member: any, outsider: any, jonas: any, nova: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], workerCredential: null, ...extra });
 const counts = (w = jonas, c = ctx()) => Q.workerHistoryCounts({}, { workerRef: w.id }, c);
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 const bind = (w: any) => M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: w.id, force: true } }, ctx());

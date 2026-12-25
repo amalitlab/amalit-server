@@ -34,7 +34,7 @@ import { PLATFORM_ACTIONS } from '../grants/actions.js';
 import { GraphQLError } from 'graphql';
 import * as issuers from '../grants/issuers.js';
 import { GrantSummaryError, renderGrantSummary } from '../grants/summary.js';
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeWorkerUrnV2 } from '../../../../shared/lib/urn.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
@@ -138,12 +138,12 @@ export async function readGrant(tx: Prisma.TransactionClient, grantId: string, a
   return row ?? null;
 }
 
-function termsHashOf(g: GrantRow): string | null {
+function termsHashOf(g: GrantRow, payloadVersion: string): string | null {
   try {
-    return grantTermsHash(grantTermsFromRow({
+    return grantTermsHashForPayload(grantTermsFromRow({
       appId: g.app_id, userId: g.user_id, agentId: g.agent_id, workerId: g.worker_id, granteeAppId: g.grantee_app_id,
       action: g.action, values: g.action_values, startsAt: g.starts_at, expiresAt: g.expires_at, maxUses: g.max_uses, reason: g.reason,
-    }));
+    }), payloadVersion);
   } catch (e) {
     if (e instanceof GrantTermsError) return null;
     throw e;
@@ -159,7 +159,7 @@ export function grantEnded(g: GrantRow, req: RequestPins, now: Date): 'STALE' | 
   if (g.activated_at || g.revoked_at || g.holder_departed_at) return 'STALE';
   // A grant past its expiry can never be signed (ruling 0255 item 16).
   if (g.expires_at !== null && g.expires_at.getTime() <= now.getTime()) return 'EXPIRED';
-  if (g.version !== req.version || termsHashOf(g) !== req.termsHash) return 'STALE';
+  if (g.version !== req.version || termsHashOf(g, req.payloadVersion) !== req.termsHash) return 'STALE';
   return null;
 }
 

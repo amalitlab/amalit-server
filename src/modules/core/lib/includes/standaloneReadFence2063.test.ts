@@ -9,7 +9,7 @@ import { withIncludeHistoryTransaction } from './includeHistoryFence.js';
 /** Dependent #2063: unchanged snapshots stay lock-free; drift reconciles under the outer fence. */
 let memoryId: string;
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 beforeEach(async () => {
   await cleanDb(db);
   userId = (await db.user.create({ data: { handle: 'standalone-plan-admin', roles: ['ADMIN'] } })).id;

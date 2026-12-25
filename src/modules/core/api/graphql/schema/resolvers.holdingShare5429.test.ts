@@ -39,7 +39,7 @@ let groupHolding: string;
 /** A free-standing personal memory whose share DOES admit the grantee (the control). */
 let controlPersonal: string;
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const user = async (h: string) => (await db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}` } })).id;
 
 /** Bypass the class refusal: the composite PK needs no id and created_at defaults in the DB. */

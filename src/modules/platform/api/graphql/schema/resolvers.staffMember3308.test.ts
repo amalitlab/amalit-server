@@ -14,7 +14,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-18' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], workerCredential: null, ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const answer = async (p: Promise<unknown>) => {
  try { await p; return { code: 'RESOLVED' }; }
@@ -257,7 +257,7 @@ for (const door of ['cast', 'retire', 'delete', 'add', 'remove', 'preview']) it(
 for (const [door, call] of Object.entries(calls)) for (const shape of ['app-key', 'impersonation', 'run'] as const) {
  it(`#3308 ${door}: a matching grant does not repair the ${shape} principal`, async () => {
   await give(door);
-  const c = shape === 'app-key' ? { db, appId: f.app.id, appKeyId: generateId(), roles: [] } as Context
+  const c = shape === 'app-key' ? { workerCredential: null, db, appId: f.app.id, appKeyId: generateId(), roles: [] } as Context
    : shape === 'impersonation' ? bound({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as any)
    : bound({ clientId: 'run:fixture', appId: f.app.id });
   const before = await snapshot();

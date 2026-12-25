@@ -14,10 +14,10 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 
 let memoryId: string;
 let adminId: string;
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
 const at = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc } });
-const mcp = () => createTestableMcpServer({ userId: adminId, roles: ['ADMIN'] as never, clientId: `user:${adminId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'] as never, clientId: `user:${adminId}` });
 const code = async (p: Promise<unknown>) => { try { await p; return 'OK'; } catch (e) { return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message; } };
 
 beforeEach(async () => {

@@ -14,7 +14,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import * as revision from '../../../lib/nodeRevisionSnapshot.js';
 
 let orgId: string, memoryId: string, userId: string, nodeId: string, ordinaryId: string;
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId, clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId, clientId: `user:${userId}` });
 beforeEach(async () => {
   await cleanDb(db);
   const { org, graph } = await createDbOrgAndGraph(db);
@@ -339,7 +339,7 @@ describe('#4725 more governed-skip race cases', () => {
   it('a non-manager contributor gets the same governed skip, not a stale-plan conflict', async () => {
     const member = (await db.user.create({ data: { id: generateId(), githubId: 121304, githubUsername: 'skip-member' } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: member, role: 'CONTRIBUTOR' } });
-    const memberCtx = (): Context => ({ db, roles: [], userId: member, clientId: `user:${member}` });
+    const memberCtx = (): Context => ({ workerCredential: null, db, roles: [], userId: member, clientId: `user:${member}` });
     const planned = latch(), enterBulk = latch(), bulkPid = latch<number>();
     const held = latch<number>(), releaseDoor = latch();
     const [{ key }] = await db.$queryRaw<Array<{ key: number }>>`SELECT hashtext(${'channel-host:' + memoryId}) AS key`;

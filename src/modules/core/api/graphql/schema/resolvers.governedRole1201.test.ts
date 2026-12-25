@@ -48,7 +48,7 @@ let orgId: string;
 let memoryId: string;
 let adminId: string;
 
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 
 /** Every mutation here returns a code or 'OK', so a refusal reads as data. */
 async function code(p: Promise<unknown>): Promise<string> {
@@ -287,7 +287,7 @@ describe('the doors', () => {
       ).createSpecNode(
         {},
         { input: { memoryRef: memoryId, loc: 'i:1', name: 'n', role: 'spec' } },
-        { db, roles: [], userId: outsider.id, clientId: `user:${outsider.id}` } as Context,
+        { workerCredential: null, db, roles: [], userId: outsider.id, clientId: `user:${outsider.id}` } as Context,
       ),
     ).rejects.toThrow();
     expect(await db.node.count({ where: { memoryId, loc: 'i:1' } })).toBe(0);
@@ -559,7 +559,7 @@ describe('the MCP handlers, driven for real — they are parity implementations,
   // read only the input, so it passed every structural check while leaving the
   // resurrection bypass open on the surface agents actually use.
   const mcp = () =>
-    createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+    createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
   const nodeUrn = (loc: string) => `hrn:node:gov-org.test:corpus:${loc}`;
 
   it('amalit_create_node refuses a governed create', async () => {

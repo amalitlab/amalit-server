@@ -26,7 +26,7 @@ let backend: { mem: string };
 const ids: Record<string, string> = {};
 const names = () => Object.fromEntries(Object.entries(ids).map(([name, id]) => [id, name]));
 
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 
 async function agent(slug: string, base?: { id: string }) {
   const mem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: `${slug} system`, urn: `${org.urn}:${slug}-system` } });

@@ -16,7 +16,7 @@ let org: { id: string; urn: string };
 let org2: { id: string; urn: string };
 let seq = 0;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const defaults = (value: unknown) => reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify(value) });
 const M = resolvers.Mutation as Record<string, (...a: never[]) => Promise<any>>;
 const call = (name: string, args: Record<string, unknown>, userId = admin.id) => (M[name] as any)(null, args, ctx(userId));

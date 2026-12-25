@@ -49,7 +49,7 @@ async function fixture() {
 }
 let f: Awaited<ReturnType<typeof fixture>>;
 beforeEach(async () => { await cleanDb(db); f = await fixture(); });
-const ctx = (userId = f.admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId = f.admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 async function graphql(id: string, c: Context) {
   const result = await server.executeOperation({ query: QUERY, variables: { id } }, { contextValue: c });
   if (result.body.kind !== 'single') throw Error('incremental');

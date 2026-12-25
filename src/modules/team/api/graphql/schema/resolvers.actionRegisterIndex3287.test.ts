@@ -18,7 +18,7 @@ import { emitEventCodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/u
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string, dbc: any = db): Context => ({ db: dbc, userId, roles: ['READER'] });
+const ctx = (userId: string, dbc: any = db): Context => ({ workerCredential: null, db: dbc, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let foreignOrg: { id: string; urn: string };
@@ -214,7 +214,7 @@ describe('#3287 whole-chain gate, ruling 0107 (acceptance 3, 5a)', () => {
   });
 
   it('a soft-deleted system memory empties the page even for a platform admin, whose access reads it', async () => {
-    const platform: Context = { db, userId: admin.id, roles: ['ADMIN'] };
+    const platform: Context = { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
     expect((await index({}, platform)).total).toBe(4);
     const empty = await noTeamAnswer();
     await db.memory.update({ where: { id: engineer.memoryId }, data: { deletedAt: new Date() } });
@@ -405,13 +405,13 @@ describe('#3367 action-register live cast is scoped to the asked App', () => {
   });
 
   it('a workerless session bound in App B reaches the asking gate and is refused like an outside Agent', async () => {
-    const binding = await validateSessionBinding(db, { userId: admin.id }, (await session(null)).id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, (await session(null)).id);
     expect(binding?.actor).toEqual({ workerId: null, agentId: castElsewhere.id });
     expect(await wire(requestActorStorage.run(binding!.actor, implicit))).toBe(await outsideRefusal());
   });
 
   it('a worker session bound in App B stops at App participation, before the asking gate', async () => {
-    const binding = await validateSessionBinding(db, { userId: admin.id }, (await session(otherWorker.id)).id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, (await session(otherWorker.id)).id);
     expect(binding?.actor).toEqual({ workerId: otherWorker.id, agentId: castElsewhere.id });
     expect(JSON.parse(await wire(requestActorStorage.run(binding!.actor, implicit))).extensions.code).toBe('APP_NOT_FOUND');
   });
@@ -467,7 +467,7 @@ describe('#3365 implicit asking Agent readability (ruling 0122)', () => {
     } });
     // Use the product deletion door: Coder is cast-only, not installed.
     await M.deleteAgent({}, { ref: agentUrn(coder) }, ctx(admin.id));
-    const binding = await validateSessionBinding(db, { userId: admin.id }, session.id);
+    const binding = await validateSessionBinding(db, { workerCredential: null, userId: admin.id }, session.id);
     expect(binding?.actor).toEqual({ workerId: coderWorker.id, agentId: coder.id });
     const named = await wire(index({ agentRef: agentUrn(coder) }));
     expect(JSON.parse(named).extensions.code).toBe('AGENT_NOT_FOUND');

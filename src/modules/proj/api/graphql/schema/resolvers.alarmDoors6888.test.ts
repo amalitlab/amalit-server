@@ -67,7 +67,7 @@ let appId: string;
 let ownerId: string;
 let memberId: string;
 let workerId: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const availability = () => db.workerAvailability.findUnique({ where: { workerId } });
 const hostLapseHeld = (tx: Prisma.TransactionClient) => tx.$queryRaw<{ mode: string }[]>`
   SELECT l.mode FROM pg_locks l,

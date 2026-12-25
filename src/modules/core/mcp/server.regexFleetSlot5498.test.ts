@@ -30,7 +30,7 @@ it('#5498 GraphQL and MCP refuse a regex search identically while another instan
   const u = await db.user.create({ data: { githubId: 549801, githubUsername: 'rx-fleet', roles: [] } });
   const org = await db.organization.create({ data: { id: generateId(), name: 'Rx Fleet MCP', urn: 'rx5498mcp.example' } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'ADMIN' } });
-  const ctx: Context = { db, userId: u.id, roles: [] };
+  const ctx: Context = { workerCredential: null, db, userId: u.id, roles: [] };
   const memory = await (resolvers.Mutation as any).createMemory(null, { orgRef: org.id, name: 'rxm' }, ctx);
   await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'doc:1', name: 'Doc', content: 'foo bar' } });
 

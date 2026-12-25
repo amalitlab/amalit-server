@@ -15,8 +15,9 @@ let server: ReturnType<typeof createTestableMcpServer>;
 const oldPrefix = 'rename278.example:before';
 const newPrefix = 'rename278.example:after';
 const nodeUrn = (prefix: string, loc: string) => `hrn:node:${prefix}:${loc}`;
-const graphCtx = (): Context => ({ db, userId: adminId, roles: ['ADMIN'] });
+const graphCtx = (): Context => ({ workerCredential: null, db, userId: adminId, roles: ['ADMIN'] });
 const adminAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}`,
 });
 const render = (tool: string, args: Record<string, unknown>) => server.callToolText(tool, args);

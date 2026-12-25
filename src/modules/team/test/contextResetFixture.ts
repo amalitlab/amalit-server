@@ -104,7 +104,7 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
     data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Kit', slug: 'kit', heldByUserId: holder.id, reportsToWorkerId: ada.id, memoryId: kitMemory.id },
     select: { id: true },
   });
-  const keyCtx = (k: { id: string } = orca1): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+  const keyCtx = (k: { id: string } = orca1): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
   const hostKey = async (hostId: string) => {
     const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) }, select: { id: true } });

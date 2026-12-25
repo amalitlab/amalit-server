@@ -844,7 +844,7 @@ export const nodeQueries = {
       };
 
       // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): every form below reads ONE address. A node URN ending in `#data`
-      // is read as given first, since a stored loc can literally end in `#data` (why: `splitNodeUrnTolerant`): its live row, then
+      // is read as given first, since a stored loc can literally end in `#data` (rows predate loc validation, so a loc may contain `#`; see `splitNodeUrnTolerant`): its live row, then
       // its moved node, then an inherited one. Only when that whole read answers null is the parent address read, the same way.
       // Each read ends in `finish`, so the gate runs on the node actually returned, and an unreadable literal row answers as a
       // missing one and falls through to the parent, which is what a caller who could not see it would get anyway.
@@ -2424,7 +2424,7 @@ export const nodeQueries = {
           }
         };
         // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): a ref ending in `#data` has two candidates, in order: the ref as
-        // given (a stored loc can literally end in `#data`; why: `splitNodeUrnTolerant`), then its parent address. Both resolve
+        // given (a stored loc can literally end in `#data`, since rows predate loc validation; see `splitNodeUrnTolerant`), then its parent address. Both resolve
         // here and are gated together below; the first one the gate admits is the ref's node, so an unreadable literal row
         // answers as a missing one, exactly as `node(ref:)` reads it. Every other ref has one candidate, as before.
         //

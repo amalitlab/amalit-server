@@ -19,7 +19,7 @@ afterAll(async () => { const { rmSync } = await import('node:fs'); rmSync(fixtur
 afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation;
 let org: any, admin: any, app: any, agent: any, mem: any;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['READER'] });
 const yaml = (loc: string) => join(fixture.root, ...loc.split(':'), '.node', 'node.yaml');
 beforeEach(async () => {
   await cleanDb(db);

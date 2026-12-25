@@ -296,7 +296,7 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
     logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
     // The same predicate assertDecidersEligible applies, as that user.
-    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { userId: ctx.userId as string, roles: [] }, memoryId),
+    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { workerCredential: null, userId: ctx.userId as string, roles: [] }, memoryId),
   };
 }
 
@@ -631,7 +631,7 @@ async function assertDecidersEligible(txCtx: ContextBase, memoryId: string, user
   for (const userId of userIds) {
     const user = await txCtx.db.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
     const writable = user && !user.deletedAt &&
-      await canWriteToMemory(txCtx.db, { userId, roles: [] }, memoryId);
+      await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId);
     if (!writable) {
       throw questionError(
         'QUESTION_DECIDER_NOT_ELIGIBLE',

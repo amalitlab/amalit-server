@@ -96,7 +96,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
   });
 
   it('an App key, an impersonation and a headless call cannot set it', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { workerCredential: null, db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
     expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context))).toBe('FORBIDDEN');
   });
 
