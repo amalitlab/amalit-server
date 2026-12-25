@@ -141,13 +141,13 @@ describe('#8360 item 3: the two requireTransaction call sites refuse a full-clie
       const txCtx = { db: tx, userId: 'u', sessionId: null } as unknown as ContextBase;
       const expected = { kind: 'instructed-worker', userId: 'u', workerId: 'w' } as never;
       // It may refuse for another reason (no such app); only the client guard is under test here.
-      // Capture the outcome and assert in both branches, so a call that resolves is checked too.
+      // Capture the outcome, so the assertion below runs whether the call throws or resolves.
       const outcome = await finalAutomationGrantAdmission(txCtx, app, null, async () => true, expected).then(
         () => ({ threw: false as const }),
         (e: Error) => ({ threw: true as const, message: e.message }),
       );
-      if (outcome.threw) expect(outcome.message).not.toMatch(refusal);
-      else expect(outcome.threw).toBe(false);
+      // One unconditional assertion: a resolved call carries no message, so only a throw can be the guard's refusal.
+      expect(outcome.threw ? outcome.message : '').not.toMatch(refusal);
     });
   });
 });
@@ -161,7 +161,7 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
   });
 }
 
-/** Files that still hold a rebuilt context, and how many (see the test below). Filled from the repository at the time of #8360. */
+/** Files that still hold a rebuilt context, and the most sites each may hold (see the test below). Filled from the repository at the time of #8360. Lower a number when a site goes; delete the entry when the last one goes. */
 const KNOWN_REBUILT: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 3,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
