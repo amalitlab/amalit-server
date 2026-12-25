@@ -195,6 +195,9 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
   it('the membership check and the installed/licence check run once per request, not once per row', async () => {
     await seedAgentConfigs(30);
     // Counted per model, over every operation: a per-row check through any other operation on these models fails too.
+    // The exact count of 1 is by design (#8471 gate, item 1): the checks run once per request, so a second read of one of these
+    // models, through any operation, is the regression this pins. Limits: top-level operations only (reads nested in an
+    // `include` are not counted), and no page-size comparison; the 30 rows against `limit: 30` make a per-row read show as 30.
     const reads: Record<string, number> = {};
     const operations: Record<string, number> = {};
     const counting = db.$extends({ query: { $allModels: { $allOperations({ model, operation, args, query }) {
