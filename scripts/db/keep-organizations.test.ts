@@ -46,7 +46,7 @@ import {
 } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
 import { type Moved, newUrnOf, scannable } from './keep-organizations/rename.js';
-import { type Rule, RULES } from './keep-organizations/rules.js';
+import { RULES } from './keep-organizations/rules.js';
 import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
 import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
@@ -401,20 +401,14 @@ describe('keep-organizations: the wipe', () => {
 
     it('plan clears the stamp only where its key goes: a stamp whose key is kept is not a lost link', async () => {
       await sql(url, STAMPED);
-      const rules = RULES as Record<string, Rule>;
-      const was = rules.stamp_signing_keys;
-      rules.stamp_signing_keys = 'sql t.id = 2';
-      try {
-        // Signatures are append-only: stamp the second one with the triggers off, as the seed writes.
-        await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
-          UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
-            stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
-          COMMIT`);
-        const p = await plan(url, INPUT, SAFE);
-        expect(p.lostLinks['node_signatures.stamp_key_id > stamp_signing_keys']).toBe(1);
-      } finally {
-        rules.stamp_signing_keys = was;
-      }
+      // Signatures are append-only: stamp the second one with the triggers off, as the seed writes.
+      await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
+        UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
+          stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
+        COMMIT`);
+      // Key 2 is kept, key 1 goes: rules passed to this plan only, never the module's RULES (#8268 item 5).
+      const p = await plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'sql t.id = 2' });
+      expect(p.lostLinks['node_signatures.stamp_key_id > stamp_signing_keys']).toBe(1);
     });
 
     it("pins the plan's stamp group to apply's own clear of the stamp, so the two cannot drift", () => {

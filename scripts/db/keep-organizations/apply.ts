@@ -16,6 +16,7 @@ import {
   type Removed,
   refuseInput,
   removeTheRest,
+  type Rules,
 } from './engine.js';
 import { applyRename, newUrnOf, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
@@ -167,15 +168,16 @@ export async function connected<T>(url: string, run: (c: Client) => Promise<T>):
   }
 }
 
-/** What would happen. Rolled back, so nothing stays but the answer. */
-export async function plan(url: string, input: KeepInput, safety: Safety): Promise<Plan> {
+/** What would happen. Rolled back, so nothing stays but the answer. `rules` is for tests only (#8268 item 5): the
+ * command line never passes it, and `apply` and `check` always read `RULES`. */
+export async function plan(url: string, input: KeepInput, safety: Safety, rules: Rules = RULES): Promise<Plan> {
   refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseServing(c, safety);
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     try {
       await room(c);
-      const cat = await readCatalog(c);
+      const cat = await readCatalog(c, rules);
       await buildKeepSets(c, cat, input);
       return await makePlan(c, cat, input, me);
     } finally {
@@ -428,9 +430,9 @@ export async function findings(
     [input.keepOrganizations],
   );
   for (const t of cat.tables)
-    if (RULES[t] === 'none')
+    if (cat.rules[t] === 'none')
       await count(`rows in ${t}, which must be empty`, `SELECT count(*) AS n FROM ${quoteIdent(t)}`);
-  for (const r of cat.refs.filter((x) => x.fk && RULES[x.table] !== 'none')) {
+  for (const r of cat.refs.filter((x) => x.fk && cat.rules[x.table] !== 'none')) {
     await count(
       `${r.table}.${r.column} names a missing row of ${r.target}`,
       `SELECT count(*) AS n FROM ${quoteIdent(r.table)} t WHERE t.${quoteIdent(r.column)} IS NOT NULL
@@ -666,7 +668,7 @@ export async function removedValues(
   const unread = all.filter(
     (x) =>
       !SCANNED.test(x.ty) &&
-      RULES[x.t] !== 'none' &&
+      cat.rules[x.t] !== 'none' &&
       cat.tables.includes(x.t) &&
       (x.plain || x.elcat === 'S' || ['json', 'jsonb'].includes(x.elname) || ['json', 'jsonb'].includes(x.ty)),
   );
@@ -678,7 +680,7 @@ export async function removedValues(
   const out: Finding[] = [];
   const handles = handlePatterns(removed.handles);
   const urns = orgUrnPatterns(removed.urns);
-  const read = rows.filter((x) => RULES[x.t] !== 'none' && cat.tables.includes(x.t));
+  const read = rows.filter((x) => cat.rules[x.t] !== 'none' && cat.tables.includes(x.t));
   const unknown = [...allowed.keys()].filter((k) => !read.some((x) => `${x.t}.${x.col}` === k));
   if (unknown.length)
     throw new KeepRefusal(`allowReferences names a column the scan does not read: ${unknown.join(', ')}`);
