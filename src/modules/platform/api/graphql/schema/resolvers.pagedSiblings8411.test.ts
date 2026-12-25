@@ -258,6 +258,13 @@ describe('a row without a usable id refuses the whole reply, on every page of it
       expect(err).toMatchObject({ extensions: { code: PAGE_ROW_KEY_INVALID } });
     });
 
+    it('the error does not echo the offending id either', async () => {
+      arm([row(['SECRET-BAD-ID'])]); // String(['SECRET-BAD-ID']) is the secret: an error built from the key would show it
+      const err = await call({}).catch((e: Error) => e);
+      expect((err as Error).message).not.toContain('SECRET-BAD-ID');
+      expect(err).toMatchObject({ extensions: { code: PAGE_ROW_KEY_INVALID } });
+    });
+
     it('the unpaged field is as it was: it serves a reply with a row without an id', async () => {
       arm([noId]);
       expect(await old()).toHaveLength(1);
