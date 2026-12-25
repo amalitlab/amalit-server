@@ -19,7 +19,7 @@
  * `last_driven_from_host` is read with raw SQL so this file compiles on a tree that has no such field yet.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -205,6 +205,22 @@ describe('resume claims', () => {
     expect(r.outcome).toBe('STARTED');
     expect(r.session.id).not.toBe(s.id);
     expect(r.session.host).toBe('host-b');
+  });
+});
+
+describe('the clock', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('judges liveness on the DATABASE clock: an app clock two hours behind does not make an idle session live (LOCAL P3)', async () => {
+    const s = await start(holder, ada, { host: 'host-a' });
+    await claim(holder, s.id);
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000); // idle 25 h on the DB clock, past the 24 h window
+    await db.session.update({ where: { id: s.id }, data: { startedAt: old, updatedAt: old } });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 2 * 60 * 60 * 1000 }); // the app clock reads it as 23 h: live
+    const r = await resume(ctx(holder), { host: 'host-b' });
+    vi.useRealTimers();
+    expect(r.outcome).toBe('RESUMED');
+    expect(await lastDriven(s.id)).toBe('host-b');
   });
 });
 
