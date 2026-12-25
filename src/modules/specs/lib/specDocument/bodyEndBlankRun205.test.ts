@@ -68,3 +68,24 @@ describe('hadron-internal#205: what the pass writes is unchanged', () => {
   }, 120_000);
 });
 
+describe('hadron-internal#205: a closer line that holds blanks and a carriage return in the run', () => {
+  // The walk reads a closer tag as alone on its line when only blanks follow it (a carriage return counts as one), then trims the line's end with a
+  // pattern for spaces and tabs: a carriage return before the end stops that pattern after every blank of the run.
+  it.each([
+    ['</textarea>, spaces, a fence line after', '</textarea>', ' ', '\r \n~~~\nq\n~~~'],
+    ['</pre>, tabs, a fence line after', '</pre>', '\t', '\r\t\nz\n~~~'],
+    ['</textarea>, spaces, a fence under a list item after', '</textarea>', ' ', '\r \n- a\n  ```'],
+  ])('%s: 131,072 blanks take under two seconds', (_name, closer, blank, tail) => {
+    expect(msOf(`${closer}${blank.repeat(131_072)}${tail}`)).toBeLessThan(BOUND_MS);
+  }, 120_000);
+
+  it.each([
+    ['</textarea>   \r \n~~~\nq\n~~~', '</textarea>   \r \n~~~\nq\n~~~'],
+    ['</pre>\t\t\r\t\nz\n~~~', '</pre>\t\t\r\t\nz\n&#126;&#126;&#126;'],
+    ['</textarea>   \r \n- a\n  ```', '</textarea>   \r \n- a\n  ```'],
+    ['</textarea>  \r\n~~~\nq\n~~~', '</textarea>  \r\n~~~\nq\n~~~'],
+  ])('%j gives %j', (body, written) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(written);
+  });
+});
+
