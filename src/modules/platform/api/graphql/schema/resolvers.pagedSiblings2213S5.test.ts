@@ -216,8 +216,8 @@ describe('calendarsPage', () => {
         expect(old).not.toBeNull();
         vi.mocked(runEmailOperation).mockClear();
         expect(await refusal(() => Q.calendarsPage({}, { connectionRef }, ctx))).toBe(old);
+        expect(vi.mocked(runEmailOperation)).not.toHaveBeenCalled();
       }
-      expect(vi.mocked(runEmailOperation)).not.toHaveBeenCalled();
     });
 
     it('an App whose grant lacks calendar.read', async () => {
