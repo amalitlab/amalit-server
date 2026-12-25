@@ -137,6 +137,11 @@ export class GitCommandError extends Error {
   }
 }
 
+/** A stand-in child_process that offers only execFile (a fake git in a test) cannot start a group leader: use execFile there. */
+function spawnAvailable(): boolean {
+  try { return typeof spawn === 'function'; } catch { return false; }
+}
+
 const HELD_OUTPUT_LIMIT = 1024 * 1024;
 
 /** execFile's buffered contract for a child that must lead its own process group. Failures carry only `code` and `signal`. */
@@ -233,7 +238,7 @@ export async function execGit(
     }
     // Under a checkout-lock hold git runs as its own process-group leader, so a lost lock can stop the helpers git started too.
     // execFile cannot start a detached child, so the held path buffers the output itself, to the same 1 MiB limit.
-    if (leadsOwnGroup()) return await bufferedHeldGit(args, options, onSpawn);
+    if (leadsOwnGroup() && spawnAvailable()) return await bufferedHeldGit(args, options, onSpawn);
     const pending = execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
     // The promisified execFile carries its child; an injected stand-in may not.
     const child = (pending as { child?: ChildProcess }).child;
