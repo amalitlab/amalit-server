@@ -10,7 +10,7 @@
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { tagsFilter } from '../../../../../shared/integrations/db/provider.js';
-import { type Context, pageArgs } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, pageArgs, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeTypesOrRefuse } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { recoveryMemoryIds } from '../../../../core/api/graphql/schema/resolvers.recovery.js';
 import { markAdmittedMemories } from '../../../../core/api/graphql/schema/resolvers.nodeBatchEdges.js';
@@ -123,12 +123,12 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
   // App page's two lists and the option shows nothing about a Channel the caller cannot list. It is part of the `where`, so
   // `total` and every page count only what remains. Only live Channels are listed, so a deleted Channel's root is not left
   // out under `includeDeleted`. `false`, null and omitted add nothing.
-  // The roots are read as ids, not as a `NOT { channel: { is: ... } }` relation filter: under NOT, Prisma's comparison of the
-  // nullable `memories.app_id` reads NULL for a memory with no appId, and NOT NULL drops every such row from the page.
-  const listedChannelRootIds = f.excludeChannelRoots === true
-    ? (await ctx.db.channel.findMany({ where: await listedChannelsWhere(ctx, { appId: scope.appId }), select: { chatRootNodeId: true } }))
-      .map((c) => c.chatRootNodeId)
-    : [];
+  // `channels(filter: {appRef})` with no orgRef: the same org-scope resolution, then the same predicate, read in the
+  // database under NOT (no id list, so no bound on how many Channels the App has). The predicate is null-safe under NOT.
+  const channelOrgScope = f.excludeChannelRoots === true ? await resolveOrgScope(ctx, null) : null;
+  // No org scope: channels() answers nothing, so nothing is left out.
+  const notListedChannelRoot: Prisma.NodeWhereInput | null = !channelOrgScope ? null
+    : { NOT: { channel: { is: await listedChannelsWhere(ctx, { scopedOrgId: channelOrgScope.scopedOrgId, appId: scope.appId }) } } };
   const where: Prisma.NodeWhereInput = {
     memoryId: { in: memoryIds },
     ...(f.includeDeleted ? {} : { deletedAt: null }),
@@ -161,7 +161,7 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
       ...(f.approvalState != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
       ...((sw) => (sw ? [sw] : []))(contentScopeWhere(effectiveContentScope(f))),
       ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
-      ...(listedChannelRootIds.length > 0 ? [{ id: { notIn: listedChannelRootIds } }] : []),
+      ...(notListedChannelRoot ? [notListedChannelRoot] : []),
     ],
   };
   const admitted = new Set([...scope.sources].filter(([, s]) => s.some((x) => ADMITTING_SOURCES.has(x.kind))).map(([id]) => id));
