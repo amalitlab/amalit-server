@@ -21,8 +21,12 @@ export const GRANT_SIGNATURE_PAYLOAD_V1 = 'hadron-grant-signature-v1';
 /** #8231: the same v1 under a second prefix; verified and rebuilt, not yet signed (Holger, QYE B). */
 export const GRANT_SIGNATURE_PAYLOAD_V1_AMALIT = 'amalit-grant-signature-v1';
 /** The closed list of tags a verifier accepts for a one-grant payload. Any other tag is refused. */
-export const ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS: readonly string[] = [GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT];
-export type GrantSignaturePayloadVersion = typeof GRANT_SIGNATURE_PAYLOAD_V1 | typeof GRANT_SIGNATURE_PAYLOAD_V1_AMALIT;
+export const ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS = [GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT] as const;
+export type GrantSignaturePayloadVersion = (typeof ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS)[number];
+/** True for a tag on the closed list above, and only for those (#8498 P3-2). */
+export function isAcceptedGrantSignaturePayloadVersion(version: string): version is GrantSignaturePayloadVersion {
+  return (ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS as readonly string[]).includes(version);
+}
 
 /** The grant payload version new grant signing requests pin: still `hadron-*` until the signing flip. */
 export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V1;
@@ -39,7 +43,7 @@ export interface GrantSignaturePayloadInput {
 
 /** The exact payload bytes for `version` (cor:acl:140:09). A bad line is refused, never repaired. */
 export function grantSignaturePayloadBytes(version: string, input: GrantSignaturePayloadInput): Buffer {
-  if (!ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS.includes(version)) throw new UnsupportedSignaturePayloadError(version);
+  if (!isAcceptedGrantSignaturePayloadVersion(version)) throw new UnsupportedSignaturePayloadError(version);
   if (!isGrantToken(input.grantId)) {
     throw new Error('grant id must be one token');
   }

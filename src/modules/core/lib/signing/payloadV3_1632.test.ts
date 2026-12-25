@@ -2,7 +2,7 @@
  * #1632 S2b-2 (cor:dmo:130:01, R80, R81 / cor:dmo:130:03 S19) — the v3 signature payload, v3-only verification,
  * and the deploy-time end of requests still open with a v1 pin.
  *
- * The expected bytes come from the DRAFT conformance fixture (draft PR #2104, `signaturePayload.v3.fixture.draft.json`),
+ * The expected bytes come from the conformance fixture (first drafted in PR #2104, `signaturePayload.v3.fixture.json`),
  * generated with Python hashlib. Every expectation below is also recomputed here without the builder under test
  * (a literal string template and Node's SHA-256), so a wrong builder cannot agree with itself.
  */
@@ -22,7 +22,7 @@ interface V3Case {
   name: string; nodeId: string; approvalHash: string; requestId: string;
   payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string;
 }
-const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
+const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
 
 describe('v3 payload bytes match the draft conformance fixture byte for byte (R80)', () => {
   for (const c of fixture.cases) {

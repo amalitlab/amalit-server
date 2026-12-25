@@ -23,7 +23,8 @@ def load(name):
 
 
 def swap_first(text, old, new):
-    assert text.startswith(old + '\n'), (old, text[:40])
+    if not text.startswith(old + '\n'):
+        raise ValueError('expected first line %r, found %r' % (old, text[:40]))
     return new + text[len(old):]
 
 
@@ -38,7 +39,7 @@ def finish(c, payload):
 
 
 node = []
-for c in load('signaturePayload.v3.fixture.draft.json')['cases']:
+for c in load('signaturePayload.v3.fixture.json')['cases']:
     c = dict(c)
     node.append(finish(c, swap_first(c['payloadUtf8'], 'hadron-signature-v3', TAGS['hadron-signature-v3'])))
 
@@ -49,7 +50,8 @@ for c in load('grantSignature.fixture.json')['cases']:
     old_hash = c['termsHash']
     c['termsHash'] = hashlib.sha256(c['termsUtf8'].encode('utf8')).hexdigest()
     payload = swap_first(c['payloadUtf8'], 'hadron-grant-signature-v1', TAGS['hadron-grant-signature-v1'])
-    assert payload.count(old_hash) == 1
+    if payload.count(old_hash) != 1:
+        raise ValueError('expected the terms hash once in the payload of %r, found %d' % (c.get('name'), payload.count(old_hash)))
     grant.append(finish(c, payload.replace(old_hash, c['termsHash'])))
 
 selection = []

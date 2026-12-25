@@ -5,8 +5,10 @@
  * Expected bytes come from `amalitTags8231.fixture.json` (`scripts/generate-amalit-tag-fixture.py`, Python hashlib), never
  * from the builders under test. The stored `hadron-*` fixtures stay as they are and their own tests keep proving them.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { softPasskey } from '../../../auth/test/softPasskey.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
@@ -23,7 +25,10 @@ import {
 } from './grantSelectionPayload.js';
 import { grantSignatureRecordVerifies } from './grantRecordVerify.js';
 import { grantEnded, type GrantRow } from './grantCeremony.js';
-import { grantTermsBytes, grantTermsHash, grantTermsHashForPayload, termsTagForPayload, GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT, type GrantTerms } from '../grants/terms.js';
+import {
+  grantTermsBytes, grantTermsHash, grantTermsHashForPayload, termsTagForPayload, GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT, GrantTermsError, UnsupportedGrantTermsTagError,
+  isAcceptedGrantTermsTag, type GrantTerms,
+} from '../grants/terms.js';
 
 interface Base { name: string; payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string }
 interface FixtureTerms {
@@ -95,6 +100,12 @@ describe('the builders write the amalit bytes the fixture pins, and the hadron b
       for (const v of [...ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS, ...ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS]) {
         expect(termsTagForPayload(v), v).toBe(v.startsWith('amalit-') ? GRANT_TERMS_V1_AMALIT : GRANT_TERMS_V1);
       }
+      // #8498 P3-16, the other direction: a literal that is NOT on the lists maps to no terms tag, so removing a version from a list
+      // without removing it from `termsTagForPayload` fails here. The set that maps equals the union of the two lists.
+      const accepted = new Set<string>([...ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS, ...ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS]);
+      for (const v of ['hadron-grant-signature-v1', 'amalit-grant-signature-v1', 'hadron-grant-selection-signature-v1', 'amalit-grant-selection-signature-v1']) {
+        expect(termsTagForPayload(v) !== null, v).toBe(accepted.has(v));
+      }
       expect(termsTagForPayload('other-v1')).toBeNull();
       expect(grantTermsHashForPayload(termsOf(c.terms), 'other-v1')).toBeNull();
       expect(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1)).not.toBe(c.termsHash);
@@ -139,6 +150,19 @@ describe('a third tag is refused, by every builder', () => {
     for (const v of ['amalit-grant-terms-v2', 'hadron-grant-terms-v2', 'AMALIT-grant-terms-v1', '', GRANT_SIGNATURE_PAYLOAD_V1]) {
       expect(() => grantTermsBytes(terms, v), v).toThrow(/not supported/);
     }
+  });
+  // #8498 P3-1: the refusal is a typed error a caller can catch, with the message it always had; it is not a GrantTermsError
+  // (the "terms cannot be written" family), so a caller that handles that family is unchanged. The guard agrees with the list.
+  it('terms: an unsupported tag throws UnsupportedGrantTermsTagError, carrying the tag, and is no GrantTermsError', () => {
+    const terms = termsOf(fixture.grant[0].terms);
+    let err: unknown;
+    try { grantTermsBytes(terms, 'amalit-grant-terms-v2'); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(UnsupportedGrantTermsTagError);
+    expect(err).not.toBeInstanceOf(GrantTermsError);
+    expect(err).toMatchObject({ tag: 'amalit-grant-terms-v2', message: 'grant terms tag amalit-grant-terms-v2 is not supported by this server' });
+    expect(() => grantTermsHash(terms, 'nope')).toThrow(UnsupportedGrantTermsTagError);
+    for (const tag of [GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT]) expect(isAcceptedGrantTermsTag(tag), tag).toBe(true);
+    for (const tag of ['', 'AMALIT-grant-terms-v1', 'amalit-grant-terms-v1\n']) expect(isAcceptedGrantTermsTag(tag), tag).toBe(false);
   });
 });
 
@@ -214,5 +238,17 @@ describe('the ceremony\'s stale check judges a request\'s terms hash by its own 
     expect(grantEnded(row, pins('amalit-grant-signature-v1', hadronHash), now)).toBe('STALE');
     expect(grantEnded(row, pins('amalit-grant-signature-v1', 'd'.repeat(64)), now)).toBe('STALE');
     expect(grantEnded(row, pins('other-v1', hadronHash), now)).toBe('STALE');
+  });
+});
+
+// #8498 P3-7: the fixture is the Python script's output over the stored fixtures; a hand edit or a stale file fails here, on every CI run.
+describe('amalitTags8231.fixture.json is exactly what scripts/generate-amalit-tag-fixture.py prints', () => {
+  it('regenerated output equals the committed file, byte for byte', () => {
+    const script = fileURLToPath(new URL('../../../../../scripts/generate-amalit-tag-fixture.py', import.meta.url));
+    const committed = readFileSync(new URL('../amalitTags8231.fixture.json', import.meta.url), 'utf8');
+    const run = spawnSync('python3', ['-I', script], { encoding: 'utf8' });
+    expect(run.error, 'python3 must be installed to regenerate the fixture').toBeUndefined();
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toBe(committed);
   });
 });

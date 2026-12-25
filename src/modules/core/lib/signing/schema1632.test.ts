@@ -45,23 +45,23 @@ async function passkey(ownerId = signerId): Promise<string> {
   return id;
 }
 
-async function request(opts: { ttl?: string; named?: string | null; node?: string } = {}): Promise<string> {
+async function request(opts: { ttl?: string; named?: string | null; node?: string; tag?: string } = {}): Promise<string> {
   const id = generateId();
   await db.$executeRawUnsafe(
     `INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, named_signer_id, requester_user_id, expires_at)
-     VALUES ($1, $2, 1, $3, 'hadron-signature-v1', $4, $5, (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) + interval '${opts.ttl ?? '1 hour'}')`,
-    id, opts.node ?? nodeId, HASH, opts.named ?? null, otherUserId,
+     VALUES ($1, $2, 1, $3, $6, $4, $5, (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) + interval '${opts.ttl ?? '1 hour'}')`,
+    id, opts.node ?? nodeId, HASH, opts.named ?? null, otherUserId, opts.tag ?? 'hadron-signature-v1',
   );
   return id;
 }
 
-async function sign(requestId: string, opts: { signer?: string; key?: string; hash?: string; rpId?: string; authRp?: string } = {}) {
+async function sign(requestId: string, opts: { signer?: string; key?: string; hash?: string; rpId?: string; authRp?: string; tag?: string } = {}) {
   const id = generateId();
   await db.$executeRaw`INSERT INTO node_signatures
     (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash, payload_version,
      rp_id, authenticator_data, client_data_json, signature)
     VALUES (${id}, ${nodeId}, ${requestId}, ${opts.signer ?? signerId}, ${opts.key ?? (await passkey())}, 1,
-      ${opts.hash ?? HASH}, 'hadron-signature-v1', ${opts.rpId ?? RP}, ${authData(opts.authRp ?? opts.rpId ?? RP)},
+      ${opts.hash ?? HASH}, ${opts.tag ?? 'hadron-signature-v1'}, ${opts.rpId ?? RP}, ${authData(opts.authRp ?? opts.rpId ?? RP)},
       ${Buffer.from('{}')}, ${Buffer.from('sig')})`;
   return id;
 }
@@ -91,6 +91,16 @@ describe('signing requests: one end, DB-clock times, pinned fields (#1632)', () 
       VALUES (${generateId()}, ${nodeId}, 1, ${HASH}, 'amalit-signature-v2', ${otherUserId}, now() + interval '1 hour')`);
     await db.$executeRaw`INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
       VALUES (${generateId()}, ${nodeId}, 1, ${HASH}, 'amalit-signature-v3', ${otherUserId}, now() + interval '1 hour')`;
+  });
+
+  it('#8498 P3-5, node_signatures: admits an amalit v3 record under an amalit v3 request, refuses a third tag and a tag its request did not pin', async () => {
+    const amalit = await request({ tag: 'amalit-signature-v3' });
+    await refused(sign(amalit, { tag: 'amalit-signature-v2' }));
+    await refused(sign(amalit, { tag: 'hadron-signature-v3' }));
+    expect(await sign(amalit, { tag: 'amalit-signature-v3' })).toBeTruthy();
+    const hadron = await request({ tag: 'hadron-signature-v3' });
+    await refused(sign(hadron, { tag: 'amalit-signature-v3' }));
+    expect(await sign(hadron, { tag: 'hadron-signature-v3' })).toBeTruthy();
   });
 
   it('refuses a malformed hash, an unknown payload version, and a requester-less row', async () => {
@@ -277,7 +287,7 @@ describe('one source of signing SQL', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
     const current = readFileSync(new URL('../../../../../prisma/signing-invariants.sql', import.meta.url), 'utf8');
     // #8231 widened two CHECKs in the file; the migration that carries it whole keeps the text it shipped with.
-    const source = pre8231SigningSql(current);
+    const source = pre8231SigningSql(current, 2);
     // The newest migration that touches the guard carries it verbatim (#2973 re-applies it;
     // older carriers keep the text they shipped with, as the passkey guard's migrations do).
     expect(readFileSync(new URL('../../../../../prisma/migrations/20261109213000_signature_ceremony_stamp/migration.sql', import.meta.url), 'utf8').endsWith(source)).toBe(true);
