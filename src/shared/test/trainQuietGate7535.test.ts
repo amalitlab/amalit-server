@@ -9,6 +9,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ANCESTOR_STEPS, ancestorPids, exitIfTrainQuietHold, liveTrainQuietHold } from './trainQuietGate.js';
 
@@ -34,22 +35,46 @@ function liveStranger(): number {
 }
 
 describe('#7535 the refusal is one line on screen', () => {
-  it('a one-file vitest run under a live hold prints the refusal once, with no missing-file framing and no stack, and exits 1', () => {
-    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
-    const run = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'src/shared/test/trainQuietGate7502.test.ts'], {
+  /**
+   * #8491: this used to spawn a nested `vitest run`, whose cold start (config, globalSetup, worker pool) overran its
+   * 120 s timeout under a loaded run. The gate is now run as a real child process through the same entry point
+   * `globalSetup` calls, `exitIfTrainQuietHold()`, with nothing from vitest around it. That is the part that decides
+   * what is printed and the exit code; vitest's own "No test files found" framing only ever came from a throw, which
+   * the next test pins by reading `globalSetup.ts` (the call, not a throw).
+   */
+  const runGate = (gateModule: string) => {
+    const script = join(dir, 'gate.mts');
+    writeFileSync(script, `import { exitIfTrainQuietHold } from ${JSON.stringify(gateModule)};\nexitIfTrainQuietHold();\nprocess.stdout.write('GATE-PASSED\\n');\n`);
+    return spawnSync(process.execPath, ['--import', 'tsx', script], {
       encoding: 'utf8',
-      timeout: 120_000,
+      timeout: 60_000,
+      cwd: process.cwd(),
       env: { ...process.env, TRAIN_QUIET_DIR: dir, TRAIN_QUIET_OVERRIDE: undefined, FORCE_COLOR: '0' },
     });
+  };
+  const gatePath = fileURLToPath(new URL('./trainQuietGate.ts', import.meta.url));
+
+  it('a run under a live hold prints the refusal once, with no missing-file framing and no stack, and exits 1', () => {
+    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
+    const run = runGate(gatePath);
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(1);
     const output = strip(`${run.stdout}${run.stderr}`);
     expect(output.split(REFUSAL)).toHaveLength(2); // exactly once
+    expect(output).not.toMatch(/GATE-PASSED/); // the process stopped at the gate
     expect(output).not.toMatch(/No test files found/);
     expect(output).not.toMatch(/Unhandled Error/);
     expect(output).not.toMatch(/^\s*(at |❯)/m); // no stack
     expect(output).not.toMatch(/filter:|include:|exclude:/);
-  }, 130_000);
+  }, 90_000);
+
+  it('with no hold the same child runs past the gate (the refusal above is the hold, not the harness)', () => {
+    const run = runGate(gatePath);
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    expect(strip(run.stdout)).toContain('GATE-PASSED');
+    expect(strip(run.stderr)).not.toContain('train-quiet:');
+  }, 90_000);
 });
 
 describe('#7535 globalSetup calls the gate', () => {
