@@ -96,7 +96,22 @@ describe('#1616 a chat read reports its own read mark', () => {
     await seed(3);
     await full(s, { sinceSeq: 0, limit: 20 });
     await db.channel.update({ where: { id: channel.id }, data: { incarnation: { increment: 1 } } });
-    expect(mark(await full(s, { sinceSeq: 3, limit: 20 }))).toMatchObject({ readPosition: 0 });
+    expect(mark(await full(s, { sinceSeq: 3, limit: 20 }))).toMatchObject({ readPosition: null });
+  });
+
+  it('an unlabelled legacy cursor in a never-recreated channel is reported as stored', async () => {
+    const s = await ownSession();
+    await seed(5);
+    await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 5, channelIncarnation: null } });
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20 }))).toMatchObject({ reason: 'ALREADY_CURRENT', readPosition: 5 });
+  });
+
+  it('an unlabelled legacy cursor after the channel was recreated claims no position', async () => {
+    const s = await ownSession();
+    await seed(5);
+    await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 5, channelIncarnation: null } });
+    await db.channel.update({ where: { id: channel.id }, data: { incarnation: { increment: 1 } } });
+    expect(mark(await full(s, { sinceSeq: 0, limit: 20 })).readPosition).toBeNull();
   });
 
   it('a contiguous forward read says ADVANCED and where the mark now stands', async () => {

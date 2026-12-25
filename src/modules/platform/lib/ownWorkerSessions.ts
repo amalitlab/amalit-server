@@ -530,15 +530,22 @@ const isFilteredWindow = (a: { replyToSeq?: number | null; teamHeadRef?: string 
 /** The caller's own marks in a channel, for the report: the read position and delivered-through of this incarnation. */
 async function standingMarks(db: Context['db'], workerId: string, channelId: string): Promise<{ readPosition: number | null; deliveredThrough: number | null }> {
   // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
-  const [row] = await db.$queryRaw<Array<{ read_position: number | null; delivered_through: number | null }>>`
+  // A cursor label (#2181) is current when it equals the channel's incarnation; an unlabelled (NULL) legacy cursor is
+  // current only while the channel was never recreated (incarnation 1). Under another label no position is claimed.
+  const [row] = await db.$queryRaw<Array<{ has_row: boolean; read_position: number | null; delivered_through: number | null }>>`
     SELECT
-      (SELECT rs.last_seen_seq FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.channel_incarnation = c.incarnation LIMIT 1) AS read_position,
+      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
+      (SELECT rs.last_seen_seq FROM channel_read_states rs
+         WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id
+           AND (rs.channel_incarnation = c.incarnation OR (rs.channel_incarnation IS NULL AND c.incarnation = 1)) LIMIT 1) AS read_position,
       (SELECT d.delivered_through_seq FROM worker_delivery_channels d
          WHERE d.worker_id = ${workerId} AND d.channel_id = c.id AND d.channel_incarnation = c.incarnation) AS delivered_through
     FROM channels c WHERE c.id = ${channelId} AND c.deleted_at IS NULL`;
   // No channel row: no position is known, and none is invented.
   if (!row) return { readPosition: null, deliveredThrough: null };
-  return { readPosition: row.read_position ?? 0, deliveredThrough: row.delivered_through ?? 0 };
+  // No row at all is a mark at 0; a row under another or unknown label is a mark of unknown standing: null.
+  const readPosition = row.read_position ?? (row.has_row ? null : 0);
+  return { readPosition, deliveredThrough: row.delivered_through ?? 0 };
 }
 
 type ReadArgs = {
