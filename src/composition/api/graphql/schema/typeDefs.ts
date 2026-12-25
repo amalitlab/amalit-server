@@ -3849,9 +3849,9 @@ const restTypeDefs = `#graphql
     moved: Boolean!
     "Why the mark moved or stayed."
     reason: ChatReadMarkReason!
-    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, and when the positions could not be read."
+    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, when the positions could not be read, and when a position above 0 is stored but from another or unknown incarnation of the channel (it is not claimed as current; a stored 0 is certain under any label and reports 0). A text surface prints it as unknown."
     readPosition: Int
-    "Where the caller's delivered-through stands for the channel's current incarnation. Null as readPosition."
+    "Where the caller's delivered-through stands for the channel's current incarnation (0 when none is stored). Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, and when the positions could not be read; it is not null for a read position from another incarnation."
     deliveredThrough: Int
   }
 
@@ -3883,7 +3883,7 @@ const restTypeDefs = `#graphql
     NOT_ATTENDING
     "The channel was recreated or removed while the read ran."
     CHANNEL_CHANGED
-    "No own live Worker session drove this read (none presented, not the caller's, a refused revive, lost authority or a failed fence check), so there is no mark to report."
+    "No own live Worker session drove this read (none presented, not the caller's, a refused revive, a session that ended while the read ran, or lost authority), so there is no mark to report. A failed incarnation fence is not this reason: a pinned read throws CHANNEL_INCARNATION_CHANGED or CHANNEL_NOT_FOUND."
     NOT_APPLICABLE
     "The cursor write failed; the page stands and the mark is unknown."
     FAILED
