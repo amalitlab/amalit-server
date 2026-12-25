@@ -61,7 +61,7 @@ const reasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) =
   (page.wakes.find((w) => w.workerId === workerId)?.wake.reasons ?? []) as Array<{ kind: string; eventId?: string; event?: string; taskId?: string; chainIndex?: number }>;
 const alarmReasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) => reasonsOf(page, workerId).filter((r) => r.kind === 'TASK' && r.event === 'ALARM');
 
-/** #6576: a ticker's name and slug are unique within its App; a short random slice of an id collided (1 in 65536 per pair), so they count instead. */
+/** #6576: a ticker's name and slug are unique within its App; the last four hex characters of a UUIDv7 are random, so two tickers of one test collided about 1 time in 65536, so they count instead. The App is recreated in `beforeEach` (cleanDb), and the counter only rises in the process, so a name never repeats within an App. */
 let fixtureSeq = 0;
 
 /** A ticker whose only reasons are the given ones, past its first tick, with Liam subscribed from `since`. */
