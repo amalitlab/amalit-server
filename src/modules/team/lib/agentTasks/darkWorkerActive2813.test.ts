@@ -1,7 +1,8 @@
 /**
  * #2813 — the `wake-unacked` trigger of the dark-worker alarm is exempt for a worker whose live session shows activity
  * inside the App's window (`sessionActivityAt`: startedAt, the heartbeat `updatedAt`, the latest counted UsageEvent). A
- * worker in one long turn is not dark just because its deliverer could not type the wake. `overdue` is unchanged.
+ * worker in one long turn is not dark just because its deliverer could not type the wake. #8598: nor does `overdue` open
+ * an episode for such a worker; an open `overdue` episode still ends only when the status clears.
  *
  * A message is posted at the real clock and the evaluator runs at a later `now`, so the wake's age is exact.
  */
@@ -140,13 +141,6 @@ describe('#2813 session activity inside the window exempts wake-unacked', () => 
     expect(await evaluateDarkWorkers(db, after(31))).toHaveLength(1);
   });
 
-  it('overdue is unaffected: an active worker with a task that never checked is still alarmed, reason overdue', async () => {
-    await bind('Liam', after(59));
-    await assign('Liam');
-    expect(await evaluateDarkWorkers(db, after(60))).toHaveLength(1);
-    expect((await alarms('Liam'))[0].payload).toMatchObject({ reason: 'overdue' });
-  });
-
   it('one worker\'s activity does not exempt another\'s wake', async () => {
     await bind('Tove', after(39));
     await bind('Liam', QUIET);
@@ -210,5 +204,52 @@ describe('#2813 only the worker\'s own driving is activity (cor:agt:020:03, cor:
     await say('hello @tove', ['tove']);
     expect(await evaluateDarkWorkers(db, after(40))).toEqual([]);
     expect(await evaluateDarkWorkers(db, after(70))).toHaveLength(1);
+  });
+});
+
+describe('#8598 session activity inside the window keeps overdue from opening an episode', () => {
+  // Liam has a task and never checked, so he is OVERDUE from 25 minutes after the assignment (T0 - 5).
+  const open = () => db.darkWorkerEpisode.count({ where: { workerId: w.Liam.id, endedAt: null } });
+
+  it('an OVERDUE worker whose open session was driven inside the window opens no episode', async () => {
+    await bind('Liam', after(59));
+    await assign('Liam');
+    expect(await evaluateDarkWorkers(db, after(60))).toEqual([]);
+    expect(await alarms('Liam')).toHaveLength(0);
+    expect(await db.darkWorkerEpisode.count()).toBe(0);
+  });
+
+  it('once that activity ages to the window, the same worker is alarmed, reason overdue', async () => {
+    await bind('Liam', after(59));
+    await assign('Liam');
+    expect(await evaluateDarkWorkers(db, after(88))).toEqual([]);
+    expect(await evaluateDarkWorkers(db, after(89))).toHaveLength(1); // exactly the window
+    expect((await alarms('Liam'))[0].payload).toMatchObject({ reason: 'overdue' });
+  });
+
+  it('activity does not end an open overdue episode, so a later quiet spell raises no second alarm', async () => {
+    await bind('Liam', QUIET);
+    await assign('Liam');
+    expect(await evaluateDarkWorkers(db, after(60))).toHaveLength(1);
+    await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: after(61) } });
+    expect(await evaluateDarkWorkers(db, after(62))).toEqual([]);
+    expect(await open()).toBe(1);
+    expect(await evaluateDarkWorkers(db, after(120))).toEqual([]);
+    expect(await alarms('Liam')).toHaveLength(1);
+  });
+
+  it('an OVERDUE worker with an unacknowledged wake and recent activity is alarmed by neither trigger', async () => {
+    await bind('Liam', after(59));
+    await assign('Liam');
+    await say('hello @liam', ['liam']);
+    expect(await evaluateDarkWorkers(db, after(60))).toEqual([]);
+    expect(await db.darkWorkerEpisode.count()).toBe(0);
+  });
+
+  it('a worker whose session has ended reads NO_SESSION and stays exempt, as before', async () => {
+    const s = await bind('Liam', QUIET);
+    await db.session.update({ where: { id: s.id }, data: { endedAt: after(1) } });
+    await assign('Liam');
+    expect(await evaluateDarkWorkers(db, after(60))).toEqual([]);
   });
 });

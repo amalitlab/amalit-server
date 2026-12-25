@@ -97,8 +97,9 @@ describe('#3509 OVERDUE is measured from a delivered wake', () => {
     const t = await ticker(30);
     await delivered(t.id, -10);
     expect(await status(at(0))).toBe('OVERDUE');
-    await evaluateDarkWorkers(db, at(0));
-    await evaluateDarkWorkers(db, at(1));
+    // #8598: the alarm waits until the session has been quiet for the App's window (1800 s).
+    await evaluateDarkWorkers(db, at(40));
+    await evaluateDarkWorkers(db, at(41));
     expect((await alarms()).filter((e) => (e.payload as any)?.reason === 'overdue')).toHaveLength(1);
   });
 
