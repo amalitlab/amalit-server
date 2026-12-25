@@ -766,12 +766,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
 // 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
-// 0.150.0 — ANSWER CHANGE (GraphQL; no SDL shape change) (#8431, cor:dmo:130:01, cor:acl:140:07, cor:acl:140:09; QYE = B): a signing request opened from here on
-// reports `amalit-signature-v3`, `amalit-grant-signature-v1` or `amalit-grant-selection-signature-v1` as its `payloadVersion` (it reported the `hadron-*`
-// twin), and a grant or selection request pins its terms hash under `amalit-grant-terms-v1`. A request opened earlier and every stored record keep the
-// tag they were made with and still verify; both prefixes verify since #8231. The signed bytes differ only in their first line. A client that
-// builds the bytes itself must read the tag from `payloadVersion`, not a constant. (Numbers up to 0.149.0 are claimed by open PRs.) No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.150.0';
+export const HADRON_SERVER_VERSION = '0.142.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
