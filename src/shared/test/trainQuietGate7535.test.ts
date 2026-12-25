@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as ts from 'typescript';
 import { ANCESTOR_STEPS, ancestorPids, exitIfTrainQuietHold, liveTrainQuietHold } from './trainQuietGate.js';
 
 let dir: string;
@@ -70,9 +71,16 @@ describe('#7535 the refusal is one line on screen', () => {
   }, 90_000);
 });
 
-/** Does this vitest config text list `src/shared/test/globalSetup.ts` under `globalSetup`? */
+/**
+ * Does this vitest config text list `src/shared/test/globalSetup.ts` under `globalSetup`? #8509: the text is parsed and
+ * printed again without its comments first, so a commented-out entry does not count. The config is read, never imported
+ * (importing it in a test hung the run), and the parser, not a regex, decides what is a comment, so a `//` inside a string,
+ * a template or a regex literal is kept.
+ */
 function registersGlobalSetup(config: string): boolean {
-  return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(config);
+  const source = ts.createSourceFile('vitest.config.ts', config, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const live = ts.createPrinter({ removeComments: true }).printFile(source);
+  return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(live);
 }
 
 describe('#7535 globalSetup calls the gate', () => {
