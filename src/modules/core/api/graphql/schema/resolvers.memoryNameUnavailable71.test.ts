@@ -84,6 +84,9 @@ const DOORS = {
   updateMemory: async (slug: string) => M.updateMemory({}, { ref: (await mover()).id, urn: slug }, as(adminId)),
 } as const;
 
+/** How many memory rows each door's own setup creates before the attempt (a source, or the memory to rename). */
+const SETUP_ROWS: Record<keyof typeof DOORS, number> = { createMemory: 0, cloneMemory: 1, extractParentNodeToMemory: 1, updateMemory: 1 };
+
 /** A memory of the org's that the caller (an ADMIN) may rename. */
 const mover = () => holder(`mover-${generateId().slice(-6).toLowerCase()}`, { class: 'knowledge', visibility: 'ORGANIZATION' });
 
@@ -104,15 +107,22 @@ describe('hadron-internal#71: one refusal for a memory address that is held', ()
     for (const [kind, hold] of Object.entries(HOLDERS)) {
       it(`${door}, ${kind}: MEMORY_NAME_UNAVAILABLE, the full error`, async () => {
         const slug = `held-${generateId().slice(-6).toLowerCase()}`;
-        await hold(slug);
-        const before = await db.memory.count();
+        const held = await hold(slug);
+        const before = await db.memory.findMany({ select: { id: true, urn: true } });
         const r = await refusal(attempt(slug));
         expect(r).toEqual(EXPECTED);
         expect(JSON.stringify(r)).not.toContain(slug);
         expect(JSON.stringify(r)).not.toContain(ORG);
-        // Nothing was written: clone and extract created their source first, so count from after that.
-        expect(await db.memory.count({ where: { urn: `${ORG}:${slug}` } })).toBe(1);
-        expect(await db.memory.count()).toBeLessThanOrEqual(before + 1);
+        // The holder is untouched: same row, same deletion state, same owner and class.
+        expect(await db.memory.findUnique({ where: { urn: `${ORG}:${slug}` } })).toEqual(await db.memory.findUnique({ where: { id: held.id } }));
+        expect(await db.memory.findUniqueOrThrow({ where: { id: held.id }, select: { deletedAt: true, userId: true, class: true } }))
+          .toEqual({ deletedAt: held.deletedAt, userId: held.userId, class: held.class });
+        // Nothing else was written: the only new rows are the ones the door's own setup made (clone and extract create their
+        // source, rename its mover), each at a URN other than the held one, and the rename left its mover's URN as it was.
+        const added = (await db.memory.findMany({ select: { id: true, urn: true } })).filter((m) => !before.some((b) => b.id === m.id));
+        expect(added).toHaveLength(SETUP_ROWS[door as keyof typeof DOORS]);
+        for (const m of added) expect(m.urn).not.toBe(`${ORG}:${slug}`);
+        if (door === 'updateMemory') expect(added[0]!.urn).toMatch(new RegExp(`^${ORG}:mover-`));
       });
     }
   }
