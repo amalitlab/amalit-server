@@ -46,7 +46,7 @@ import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
 import {
-  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue,
+  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, workerAskedForPerson,
   personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
@@ -182,7 +182,8 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
     for (const { item, g } of issuable) {
       const itemState = effectiveRequestState(item, now);
       const ended = itemState !== 'open' ? (itemState === 'expired' ? 'EXPIRED' : 'STALE') : grantEnded(g, item, now);
-      const summary = ended ? null : await summaryFor(ctx, tx, g, appUrn);
+      // hadron-internal#121: a grant no one may sign is shown without a sentence, never offered.
+      const summary = ended || workerAskedForPerson(g) ? null : await summaryFor(ctx, tx, g, appUrn);
       const holder = holderOf(g);
       const status = ended ? 'ENDED' as const : summary === null ? 'UNREADABLE' as const : 'OFFERED' as const;
       if (status === 'OFFERED') offered.push(item);
@@ -379,6 +380,7 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
       const ended = itemState !== 'open' ? (itemState === 'expired' ? 'EXPIRED' as const : 'STALE' as const) : grantEnded(g, item, now);
       if (ended) outcome = ended;
       else if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) outcome = 'SIGNER_NOT_ELIGIBLE';
+      else if (workerAskedForPerson(g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121
       else {
         try {
           if (g.action === 'secret.reveal') {

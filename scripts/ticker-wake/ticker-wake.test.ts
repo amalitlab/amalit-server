@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config, Runner } from '../orca-attention-router/router.js';
@@ -3872,26 +3873,68 @@ describe('#5579 — the needs-person escalation post', () => {
     const executable = join(spaced, 'fake hadron');
     const started = join(dir, `started-${leg}`);
     const late = join(dir, `late-${leg}`);
+    const release = join(dir, `release-${leg}`);
+    // #8522: each marker is renamed into place, so the test never reads a half-written one.
     // Explicit fixture arguments: a lookup is `<cli> api <query> …`, a post is `<cli> --app <app> team chat post …`.
     writeFileSync(script, `const fs = require('node:fs');
 const a = process.argv.slice(2);
 const kind = a[0] === 'api' ? 'lookup' : a[0] === '--app' && a[2] === 'team' && a[3] === 'chat' && a[4] === 'post' ? 'post' : 'unknown';
 if (kind === 'unknown') process.exit(9);
-if (kind === ${JSON.stringify(leg)}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); }
-else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}}));
+const mark = (path) => { fs.writeFileSync(path + '.tmp', String(process.pid)); fs.renameSync(path + '.tmp', path); };
+const answer = () => console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}}));
+if (kind === ${JSON.stringify(leg)}) { mark(${JSON.stringify(started)}); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 10000); }
+// The post leg's lookup waits to be released, so the test can spend part of the shared deadline before the post starts.
+else { mark(${JSON.stringify(started + '-lookup')}); const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) { clearInterval(wait); answer(); } }, 5); }
 `);
     writeFileSync(executable, `#!/bin/sh\nexec ${shq(node)} ${shq(script)} "$@"\n`, { mode: 0o700 });
-    const startedAt = performance.now();
     const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
-    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
-      { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
-    expect(existsSync(started)).toBe(true);
-    const childPid = Number(readFileSync(started, 'utf8'));
-    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
-    expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
-    expect(performance.now() - startedAt).toBeLessThan(2200);
-    expect(existsSync(late)).toBe(false);
-    expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
+    // #8522: the deadline clock and the kill timer are the test's to move, so no child has to win a race against them
+    // to start. The children are real; `budgetMs: 1200` gives the escalation its 600 ms (half), for lookup and post.
+    let clock = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const kill = vi.spyOn(process, 'kill');
+    let settled = false;
+    let running: Promise<void> | undefined;
+    // `node:timers/promises` is not faked: these waits are real.
+    const appears = async (path: string) => {
+      while (!existsSync(path)) {
+        if (settled) throw new Error(`the pass ended before ${path} appeared: ${lines.join(' | ')}`);
+        await sleep(5);
+      }
+    };
+    try {
+      running = pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
+        { now: () => T0, monotonicNow: () => clock, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l))
+        .finally(() => { settled = true; });
+      running.catch(() => {}); // awaited below; a failed wait must not leave it unhandled
+      if (leg === 'post') {
+        await appears(`${started}-lookup`);
+        clock = 400; // the lookup spends 400 of the 600 ms
+        writeFileSync(release, '');
+      }
+      await appears(started);
+      const childPid = Number(readFileSync(started, 'utf8'));
+      expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+      // Shared: the child of this leg has only what is left, 600 ms on the lookup leg and 200 ms on the post leg.
+      const left = leg === 'post' ? 200 : 600;
+      clock += left - 1;
+      vi.advanceTimersByTime(left - 1);
+      expect(kill).not.toHaveBeenCalledWith(-childPid, 'SIGKILL');
+      clock += 1;
+      vi.advanceTimersByTime(1);
+      expect(kill).toHaveBeenCalledWith(-childPid, 'SIGKILL');
+      while (!settled) { vi.advanceTimersByTime(100); await sleep(5); } // the reaper's own 100 ms timer
+      await running;
+      expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+      expect(existsSync(late)).toBe(false);
+      expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
+    } finally {
+      // A failed expectation must not leave the pass, or its child, behind for the next case.
+      writeFileSync(release, '');
+      while (running && !settled) { clock += 1000; vi.advanceTimersByTime(1000); await sleep(5); }
+      kill.mockRestore();
+      vi.useRealTimers();
+    }
   }, 15000);
 
   it('#5754 leaves every page pending when the remaining budget is too small', async () => {

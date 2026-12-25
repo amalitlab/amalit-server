@@ -32,9 +32,9 @@
  * (`org=company`), before a `/` with no `/` in front of it (`company/x`; `x/company` and `https://company/x` hit), in
  * single quotes or brackets (`'company'`, `[company]`) and as a whole value padded with spaces (` company `); and any
  * removed URN percent-encoded (`hrn%3Anode%3Acompany%3Ax`). A bare root in double quotes counts, a JSON key or prose
- * alike (`He said "company"`). A removed URN with a `.` counts as a segment anywhere, prose included, and so does a
- * host under a removed domain (`srv.gone.test`, `a@mail.gone.test`). The search for mentions covers what the scan
- * gives up.
+ * alike (`He said "company"`). A removed URN with a `.` or `:` counts as a segment anywhere, prose included
+ * (`visit gone.test today`, `see hrn:org:company now`); one with a `.` also counts as a host under it (`srv.gone.test`,
+ * `a@mail.gone.test`). The search for mentions covers what the scan gives up.
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
  * URN. A moved Agent or memory becomes `<serverOrganization>:<slug>`; where that URN is taken, `renames` in input.json
  * names its new one, old URN -> new URN (#8266), and the plan lists it under `renamedByMap`.

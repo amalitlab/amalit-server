@@ -26,8 +26,12 @@ export const SIGNATURE_PAYLOAD_V3 = 'hadron-signature-v3';
  */
 export const SIGNATURE_PAYLOAD_V3_AMALIT = 'amalit-signature-v3';
 /** The closed list of tags a verifier accepts for v3. Any other tag is refused. */
-export const ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS: readonly string[] = [SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT];
-export type SignaturePayloadVersion = typeof SIGNATURE_PAYLOAD_V3 | typeof SIGNATURE_PAYLOAD_V3_AMALIT;
+export const ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS = [SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT] as const;
+export type SignaturePayloadVersion = (typeof ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS)[number];
+/** True for a tag on the closed list above, and only for those (#8498 P3-2). */
+export function isAcceptedSignaturePayloadVersion(version: string): version is SignaturePayloadVersion {
+  return (ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS as readonly string[]).includes(version);
+}
 
 /** The payload version new requests pin: still `hadron-*` until the signing flip (#8231, QYE B). */
 export const CURRENT_SIGNATURE_PAYLOAD_VERSION: SignaturePayloadVersion = SIGNATURE_PAYLOAD_V3;
@@ -50,7 +54,7 @@ export class UnsupportedSignaturePayloadError extends Error {
 export function signaturePayloadBytes(version: string, input: SignaturePayloadInput): Buffer {
   if (!/^[0-9a-f]{64}$/.test(input.approvalHash)) throw new Error('approval hash must be 64 lowercase hex');
   if (!input.nodeId || /[\r\n]/.test(input.nodeId)) throw new Error('node id must be a single non-empty line');
-  if (!ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS.includes(version)) throw new UnsupportedSignaturePayloadError(version);
+  if (!isAcceptedSignaturePayloadVersion(version)) throw new UnsupportedSignaturePayloadError(version);
   // A bad request line is refused, never repaired: re-encoding or trimming would sign bytes the fixture does not pin.
   if (!input.requestId || !/^[A-Za-z0-9_-]{22}$/.test(input.requestId)) {
     throw new Error('request id must be 22 unpadded base64url characters');
