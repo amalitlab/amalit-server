@@ -16,7 +16,7 @@ import { grantStateSql } from '../../lib/grants/state.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
-const MIGRATION = '20261225180000_end_grants_of_deleted_secrets';
+const MIGRATION = '20261225190000_end_grants_of_deleted_secrets';
 const sql = () => readFileSync(new URL(`../../../../../prisma/migrations/${MIGRATION}/migration.sql`, import.meta.url), 'utf8');
 const PREFIX = 'https://api.example.test/v1/';
 
@@ -66,7 +66,7 @@ const state = async (id: string) => (await db.$queryRaw<Array<{ s: string }>>(Pr
 const run = () => pg.query(sql());
 const near = (a: Date | null, b: Date) => expect(Math.abs(a!.getTime() - b.getTime())).toBeLessThan(5);
 
-describe('migration 20261225180000: end the grants that name a deleted secret', () => {
+describe('migration 20261225190000: end the grants that name a deleted secret', () => {
   it('dates each grant from the DELETE event, else its ended read client, else the migration; a stamp never precedes its grant', async () => {
     const D = hours(-2);
     // 1 and 2: a DELETE event dates a pending reveal and an active use.
