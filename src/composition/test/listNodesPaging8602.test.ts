@@ -4,10 +4,10 @@
  * filtered entry set (the rows the tool would render), never on a raw row cut that would part a node from its children.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 beforeEach(async () => { await cleanDb(db); });
 
