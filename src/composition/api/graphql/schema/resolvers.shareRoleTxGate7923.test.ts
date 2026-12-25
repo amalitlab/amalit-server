@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from './resolvers.js';
 
 const M = resolvers.Mutation as {
@@ -43,7 +43,7 @@ async function interleave(change: (tx: Parameters<Parameters<typeof db.$transact
   let release!: () => void;
   const hold = new Promise<void>((resolve) => { release = resolve; });
   const competitor = db.$transaction(async (tx) => {
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+    const pid = await backendPid(tx);
     await change(tx);
     locked(pid);
     await hold;
