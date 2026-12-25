@@ -3717,7 +3717,7 @@ export const coreTypeDefs = `#graphql
     #8609 (slice of #2212) - \`nodeEdgeRemovals\` as a page: the same read gate (a miss or an unreadable node is an
     empty page), the same memory gate applied before counting, so \`total\` and the pages hold only entries you may
     read, and the same masking of the deleted target's loc and the edge's loc. Newest first with an id tiebreak.
-    Sizes as \`tickersPage\`. \`nodeEdgeRemovals\` is unchanged.
+    Default 20 per page, at most 200; a negative offset is 0. \`nodeEdgeRemovals\` is unchanged.
     """
     nodeEdgeRemovalsPage(nodeRef: ID!, limit: Int, offset: Int): NodeEdgeRemovalPage!
     """

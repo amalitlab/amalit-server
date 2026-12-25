@@ -60,7 +60,7 @@ async function removals(n: number, opts: { memoryId?: string; targetMemoryId?: s
 const old = (nodeRef: string, limit: number | undefined, ctx: Context) =>
   resolvers.Query.nodeEdgeRemovals({}, { nodeRef, limit }, ctx) as Promise<Row[]>;
 const page = (nodeRef: string, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
-  (resolvers.Query as unknown as { nodeEdgeRemovalsPage: Function }).nodeEdgeRemovalsPage({}, { nodeRef, ...args }, ctx) as Promise<Page>;
+  resolvers.Query.nodeEdgeRemovalsPage({}, { nodeRef, ...args }, ctx) as Promise<Page>;
 const ids = (rows: Row[]) => rows.map((r) => r.id);
 
 describe('#8609 nodeEdgeRemovalsPage: the same rows as nodeEdgeRemovals', () => {
@@ -129,6 +129,13 @@ describe('#8609 nodeEdgeRemovalsPage: total, hasMore and paging', () => {
     expect(big).toMatchObject({ total: 205, hasMore: true });
   });
 
+  it('a negative offset is read as 0', async () => {
+    await removals(5);
+    const first = await page(source.id, { limit: 3, offset: 0 }, adminCtx());
+    expect(await page(source.id, { limit: 3, offset: -7 }, adminCtx())).toEqual(first);
+    expect(first).toMatchObject({ total: 5, hasMore: true });
+  });
+
   it('a node with no entries is an empty page', async () => {
     expect(await page(source.id, {}, adminCtx())).toEqual({ items: [], total: 0, hasMore: false });
   });
@@ -143,7 +150,7 @@ describe('#8609 nodeEdgeRemovals itself is unchanged and stays uncapped here', (
 });
 
 describe('#8609 nodeEdgeRemovalsPage: the same admission and the same masking as nodeEdgeRemovals', () => {
-  it('hides the target loc and the edge loc where the target memory is unreadable, in the page and in the count of rows', async () => {
+  it('hides the target loc and the edge loc where the target memory is unreadable; the masked entries are still listed and counted', async () => {
     await removals(2, { targetMemoryId: memB.id, tag: 'hid' });
     await removals(2, { tag: 'vis' });
     const asReader = await page(source.id, { limit: 10 }, readerCtx());
@@ -195,7 +202,9 @@ describe('#8609 nodeEdgeRemovalsPage: the same admission and the same masking as
   it('a malformed node ref is refused the way the old field refuses it', async () => {
     const refusal = (p: Promise<unknown>) => p.then(() => 'read', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
     const bare = 'not-a-urn:nope';
-    expect(await refusal(page(bare, {}, adminCtx()))).toEqual(await refusal(old(bare, undefined, adminCtx())));
+    const fromPage = await refusal(page(bare, {}, adminCtx()));
+    expect(fromPage).not.toBe('read');
+    expect(fromPage).toEqual(await refusal(old(bare, undefined, adminCtx())));
   });
 
   it('requires a READER role, as the old field does', async () => {
