@@ -16,6 +16,9 @@ import {
   readFailureMarker,
   recordPoolFile,
   poolFilesBefore,
+  poolFilesAfter,
+  readFailureState,
+  writeFailureState,
   writeFailureMarker,
 } from './keepFailedClone.js';
 
@@ -122,6 +125,18 @@ describe('#8502 the marker and the pool log', () => {
     expect(poolFilesBefore(root, '1', 'a.test.ts')).toEqual([]);
     expect(poolFilesBefore(root, '2', 'x.test.ts')).toEqual([]);
     expect(poolFilesBefore(root, '3', 'x.test.ts')).toEqual([]);
+    expect(poolFilesAfter(root, '1', 'a.test.ts')).toEqual(['b.test.ts', 'c.test.ts']);
+    expect(poolFilesAfter(root, '1', 'c.test.ts')).toEqual([]);
+    expect(poolFilesAfter(root, '3', 'x.test.ts')).toEqual([]);
+  });
+  it('the failure-time state is written once (first wins) and read back; a garbled one reads as none', () => {
+    const root = join(tmp, 'root'); mkdirSync(root);
+    expect(readFailureState(root)).toBeNull();
+    writeFailureState(root, { at: 't1', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
+    writeFailureState(root, { at: 't2', error: 'late' });
+    expect(readFailureState(root)).toEqual({ at: 't1', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
+    writeFileSync(join(root, 'keep-failed-clone.state.json'), '[1');
+    expect(readFailureState(root)).toBeNull();
   });
 });
 
@@ -132,7 +147,7 @@ describe('#8502 teardown', () => {
     const root = runGraphRoot(pid);
     mkdirSync(root, { recursive: true });
     for (const f of ['early.test.ts', 'findNodesChatMessages2836.test.ts']) recordPoolFile(root, '1', f);
-    if (marker !== 'none') writeFailureMarker(root, { datname: own1, poolId: marker.poolId, file: marker.file });
+    if (marker !== 'none') { writeFailureMarker(root, { datname: own1, poolId: marker.poolId, file: marker.file }); writeFailureState(root, { at: 'T0', dims: [], indexSize: [] }); }
     rec.sql = []; rec.urls = []; rec.rows = [{ datname: own1 }, { datname: own2 }];
     return { own1, own2, teardown };
   };
@@ -158,6 +173,8 @@ describe('#8502 teardown', () => {
     expect(out).toContain('node_embeddings_embedding_hnsw');
     expect(out).toContain('8192');
     expect(out).toContain('early.test.ts');
+    expect(out).toContain('at the end of the run');
+    expect(out).toMatch(/state read by the failing worker at the failure: \{"at":"T0"/);
     expect(out).not.toMatch(/early\.test\.ts[^\n]*findNodesChatMessages2836/);
     expect(out).toContain(`DROP DATABASE "${own1}" WITH (FORCE)`);
   });
@@ -170,7 +187,7 @@ describe('#8502 teardown', () => {
     await expect(teardown()).resolves.toBeUndefined();
     expect(drops()).toEqual([dropOf(own2)]);
     expect(err.mock.calls.map((c) => String(c[0])).join('\n')).toContain('node_embeddings');
-    expect(own1).toBeTruthy();
+    expect(own1).toContain('_p1_1');
   });
 
   it('flag UNSET: a marker changes nothing, every own clone is dropped, nothing is printed', async () => {

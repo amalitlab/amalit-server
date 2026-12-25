@@ -15,12 +15,21 @@ const okRun = () => vi.fn(async (_c: string, _a: string[], o: { report?: string 
 const envs = (run: ReturnType<typeof vi.fn>) => (run.mock.calls as unknown as [string, string[], { env: Record<string, string> }][]).map((c) => c[2].env);
 
 describe('#8502 test --keep-failed-clone', () => {
-  // Kills: the option not forwarded, or forwarded to only some steps.
-  it('sets AMALIT_TEST_KEEP_FAILED_CLONE=1 for every step when asked', async () => {
+  // Kills: the option not forwarded to the main suite step.
+  it('sets AMALIT_TEST_KEEP_FAILED_CLONE=1 for the main suite when asked', async () => {
     const run = okRun();
     await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, keepFailedClone: true });
+    const calls = run.mock.calls as unknown as [string, string[], { env: Record<string, string> }][];
+    const suite = calls.filter(([, args]) => args.includes('vitest'));
+    expect(suite.length).toBe(1);
+    expect(suite[0]![2].env.AMALIT_TEST_KEEP_FAILED_CLONE).toBe('1');
+  });
+  // Kills: the flag also set for a failing-file rerun, which could keep a second clone in one train run.
+  it('does not set it for a failing-file rerun', async () => {
+    const run = okRun();
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, keepFailedClone: true });
     expect(envs(run).length).toBeGreaterThan(0);
-    for (const env of envs(run)) expect(env.AMALIT_TEST_KEEP_FAILED_CLONE).toBe('1');
+    for (const env of envs(run)) expect('AMALIT_TEST_KEEP_FAILED_CLONE' in env).toBe(false);
   });
   // Kills: the flag on by default, or passed through from the operator's own environment (the list is an allow-list).
   it('leaves it out by default, even when the operator\'s environment holds it', async () => {
@@ -38,6 +47,7 @@ describe('#8502 test --keep-failed-clone', () => {
   it('parses for test only', () => {
     expect(parseArgs(['test', '--worktree', '/w', '--keep-failed-clone']).keepFailedClone).toBe(true);
     expect(parseArgs(['test', '--worktree', '/w']).keepFailedClone).toBe(false);
+    expect(() => parseArgs(['list', '--operator', 'x', '--keep-failed-clone'])).toThrow();
   });
   // Kills: the runbook not naming the option and the variable.
   it('the guide names the option, the variable, the drop command and the 24-hour retention', () => {
@@ -45,5 +55,6 @@ describe('#8502 test --keep-failed-clone', () => {
     expect(row).toContain('AMALIT_TEST_KEEP_FAILED_CLONE=1');
     expect(row).toContain('DROP DATABASE');
     expect(row).toContain('24 hours');
+    expect(row).toContain('MAIN suite step only');
   });
 });

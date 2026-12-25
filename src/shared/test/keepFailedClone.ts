@@ -30,8 +30,11 @@ export const KEEP_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 const NOTE_PREFIX = 'amalit-keep-failed-clone until=';
 const MARKER_FILE = 'keep-failed-clone.json';
+const STATE_FILE = 'keep-failed-clone.state.json';
 
 export type FailureMarker = { datname: string; poolId: string; file: string };
+/** What a worker read from its clone at the moment of the failure (keepFailedCloneSnapshot.ts). */
+export type FailureState = { at: string; dims: unknown; indexSize: unknown } | { at: string; error: string };
 
 export function keepFailedCloneEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return readRenamedEnv('TEST_KEEP_FAILED_CLONE', env)?.trim() === '1';
@@ -60,16 +63,44 @@ export function recordPoolFile(root: string, poolId: string, file: string | unde
   }
 }
 
-/** The files that started on a pool before the last start of `failing`, in order. */
-export function poolFilesBefore(root: string, poolId: string, failing: string): string[] {
-  let lines: string[];
+function poolLines(root: string, poolId: string): string[] {
   try {
-    lines = readFileSync(poolFile(root, poolId), 'utf8').split('\n').filter(Boolean);
+    return readFileSync(poolFile(root, poolId), 'utf8').split('\n').filter(Boolean);
   } catch {
     return [];
   }
+}
+
+/** The files that started on a pool before the last start of `failing`, in order. */
+export function poolFilesBefore(root: string, poolId: string, failing: string): string[] {
+  const lines = poolLines(root, poolId);
   const at = lines.lastIndexOf(failing);
   return at < 0 ? lines : lines.slice(0, at);
+}
+
+/** The files that started on a pool after the last start of `failing`: they kept writing to the clone, so the end-of-run state includes them. */
+export function poolFilesAfter(root: string, poolId: string, failing: string): string[] {
+  const lines = poolLines(root, poolId);
+  const at = lines.lastIndexOf(failing);
+  return at < 0 ? [] : lines.slice(at + 1);
+}
+
+/** Written by the worker that wrote the marker, right after it. Best-effort. */
+export function writeFailureState(root: string, state: FailureState): void {
+  try {
+    writeFileSync(join(root, STATE_FILE), JSON.stringify(state), { flag: 'wx' });
+  } catch {
+    // Diagnosis only.
+  }
+}
+
+export function readFailureState(root: string): FailureState | null {
+  try {
+    const s = JSON.parse(readFileSync(join(root, STATE_FILE), 'utf8')) as FailureState;
+    return s && typeof s === 'object' && typeof s.at === 'string' ? s : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Write the marker if none exists yet. True when this call wrote it; false for a later failure or a write error. */

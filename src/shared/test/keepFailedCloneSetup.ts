@@ -2,13 +2,15 @@
  * vitest setupFile (#8502): with AMALIT_TEST_KEEP_FAILED_CLONE=1, tell globalSetup's teardown which worker clone a failing
  * test file ran on (see keepFailedClone.ts). With the flag unset, or in serial mode (no clones), it registers nothing.
  *
- * Its hooks land on every test file's root suite. A failed test, or a failed file (a hook that threw, a collection error),
- * writes the marker; only the first one of the run is kept. Nothing here can fail a test: every write swallows its error.
+ * Its hooks land on every test file's root suite. A failed test, or a failed file (a hook that threw), writes the marker
+ * (a file that fails to import or collect may not reach these hooks, and is not kept; `onTestFailed` also fires for a
+ * retried attempt that later passes, which costs one kept clone and nothing else); only the first one of the run is kept. Nothing here can fail a test: every write swallows its error.
  */
 import { afterAll, beforeEach, expect } from 'vitest';
 import { PARALLEL_DBS, testRunId, workerDbName } from './dbWorkers.js';
 import { runGraphRoot } from './graphRoot.js';
-import { keepFailedCloneEnabled, recordPoolFile, writeFailureMarker } from './keepFailedClone.js';
+import { keepFailedCloneEnabled, recordPoolFile, writeFailureMarker, writeFailureState } from './keepFailedClone.js';
+import { snapshotVectorState } from './keepFailedCloneSnapshot.js';
 
 type Task = { result?: { state?: string }; tasks?: Task[] };
 const failed = (t: Task | undefined): boolean => !!t && (t.result?.state === 'fail' || (t.tasks ?? []).some(failed));
@@ -19,9 +21,13 @@ if (PARALLEL_DBS && keepFailedCloneEnabled()) {
     const file = expect.getState().testPath;
     const root = runGraphRoot(testRunId());
     recordPoolFile(root, poolId, file);
-    const mark = () => {
+    // The first failure of the run writes the marker and then reads the clone's vector state, there and then: files that run
+    // after it on this pool keep writing to the clone. Later failures write nothing and read nothing.
+    const mark = async () => {
       try {
-        writeFailureMarker(root, { datname: workerDbName(poolId), poolId, file: file ?? '(unknown file)' });
+        if (writeFailureMarker(root, { datname: workerDbName(poolId), poolId, file: file ?? '(unknown file)' })) {
+          writeFailureState(root, await snapshotVectorState());
+        }
       } catch {
         // Diagnosis only.
       }

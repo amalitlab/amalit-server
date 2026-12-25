@@ -605,8 +605,8 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
     // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
     ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}),
-    // #8502: `test --keep-failed-clone` only; the value is fixed here, never the operator's environment (the list above is an allow-list).
-    ...(keepFailedClone === true ? { AMALIT_TEST_KEEP_FAILED_CLONE: '1' } : {}) });
+    // #8502: `test --keep-failed-clone`, for the MAIN suite only (a failing-file rerun is a second run that could keep a second clone); the value is fixed here, never the operator's environment (the list above is an allow-list).
+    ...(keepFailedClone === true && files === null ? { AMALIT_TEST_KEEP_FAILED_CLONE: '1' } : {}) });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);
