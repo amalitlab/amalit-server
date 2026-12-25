@@ -1,6 +1,7 @@
 import type { Agent, PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
+import { LINK_CAP_MEMORY_SELECT, cappedLinkLevel } from './auth/agentMemoryLinkCap.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 
 /** The principal fields reach is judged from, and nothing else (#4105): deliberately NOT the GraphQL Context, so lib code
@@ -101,7 +102,8 @@ export async function resolveChatHomeAgent(
 /**
  * #3464 slice C: the legacy arm of the chat-home choice, batched. For each memory, the first non-deleted Agent that has a
  * system memory and is linked to it by a LIVE (not soft-deleted) memory item, in the documented order (createdAt, id).
- * A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
+ * A link counts only when `cappedLinkLevel` admits it for the Agent's tenant (an item that confers nothing does not choose
+ * the Agent). A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
  * Only a memory with neither a recorded Agent nor a pointer reaches this arm.
  *
  * "Has a system memory" refuses NULL and '' alike, as the JS check this replaced did (#7884): the column has no foreign
@@ -120,20 +122,26 @@ export async function legacyChatHomeAgents(
     memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
   };
   const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
-  // One memory (the turn): every Agent the query finds is linked to it, so the first is the choice and the links need not
-  // be read back.
-  if (memoryIds.length === 1) {
-    const first = await db.agent.findFirst({ where, orderBy: order });
-    if (first) chosen.set(memoryIds[0], first);
-    return chosen;
-  }
+  // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. A link counts only as far as the
+  // Agent's tenant reaches the memory on its own (`cappedLinkLevel`, as `sharedChatKnowledgeMemoryIds` applies): an item
+  // that confers nothing does not choose the Agent. The Agents come in the documented order, so the first one with a
+  // counted link to a memory is that memory's choice.
   const agents = await db.agent.findMany({
     where,
     orderBy: order,
-    include: { memoryItems: { where: { memoryId: { in: [...memoryIds] }, deletedAt: null }, select: { memoryId: true } } },
+    include: {
+      memoryItems: {
+        where: { memoryId: { in: [...memoryIds] }, deletedAt: null },
+        select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
+      },
+    },
   });
   for (const { memoryItems, ...agent } of agents) {
-    for (const item of memoryItems) if (!chosen.has(item.memoryId)) chosen.set(item.memoryId, agent);
+    const tenant = { organizationId: agent.organizationId, ownerUserId: agent.ownerUserId };
+    for (const item of memoryItems) {
+      if (chosen.has(item.memoryId)) continue;
+      if (cappedLinkLevel(tenant, item.memory, item.role) !== null) chosen.set(item.memoryId, agent);
+    }
   }
   return chosen;
 }
