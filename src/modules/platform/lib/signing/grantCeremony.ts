@@ -124,7 +124,8 @@ export async function mayIssue(ctx: ContextBase, action: string, appId: string, 
 /**
  * hadron-internal#121 (cor:acl:140:05; QGW): a worker session asks for a grant for itself or its role agent only, so a secret.reveal
  * grant a worker asked for a person is never signed, whenever the row was made. Asked at every signing door (the one-grant proof
- * and completion, the selection proof and completion), never at decline. A grant a person who manages the App asked for is not touched.
+ * and completion, the selection proof and completion); a manager clears such a row with revokeGrant. A grant a person who manages
+ * the App asked for is not touched.
  */
 export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>): boolean {
   return g.requested_by_worker_id !== null && g.user_id !== null && g.action === 'secret.reveal';

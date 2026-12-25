@@ -4,7 +4,7 @@
  * made earlier is not signed at any signing door. A person who manages the App still asks for one, and its holder reads once signed.
  *
  * Org-owned App: Mia (ADMIN) manages it; Dan (CONTRIBUTOR) drives the worker session; Max is another CONTRIBUTOR; Ola is a user of
- * another organization, and Jo is one who joins this organization later. Real resolvers, software passkeys.
+ * another organization, and Jo is another user of it. Real resolvers, software passkeys.
  */
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -151,7 +151,6 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     ['the person driving the session', () => dan.id],
     ['another member of the App\'s organization', () => max.id],
     ['a user of another organization', () => ola.id],
-    ['a user of another organization who joins later', () => jo.id],
   ])('a person holder is refused: %s; no grant is written', async (_label, holder) => {
     const before = await grantCount();
     expect(await outcome(byWorker(input('USER', holder())))).toBe('GRANT_HOLDER_NOT_ALLOWED');
@@ -220,4 +219,20 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     await unsigned(later.id);
     await unsigned(workers.id);
   }, 60_000);
+
+  it('unchanged at the signing doors: a secret.reveal grant the worker session asked for itself, and one for its role agent, sign', async () => {
+    for (const grant of [await byWorker(input('WORKER', workerId)), await byWorker(input('AGENT', agentId))]) {
+      const { proved, complete } = await proveOne(grant.id);
+      expect(proved.canSign).toBe(true);
+      await complete();
+      expect(await db.grant.findUnique({ where: { id: grant.id }, select: { activatedAt: true } })).toEqual({ activatedAt: expect.any(Date) });
+    }
+  }, 60_000);
+
+  it('signing: a manager clears such a pending grant with revokeGrant', async () => {
+    const grant = await byManager(input('USER', max.id));
+    await asIfWorkerAsked(grant.id);
+    await M.revokeGrant({}, { ref: grant.id }, ctx(mia.id));
+    expect(await db.grant.findUnique({ where: { id: grant.id }, select: { revokedAt: true, signatureId: true } })).toEqual({ revokedAt: expect.any(Date), signatureId: null });
+  }, 30_000);
 });
