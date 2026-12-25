@@ -254,6 +254,25 @@ describe('#6549 the last use goes to exactly one of two real acts', () => {
   });
 });
 
+describe('#6549 the last use, same target: the loser is refused at admission, as for any spent grant', () => {
+  it('two retires of one worker under a one-use grant: one retires and spends, the other is refused and changes nothing', async () => {
+    const g = await grant('workers.staff', 1);
+    await slowSpend();
+    const answers = await Promise.all([answer(retire(f.target.id)), answer(retire(f.target.id))]);
+    expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
+    expect(await retiredAt(f.target.id)).not.toBeNull();
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+  it('two removals of one member under a one-use grant: one removes and spends, the other is refused and changes nothing', async () => {
+    const g = await grant('app.members', 1);
+    await slowSpend();
+    const answers = await Promise.all([answer(remove(f.other.id)), answer(remove(f.other.id))]);
+    expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
+    expect(await isMember(f.other.id)).toBe(false);
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+});
+
 describe('#6549 a worker retiring itself under its own grant', () => {
   it('spends its use even though the act ends the worker; the agent-held grant outlives it', async () => {
     const g = await grant('workers.staff', 2);
