@@ -72,13 +72,17 @@ async function withPostgresMirrorCheckoutLock<T>(
   const scope = newMirrorLockScope();
   let working = false;
   let lost = false;
+  let aborted: Promise<void> = Promise.resolve();
   let rejectLost!: (error: MirrorLockLostError) => void;
   const lostSignal = new Promise<never>((_, reject) => { rejectLost = reject; });
   lostSignal.catch(() => {});
+  // Any loss of the session after it connected ends the hold, whether or not work has started: a hold that lost its lock
+  // refuses to start work, and the unlock of a dead session is skipped.
   const onLoss = (): void => {
-    if (!working || lost) return;
+    if (lost) return;
     lost = true;
-    void abortMirrorLockScope(scope).then(() => rejectLost(new MirrorLockLostError()));
+    aborted = abortMirrorLockScope(scope);
+    if (working) void aborted.then(() => rejectLost(new MirrorLockLostError()));
   };
   // pg emits an idle-connection error if the database disappears while Git is
   // running. Log it instead of letting an uncaught EventEmitter error kill the
@@ -88,11 +92,20 @@ async function withPostgresMirrorCheckoutLock<T>(
     onLoss();
   });
   client.on('end', onLoss);
+  /**
+   * Run the work under this hold's scope. A hold that lost its lock settles ONLY with MIRROR_LOCK_LOST, never with the
+   * work's result or with the failure a killed git child produced, and only after every git child has exited. This bounds the
+   * git children: the work's own non-git steps already in flight are not stopped, and their result is discarded.
+   */
   const guarded = async <R>(run: () => Promise<R>): Promise<R> => {
+    if (lost) { await aborted; throw new MirrorLockLostError(); }
     working = true;
-    const running = runInMirrorLockScope(scope, run);
-    running.catch(() => {});
-    try { return await Promise.race([running, lostSignal]); } finally { working = false; }
+    const running = runInMirrorLockScope(scope, run).then((value) => ({ value }), (error: unknown) => ({ error }));
+    let outcome: { value: R } | { error: unknown };
+    try { outcome = await Promise.race([running, lostSignal]); } finally { working = false; }
+    if (lost) { await aborted; throw new MirrorLockLostError(); }
+    if ('error' in outcome) throw outcome.error;
+    return outcome.value;
   };
   await client.connect();
   const key = mirrorCheckoutLockKey(memoryId);

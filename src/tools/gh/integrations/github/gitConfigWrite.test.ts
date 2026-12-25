@@ -13,6 +13,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { execGit } from './execGit.js';
 import { currentHostId, execGitConfigWrite, processStartTime } from './gitConfigWrite.js';
 import { MirrorLockLostError, mirrorCheckoutLockKey, withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
+import { currentMirrorLockScope } from './mirrorLockScope.js';
 
 const hold = vi.hoisted(() => ({ root: '' }));
 vi.mock('../../../../shared/config.js', async (original) => ({
@@ -194,6 +195,25 @@ describe('abandoned config lock recovery', () => {
   });
 });
 
+describe('recovery judgement and writer coverage', () => {
+  it('refuses when the hold lost its lock between the failure and the judgement, leaving a dead writer\'s lock alone', async () => {
+    plantRecord({ serverPid: await deadProcess(), gitChildPid: await deadProcess() });
+    plantLock();
+    await expect(inLock(() => write({ beforeJudge: () => { currentMirrorLockScope()!.aborted = true; } })))
+      .rejects.toBeDefined();
+    expect(readFileSync(lockPath(), 'utf8')).toBe('abandoned-owner-31');
+    expect(logged()[0][1]).toMatchObject({ outcome: 'refused_foreign' });
+  });
+
+  it('every git push that sets upstream goes through the recorder', () => {
+    for (const file of ['gitMirrorCheckout.ts', 'pushMemoryToGit.ts']) {
+      const source = readFileSync(join(__dirname, file), 'utf8');
+      expect(source).not.toMatch(/execGit\(\s*\[\s*'push',\s*'-u'/);
+      expect(source).toMatch(/execGitConfigWrite\(\s*\[\s*'push',\s*'-u'/);
+    }
+  });
+});
+
 describe('a lost checkout-lock connection', () => {
   async function terminateHolder(memoryId: string): Promise<void> {
     const admin = new Client({ connectionString: process.env.DATABASE_URL });
@@ -251,6 +271,107 @@ describe('a lost checkout-lock connection', () => {
     await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
     await vi.waitFor(() => expect(attempt).toBeInstanceOf(MirrorLockLostError));
     expect(spawned).toBe(false);
+  });
+
+  it('does not wait for a helper that keeps the output pipes open after git is killed', async () => {
+    const memoryId = generateId();
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      // git runs a shell that sleeps: killing git leaves the shell holding git's pipes for the whole sleep.
+      try { await execGit(['-c', 'alias.hold=!sleep 6', 'hold'], { cwd: repo }); } catch { /* killed */ }
+    });
+    outcome.catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+    const started = Date.now();
+    await terminateHolder(memoryId);
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it('kills the helpers git started, not only git itself, when the lock is lost', async () => {
+    const memoryId = generateId();
+    const pidFile = join(root, 'helper.pid');
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      await execGit(['-c', `alias.hold=!echo $$ > ${pidFile}; exec sleep 20`, 'hold'], { cwd: repo });
+    });
+    outcome.catch(() => {});
+    await vi.waitFor(() => expect(existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim()).toBeTruthy());
+    const helper = Number(readFileSync(pidFile, 'utf8').trim());
+    expect(alive(helper)).toBe(true);
+    await terminateHolder(memoryId);
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+    await vi.waitFor(() => expect(alive(helper)).toBe(false), { timeout: 3000 });
+  });
+
+  it('a killed config writer keeps its record, so the next holder recovers its lock', async () => {
+    const memoryId = generateId();
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      await execGitConfigWrite(blockingArgs(), { cwd: repo, recover: true }).catch(() => {});
+    });
+    outcome.catch(() => {});
+    await vi.waitFor(() => expect(existsSync(recordPath()) && JSON.parse(readFileSync(recordPath(), 'utf8')).gitChildPid).toBeTruthy());
+    await terminateHolder(memoryId);
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+    expect(existsSync(recordPath())).toBe(true);
+    // The test process stands in for the server; the next holder runs after the server is gone.
+    const kept = JSON.parse(readFileSync(recordPath(), 'utf8'));
+    expect(kept.gitChildPid).toBeGreaterThan(0);
+    writeFileSync(recordPath(), JSON.stringify({ ...kept, serverPid: await deadProcess() }));
+    plantLock();
+    await inLock(() => write());
+    expect(origin()).toBe(CHANGED);
+    expect(existsSync(lockPath())).toBe(false);
+  });
+
+  it('a hold whose git child was killed by the fence settles MIRROR_LOCK_LOST, not the child\'s failure', async () => {
+    const memoryId = generateId();
+    const outcome = withMirrorCheckoutLock(memoryId, async () => { await execGit(blockingArgs(), { cwd: repo }); });
+    outcome.catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+    await terminateHolder(memoryId);
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+  });
+
+  it('a hold that lost its lock neither drops nor rewrites the checkout\'s record', async () => {
+    const memoryId = generateId();
+    plantRecord({ hostId: 'elsewhere/other-boot' });
+    plantLock();
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      await execGit(blockingArgs(), { cwd: repo }).catch(() => {});
+      // The lock is gone and the scope aborted: a late write would replace another holder's evidence.
+      await write().catch(() => {});
+    });
+    outcome.catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+    const before = readFileSync(recordPath(), 'utf8');
+    await terminateHolder(memoryId);
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+    expect(readFileSync(recordPath(), 'utf8')).toBe(before);
+  });
+
+  it('a writer killed by its own deadline leaves its record, and the next holder recovers the lock it left', async () => {
+    await inLock(() => execGitConfigWrite(['-c', 'alias.hang=!touch .git/config.lock; exec sleep 5', 'hang'], { cwd: repo, recover: true, timeout: 800 })
+      .then(() => { throw new Error('expected the deadline'); }, () => {}));
+    expect(existsSync(lockPath())).toBe(true);
+    const kept = JSON.parse(readFileSync(recordPath(), 'utf8'));
+    writeFileSync(recordPath(), JSON.stringify({ ...kept, serverPid: await deadProcess() }));
+    await inLock(() => write());
+    expect(origin()).toBe(CHANGED);
+    expect(existsSync(lockPath())).toBe(false);
+  });
+
+  it('a hold that lost its lock never settles with the work\'s own result', async () => {
+    const memoryId = generateId();
+    let finish!: () => void;
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return 'finished-after-loss';
+    });
+    outcome.catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    await terminateHolder(memoryId);
+    await new Promise((r) => setTimeout(r, 300));
+    finish();
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
   });
 
   it('does not alter a normal hold', async () => {

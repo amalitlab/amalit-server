@@ -28,6 +28,8 @@ import { readCheckoutFile, removeCheckoutFile, writeCheckoutFile } from '../loca
 
 const RECORD_NAME = 'hadron-config-writer.json';
 const GIT_FATAL_EXIT = 128;
+/** File times come from the kernel's coarse clock, which can read a few milliseconds behind Date.now(); the lower bound allows one tick. */
+const MTIME_TICK_MS = 50;
 
 interface WriterRecord {
   hostId: string;
@@ -44,7 +46,11 @@ export interface ConfigWriteOptions extends Pick<ExecGitOptions, 'timeout' | 'en
   cwd: string;
   /** Only the token-install and restore sites retry; other config writers just record. */
   recover?: boolean;
-  /** Test seam: runs between the identity read and the unlink. */
+  /** The log's phase for a recovery verdict: 'token' for an install site, 'restore' (default) for a restore site. */
+  phase?: 'token' | 'restore';
+  /** @internal Test seam: runs after the command failed and before the lock is judged. */
+  beforeJudge?: () => void;
+  /** @internal Test seam: runs between the identity read and the unlink. */
   beforeUnlink?: () => void;
 }
 
@@ -81,10 +87,10 @@ function recordPath(cwd: string): string { return join(cwd, '.git', RECORD_NAME)
 function parseRecord(text: string): WriterRecord | null {
   try {
     const value = JSON.parse(text) as Partial<WriterRecord>;
-    const text_ = (v: unknown) => v === null || typeof v === 'string';
+    const nullableString = (v: unknown) => v === null || typeof v === 'string';
     const int = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0;
-    if (typeof value.hostId !== 'string' || !int(value.serverPid) || !text_(value.serverStartTime)
-      || !(value.gitChildPid === null || int(value.gitChildPid)) || !text_(value.gitChildStartTime)
+    if (typeof value.hostId !== 'string' || !int(value.serverPid) || !nullableString(value.serverStartTime)
+      || !(value.gitChildPid === null || int(value.gitChildPid)) || !nullableString(value.gitChildStartTime)
       || typeof value.startedAt !== 'number' || !Number.isFinite(value.startedAt)) return null;
     return value as WriterRecord;
   } catch { return null; }
@@ -94,11 +100,16 @@ function readRecord(cwd: string): WriterRecord | null {
   try { return parseRecord(readCheckoutFile(cwd, recordPath(cwd))); } catch { return null; }
 }
 
+/** A hold that lost its lock no longer owns the checkout's evidence: it neither writes, restores nor drops a record. */
+function holdLost(): boolean { return currentMirrorLockScope()?.aborted === true; }
+
 function writeRecord(cwd: string, record: WriterRecord): void {
+  if (holdLost()) return;
   try { writeCheckoutFile(cwd, recordPath(cwd), JSON.stringify(record)); } catch { /* the record is evidence, never a precondition */ }
 }
 
 function dropRecord(cwd: string): void {
+  if (holdLost()) return;
   try { removeCheckoutFile(cwd, recordPath(cwd)); } catch { /* best effort */ }
 }
 
@@ -106,8 +117,8 @@ function lockStat(cwd: string): ReturnType<typeof lstatSync> | null {
   try { return lstatSync(join(cwd, '.git', 'config.lock')); } catch { return null; }
 }
 
-function logOutcome(outcome: ConfigLockOutcome): void {
-  console.error('[git-mirror] config.lock recovery', { phase: 'restore', class: 'CONFIG_LOCK_RECOVERY', outcome });
+function logOutcome(outcome: ConfigLockOutcome, phase: 'token' | 'restore'): void {
+  console.error('[git-mirror] config.lock recovery', { phase, class: 'CONFIG_LOCK_RECOVERY', outcome });
 }
 
 /** Judge the lock against the record that was on disk before this command wrote its own. */
@@ -116,14 +127,14 @@ function judge(cwd: string, prior: WriterRecord | null): { outcome: ConfigLockOu
   const lock = lockStat(cwd);
   const host = currentHostId();
   if (!scope || scope.aborted || !lock || !lock.isFile() || !prior || host === null
-    || prior.hostId !== host || lock.mtimeMs < prior.startedAt) return { outcome: 'refused_foreign' };
+    || prior.hostId !== host || lock.mtimeMs < prior.startedAt - MTIME_TICK_MS) return { outcome: 'refused_foreign' };
   if (!provenGone(prior.serverPid, prior.serverStartTime)) return { outcome: 'refused_live' };
   if (prior.gitChildPid === null || !provenGone(prior.gitChildPid, prior.gitChildStartTime)) return { outcome: 'refused_live' };
   return { outcome: 'recovered', dev: lock.dev, ino: lock.ino };
 }
 
 export async function execGitConfigWrite(args: string[], options: ConfigWriteOptions): Promise<{ stdout: string; stderr: string }> {
-  const { cwd, recover, beforeUnlink, ...gitOptions } = options;
+  const { cwd, recover, phase = 'restore', beforeJudge, beforeUnlink, ...gitOptions } = options;
   const prior = readRecord(cwd);
   const run = async (): Promise<{ stdout: string; stderr: string }> => {
     const record: WriterRecord = {
@@ -132,20 +143,26 @@ export async function execGitConfigWrite(args: string[], options: ConfigWriteOpt
     };
     writeRecord(cwd, record);
     try {
-      return await execGit(args, {
+      const result = await execGit(args, {
         ...gitOptions, cwd,
         onSpawn: (pid) => writeRecord(cwd, { ...record, gitChildPid: pid, gitChildStartTime: processStartTime(pid) }),
       });
-    } finally {
       dropRecord(cwd);
+      return result;
+    } catch (error) {
+      // A child that was killed (the fence, a deadline) may have left its config lock behind: its record stays, naming
+      // the now-dead writer, so the next holder can judge it. Any other failure is git's own clean exit.
+      if ((error as { signal?: unknown }).signal === undefined) dropRecord(cwd);
+      throw error;
     }
   };
   try {
     return await run();
   } catch (error) {
     if (!recover || (error as { exitCode?: number }).exitCode !== GIT_FATAL_EXIT || !lockStat(cwd)) throw failureKeepingEvidence(cwd, prior, error);
+    beforeJudge?.();
     const verdict = judge(cwd, prior);
-    logOutcome(verdict.outcome);
+    logOutcome(verdict.outcome, phase);
     if (verdict.outcome !== 'recovered') throw failureKeepingEvidence(cwd, prior, error);
     beforeUnlink?.();
     const again = lockStat(cwd);

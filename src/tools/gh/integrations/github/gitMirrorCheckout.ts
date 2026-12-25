@@ -429,7 +429,7 @@ export async function withMirrorCheckout(
           // the original root cause of the "branch already exists" failure.
           // Explicit refspec — see pushMemoryToGit for why a bare name is parsed
           // rather than used (@codex, PR #1247). It also means a quarantine ref is never pushed (#3234).
-          await execGit(
+          await execGitConfigWrite(
             ['push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`],
             { cwd: localPath },
           );
@@ -586,7 +586,7 @@ async function isolateRetryRows(a: {
       const { stdout } = await execGit(['status', '--porcelain'], { cwd: a.localPath });
       if (stdout.trim()) {
         await execGit(['commit', '-m', `${a.commitSubject}\n\n[${SERVICE_NAME}]`], { cwd: a.localPath, env: gitEnv });
-        await execGit(['push', '-u', 'origin', `refs/heads/${a.branch}:refs/heads/${a.branch}`], { cwd: a.localPath });
+        await execGitConfigWrite(['push', '-u', 'origin', `refs/heads/${a.branch}:refs/heads/${a.branch}`], { cwd: a.localPath });
       }
       if (a.verify && !await a.verify(repoFor([ref]))) { tree.push(ref); continue; }
       cleared.push(ref);

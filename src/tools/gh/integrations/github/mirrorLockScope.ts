@@ -22,12 +22,14 @@ export class MirrorLockLostError extends Error {
 export interface MirrorLockScope {
   aborted: boolean;
   children: Set<{ child: ChildProcess; closed: Promise<void> }>;
+  /** Children started as their own process-group leader. */
+  groupLeaders: WeakSet<ChildProcess>;
 }
 
 const scopes = new AsyncLocalStorage<MirrorLockScope>();
 
 export function newMirrorLockScope(): MirrorLockScope {
-  return { aborted: false, children: new Set() };
+  return { aborted: false, children: new Set(), groupLeaders: new WeakSet() };
 }
 
 export function runInMirrorLockScope<T>(scope: MirrorLockScope, work: () => T): T {
@@ -43,14 +45,20 @@ export function assertMirrorLockHeld(): void {
   if (scopes.getStore()?.aborted) throw new MirrorLockLostError();
 }
 
+/** Whether a child started now is made its own process-group leader: only under a lock scope, so a server interrupted outside one is unchanged. */
+export function leadsOwnGroup(): boolean { return scopes.getStore() !== undefined; }
+
 /** Track a child under the current scope until it has closed. */
 export function registerLockScopeChild(child: ChildProcess): void {
   const scope = scopes.getStore();
   if (!scope) return;
+  if (leadsOwnGroup()) scope.groupLeaders.add(child);
   const entry = {
     child,
     closed: new Promise<void>((resolve) => {
-      child.once('close', () => resolve());
+      // The fence needs the git child itself gone and reaped. 'close' also waits for every stdio pipe, which a helper
+      // process git started (a remote helper) can hold open after git is killed; 'exit' does not.
+      child.once('exit', () => resolve());
       child.once('error', () => resolve());
     }),
   };
@@ -58,12 +66,18 @@ export function registerLockScopeChild(child: ChildProcess): void {
   void entry.closed.then(() => scope.children.delete(entry));
 }
 
-/** Abort the scope, SIGKILL every registered child and wait for each to close. */
+/** Abort the scope, SIGKILL every registered git child and wait for each to exit. Helpers git started are not signalled. */
 export async function abortMirrorLockScope(scope: MirrorLockScope): Promise<void> {
   scope.aborted = true;
   const live = [...scope.children];
   for (const { child } of live) {
-    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    // Under a lock scope git runs as its own process-group leader (execGit), so the signal reaches the helpers it started
+    // (remote helpers, hooks) too; they would otherwise keep working in a checkout this hold no longer owns.
+    const running = child.exitCode === null && child.signalCode === null;
+    try {
+      if (running && child.pid !== undefined && scope.groupLeaders.has(child)) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
   }
   await Promise.all(live.map((entry) => entry.closed));
 }

@@ -379,7 +379,7 @@ async function pushMemoryToGitUnderLock(
       // used (@codex, PR #1247). Both characters are refused by
       // validateGitBranch as well; this removes the class rather than the
       // instance.
-      await execGit(
+      await execGitConfigWrite(
         ['push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`],
         { cwd: localPath },
       );

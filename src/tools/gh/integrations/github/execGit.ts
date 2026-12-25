@@ -86,7 +86,7 @@
 import { execFile as execFileCb, spawn, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { mirrorFailureMetadata, type MirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { assertMirrorLockHeld, registerLockScopeChild } from './mirrorLockScope.js';
+import { assertMirrorLockHeld, leadsOwnGroup, registerLockScopeChild } from './mirrorLockScope.js';
 
 const execFile = promisify(execFileCb);
 
@@ -137,6 +137,46 @@ export class GitCommandError extends Error {
   }
 }
 
+const HELD_OUTPUT_LIMIT = 1024 * 1024;
+
+/** execFile's buffered contract for a child that must lead its own process group. Failures carry only `code` and `signal`. */
+function bufferedHeldGit(args: string[], options: ExecGitOptions, onSpawn: ((pid: number) => void) | undefined): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [...GIT_TRANSPORT_GUARD, ...args], {
+      cwd: options.cwd, env: options.env,
+      killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+    });
+    registerLockScopeChild(child);
+    // The deadline stops the whole group (git and its helpers); the promise still settles only after close (#2569).
+    const deadline = options.timeout === undefined ? undefined : setTimeout(() => {
+      try { if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    }, options.timeout);
+    let failure: unknown;
+    child.on('error', error => { failure = error; });
+    if (child.pid !== undefined) notifySpawn(onSpawn, child.pid);
+    let stdout = '', stderr = '';
+    const keep = (current: string, chunk: string): string => {
+      const next = current + chunk;
+      if (next.length > HELD_OUTPUT_LIMIT) { failure ??= new Error('maxBuffer'); child.kill('SIGKILL'); return current; }
+      return next;
+    };
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => { stdout = keep(stdout, chunk); });
+    child.stderr?.on('data', (chunk: string) => { stderr = keep(stderr, chunk); });
+    child.on('close', (code, signal) => {
+      clearTimeout(deadline);
+      if (failure || code !== 0) reject(failure ?? { code, signal });
+      else resolve({ stdout, stderr });
+    });
+  });
+}
+
+/** #31: the spawn callback is evidence-keeping; its failure must never break the child's lifecycle wiring. */
+function notifySpawn(onSpawn: ((pid: number) => void) | undefined, pid: number): void {
+  try { onSpawn?.(pid); } catch { /* the record is best effort */ }
+}
+
 /**
  * Run `git` with the transport guard applied.
  *
@@ -161,14 +201,14 @@ export async function execGit(
       return await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
         const child = spawn('git', [...GIT_TRANSPORT_GUARD, ...args], {
           cwd: options.cwd, env: options.env, timeout: options.timeout,
-          killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
+          killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], detached: leadsOwnGroup(),
         });
         registerLockScopeChild(child);
-        if (child.pid !== undefined) onSpawn?.(child.pid);
         let failure: unknown;
         // A failed spawn may have no stdio and emits error on the next tick.
         // Install lifecycle handlers before inspecting or touching the streams.
         child.on('error', error => { failure = error; });
+        if (child.pid !== undefined) notifySpawn(onSpawn, child.pid);
         // Settle only after close/reap, including a consumer or spawn failure.
         child.on('close', (code, signal) => {
           if (failure || code !== 0) reject(failure ?? { code, signal });
@@ -191,11 +231,14 @@ export async function execGit(
         child.stderr.resume();
       });
     }
+    // Under a checkout-lock hold git runs as its own process-group leader, so a lost lock can stop the helpers git started too.
+    // execFile cannot start a detached child, so the held path buffers the output itself, to the same 1 MiB limit.
+    if (leadsOwnGroup()) return await bufferedHeldGit(args, options, onSpawn);
     const pending = execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
     // The promisified execFile carries its child; an injected stand-in may not.
     const child = (pending as { child?: ChildProcess }).child;
     if (child) registerLockScopeChild(child);
-    if (child?.pid !== undefined) onSpawn?.(child.pid);
+    if (child?.pid !== undefined) notifySpawn(onSpawn, child.pid);
     return await pending;
   } catch (error) {
     throw new GitCommandError(error);
