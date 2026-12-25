@@ -134,9 +134,9 @@ export async function appViewIsMemberOnly(
 /**
  * #5761 (R1, R2, QAX A, QAY A): the organization's-App half of {@link appViewIsMemberOnly}. A real, non-impersonated user
  * who reads an organization's App without reading its organization (not a platform ADMIN, not a live member of the owning
- * organization) and without managing it as an owner-role member gets the member projection. Everyone who read the App before
- * #5761 reached it through the organization (or the platform role) and is not narrowed; an outside owner-role member keeps
- * the manager's view (cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
+ * organization) and without an owner role that counts there gets the member projection. Everyone who read the App before
+ * #5761 reached it through the organization (or the platform role) and is not narrowed. An owner role held from outside the
+ * organization does not count (hadron-internal#125, cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
  * predicate. A deleted App fails closed (withheld). The caller passes the App row's `organizationId` (required, so no
  * fresh read is ever hidden here); an App with neither owner, which `chk_app_owner_xor` makes impossible, fails closed too.
  */

@@ -553,7 +553,8 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  * user-owned App only for its owning user or a CURRENT owner-role member, decided in ONE point query for the whole list
  * (live App and current role in the same statement, never a cached role). #5761: an organization's App passes unchanged for
  * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
- * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
+ * otherwise (an outside member, admitted by the row filter) not at all: the same one query asks for an owner role that counts, and
+ * on an organization's App only a live member's does (hadron-internal#125). Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
  * So this filter alone passes an App key (no user) for an organization's App. `App.agentInstallation` still answers an App key
  * null, and the gate that does it is the App read gate in {@link loadReadableNestedApp} (`requireAppRead`, which a caller with
@@ -561,7 +562,7 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
-  // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
+  // withheld the install fact: no owner role counts for them there (hadron-internal#125).
   const platformAdmin = isPlatformAdmin(ctx);
   // #5965: the row filter recorded how it admitted each organization's App, so the audience is read from that record and the
   // caller's organizations are read again only for a row with no record (a caller that did not go through the row filter).
@@ -1916,7 +1917,7 @@ export const typeResolvers = {
         // (never every user's personal Apps, never a plain member's: the install
         // fact is withheld from them, cor:dmo:050:02); the row checks decide.
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
-        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App manages it in the organization or not.
+        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App who is a live member of it (hadron-internal#125).
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null;
         if (orgIds.length === 0 && !memberArm) return [];
         where.OR = [
