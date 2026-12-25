@@ -15,6 +15,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { computeEffectiveAccess, createEffectiveAccessMemo, resolveResource, type Subject } from '../../../lib/auth/effectiveAccess.js';
 
 const Q = resolvers.Query as unknown as {
   effectiveAccess: (p: unknown, a: { user: string; resource: string }, c: Context) => Promise<unknown>;
@@ -203,5 +204,23 @@ describe('#8600 effectiveAccesses over GraphQL', () => {
     if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
     expect(res.body.singleResult.errors).toBeUndefined();
     expect(res.body.singleResult.data).toEqual({ effectiveAccesses: [null, { canRead: true, user: { id: reader } }, null] });
+  });
+});
+
+describe('#8600 the per-call memo serves only the subject and scope it was built for', () => {
+  it('computeEffectiveAccess refuses a memo built for another subject, or for another impersonation scope', async () => {
+    const resolved = await resolveResource(db, R.sysInstalled, {
+      parseType: () => 'memory',
+      resolveMemoryRef: async () => ({ id: (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:sys-installed' } })).id }),
+      resolveNodeRef: async () => { throw new Error('unused'); }, resolveAppRef: async () => { throw new Error('unused'); },
+      resolveAgentRef: async () => { throw new Error('unused'); }, resolveOrgRef: async () => { throw new Error('unused'); },
+      resolveUserRef: async () => { throw new Error('unused'); },
+    });
+    const subject: Subject = { id: participant, roles: ['READER'] };
+    const other: Subject = { id: reader, roles: ['READER'] };
+    await expect(computeEffectiveAccess(db, subject, resolved!, undefined, createEffectiveAccessMemo(other))).rejects.toThrow(/different subject or scope/);
+    await expect(computeEffectiveAccess(db, subject, resolved!, undefined, createEffectiveAccessMemo(subject, { restrictOrgId: orgId }))).rejects.toThrow(/different subject or scope/);
+    const memo = createEffectiveAccessMemo(subject);
+    expect(await computeEffectiveAccess(db, subject, resolved!, undefined, memo)).toEqual(await computeEffectiveAccess(db, subject, resolved!));
   });
 });
