@@ -350,26 +350,46 @@ export function registerNodeReadTools(
         });
       }
       let inheritedFrom: InheritedFrom | null = null;
-      let movedId: string | undefined;
+      // The moved node an old address names, as this read admits it: read whole (`branch` undefined), or by a `branch` grant whose
+      // prefixes contain its CURRENT loc.
+      let moved: { id: string; memoryId: string; loc: string; branch: readonly string[] | undefined } | undefined;
       if (!node) {
         // #1391 — the old memory or loc can have vanished on a move. Resolve
         // the full address (LIVE first, alias on miss) before gating the node
         // at its CURRENT memory. Even when the old memory is unreadable, a live
         // occupant there must beat a historical alias to another node.
+        //
+        // Each candidate is judged as it resolves: one this caller may not read is a miss, exactly as a missing one is
+        // (cor:api:140:03), so the next candidate (the parent of a `#data` ref) is tried as it would be after a miss.
+        // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT
+        // memory this caller reads only through a `branch` grant counts when its current loc is inside the branch, whatever the
+        // old address's own memory is.
         const aliasRefs = literalLoc && fragment
           ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))]
           : [rawUrn];
         for (const aliasRef of aliasRefs) {
+          let candidateId: string;
           try {
-            ({ id: movedId } = await resolveNodeRefForAuth(aliasRef, auth));
-            if (aliasRef === rawUrn && literalLoc) matchedLiteral = true;
-            break;
+            ({ id: candidateId } = await resolveNodeRefForAuth(aliasRef, auth));
           } catch (e) {
             if (e instanceof NodeNotFoundError) continue;
             throw e;
           }
+          const target = await db.node.findFirst({
+            where: { id: candidateId, deletedAt: null },
+            select: { memoryId: true, loc: true },
+          });
+          if (!target) continue;
+          let targetBranch: readonly string[] | undefined;
+          if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
+            targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+            if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) continue;
+          }
+          moved = { id: candidateId, memoryId: target.memoryId, loc: target.loc, branch: targetBranch };
+          if (aliasRef === rawUrn && literalLoc) matchedLiteral = true;
+          break;
         }
-        if (!movedId) {
+        if (!moved) {
           // #1885 (cor:dmo:050:14) — no node of its own at the loc, and none
           // moved from it: an Agent's system memory reads through to the
           // nearest base that passes one down (GraphQL's node(ref:) resolves
@@ -385,25 +405,15 @@ export function registerNodeReadTools(
           inheritedFrom = effective.inheritedFrom;
         }
       }
-      if (!node && movedId) {
-        const target = await db.node.findFirst({
-          where: { id: movedId, deletedAt: null },
-          select: { memoryId: true, loc: true },
-        });
-        if (!target) return missing();
-        if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
-          // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT memory
-          // this caller reads only through a `branch` grant is served when its current loc is inside the branch, whatever the old
-          // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
+      if (!node && moved) {
+        if (moved.branch) {
           // `rawUrn` stays the OLD address the caller asked for on purpose: the projection keys on the node it is handed (`id`, `memoryId`,
           // `loc`, all CURRENT), and prints the node's current address, so the old address yields the same output as the current one.
-          const movedNode = { id: movedId, memoryId: target.memoryId, loc: target.loc };
-          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+          const movedNode = { id: moved.id, memoryId: moved.memoryId, loc: moved.loc };
+          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: moved.branch });
         }
         node = await db.node.findFirst({
-          where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
+          where: { id: moved.id, memoryId: moved.memoryId, deletedAt: null },
           include: nodeReadInclude,
         });
         if (!node) return missing();
@@ -674,19 +684,24 @@ export function registerNodeReadTools(
         // set. Without this, 200 historical refs did their target gate and
         // projection serially, turning a batch read back into N+1 round trips.
         const movedIdByRef = new Map<string, string>();
-        let nextFallback = 0;
-        const resolveFallbackWorker = async () => {
-          while (nextFallback < movedFallbacks.length) {
-            const r = movedFallbacks[nextFallback++];
-            const aliasRefs = r.literalLoc && fragmentByRef.has(r.raw)
-              ? [r.raw, r.raw.slice(0, r.raw.lastIndexOf('#'))]
-              : [r.raw];
-            for (const aliasRef of aliasRefs) {
+        // A ref's candidates, in order: the literal address, then (a `#data` ref) its parent. The parent is resolved only when
+        // the literal names no node this caller may read: an unreadable literal is a miss, exactly as a missing one is
+        // (cor:api:140:03), so it can never stop the parent from answering. Each round resolves one candidate per pending ref
+        // and judges all of them together under the gate below, so the batch stays at a few queries per round.
+        let pending = movedFallbacks.map((r) => ({
+          r,
+          candidates: r.literalLoc && fragmentByRef.has(r.raw) ? [r.raw, r.raw.slice(0, r.raw.lastIndexOf('#'))] : [r.raw],
+        }));
+        const readableMemory = new Map<string, boolean>();
+        const allowedById = new Map<string, { id: string; memoryId: string; loc: string }>();
+        for (let round = 0; pending.length > 0; round++) {
+          const resolvedId = new Map<string, string>();
+          let next = 0;
+          const resolveWorker = async () => {
+            while (next < pending.length) {
+              const { r, candidates } = pending[next++];
               try {
-                const { id } = await resolveNodeRefForAuth(aliasRef, auth);
-                movedIdByRef.set(r.raw, id);
-                if (aliasRef === r.raw && r.literalLoc) fragmentByRef.delete(r.raw);
-                break;
+                resolvedId.set(r.raw, (await resolveNodeRefForAuth(candidates[round]!, auth)).id);
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
                 // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
@@ -695,26 +710,34 @@ export function registerNodeReadTools(
                 throw e;
               }
             }
+          };
+          await Promise.all(Array.from({ length: Math.min(8, pending.length) }, () => resolveWorker()));
+          const ids = [...new Set(resolvedId.values())].filter((id) => !allowedById.has(id));
+          const probes = ids.length
+            ? await db.node.findMany({
+                where: { id: { in: ids }, deletedAt: null, memory: { deletedAt: null } },
+                select: { id: true, memoryId: true, loc: true },
+              })
+            : [];
+          await Promise.all([...new Set(probes.map((n) => n.memoryId))].filter((m) => !readableMemory.has(m)).map(async (memoryId) => {
+            readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
+          }));
+          // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
+          for (const n of probes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
+          for (const n of probes) if (readableMemory.get(n.memoryId) || branchNodeIds.has(n.id)) allowedById.set(n.id, n);
+          const stillPending: typeof pending = [];
+          for (const entry of pending) {
+            const id = resolvedId.get(entry.r.raw);
+            if (id !== undefined && allowedById.has(id)) {
+              movedIdByRef.set(entry.r.raw, id);
+              if (round === 0 && entry.r.literalLoc) fragmentByRef.delete(entry.r.raw);
+            } else if (round + 1 < entry.candidates.length) {
+              stillPending.push(entry);
+            }
           }
-        };
-        await Promise.all(Array.from(
-          { length: Math.min(8, movedFallbacks.length) },
-          () => resolveFallbackWorker(),
-        ));
-        const movedIds = [...new Set(movedIdByRef.values())];
-        const movedProbes = movedIds.length
-          ? await db.node.findMany({
-              where: { id: { in: movedIds }, deletedAt: null, memory: { deletedAt: null } },
-              select: { id: true, memoryId: true, loc: true },
-            })
-          : [];
-        const readableMemory = new Map<string, boolean>();
-        await Promise.all([...new Set(movedProbes.map((n) => n.memoryId))].map(async (memoryId) => {
-          readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
-        }));
-        // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
-        for (const n of movedProbes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
-        const allowedProbes = movedProbes.filter((n) => readableMemory.get(n.memoryId) || branchNodeIds.has(n.id));
+          pending = stillPending;
+        }
+        const allowedProbes = [...allowedById.values()];
         const movedRows = allowedProbes.length
           ? await db.node.findMany({
               where: { OR: allowedProbes.map((n) => ({ id: n.id, memoryId: n.memoryId })), deletedAt: null },
