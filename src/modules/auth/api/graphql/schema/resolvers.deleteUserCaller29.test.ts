@@ -67,7 +67,8 @@ const REFUSED: Array<[string, (id: string) => Promise<Partial<AuthRequest>>]> = 
   ['a sign-in by a method no login callback writes', async (id) => ({ userId: id, roles: [], signInCredential: true, portalHumanUserId: id, login: { at: Date.now() - MINUTE, method: 'dev' } } as never)],
   ['a fresh sign-in bound to a session', async (id) => ({ ...(await portalPersonCtx(db, id)), sessionId: 'i29-session' })],
   ['a worker session credential', async (id) => ({ userId: id, roles: [], sessionId: 'i29-wsc', workerCredential: { id: 'c', sessionId: 'i29-wsc', workerId: 'w' } } as never)],
-  // The next two carry no `sessionId`, so the door's own first line does not catch them: the person gate does.
+  // The first carries no `sessionId`, so the door's own first line does not catch it: the person gate does. The second sets one,
+  // so the first line refuses it; the person gate's own row read is pinned directly, below.
   ['a worker credential with no session id', async (id) => ({ ...(await portalPersonCtx(db, id)), workerCredential: { id: 'c', sessionId: 'i29-wsc', workerId: 'w' } } as never)],
   ['a fresh sign-in whose session row is a worker\'s', async (id) => ({ ...(await portalPersonCtx(db, id)), sessionId: (await workerSessionRow(id)).session.id })],
   ['an impersonation', async (id) => ({ ...(await portalPersonCtx(db, id)), impersonation: { sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 3600_000) } } as never)],
