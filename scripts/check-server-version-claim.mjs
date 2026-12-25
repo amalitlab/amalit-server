@@ -10,8 +10,12 @@
  *   3. NEVER DELETE OR RENAME: every note at the base is still at the head under the same name.
  *   4. THE DIRECTORY IS CLEAN: only `<pr number>.md` notes and the README; a stray file would make the runtime count and the
  *      mapping (scripts/server-version-map.mjs) disagree, and the server refuses to start on one.
- *   5. NOBODY SETS THE NUMBER: the version file declares no string literal for HADRON_SERVER_VERSION at the head.
- *   6. A NOTE NEVER STATES ITS OWN NUMBER: an added note names no version above 0.137.0 (it is unknown before the merge).
+ *   5. NOBODY SETS THE NUMBER: the version file declares HADRON_SERVER_VERSION once, as exactly the derived line at the head.
+ *   6. A NOTE NEVER STATES ITS OWN NUMBER: an added note names no version above 0.137.0 (it is unknown before the merge). The
+ *      pattern is any `0.<n>.0` with n above 137, so a note that quotes some other 0.<n>.0 (a dependency, say) is flagged too:
+ *      reword it. Other shapes (0.n.m) are not read.
+ *
+ * A PR is compared with the merge base of its head and the base branch, so notes that main gained meanwhile are not its concern.
  *
  * Usage, from the workflow: node scripts/check-server-version-claim.mjs  (reads GITHUB_EVENT_PATH; needs the base and head
  * commits, so the checkout is full-depth). Exit: 0 pass, 1 a finding or an unreadable repository: never a pass it did not earn.
@@ -26,7 +30,9 @@ export const NOTES_DIR = 'src/composition/mcp/version-notes';
 export const LAST_HAND_SET_MINOR = 137;
 export const NOTE_FILE = /^[0-9]+\.md$/;
 export const NOTES_README = 'README.md';
-const LITERAL = /^export const HADRON_SERVER_VERSION\s*=\s*['"`]/m;
+// The one allowed declaration, whole line. Anything else that declares or exports the name is a way to set it by hand.
+const DERIVED_DECLARATION = /^export const HADRON_SERVER_VERSION = loadServerVersion\(\);$/m;
+const OTHER_DECLARATION = /^\s*(?:export\s+)?(?:const|let|var)\s+HADRON_SERVER_VERSION\b|^\s*export\s*\{[^}]*\bas\s+HADRON_SERVER_VERSION\b/m;
 const VERSION_IN_TEXT = /\b0\.(\d+)\.0\b/g;
 
 export const versionForCount = (n) => `0.${LAST_HAND_SET_MINOR + n}.0`;
@@ -46,7 +52,8 @@ export function evaluate({ base, head, headVersionFile, addedNoteTexts = {} }) {
   const added = headNotes.filter((n) => !base.includes(n));
   if (headNotes.length < baseNotes.length) lines.push(`The head derives ${versionForCount(headNotes.length)}, below the base's ${versionForCount(baseNotes.length)}: the number never goes down.`);
   else if (added.length > 0 && headNotes.length <= baseNotes.length) lines.push(`The head adds ${added.join(', ')} but its number does not move.`);
-  if (LITERAL.test(headVersionFile ?? '')) lines.push(`${VERSION_FILE} sets HADRON_SERVER_VERSION to a string: it is derived from the notes (#8581) and nobody sets it.`);
+  const vf = headVersionFile ?? '';
+  if (!DERIVED_DECLARATION.test(vf) || [...vf.matchAll(new RegExp(OTHER_DECLARATION.source, 'gm'))].length !== 1) lines.push(`${VERSION_FILE} must declare HADRON_SERVER_VERSION once, as exactly \`export const HADRON_SERVER_VERSION = loadServerVersion();\`: it is derived from the notes (#8581) and nobody sets it.`);
   for (const [name, text] of Object.entries(addedNoteTexts)) {
     const bad = [...String(text).matchAll(VERSION_IN_TEXT)].filter((m) => Number(m[1]) > LAST_HAND_SET_MINOR).map((m) => m[0]);
     if (bad.length) lines.push(`Note ${name} names ${[...new Set(bad)].join(', ')}: a note never states a version above 0.${LAST_HAND_SET_MINOR}.0 (its own is unknown before the merge). Name a PR instead.`);
@@ -76,18 +83,23 @@ export function checkBetween(git, baseSha, headSha) {
   return evaluate({ base, head, headVersionFile: git(['show', `${headSha}:${VERSION_FILE}`]), addedNoteTexts });
 }
 
-/** The two commits from the event: a PR's base and head, or a merge group's. */
-export function commitsOf(event, payload) {
+/**
+ * The two commits from the event: a merge group's base and head, or a PR's head and the MERGE BASE of it with the base branch
+ * (not the base branch's tip: a note that main gained after the PR branched is not the PR's to keep or to count).
+ */
+export function commitsOf(event, payload, git) {
   if (event === 'merge_group') return { baseSha: payload.merge_group.base_sha, headSha: payload.merge_group.head_sha };
-  return { baseSha: payload.pull_request.base.sha, headSha: payload.pull_request.head.sha };
+  const headSha = payload.pull_request.head.sha;
+  return { baseSha: git(['merge-base', payload.pull_request.base.sha, headSha]).trim(), headSha };
 }
 
 export function run({ env, payload, git }) {
   try {
-    const { baseSha, headSha } = commitsOf(env.GITHUB_EVENT_NAME, payload);
+    const { baseSha, headSha } = commitsOf(env.GITHUB_EVENT_NAME, payload, git);
     return checkBetween(git, baseSha, headSha);
   } catch (e) {
-    return { ok: false, lines: [`cannot read the repository, so this check cannot pass: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`] };
+    const detail = e instanceof Error ? [e.message, String(e.stderr ?? '')].flatMap((t) => t.split('\n')).map((t) => t.trim()).filter(Boolean).slice(0, 2).join(' / ') : String(e);
+    return { ok: false, lines: [`cannot read the repository, so this check cannot pass: ${detail}`] };
   }
 }
 

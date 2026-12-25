@@ -67,6 +67,9 @@ describe('it fails loudly and never falls back to a stale number', () => {
     expect(() => loadServerVersion([notesDir(tmp(), {})])).toThrow(/no note file found/);
     expect(() => loadServerVersion([notesDir(tmp(), { 'README.md': 'r' })])).toThrow(/no note file found/);
   });
+  it('a dotfile (.DS_Store, a swap file) is ignored and does not stop the server (#8586 F6)', () => {
+    expect(loadServerVersion([notesDir(tmp(), { '1.md': 'a', '.DS_Store': 'x', '.gitkeep': '' })])).toBe('0.138.0');
+  });
   it('a stray file (it would make the count and the mapping disagree)', () => {
     expect(() => loadServerVersion([notesDir(tmp(), { '1.md': 'a', 'notes.txt': 'x' })])).toThrow(/not a note/);
     expect(() => loadServerVersion([notesDir(tmp(), { '1.md': 'a', 'feature.md': 'x' })])).toThrow(/not a note/);

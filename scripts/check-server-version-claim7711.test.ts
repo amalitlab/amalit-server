@@ -6,12 +6,13 @@
  * the mapping's last number equals the runtime count, and each rule fails for what it names.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LAST_HAND_SET_MINOR as TS_LAST, NOTES_README_NAME_FOR_TEST } from './serverVersionTestSupport.js';
-import { evaluate, checkBetween, run, gitIn, NOTES_DIR, VERSION_FILE, LAST_HAND_SET_MINOR, NOTE_FILE, versionForCount } from './check-server-version-claim.mjs';
+import { evaluate, checkBetween, commitsOf, run, gitIn, NOTES_DIR, VERSION_FILE, LAST_HAND_SET_MINOR, NOTE_FILE, versionForCount } from './check-server-version-claim.mjs';
 import { mapFromLog, mappingAt, NOTES_DIR as MAP_DIR, LAST_HAND_SET_MINOR as MAP_LAST } from './server-version-map.mjs';
 
 const scratch: string[] = [];
@@ -77,6 +78,15 @@ describe('evaluate (the rules, with no I/O)', () => {
       expect(r.lines.join('\n')).toMatch(/derived from the notes/);
     }
   });
+  it('every other way to declare or export the name fails (typed, as const, a second declaration, export-as)', () => {
+    for (const bad of [
+      "export const HADRON_SERVER_VERSION: string = '0.150.0';",
+      "export const HADRON_SERVER_VERSION = '0.150.0' as const;",
+      "const HADRON_SERVER_VERSION = loadServerVersion();\nexport { HADRON_SERVER_VERSION as HADRON_SERVER_VERSION };",
+      `${DERIVED}export const HADRON_SERVER_VERSION = '0.150.0';`,
+      'export const SOMETHING_ELSE = 1;', // the derived declaration is gone altogether
+    ]) expect(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: bad }).ok, bad).toBe(false);
+  });
   it('a quoted declaration in a comment is not a literal', () => ok(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: `// export const HADRON_SERVER_VERSION = '0.1.0'\n${DERIVED}` })));
   it('an added note that states a version above 0.137.0 fails; an old one may be cited', () => {
     const bad = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'This is 0.139.0.' } });
@@ -104,6 +114,21 @@ describe('the check on real git history', () => {
     r.git('checkout', '-q', '-b', 'stray');
     r.put(`${NOTES_DIR}/oops.txt`, 'x');
     expect(checkBetween(r.gitFn, base, r.commit('stray')).ok).toBe(false);
+  });
+  it('main gaining a note after the PR branched is not the PR\'s doing: it passes against the merge base (#8586 F1)', () => {
+    const r = repo();
+    const fork = r.git('rev-parse', 'HEAD');
+    r.git('checkout', '-q', '-b', 'pr');
+    r.put(`${NOTES_DIR}/201.md`, 'the PR');
+    const prHead = r.commit('pr');
+    r.git('checkout', '-q', 'main');
+    r.put(`${NOTES_DIR}/202.md`, 'main moved on');
+    const mainTip = r.commit('another PR merged first');
+    const payload = { pull_request: { base: { sha: mainTip }, head: { sha: prHead } } };
+    expect(commitsOf('pull_request', payload, r.gitFn).baseSha).toBe(fork);
+    expect(run({ env: { GITHUB_EVENT_NAME: 'pull_request' }, payload, git: r.gitFn }).ok).toBe(true);
+    // The tip-to-head comparison it replaces would have called 202.md deleted by the PR.
+    expect(checkBetween(r.gitFn, mainTip, prHead).ok).toBe(false);
   });
   it('an unreadable commit does not pass (never a pass it did not earn)', () => {
     const r = repo();
@@ -188,9 +213,12 @@ describe('two PRs, either order: no conflict, the number moves in each merge, ru
 });
 
 describe('the repository itself', () => {
-  it('the real notes directory is in order against the real base of the mapping', () => {
-    const root = join(__dirname, '..');
-    expect(existsSync(join(root, NOTES_DIR))).toBe(true);
-    expect(readFileSync(join(root, VERSION_FILE), 'utf8')).toMatch(/^export const HADRON_SERVER_VERSION = loadServerVersion\(\);$/m);
+  it('the real notes directory passes the rules against an empty base, and the version file is the one derived line', () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+    const names = readdirSync(join(root, NOTES_DIR));
+    const texts = Object.fromEntries(names.filter((n) => NOTE_FILE.test(n)).map((n) => [n, readFileSync(join(root, NOTES_DIR, n), 'utf8')]));
+    const r = evaluate({ base: [], head: names, headVersionFile: readFileSync(join(root, VERSION_FILE), 'utf8'), addedNoteTexts: texts });
+    expect(r.lines.join('\n')).toMatch(/in order/);
+    expect(r.ok).toBe(true);
   });
 });

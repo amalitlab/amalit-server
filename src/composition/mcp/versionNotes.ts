@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
  */
 export const LAST_HAND_SET_MINOR = 137;
 export const VERSION_NOTES_DIR = 'version-notes';
-/** A note's file name: its PR number. The README in the directory is the only other file allowed. */
+/** A note's file name: its PR number. The README in the directory is the only other file allowed (a dotfile is ignored at runtime, not in CI). */
 export const VERSION_NOTE_FILE = /^[0-9]+\.md$/;
 export const VERSION_NOTES_README = 'README.md';
 
@@ -33,7 +33,8 @@ export function versionNotesCandidates(here: string = dirname(fileURLToPath(impo
 
 /** The note files in `dir`, sorted by PR number. Throws on a file that is neither a note nor the README. */
 export function listVersionNotes(dir: string): string[] {
-  const names = readdirSync(dir);
+  // A dotfile (.DS_Store, an editor's swap file) is never a note and never stops the server; CI is strict about every file.
+  const names = readdirSync(dir).filter((n) => !n.startsWith('.'));
   const stray = names.filter((n) => n !== VERSION_NOTES_README && !VERSION_NOTE_FILE.test(n));
   if (stray.length) throw new Error(`version notes: ${dir} holds ${stray.join(', ')}, which is not a note (<pr number>.md); a stray file would make the version and the mapping disagree`);
   return names.filter((n) => VERSION_NOTE_FILE.test(n)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
