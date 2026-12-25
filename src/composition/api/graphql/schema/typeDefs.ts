@@ -8416,6 +8416,9 @@ const restTypeDefs = `#graphql
     list).
 
     'ref' accepts the entity's ID or URN.
+
+    hrn:node:hadronmemory.com:specs:cor:api:120:01: an App the caller may not read answers as a missing App does, \`null\`
+    with no error, by ID and by URN alike.
     """
     app(ref: ID!): App
     """
