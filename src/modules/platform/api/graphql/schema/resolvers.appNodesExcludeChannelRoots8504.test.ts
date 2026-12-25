@@ -203,7 +203,7 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
   it('it ANDs with the other filters: locPrefix and excludeChannelRoots together', async () => {
     const legacy = await fixture231();
     const on = await page(asUser(member), appId, { nodeType: 'chat', locPrefix: 'chats:c1', excludeChannelRoots: true }, 200);
-    const expected = (await db.node.findMany({ where: { id: { in: legacy }, loc: { startsWith: 'chats:c1' } }, select: { id: true } })).map((n) => n.id);
+    const expected = (await db.node.findMany({ where: { memoryId: appMemoryId, id: { in: legacy }, loc: { startsWith: 'chats:c1' } }, select: { id: true } })).map((n) => n.id);
     expect(expected.length).toBeGreaterThan(0);
     expect(new Set(on.items.map((n) => n.id))).toEqual(new Set(expected));
     expect(on.total).toBe(expected.length);
