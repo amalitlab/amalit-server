@@ -157,8 +157,8 @@ let legacyClient: pg.Client | null = null;
  * statement keeps its locks until the statement ends.
  */
 async function releaseLegacyTable(
-  terminate: (pid: number) => Promise<boolean> = async (p) => {
-    const res = await db.$queryRawUnsafe<{ pg_terminate_backend: boolean }[]>('SELECT pg_terminate_backend($1::int, 10000)', p);
+  terminate: (pid: number) => Promise<boolean> = async (pid) => {
+    const res = await db.$queryRawUnsafe<{ pg_terminate_backend: boolean }[]>('SELECT pg_terminate_backend($1::int, 10000)', pid);
     return res[0]?.pg_terminate_backend === true;
   },
 ): Promise<void> {
@@ -166,11 +166,19 @@ async function releaseLegacyTable(
   if (!client) return;
   legacyClient = null;
   const pid = (client as unknown as { processID?: number }).processID;
-  // #8345: false means the backend was still there after the 10 s wait (or was no backend); its locks may still be held,
-  // so fail here, in afterEach, rather than let the next test meet the lock.
-  const gone = pid ? await terminate(pid) : true;
-  await client.end().catch(() => {});
-  if (!gone) throw new Error(`releaseLegacyTable: pg_terminate_backend(${pid}) did not end the backend within 10 s; its locks may still be held`);
+  let gone: boolean;
+  try {
+    // #8472: a client with no process id has no backend we can terminate, so the release cannot say its locks are gone.
+    if (!pid) throw new Error('releaseLegacyTable: the legacy client has no process id, so its backend cannot be terminated');
+    gone = await terminate(pid);
+  } finally {
+    // #8472: also when the terminate itself rejected, so the socket is never left open.
+    await client.end().catch(() => {});
+  }
+  // #8345: false means the backend was still there after the 10 s wait, or that no backend has this pid (pg_terminate_backend
+  // answers false for a pid that no longer exists too); its locks may still be held, so fail here, in afterEach, rather than
+  // let the next test meet the lock.
+  if (!gone) throw new Error(`releaseLegacyTable: pg_terminate_backend(${pid}) did not end the backend within 10 s (or no such backend); its locks may still be held`);
 }
 
 const rows = () => db.gitMirrorObligation.findMany({ where: { memoryId }, orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }, { removeLoc: 'asc' }] });
