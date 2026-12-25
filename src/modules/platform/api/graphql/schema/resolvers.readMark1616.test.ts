@@ -5,13 +5,11 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { describeReadMark } from '../../../lib/ownWorkerSessions.js';
+import { describeReadMark, reportOwnChannelRead } from '../../../lib/ownWorkerSessions.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { idleWindowMsFor } from '../../../../../shared/lib/sessionIdleWindow.js';
-import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
@@ -88,6 +86,25 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(mark(page)).toMatchObject({ moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null });
     } finally {
       failNextReport.on = false;
+    }
+  });
+
+  it('channelMessages: a failing cursor write answers FAILED with no positions, and the page still stands', async () => {
+    const s = await ownSession();
+    await seed(2);
+    const real = db.$queryRaw.bind(db);
+    const spy = vi.spyOn(db, '$queryRaw').mockImplementation(((strings: TemplateStringsArray, ...v: unknown[]) => {
+      if (Array.isArray(strings) && strings.join('?').includes('channel_read_states') && strings.join('?').includes('INSERT')) return Promise.reject(new Error('write failed'));
+      return (real as any)(strings, ...v);
+    }) as any);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const page = await full(s, { sinceSeq: 0, limit: 20 });
+      expect(page.items).toHaveLength(2);
+      expect(mark(page)).toEqual({ moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null });
+    } finally {
+      spy.mockRestore(); warn.mockRestore(); err.mockRestore();
     }
   });
 
@@ -260,6 +277,100 @@ describe('#1616 a chat read reports its own read mark', () => {
     expect(mark(await full(s, { sinceSeq: 0, limit: 20, replyToSeq: 1 }))).toMatchObject({ moved: false, reason: 'FILTERED' });
   });
 
+  it('a team-head window is FILTERED and moves nothing', async () => {
+    const s = await ownSession();
+    await seed(3);
+    // A team-head ref is checked against the channel's heads before the page is read, so the report is asked directly.
+    const m = await reportOwnChannelRead(selfCtx(s), { channelId: channel.id, capturedHead: 3, sinceSeq: 0, teamHeadRef: 'x', expectedIncarnation: null, page: { items: [{ seq: 1 }], total: 1 } });
+    expect(m).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0 });
+  });
+
+  it('a failing standing read keeps the decided reason and reports no positions', async () => {
+    const s = await ownSession();
+    await seed(3);
+    const real = db.$queryRaw.bind(db);
+    const spy = vi.spyOn(db, '$queryRaw').mockImplementation(((strings: TemplateStringsArray, ...v: unknown[]) => {
+      if (Array.isArray(strings) && strings.join('?').includes('AS has_row')) return Promise.reject(new Error('boom'));
+      return (real as any)(strings, ...v);
+    }) as any);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(mark(await full(s, { sinceSeq: 0, limit: 20, advanceReadState: false }))).toEqual({ moved: false, reason: 'DEFERRED', readPosition: null, deliveredThrough: null });
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('a removed channel reports no positions even though a cursor is stored', async () => {
+    const s = await ownSession();
+    await seed(3);
+    await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 2, channelIncarnation: 1 } });
+    await db.channel.update({ where: { id: channel.id }, data: { deletedAt: new Date() } });
+    const m = await reportOwnChannelRead(selfCtx(s), { channelId: channel.id, capturedHead: 3, sinceSeq: 2, expectedIncarnation: null, page: { items: [{ seq: 3 }], total: 1 } });
+    expect(m).toMatchObject({ moved: false, readPosition: null, deliveredThrough: null });
+  });
+
+  describe('#8520 a stored position under another or unknown incarnation label', () => {
+    const recreate = () => db.channel.update({ where: { id: channel.id }, data: { incarnation: { increment: 1 } } });
+    const row = (lastSeenSeq: number, channelIncarnation: number | null) =>
+      db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq, channelIncarnation } });
+    const deferred = (s: { id: string }) => full(s, { sinceSeq: 0, limit: 20, advanceReadState: false });
+
+    it.each([
+      ['no label, channel recreated', null, true],
+      ['an old label, channel recreated', 1, true],
+      ['the current label', 1, false],
+    ])('a stored 0 with %s reports 0 (a check records no position)', async (_name, label, recreated) => {
+      const s = await ownSession();
+      await seed(3);
+      await row(0, label);
+      if (recreated) await recreate();
+      expect(mark(await deferred(s))).toMatchObject({ moved: false, reason: 'DEFERRED', readPosition: 0 });
+    });
+
+    it('a stored 3 with an old label stays unknown (null), and its reason is still reported', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await row(3, 1);
+      await recreate();
+      expect(mark(await deferred(s))).toMatchObject({ moved: false, reason: 'DEFERRED', readPosition: null });
+    });
+
+    it('the position a recreated channel restores: a new message read from 0 relabels the cursor', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await full(s, { sinceSeq: 0, limit: 20 });
+      await recreate();
+      expect(mark(await full(s, { sinceSeq: 3, limit: 20 }))).toMatchObject({ readPosition: null });
+      await say('@kit after', { mentions: ['kit'] });
+      const after = mark(await full(s, { sinceSeq: 0, limit: 20 }));
+      expect(after).toMatchObject({ moved: true, reason: 'ADVANCED' });
+      expect(after.readPosition).toBeGreaterThan(0);
+      expect(mark(await full(s, { sinceSeq: 0, limit: 1 }))).toMatchObject({ reason: 'ALREADY_CURRENT', readPosition: after.readPosition });
+    });
+
+    it('the unknown position is said so on the text line, and a GAP names sinceSeq 0', () => {
+      const gap = describeReadMark({ moved: false, reason: 'GAP', readPosition: null, deliveredThrough: 0 });
+      expect(gap).toMatch(/read position unknown/);
+      expect(gap).toMatch(/sinceSeq 0/);
+      expect(gap).not.toMatch(/sinceSeq set to the read position/);
+      expect(describeReadMark({ moved: false, reason: 'DEFERRED', readPosition: null, deliveredThrough: 0 })).toMatch(/read position unknown/);
+      expect(describeReadMark({ moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null })).not.toMatch(/unknown/);
+    });
+
+    it('delivered-through is this worker\'s own row for this channel and incarnation, and a deleted channel reports nothing', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await db.workerDeliveryChannel.create({ data: { workerId: rook.id, channelId: channel.id, channelIncarnation: 1, deliveredThroughSeq: 7, deliveredAt: new Date() } });
+      expect(mark(await deferred(s))).toMatchObject({ reason: 'DEFERRED', deliveredThrough: 0 });
+      await db.workerDeliveryChannel.create({ data: { workerId: kit.id, channelId: channel.id, channelIncarnation: 1, deliveredThroughSeq: 2, deliveredAt: new Date() } });
+      expect(mark(await deferred(s))).toMatchObject({ deliveredThrough: 2 });
+      await recreate();
+      expect(mark(await deferred(s))).toMatchObject({ deliveredThrough: 0 });
+    });
+  });
+
   describe('a read pinned to the channel incarnation (expectedIncarnation)', () => {
     const stored = async () => (await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } }))?.lastSeenSeq ?? 0;
     const pinned = (s: { id: string }, args: Record<string, unknown>) => full(s, { expectedIncarnation: 1, ...args });
@@ -293,12 +404,13 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(await stored()).toBe(0);
     });
 
-    it('whatever the pinned path does with an untagged window, the report equals the stored cursor (#1616 changes no effect)', async () => {
+    it('an untagged window on the pinned path advances like an unfiltered one today, and the report equals the stored cursor', async () => {
+      // Current behaviour, pinned as it is (#8520): the unpinned path calls the same window FILTERED. #1616 changes no effect.
       const s = await ownSession();
       await seed(3);
       const m = mark(await pinned(s, { sinceSeq: 0, limit: 20, untagged: true }));
-      expect(m.readPosition).toBe(await stored());
-      expect(m.moved).toBe((await stored()) > 0);
+      expect(m).toMatchObject({ moved: true, reason: 'ADVANCED', readPosition: 3 });
+      expect(await stored()).toBe(3);
     });
   });
 
