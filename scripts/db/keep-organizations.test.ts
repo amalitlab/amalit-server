@@ -36,8 +36,11 @@ import {
   type ScanTiming,
 } from './keep-organizations/apply.js';
 import {
+  afterClearing,
+  buildKeepSets,
   inputDigest,
   type KeepInput,
+  losable,
   movedDigest,
   readCatalog,
   type Removed,
@@ -387,6 +390,11 @@ describe('keep-organizations: the wipe', () => {
     const stampColumnsSet = `SELECT id, num_nonnulls(${STAMP_GROUP.columns.join(', ')})::text AS set
       FROM node_signatures ORDER BY id`;
     const plainRow = `SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`;
+    // The stamped signature's capture memory goes (#8268 item 1); with KEYS_KEPT its key stays.
+    const MEMORY_GONE = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
+      COMMIT`;
+    const KEYS_KEPT = { ...RULES, stamp_signing_keys: 'all' } as const;
 
     it('plan passes, and apply clears all five stamp columns and keeps the signature; an unstamped one is untouched', async () => {
       await sql(url, STAMPED);
@@ -419,14 +427,32 @@ describe('keep-organizations: the wipe', () => {
       await sql(url, STAMPED);
       // The stamped signature's capture memory is one that goes; its key is kept (#8268 item 1). Clearing
       // stamp_memory_id alone would break chk_node_signature_stamp, and plan would refuse.
-      await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
-        UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
-        COMMIT`);
-      const planning = plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'all' });
+      await sql(url, MEMORY_GONE);
+      const planning = plan(url, INPUT, SAFE, KEYS_KEPT);
       await expect(planning).resolves.toBeDefined();
       const memoryGone = await planning;
       expect(memoryGone.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
       expect(memoryGone.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBeUndefined();
+    });
+
+    it("the clean-up clears all five stamp columns, not only the lost one, when only the stamp's memory goes (#8268 item 1)", async () => {
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      // afterClearing's own SQL over the real row, as removeTheRest runs it: plan alone sees only whether the CHECK
+      // breaks, not whether the stamp is cleared.
+      const isNull = await connected(url, async (c) => {
+        await c.query('BEGIN');
+        try {
+          const cat = await readCatalog(c, KEYS_KEPT);
+          await buildKeepSets(c, cat, INPUT);
+          const value = afterClearing(cat, losable(cat).filter((r) => r.table === STAMP_GROUP.table));
+          const select = STAMP_GROUP.columns.map((col) => `(${value.get(col) ?? `t.${col}`}) IS NULL AS ${col}`);
+          return (await c.query(`SELECT ${select.join(', ')} FROM node_signatures t WHERE id = 'ns-stamped'`)).rows[0];
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      });
+      expect(isNull).toEqual(Object.fromEntries(STAMP_GROUP.columns.map((col) => [col, true])));
     });
 
     it("stamp keys are never kept, so apply's clear of every stamp with a key stays right (#8268 item 2)", () => {

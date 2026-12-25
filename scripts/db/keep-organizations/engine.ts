@@ -659,8 +659,8 @@ export const STAMP_GROUP = {
   columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
 } as const;
 
-/** Column -> value after the clean-up, for the links one table loses. */
-function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
+/** Column -> value after the clean-up, for the links one table loses. Exported for keep-organizations.test.ts only. */
+export function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );
