@@ -12,7 +12,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { MAX_RUN_TOOL_NAME_LENGTH } from '../../../lib/mcpServers.js';
+import { MAX_RUN_TOOL_NAME_LENGTH, mcpRunToolName } from '../../../lib/mcpServers.js';
+import { PAGE_ROW_KEY_INVALID } from '../../../../../shared/api/graphql/pageBounds.js';
 
 vi.mock('../../../lib/emailClient.js', () => ({
   runEmailOperation: vi.fn(async () => ({})),
@@ -113,26 +114,35 @@ describe.each(Object.entries(pages))('%s page: the size arguments, as built', (_
 });
 
 describe.each([
-  ['exchangeFoldersPage', (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }), (a: object) => pages.folders.call(a)],
-  ['calendarsPage', (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }), (a: object) => pages.calendars.call(a)],
-] as const)('%s: a repeated id', (_name, arm, call) => {
+  {
+    page: 'exchangeFoldersPage',
+    arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }),
+    call: (a: object) => pages.folders.call(a),
+    row: folder,
+    nameField: 'displayName',
+  },
+  {
+    page: 'calendarsPage',
+    arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }),
+    call: (a: object) => pages.calendars.call(a),
+    row: calendar,
+    nameField: 'name',
+  },
+])('$page: a repeated id', ({ arm, call, row, nameField }) => {
   it('keeps the first and is dropped before total counts, so the pages and the total agree', async () => {
-    const isCal = _name === 'calendarsPage';
-    const row = (id: string, name: string) => (isCal ? calendar(id, name) : folder(id, name));
     arm([row('b', 'first b'), row('a', 'only a'), row('b', 'second b'), row('c', 'only c'), row('c', 'second c')]);
     const all = await call({ limit: 10 });
     expect(all.total).toBe(3);
     expect(ids(all)).toEqual(['a', 'b', 'c']);
     expect(all.hasMore).toBe(false);
-    const kept = all.items[1];
-    expect(isCal ? kept.name : kept.displayName).toBe('first b');
+    expect(all.items[1][nameField]).toBe('first b');
     const tail = await call({ limit: 2, offset: 2 });
     expect(ids(tail)).toEqual(['c']);
     expect(tail.hasMore).toBe(false);
   });
 });
 
-describe('the order is code-unit order, not a locale collation (one shared comparator)', () => {
+describe('the order is code-unit order, not a locale collation', () => {
   it('folders by id and tools by name: an upper-case key sorts before a lower-case one', async () => {
     vi.mocked(runEmailOperation).mockResolvedValue({ folders: [folder('a'), folder('B'), folder('b'), folder('A')] });
     expect(ids(await pages.folders.call({}))).toEqual(['A', 'B', 'a', 'b']);
@@ -144,7 +154,7 @@ describe('the order is code-unit order, not a locale collation (one shared compa
 
 describe('mcpServerToolsPage: the run-tool-name length arm decides what total counts', () => {
   it('a name whose slugged run-tool name is exactly the maximum is listed, one more is absent from items and total', async () => {
-    const prefix = `mcp__pgsrv__`;
+    const prefix = mcpRunToolName('pgsrv', '');
     const fits = 'x'.repeat(MAX_RUN_TOOL_NAME_LENGTH - prefix.length);
     const over = `${fits}y`;
     expect(`${prefix}${fits}`).toHaveLength(MAX_RUN_TOOL_NAME_LENGTH);
@@ -194,5 +204,67 @@ describe('an impersonated caller is refused on the connection surface, as on the
     expect(old).not.toBeNull();
     expect(await refusal(() => pages.calendars.call({}, impersonating()))).toBe(old);
     expect(runEmailOperation).not.toHaveBeenCalled();
+  });
+});
+
+describe('a row without a usable id refuses the whole reply, on every page of it (#8567)', () => {
+  const bad = (page: Promise<unknown>) => expect(page).rejects.toMatchObject({ extensions: { code: PAGE_ROW_KEY_INVALID } });
+  // a folder or a calendar by the shape each read maps to: the id is the only field that matters here
+  const kinds = [
+    { page: 'folders', arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }), row: (id: unknown) => ({ ...folder('x'), id }) },
+    { page: 'calendars', arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }), row: (id: unknown) => ({ ...calendar('x'), id }) },
+  ] as const;
+
+  describe.each(kinds)('$page', ({ page, arm, row }) => {
+    const call = (a: object) => pages[page].call(a);
+
+    it('one row without an id, two without, a null, an empty string and a float are refused', async () => {
+      for (const rows of [
+        [folder('a'), { name: 'no id', totalCount: 1, unreadCount: 0 }],
+        [{ name: 'no id' }, { name: 'also no id' }, folder('a')],
+        [row(null), row('a')],
+        [row(''), row('a')],
+        [row(1.5), row('a')],
+        [row({ id: 'a' }), row('a')],
+      ]) {
+        arm(rows);
+        await bad(call({}));
+      }
+    });
+
+    it('every page of the same reply answers alike, limit 0 and a page past the end included', async () => {
+      arm([row('a'), row(undefined)]);
+      await bad(call({ limit: 0 }));
+      await bad(call({ limit: 1, offset: 0 }));
+      await bad(call({ limit: 1, offset: 1 }));
+      await bad(call({ offset: 99 }));
+    });
+
+    it('an integer id is its digits: it keeps its row and counts once beside the equal string', async () => {
+      arm([row(7), row('9'), row(10)]);
+      const p = await call({});
+      expect(p.total).toBe(3);
+      expect(p.items.map((i: { id: unknown }) => i.id)).toEqual([10, 7, '9']) // by the digits, in code-unit order: '10' < '7' < '9';
+      arm([row(7), row('7'), row('8')]);
+      const dup = await call({});
+      expect(dup.total).toBe(2);
+      expect(dup.items[0].id).toBe(7); // the first of the pair is kept, with its own type
+    });
+
+    it('the error carries no row content', async () => {
+      arm([{ ...row(null), name: 'SECRET-PROVIDER-VALUE' }]);
+      await expect(call({})).rejects.toSatisfy((e: Error) => !e.message.includes('SECRET-PROVIDER-VALUE'));
+    });
+  });
+
+  it('tools: a tool without a usable name refuses the reply, on every page', async () => {
+    vi.mocked(listMcpTools).mockResolvedValue([tool('ok_one'), { ...tool('x'), name: undefined as unknown as string }]);
+    await bad(pages.tools.call({}));
+    await bad(pages.tools.call({ limit: 0 }));
+  });
+
+  it('the unpaged fields are as they were: they serve a reply with a row without an id', async () => {
+    vi.mocked(runEmailOperation).mockResolvedValue({ folders: [{ name: 'no id', totalCount: 1, unreadCount: 0 }] });
+    expect(await Q.exchangeFolders({}, { connectionId: mailId }, ctxFor(owner.id))).toHaveLength(1);
   });
 });

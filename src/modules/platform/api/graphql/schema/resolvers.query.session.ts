@@ -370,15 +370,6 @@ async function readCalendars(ctx: Context, connectionRef: string): Promise<ToolC
   return calendars;
 }
 
-/**
- * #8378 (#2213 S5, cor:api:120:02): a page of rows a provider tool returned, ordered by `id` (unique by contract; a repeated
- * id keeps the first and is dropped before `total` counts, #8411). The order is the id's, never the tool's, because the tool's
- * order can differ between two calls and each page request makes a fresh one. See {@link pageOfKeyedRows}.
- */
-function pageOfToolRows<T extends { id: string }>(rows: T[], args: { limit?: number | null; offset?: number | null }) {
-  return pageOfKeyedRows(rows, (r) => r.id, args);
-}
-
 export const sessionQueries = {
     sessions: recordedKeyRead(async (
       _: unknown,
@@ -577,7 +568,7 @@ export const sessionQueries = {
       ctx: Context,
     ) => {
       const rows = await readExchangeFolders(ctx, args.connectionId);
-      return pageOfToolRows(rows, args);
+      return pageOfKeyedRows(rows, (r) => r.id, args);
     },
 
     // ── Calendar reads (hadrontool-google-cal) ─────────────────────────
@@ -593,7 +584,7 @@ export const sessionQueries = {
       _: unknown,
       args: { connectionRef: string; limit?: number | null; offset?: number | null },
       ctx: Context,
-    ) => pageOfToolRows(await readCalendars(ctx, args.connectionRef), args),
+    ) => pageOfKeyedRows(await readCalendars(ctx, args.connectionRef), (c) => c.id, args),
 
     calendarEvents: async (
       _: unknown,
