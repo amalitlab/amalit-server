@@ -58,9 +58,12 @@ let fenceSeen: (() => void) | undefined;
  */
 let lateFrom: RegExp | undefined;
 const held: string[] = [];
+/** #8479: the statements `deliver` held (not the fence, not the pool check), so a case can show the delay took place. */
+const heldSql: string[] = [];
 function deliver(query: string): void {
   if (held.length === 0 && !lateFrom?.test(query)) { onQuery(query); return; }
   held.push(query);
+  if (!POOL_CHECK.test(query) && !query.includes(FENCE)) heldSql.push(query);
   if (held.length === 1) setTimeout(() => { while (held.length) onQuery(held.shift()!); }, 50);
 }
 
@@ -78,8 +81,8 @@ async function settle(): Promise<void> {
     timer = setTimeout(() => reject(new Error(`#8324: the fence's query event did not arrive within 10 s`)), 10_000);
   });
   try {
-    await logged.$queryRawUnsafe(`SELECT 1 AS ${FENCE}`);
-    await seen;
+    // #8479: awaited together, so `seen` has its handler before the fence query is awaited.
+    await Promise.all([logged.$queryRawUnsafe(`SELECT 1 AS ${FENCE}`), seen]);
   } finally { clearTimeout(timer); fenceSeen = undefined; }
 }
 
@@ -218,11 +221,16 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
       // Only the measured call (the second) is delivered late, from its share-membership read (`loadKnownShares`, its last
       // statement) on: the warm call's events arrive as usual, as in the failing CI pass.
       let calls = 0;
+      heldSql.length = 0;
       const late = await sent('late.accessible', () => {
         lateFrom = ++calls === 2 ? /FROM "public"\."org_members".* "public"\."org_members"\."organization_id" IN/ : undefined;
         return getAccessibleMemoryIds(logged as never, person);
       });
       expect(calls).toBe(2);
+      // #8479: the delay took place (a `lateFrom` that matches nothing holds nothing, and the case would prove nothing), and
+      // what was held is the end of the measured call, counted inside its window.
+      expect(heldSql.length, 'deliver() held no statement: lateFrom matched nothing').toBeGreaterThan(0);
+      expect(passSql['late.accessible'].slice(-heldSql.length), 'the held statements are the measured call\'s last, counted').toEqual(heldSql);
       expect(late, JSON.stringify({ onTime, late, onlyOnTime: sqlMinus('onTime.accessible', 'late.accessible'), onlyLate: sqlMinus('late.accessible', 'onTime.accessible') })).toEqual(onTime);
     } finally { lateFrom = undefined; }
   }, 120_000);
