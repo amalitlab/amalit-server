@@ -765,13 +765,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-// 0.141.0 — ANSWER CHANGE (GraphQL and MCP) (hadron-internal#71, cor:api:140:03): `createMemory` with a supplied `slug`, `cloneMemory`,
+// 0.147.0 — ANSWER CHANGE (GraphQL and MCP) (hadron-internal#71, cor:api:140:03): `createMemory` with a supplied `slug`, `cloneMemory`,
 // `extractParentNodeToMemory` and the `updateMemory` rename (QACZ = A) answer an address a memory already holds with the new code MEMORY_NAME_UNAVAILABLE ("That name
 // can't be used for a memory here. Choose another one."), not CONFLICT with the URN in the message. The answer is the same for every
 // holder, the caller's own included, and names no URN, slug, holder or class; extensions carry only the code. Clone and extract now
 // give it too when the holder commits after their check (they answered an internal error). A derived slug still picks the next free
 // one, and a deleted holder the caller may reclaim is still reclaimed. The MCP create tool shows the new message (no MCP tool renames). No migration, no SDL shape change.
-export const HADRON_SERVER_VERSION = '0.141.0';
+export const HADRON_SERVER_VERSION = '0.147.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
