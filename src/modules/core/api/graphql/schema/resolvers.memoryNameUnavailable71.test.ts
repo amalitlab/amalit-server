@@ -1,0 +1,174 @@
+/**
+ * hadron-internal#71: createMemory with a supplied slug, cloneMemory and extractParentNodeToMemory answer an address
+ * that a memory already holds with one refusal, MEMORY_NAME_UNAVAILABLE, the same for every holder: the caller's own
+ * memory, one they can read, one they cannot, and another person's deleted personal or private memory. The message and
+ * extensions name no URN, slug, holder or class, nor the slug the caller sent (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+ *
+ * The full refusal (name, message, extensions) is compared per holder kind and per door, so a door that answers one
+ * holder differently fails here. Clone and extract are also pinned for a holder that commits after the door's
+ * pre-check read: the insert meets it, and the answer must be the same refusal (as createMemory's #6081 path is).
+ *
+ * Unchanged and pinned as controls: a derived slug (no `slug`) never refuses (hrn:node:hadronmemory.com:specs:cor:urn:010:01),
+ * and a deleted holder the caller may reclaim is still reclaimed.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds } from './resolvers.helpers.js';
+
+const ORG = 'name-unavailable-71';
+const M = resolvers.Mutation as any;
+
+let orgId: string;
+let adminId: string; // the caller: an org ADMIN, so every door's own gate admits it
+let aliceId: string; // another member, who holds memories the caller cannot read
+let carolId: string; // a CONTRIBUTOR, for the personal/private create
+
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+
+/** The refusal exactly as a client receives it. */
+async function refusal(p: Promise<unknown>) {
+  try {
+    await p;
+  } catch (e: any) {
+    return { name: e?.name, message: e?.message, extensions: e?.extensions };
+  }
+  throw new Error('expected a refusal');
+}
+
+/** The one answer every door gives for every holder. */
+const EXPECTED = {
+  name: 'GraphQLError',
+  message: 'That name can\'t be used for a memory here. Choose another one.',
+  extensions: { code: 'MEMORY_NAME_UNAVAILABLE' },
+};
+
+/** The holder kinds; each puts a memory at `${ORG}:<slug>`. */
+const HOLDERS = {
+  'the caller\'s own memory': (slug: string) => holder(slug, { class: 'private', userId: adminId }),
+  'a memory the caller can read': (slug: string) => holder(slug, { class: 'knowledge', visibility: 'ORGANIZATION' }),
+  'another member\'s private memory': (slug: string) => holder(slug, { class: 'private', userId: aliceId }),
+  'another member\'s personal memory': (slug: string) => holder(slug, { class: 'personal', userId: aliceId }),
+  'another member\'s deleted personal memory': (slug: string) =>
+    holder(slug, { class: 'personal', userId: aliceId, deletedAt: new Date() }),
+  'another member\'s deleted private memory': (slug: string) =>
+    holder(slug, { class: 'private', userId: aliceId, deletedAt: new Date() }),
+} as const;
+
+function holder(slug: string, data: Record<string, unknown>) {
+  return db.memory.create({
+    data: { id: generateId(), organizationId: orgId, urn: `${ORG}:${slug}`, name: slug, ...data } as never,
+  });
+}
+
+/** A source memory of the caller's with one parent node and a child, for clone and extract. */
+async function source() {
+  const src = await M.createMemory({}, { orgRef: orgId, name: `src ${generateId().slice(-6)}`, vectorIndexEnabled: false }, as(adminId));
+  const parent = await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'sec', name: 'Sec', content: 'x' } });
+  await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'sec:child', name: 'Child', content: 'y' } });
+  return { src, parent };
+}
+
+const DOORS = {
+  createMemory: async (slug: string) => M.createMemory({}, { orgRef: orgId, name: 'Anything', slug, vectorIndexEnabled: false }, as(adminId)),
+  cloneMemory: async (slug: string) => {
+    const { src } = await source();
+    return M.cloneMemory({}, { ref: src.id, targetUrn: `hrn:mem:${ORG}:${slug}` }, as(adminId));
+  },
+  extractParentNodeToMemory: async (slug: string) => {
+    const { parent } = await source();
+    return M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${ORG}:${slug}` }, as(adminId));
+  },
+} as const;
+
+beforeEach(async () => {
+  await cleanDb(db);
+  orgId = (await db.organization.create({ data: { id: generateId(), name: ORG, urn: ORG } })).id;
+  adminId = (await db.user.create({ data: { id: generateId(), handle: 'admin71' } })).id;
+  aliceId = (await db.user.create({ data: { id: generateId(), handle: 'alice71' } })).id;
+  carolId = (await db.user.create({ data: { id: generateId(), handle: 'carol71' } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: adminId, role: 'ADMIN' } });
+  await db.orgMember.create({ data: { organizationId: orgId, userId: aliceId, role: 'CONTRIBUTOR' } });
+  await db.orgMember.create({ data: { organizationId: orgId, userId: carolId, role: 'CONTRIBUTOR' } });
+});
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe('hadron-internal#71: one refusal for a memory address that is held', () => {
+  for (const [door, attempt] of Object.entries(DOORS)) {
+    for (const [kind, hold] of Object.entries(HOLDERS)) {
+      it(`${door}, ${kind}: MEMORY_NAME_UNAVAILABLE, the full error`, async () => {
+        const slug = `held-${generateId().slice(-6).toLowerCase()}`;
+        await hold(slug);
+        const before = await db.memory.count();
+        const r = await refusal(attempt(slug));
+        expect(r).toEqual(EXPECTED);
+        expect(JSON.stringify(r)).not.toContain(slug);
+        expect(JSON.stringify(r)).not.toContain(ORG);
+        // Nothing was written: clone and extract created their source first, so count from after that.
+        expect(await db.memory.count({ where: { urn: `${ORG}:${slug}` } })).toBe(1);
+        expect(await db.memory.count()).toBeLessThanOrEqual(before + 1);
+      });
+    }
+  }
+
+  it('the premise: the other member\'s private holder is unreadable to the caller', async () => {
+    const m = await HOLDERS['another member\'s private memory']('premise');
+    expect(await getAccessibleMemoryIds(as(adminId), m.id)).toEqual([]);
+  });
+
+  it('a CONTRIBUTOR creating a personal or private memory at a held slug gets the same refusal', async () => {
+    await HOLDERS['another member\'s personal memory']('diary');
+    await HOLDERS['another member\'s private memory']('notes');
+    for (const [slug, memoryClass] of [['diary', 'personal'], ['notes', 'private']] as const) {
+      const r = await refusal(M.createMemory({}, { orgRef: orgId, name: 'Diary', slug, memoryClass }, as(carolId)));
+      expect(r).toEqual(EXPECTED);
+    }
+  });
+});
+
+describe('hadron-internal#71: a holder that commits after the door\'s pre-check', () => {
+  /** Lets the door's pre-check read of `urn` see nothing, then commits the winner, so the insert meets it. */
+  function raceAfterRead(urn: string) {
+    const original = db.memory.findUnique.bind(db.memory);
+    let fired = false;
+    vi.spyOn(db.memory, 'findUnique').mockImplementation((async (args: { where?: { urn?: unknown } }) => {
+      const r = await original(args as never);
+      if (!fired && args?.where?.urn === urn) {
+        fired = true;
+        await holder(urn.slice(ORG.length + 1), { class: 'private', userId: aliceId });
+      }
+      return r;
+    }) as never);
+    return { reached: () => fired };
+  }
+
+  for (const door of ['createMemory', 'cloneMemory', 'extractParentNodeToMemory'] as const) {
+    it(`${door}: the same refusal, and no second row`, async () => {
+      const slug = `late-${door.toLowerCase()}`;
+      const probe = raceAfterRead(`${ORG}:${slug}`);
+      const r = await refusal(DOORS[door](slug));
+      expect(probe.reached()).toBe(true);
+      expect(r).toEqual(EXPECTED);
+      expect(await db.memory.count({ where: { urn: `${ORG}:${slug}` } })).toBe(1);
+    });
+  }
+});
+
+describe('hadron-internal#71 controls: what does not refuse', () => {
+  it('a derived slug (no `slug`) still picks the next free one (cor:urn:010:01)', async () => {
+    await HOLDERS['another member\'s private memory']('diary');
+    const created = await M.createMemory({}, { orgRef: orgId, name: 'Diary', memoryClass: 'private' }, as(carolId));
+    expect(created.urn).toBe(`${ORG}:diary-2`);
+  });
+
+  it('a deleted holder the caller may reclaim is still reclaimed, on every door', async () => {
+    for (const door of Object.keys(DOORS) as (keyof typeof DOORS)[]) {
+      const slug = `mine-${door.toLowerCase()}`;
+      await holder(slug, { class: 'knowledge', visibility: 'ORGANIZATION', deletedAt: new Date() });
+      const created = await DOORS[door](slug);
+      expect(created.urn).toBe(`${ORG}:${slug}`);
+    }
+  });
+});
