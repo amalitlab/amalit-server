@@ -2,12 +2,17 @@
  * #6549 / QKD (Holger, 2026-12-15): a call admitted under a counted staffing/member grant spends a use only when it changes
  * something (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "Only an act that changes something spends a use", S16).
  * `retireWorker` of an already retired worker and `removeAppMember` of a non-member record no use; when two such calls race,
- * only the one that makes the change spends. Both stay idempotent for every caller. Admission is unchanged: a grant that does
- * not allow the act (spent) still refuses a call that would change nothing.
+ * only the one that makes the change spends. A call that changes nothing still succeeds for an admitted caller. Admission is
+ * unchanged: a grant that does not allow the act (spent, revoked, expired) still refuses a call that would change nothing.
  *
  * The spend happens in the act's own transaction, after the guarded state change (the `retiredAt: null` claim, a delete
- * count of 1). `deleteWorker` is the third staff act: a worker that does not exist is a refusal, not a no-op, and a refusal
- * after admission rolls the spend back.
+ * count of 1) in `retireWorker` and `removeAppMember` only. `deleteWorker` still spends at admission: it has no no-op, since
+ * a worker that does not exist is a refusal, and a refusal after admission rolls the spend back.
+ *
+ * Racing: admission takes the grant row FOR UPDATE, so two racing calls on one grant are serialised there. The loser of a
+ * last-use race is therefore refused at ADMISSION (the grant is spent when it gets the lock), never at the spend point; the
+ * spend point's own refusal is pinned directly on `spendAdmittedGrant` below. The racing tests hold the winner inside its
+ * transaction (a delaying trigger on the USE event) so the two calls provably overlap.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -15,6 +20,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { spendAdmittedGrant } from '../../../lib/auth/instructedAct.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -74,7 +80,14 @@ async function failEventWrite() {
   await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION fail_event_6549() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected failure after the act'; END $$ LANGUAGE plpgsql`);
   await db.$executeRawUnsafe(`CREATE TRIGGER fail_event_6549 BEFORE INSERT ON agent_team_events FOR EACH ROW EXECUTE FUNCTION fail_event_6549()`);
 }
+/** Holds the winner's transaction open at its spend (the USE event insert), so a racing call must wait on the grant lock. */
+async function slowSpend() {
+  await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION slow_use_6549() RETURNS trigger AS $$ BEGIN PERFORM pg_sleep(0.6); RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await db.$executeRawUnsafe(`CREATE TRIGGER slow_use_6549 BEFORE INSERT ON grant_events FOR EACH ROW EXECUTE FUNCTION slow_use_6549()`);
+}
 afterEach(async () => {
+  await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS slow_use_6549 ON grant_events');
+  await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS slow_use_6549()');
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS fail_event_6549 ON agent_team_events');
   await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS fail_event_6549()');
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS vanish_6549 ON worker_reference_fences');
@@ -102,6 +115,7 @@ describe('#6549 retireWorker under a counted workers.staff grant', () => {
 
   it('3: two concurrent retires of one live worker spend one use in total', async () => {
     const g = await grant('workers.staff', 5);
+    await slowSpend();
     const answers = await Promise.all([answer(retire(f.target.id)), answer(retire(f.target.id))]);
     expect(answers.map((a) => a.code)).toEqual(['RESOLVED', 'RESOLVED']);
     expect(await retiredAt(f.target.id)).not.toBeNull();
@@ -152,6 +166,7 @@ describe('#6549 removeAppMember under a counted app.members grant', () => {
 
   it('6: two concurrent removals of one member spend one use in total', async () => {
     const g = await grant('app.members', 5);
+    await slowSpend();
     const answers = await Promise.all([answer(remove(f.other.id)), answer(remove(f.other.id))]);
     expect(answers.map((a) => a.code)).toEqual(['RESOLVED', 'RESOLVED']);
     expect(await isMember(f.other.id)).toBe(false);
@@ -218,6 +233,7 @@ describe('#6549 line 8: spent, revoked and expired grants refuse the no-op', () 
 describe('#6549 the last use goes to exactly one of two real acts', () => {
   it('two retires of different workers race for the last use: one retires, the other is refused untouched', async () => {
     const g = await grant('workers.staff', 1);
+    await slowSpend();
     const second = await newTarget('Second');
     const answers = await Promise.all([answer(retire(f.target.id)), answer(retire(second.id))]);
     expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
@@ -228,6 +244,7 @@ describe('#6549 the last use goes to exactly one of two real acts', () => {
 
   it('two removals of different members race for the last use: one removes, the other is refused untouched', async () => {
     const g = await grant('app.members', 1);
+    await slowSpend();
     await db.appMember.create({ data: { appId: f.app.id, userId: f.stranger.id, role: 'reader' } });
     const answers = await Promise.all([answer(remove(f.other.id)), answer(remove(f.stranger.id))]);
     expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
@@ -280,6 +297,27 @@ describe('#6549 deleteWorker, the third staff act: a missing worker is a refusal
     const a = await answer(del(f.target.id));
     // The reference fence refuses a worker that is gone before the door's own WORKER_NOT_FOUND check can be reached.
     expect(a.code).toBe('WORKER_REFERENCE_NOT_FOUND');
+    expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
+  });
+});
+
+describe('#6549 spendAdmittedGrant, the spend point itself', () => {
+  const admitted = (grantId: string) => ({ kind: 'granted-worker' as const, userId: f.holder.id, workerId: f.worker.id, agentId: f.agent.id, grantId });
+  it('refuses with the door\'s own refusal, spends nothing and writes no USE event when the grant no longer qualifies', async () => {
+    const g = await grant('workers.staff', 1);
+    await db.$transaction((tx) => spendAdmittedGrant(tx, admitted(g), f.app.id, f.session.id, () => new Error('door refusal')));
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+    await expect(db.$transaction((tx) => spendAdmittedGrant(tx, admitted(g), f.app.id, f.session.id, () => new Error('door refusal'))))
+      .rejects.toThrow('door refusal');
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+  it('spends nothing for a person or an instructed worker', async () => {
+    const g = await grant('workers.staff', 1);
+    const refuse = () => new Error('unexpected');
+    await db.$transaction(async (tx) => {
+      await spendAdmittedGrant(tx, { kind: 'person', userId: f.holder.id }, f.app.id, null, refuse);
+      await spendAdmittedGrant(tx, { kind: 'instructed-worker', userId: f.holder.id, workerId: f.worker.id, agentId: f.agent.id, instruction: { kind: 'LIVE_CHAT', ref: 'x' } } as never, f.app.id, null, refuse);
+    });
     expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
   });
 });
