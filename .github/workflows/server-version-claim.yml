@@ -1,19 +1,17 @@
 name: Server Version Claim
 
-# amalit-server#7711 (advisory, not required): two open PRs can claim one HADRON_SERVER_VERSION
-# (src/composition/mcp/deploymentInfo.ts), and the second to land then has to move its head after its seats. On a PR that
-# CHANGES the constant this check fails when the number is not above the one on the PR's base branch (it names the next free
-# number) or when another open PR claims the same number (it names that PR). A PR that does not change the constant is not
-# affected. The logic is scripts/check-server-version-claim.mjs; see its header.
+# amalit-server#7711, reworked by #8581 (advisory, not required): HADRON_SERVER_VERSION is derived from the note files in
+# src/composition/mcp/version-notes (0.<142 + number of notes>.0), so nobody claims a number and two PRs never edit one line.
+# This check compares the PR's head with its base (or a merge group's) by git alone and fails when the number would go down,
+# when an added note does not move it, when a note is deleted or renamed, when the directory holds a stray file, when the
+# version file sets the number by hand again, or when an added note states a version above 0.142.0. The logic is
+# scripts/check-server-version-claim.mjs; see its header.
 #
-# On `merge_group` there is no PR number, so the other-PR search is SKIPPED: the group's head is compared with the group's
-# base only (a lower number fails; an unchanged or higher one passes).
-#
-# If GitHub cannot be read (an API error, a file with no patch shown) the step says so and fails: never a pass it did not earn.
+# It reads the repository only: no GitHub API, no secrets, a read-only token. If it cannot read a commit it says so and fails:
+# never a pass it did not earn.
 #
 # This repository is public, so the job stays inside workflow-guard: `pull_request` and `merge_group` only (never
-# `pull_request_target` or `workflow_run`), a GitHub-hosted runner, no secrets, a read-only token. For a fork's PR the token
-# is read-only already, which is all this check needs; it writes nothing.
+# `pull_request_target` or `workflow_run`), a GitHub-hosted runner, no secrets.
 
 on:
   pull_request:
@@ -21,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 # A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
 concurrency:
@@ -35,10 +32,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # the check reads the base and the head commits
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Server version is above main's and unclaimed
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+      - name: Server version notes are in order
         run: node scripts/check-server-version-claim.mjs
