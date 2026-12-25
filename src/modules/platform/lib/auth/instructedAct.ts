@@ -127,6 +127,18 @@ export async function requireInstructedAct(
   };
 }
 
+/**
+ * #6549 / QKD A (cor:acl:140:03): a door that opts out of the admission spend (`spend: false`) calls this in its own transaction,
+ * right after its guarded state change took effect (a claim that matched a row, a delete count of 1). An admission that holds no
+ * counted grant (a person, an instructed worker) spends nothing. A miss refuses with the door's own refusal and rolls the act back.
+ */
+export async function spendAdmittedGrant(
+  tx: Prisma.TransactionClient, admission: StaffActAdmission, appId: string, sessionId: string | null | undefined, refuse: () => Error,
+): Promise<void> {
+  if (admission.kind !== 'granted-worker') return;
+  await spendGrant(tx, admission.grantId, { appId, workerId: admission.workerId, sessionId: sessionId ?? null }, refuse);
+}
+
 /** A final admission must retain the principal whose worker/session rows the act locked (#3307/#3308). */
 export function sameActPrincipal(expected: StaffActAdmission, actual: StaffActAdmission): boolean {
   return expected.kind === actual.kind && expected.userId === actual.userId
