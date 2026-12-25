@@ -477,7 +477,7 @@ describe('#1573: startChat waits for an in-flight revocation of its read right',
       holder.release();
       await holder.done;
     }
-    await expect(chat).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(chat).rejects.toMatchObject({ name: 'AgentNotFoundError' });
     expect(await subsFor(agent.id)).toEqual([]);
   });
 });

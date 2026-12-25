@@ -154,15 +154,13 @@ export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonl
   return {
     OR: [
       { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } },
-      // internal#5: an App member holding's `user_memory_of_agent_id` is provenance, never the chat's Agent: only the
-      // Agent a chat root recorded (the arm above) lists a chat of a holding.
       {
         NOT: recordedWins,
-        memory: { appMemberHolding: false, OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
+        memory: { OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
       },
       {
         NOT: recordedWins,
-        memory: { appMemberHolding: false, sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
+        memory: { sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
       },
     ],
   };

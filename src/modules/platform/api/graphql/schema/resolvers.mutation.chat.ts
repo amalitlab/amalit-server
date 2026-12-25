@@ -5,7 +5,6 @@ import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { ENGINE_KEYS, engineState, readTurnNames } from '../../../lib/chatRootEngineState.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
-import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
@@ -36,7 +35,6 @@ import {
   withChatRootLock,
   type ChatTxRunner,
 } from '../../../lib/chatRoot.js';
-import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
 import {
@@ -641,20 +639,7 @@ export const chatMutations = {
         // never lands in it. Refused through the same null as any unreadable target, so nothing is disclosed.
         // (#3301 moved this check below the branch chain so every branch shares it.)
       } else if (ctx.userId) {
-        // internal#5: the App is the one the call identified (#5394), never searched for; when the caller takes part in it
-        // and its licence serves this Agent, the chat's home is the member's canonical holding in it.
-        const selectedApp = await selectMemberApp({ ...ctx, appId: chatAppId }, resolvedAgentId, { refuseUnavailable: false });
-        if (selectedApp) {
-          targetMemoryId = await withAuthorizedTx(
-            ctx, [{ kind: 'app', id: selectedApp.id }, { kind: 'agent', id: resolvedAgentId }],
-            async txCtx => {
-              const chosen = await selectMemberApp({ ...txCtx, appId: chatAppId }, resolvedAgentId, { refuseUnavailable: false });
-              if (!chosen) throw authorizationDenied();
-            },
-            async tx => (await findOrCreateAppMemberHolding(tx, { appId: selectedApp.id, userId: ctx.userId!, agentId: resolvedAgentId })).id,
-          );
-        } else {
-        // No eligible App: the App-identified path (#5394) below, unchanged.
+        {
         // #5380 (cor:cht:010:02): createMemoryInApp stamps the Agent on a person's private memory too (#5183), and a
         // private memory is never a chat home (validateChatScopeInvariants refuses it at the first send), so the lookup
         // never selects one: with no other row it takes the no-home path below. Personal first, then any other stamped
@@ -662,11 +647,11 @@ export const chatMutations = {
         // never depends on row order.
         // #5394: only a home of the identified App is reused. Another App's home, and the no-App knowledge home the
         // retired manager route wrote (app_id null), are never picked.
-        const userHomeWhere = { userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId, appId: chatAppId, deletedAt: null };
-        const userHomeOrder = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
-        const existing =
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: 'personal' }, select: { id: true }, orderBy: userHomeOrder }) ??
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: { not: 'private' } }, select: { id: true }, orderBy: userHomeOrder });
+        // internal#5: the home is the member's canonical holding in the identified App (one per App and user); a
+        // retained per-Agent home is never adopted (below), the offline split makes it one.
+        const existing = await ctx.db.memory.findFirst({
+          where: { appId: chatAppId, userId: ctx.userId, appMemberHolding: true, deletedAt: null }, select: { id: true },
+        });
         if (existing) {
           targetMemoryId = existing.id;
         } else {
@@ -686,44 +671,22 @@ export const chatMutations = {
             && await personalOrgAgentServeAllowed(ctx.db, app, resolvedAgentId, ctx.userId);
           if (!app || !usable) throw new AgentNotFoundError(agentRef);
           prospectiveAppId = app.id;
+          // An unmarked App-scoped legacy home refuses provisioning until the offline split has run (internal#5): read-only,
+          // after the gate above, so a caller who may not use the App still sees an unknown Agent, and before any write.
+          if (await ctx.db.memory.findFirst({ where: {
+            appMemberHolding: false, userId: ctx.userId, userMemoryOfAgentId: { not: null }, appId: { not: null },
+            class: { in: ['personal', 'private'] }, deletedAt: null,
+          }, select: { id: true } })) {
+            throw new GraphQLError('The member holding requires an operator-reviewed split before use.', { extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+          }
           const homeUserId = ctx.userId;
           // #4039/#4046: writes remain deferred until admission and entry selection pass.
           ensureTarget = async (client) => {
             if (!agent.organizationId) {
               throw new GraphQLError('Lazy per-user memory provisioning is not supported for a user-owned Agent yet.', { extensions: { code: 'BAD_USER_INPUT' } });
             }
-            const org = await client.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
-            });
-            const opaqueId = generateId();
-            const agentSlug = agentSlugFromUrn(agent.urn);
-            // #697 Stage 3: flat single-atom v2 urn (`<org>:<opaqueId>`). The
-            // per-user `app-user` scope lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path. Fresh opaque id ⇒ no
-            // collision, stored unaliased.
-            const memoryUrn = await mintMemoryUrnV2(client, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlug,
-            });
-
-            const created = await client.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `${agent.name} — ${homeUserId}`,
-                // 005-agent-subscription: personal-class memory; userId owner-pivot is required by the bidirectional
-                // CHECK constraint (class IN (personal,private) ⇔ userId NOT NULL). 035-visibility-enum-cleanup: a
-                // personal memory has NULL visibility (class-driven privacy).
-                userId: homeUserId,
-                class: 'personal',
-                visibility: null,
-                userMemoryOfAgentId: resolvedAgentId,
-                appId: app.id,
-                createdBy: homeUserId,
-              },
-            });
-            return created.id;
+            // The canonical holding (internal#5), found or created under its locks; it refuses a legacy home again here.
+            return (await findOrCreateAppMemberHolding(client, { appId: app.id, userId: homeUserId, agentId: resolvedAgentId })).id;
           };
         }
         }

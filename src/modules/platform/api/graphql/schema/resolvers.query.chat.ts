@@ -76,7 +76,12 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
       { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId },
     ] }, select: { id: true },
   });
-  readableMemoryIds.push(...personalMemories.map(m => m.id));
+  // An encrypted holding with no key cached for this caller lists nothing (its chat roots are opaque), and it is kept out
+  // of the query itself so paging and totals never count it.
+  const keylessHoldings = (await ctx.db.memory.findMany({
+    where: { userId: ctx.userId, appMemberHolding: true, isEncrypted: true, deletedAt: null }, select: { id: true },
+  })).map(m => m.id).filter(id => !sessionKeyCache.getByMemoryId(id));
+  readableMemoryIds.push(...personalMemories.map(m => m.id).filter(id => !keylessHoldings.includes(id)));
 
   // #3464 slice C (amendment 3): WHICH chats of these homes belong to this Agent is the turn's own choice
   // (`chatChosenByAgentWhere`), not "the App installs the Agent": an App that no longer installs it keeps its history
@@ -126,6 +131,7 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // was refused above, so no support-session bound.
   const namedHomeMemory: Prisma.MemoryWhereInput = {
     deletedAt: null,
+    ...(keylessHoldings.length ? { id: { notIn: keylessHoldings } } : {}),
     OR: [
       groupMemberMemoryWhere(ctx.userId),
       {
