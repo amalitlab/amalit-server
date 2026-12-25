@@ -7828,6 +7828,9 @@ const restTypeDefs = `#graphql
     Access control is identical and unchanged (#802) — see usageEvents below.
     Deprecated for redundancy, NOT because this field is unsafe.
 
+    #8601: a limit over 200 is served as 200 (never a refusal); default 20, a negative limit is an empty list. To read
+    past 200, page with usageEventsPage(loc: <loc>), which has an offset, a total and hasMore.
+
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
     per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
     the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
