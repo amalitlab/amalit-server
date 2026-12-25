@@ -760,7 +760,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // acting as themselves is unchanged. No migration, no MCP change.
 // 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
 // alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.138.0';
+// 0.140.0 — BEHAVIOUR + ADDITIVE (MCP) (#8602, cor:api:120:04; S4a of #2213): `amalit_list_nodes` takes optional `limit` (integer clamped to 1-200, default 20)
+// and `offset` (floored at 0, at most 2147483647; a larger one is refused), as `hadron_find_nodes` does. It shows at most `limit` entries of the tree view, counted
+// after the depth window and the isRunnable filter, and a listing that does not fit ends with a `[cut] Showing entries a-b of N (limit L); send offset: b for the next page.`
+// line (the last page of a paged read ends `[end] ...`; a page past the end says how many entries there are). A caller that listed more than 20 entries in one call now
+// reads the rest by `offset`; every entry stays reachable. A listing of 20 entries or fewer, the access gates, and the comment and tombstone filters are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.140.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
