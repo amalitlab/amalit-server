@@ -52,8 +52,17 @@ export function mapFromLog(logText) {
 }
 
 export function mappingAt(ref, cwd = process.cwd()) {
-  const log = execFileSync('git', ['log', '--first-parent', '-m', '--reverse', '--name-status', '--format=%x01%H%x09%s', ref, '--', NOTES_DIR], { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  return mapFromLog(log);
+  const git = (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // A shallow clone would show older notes as added by its boundary commit, in the wrong order: refuse it.
+  if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') throw new Error('the repository is shallow: the mapping needs the full first-parent history (git fetch --unshallow)');
+  // `:(top)` makes the path the repository's, whatever directory this runs from; no renames, so a rename shows as D plus A.
+  const log = git(['log', '--first-parent', '-m', '--no-renames', '--reverse', '--name-status', '--format=%x01%H%x09%s', ref, '--', `:(top)${NOTES_DIR}`]);
+  const result = mapFromLog(log);
+  // The mapping must account for every note at the ref; if not, it is wrong and says so rather than print a partial table.
+  let files = [];
+  try { files = git(['ls-tree', '--name-only', `${ref}:${NOTES_DIR}`]).split('\n').filter((n) => NOTE_FILE.test(n)); } catch { /* no notes directory at the ref */ }
+  if (result.entries.length !== files.length) result.problems.push(`the mapping has ${result.entries.length} notes but ${ref} holds ${files.length}`);
+  return result;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

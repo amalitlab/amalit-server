@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,8 +34,10 @@ export function versionNotesCandidates(here: string = dirname(fileURLToPath(impo
 /** The note files in `dir`, sorted by PR number. Throws on a file that is neither a note nor the README. */
 export function listVersionNotes(dir: string): string[] {
   // A dotfile (.DS_Store, an editor's swap file) is never a note and never stops the server; CI is strict about every file.
-  const names = readdirSync(dir).filter((n) => !n.startsWith('.'));
-  const stray = names.filter((n) => n !== VERSION_NOTES_README && !VERSION_NOTE_FILE.test(n));
+  const entries: Dirent[] = readdirSync(dir, { withFileTypes: true }).filter((e) => !e.name.startsWith('.'));
+  // Only a regular file is a note: a directory or a symlink named `5.md` would be counted by a name test and not by the mapping.
+  const names = entries.filter((e) => e.isFile()).map((e) => e.name);
+  const stray = entries.filter((e) => !e.isFile() || (e.name !== VERSION_NOTES_README && !VERSION_NOTE_FILE.test(e.name))).map((e) => e.name);
   if (stray.length) throw new Error(`version notes: ${dir} holds ${stray.join(', ')}, which is not a note (<pr number>.md); a stray file would make the version and the mapping disagree`);
   return names.filter((n) => VERSION_NOTE_FILE.test(n)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 }

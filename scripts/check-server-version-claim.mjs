@@ -16,6 +16,9 @@
  *      pattern is any `0.<n>.0` with n above 137, so a note that quotes some other 0.<n>.0 (a dependency, say) is flagged too:
  *      reword it. Other shapes (0.n.m) are not read.
  *
+ * A PR adds only its own note, `<pull_request.number>.md` (a merge group keeps the other rules). A base that still holds a
+ * hand-set number must stay below the derived one.
+ *
  * A PR is compared with the merge base of its head and the base branch, so notes that main gained meanwhile are not its concern.
  *
  * Usage, from the workflow: node scripts/check-server-version-claim.mjs  (reads GITHUB_EVENT_PATH; needs the base and head
@@ -33,8 +36,13 @@ export const NOTE_FILE = /^[0-9]+\.md$/;
 export const NOTES_README = 'README.md';
 // The one allowed declaration, whole line. Anything else that declares or exports the name is a way to set it by hand.
 const DERIVED_DECLARATION = /^export const HADRON_SERVER_VERSION = loadServerVersion\(\);$/m;
+const IMPORT_LOADER = /^import\s*\{[^}]*\bloadServerVersion\b[^}]*\}\s*from\s*'\.\/versionNotes\.js';?$/m;
+const RE_EXPORT = /^\s*export\s*(?:\*|\{[^}]*HADRON_SERVER_VERSION)/m;
+const HAND_SET = /^export const HADRON_SERVER_VERSION\s*(?::[^=]+)?=\s*['"`](\d+)\.(\d+)\.\d+['"`]/m;
 const OTHER_DECLARATION = /^\s*(?:export\s+)?(?:const|let|var)\s+HADRON_SERVER_VERSION\b|^\s*export\s*\{[^}]*\bas\s+HADRON_SERVER_VERSION\b/m;
-const VERSION_IN_TEXT = /\b0\.(\d+)\.0\b/g;
+// A version named in a note: `0.139.0`, `v0.139.0`; not a longer dotted number (`10.139.0`, `0.139.0.1`).
+const VERSION_IN_TEXT = /(?<![\d.])v?0\.(\d+)\.0(?!\.?\d)/g;
+const stripComments = (t) => String(t ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 export const versionForCount = (n) => `0.${LAST_HAND_SET_MINOR + n}.0`;
 
@@ -42,7 +50,7 @@ export const versionForCount = (n) => `0.${LAST_HAND_SET_MINOR + n}.0`;
  * The decision, with no I/O. `base` and `head` are the file names in the notes directory; `headVersionFile` is the version
  * file's text at the head; `addedNoteTexts` maps each added note's name to its text.
  */
-export function evaluate({ base, head, headVersionFile, addedNoteTexts = {} }) {
+export function evaluate({ base, head, headVersionFile, baseVersionFile = null, addedNoteTexts = {}, prNumber = null }) {
   const lines = [];
   const notes = (names) => names.filter((n) => NOTE_FILE.test(n));
   const baseNotes = notes(base);
@@ -52,8 +60,15 @@ export function evaluate({ base, head, headVersionFile, addedNoteTexts = {} }) {
   for (const n of head) if (n !== NOTES_README && !NOTE_FILE.test(n)) lines.push(`${NOTES_DIR}/${n} is not a note (<pr number>.md) nor the README.`);
   const added = headNotes.filter((n) => !base.includes(n));
   if (headNotes.length < baseNotes.length) lines.push(`The head derives ${versionForCount(headNotes.length)}, below the base's ${versionForCount(baseNotes.length)}: the number never goes down.`);
-  const vf = headVersionFile ?? '';
-  if (!DERIVED_DECLARATION.test(vf) || [...vf.matchAll(new RegExp(OTHER_DECLARATION.source, 'gm'))].length !== 1) lines.push(`${VERSION_FILE} must declare HADRON_SERVER_VERSION once, as exactly \`export const HADRON_SERVER_VERSION = loadServerVersion();\`: it is derived from the notes (#8581) and nobody sets it.`);
+  // Comments are stripped first: a quoted declaration inside one is not the declaration.
+  const vf = stripComments(headVersionFile);
+  const declOk = DERIVED_DECLARATION.test(vf) && [...vf.matchAll(new RegExp(OTHER_DECLARATION.source, 'gm'))].length === 1 && IMPORT_LOADER.test(vf) && !RE_EXPORT.test(vf);
+  if (!declOk) lines.push(`${VERSION_FILE} must import loadServerVersion from ./versionNotes.js and declare HADRON_SERVER_VERSION once, as exactly \`export const HADRON_SERVER_VERSION = loadServerVersion();\`, with no other export of it: it is derived from the notes (#8581) and nobody sets it.`);
+  // A base that still holds a hand-set number: the derived one must be above it, whatever the notes count says.
+  const baseHand = HAND_SET.exec(stripComments(baseVersionFile));
+  if (baseHand && Number(baseHand[2]) >= LAST_HAND_SET_MINOR + headNotes.length) lines.push(`The base sets 0.${baseHand[2]}.0 by hand; the head derives ${versionForCount(headNotes.length)}, which is not above it. Add notes or take the base's number into account.`);
+  // On a PR the note is its own: exactly <PR number>.md, so two PRs cannot pick one name and the mapping's PR column is true.
+  if (prNumber !== null && added.some((n) => n !== `${prNumber}.md`)) lines.push(`A PR adds only its own note, ${prNumber}.md; this one adds ${added.join(', ')}.`);
   for (const [name, text] of Object.entries(addedNoteTexts)) {
     const bad = [...String(text).matchAll(VERSION_IN_TEXT)].filter((m) => Number(m[1]) > LAST_HAND_SET_MINOR).map((m) => m[0]);
     if (bad.length) lines.push(`Note ${name} names ${[...new Set(bad)].join(', ')}: a note never states a version above 0.${LAST_HAND_SET_MINOR}.0 (its own is unknown before the merge). Name a PR instead.`);
@@ -71,16 +86,24 @@ export function notesAt(git, sha) {
   git(['cat-file', '-e', `${sha}^{commit}`]);
   const out = git(['ls-tree', '--name-only', `${sha}:${NOTES_DIR.slice(0, NOTES_DIR.lastIndexOf('/'))}`]).split('\n').filter(Boolean);
   if (!out.includes('version-notes')) return [];
-  return git(['ls-tree', '--name-only', `${sha}:${NOTES_DIR}`]).split('\n').filter(Boolean);
+  // `<mode> <type> <sha>\t<name>`: only a regular file (100644, 100755) is a note; a directory or a symlink named like one is not.
+  return git(['ls-tree', `${sha}:${NOTES_DIR}`]).split('\n').filter(Boolean).map((l) => {
+    const [meta, name] = l.split('\t');
+    return /^100(?:644|755) blob /.test(meta) ? name : `${name} (not a regular file: ${meta.split(' ')[0]})`;
+  });
 }
 
 /** The whole check between two commits. */
-export function checkBetween(git, baseSha, headSha) {
+export function checkBetween(git, baseSha, headSha, { prNumber = null } = {}) {
   const base = notesAt(git, baseSha);
   const head = notesAt(git, headSha);
   const added = head.filter((n) => NOTE_FILE.test(n) && !base.includes(n));
   const addedNoteTexts = Object.fromEntries(added.map((n) => [n, git(['show', `${headSha}:${NOTES_DIR}/${n}`])]));
-  return evaluate({ base, head, headVersionFile: git(['show', `${headSha}:${VERSION_FILE}`]), addedNoteTexts });
+  return evaluate({
+    base, head, addedNoteTexts, prNumber,
+    headVersionFile: git(['show', `${headSha}:${VERSION_FILE}`]),
+    baseVersionFile: ((() => { try { return git(['show', `${baseSha}:${VERSION_FILE}`]); } catch { return null; } })()),
+  });
 }
 
 /**
@@ -96,7 +119,7 @@ export function commitsOf(event, payload, git) {
 export function run({ env, payload, git }) {
   try {
     const { baseSha, headSha } = commitsOf(env.GITHUB_EVENT_NAME, payload, git);
-    return checkBetween(git, baseSha, headSha);
+    return checkBetween(git, baseSha, headSha, { prNumber: env.GITHUB_EVENT_NAME === 'merge_group' ? null : payload.pull_request.number });
   } catch (e) {
     const detail = e instanceof Error ? [e.message, String(e.stderr ?? '')].flatMap((t) => t.split('\n')).map((t) => t.trim()).filter(Boolean).slice(0, 2).join(' / ') : String(e);
     return { ok: false, lines: [`cannot read the repository, so this check cannot pass: ${detail}`] };

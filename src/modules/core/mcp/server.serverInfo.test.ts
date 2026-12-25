@@ -93,7 +93,7 @@ describe('getDeploymentInfo (#187 / #190 diagnostics)', () => {
 
 describe('source audit — no hardcoded version literal in createMcpServerInstance', () => {
   it('HADRON_SERVER_VERSION is derived from the version notes, and no source carries a version string (#8581)', () => {
-    // The value is pinned against the note count (read here by listing the directory, not through the loader), and the
+    // The value is pinned against the note count (read here by listing the directory with listVersionNotes, which the loader also uses; the loader's own candidate search is pinned in versionNotes8581.test.ts), and the
     // declaration is the one derived line: a literal at the constant, or a second copy anywhere, is an offender below.
     const notes = listVersionNotes(fileURLToPath(new URL('../../../composition/mcp/version-notes', import.meta.url)));
     expect(notes.length).toBeGreaterThan(0);

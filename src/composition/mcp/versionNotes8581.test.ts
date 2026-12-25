@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,14 @@ describe('it fails loudly and never falls back to a stale number', () => {
   });
   it('a dotfile (.DS_Store, a swap file) is ignored and does not stop the server (#8586 F6)', () => {
     expect(loadServerVersion([notesDir(tmp(), { '1.md': 'a', '.DS_Store': 'x', '.gitkeep': '' })])).toBe('0.138.0');
+  });
+  it('a directory or a symlink named like a note is refused, not counted (#8586 F1)', () => {
+    const asDir = notesDir(tmp(), { '1.md': 'a' });
+    mkdirSync(join(asDir, '5.md'));
+    expect(() => loadServerVersion([asDir])).toThrow(/not a note/);
+    const asLink = notesDir(tmp(), { '1.md': 'a' });
+    symlinkSync(join(asLink, '1.md'), join(asLink, '6.md'));
+    expect(() => loadServerVersion([asLink])).toThrow(/not a note/);
   });
   it('a stray file (it would make the count and the mapping disagree)', () => {
     expect(() => loadServerVersion([notesDir(tmp(), { '1.md': 'a', 'notes.txt': 'x' })])).toThrow(/not a note/);

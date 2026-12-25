@@ -6,7 +6,7 @@
  * the mapping's last number equals the runtime count, and each rule fails for what it names.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,7 +18,7 @@ import { mapFromLog, mappingAt, NOTES_DIR as MAP_DIR, LAST_HAND_SET_MINOR as MAP
 const scratch: string[] = [];
 afterEach(() => { for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-const DERIVED = "export const HADRON_SERVER_VERSION = loadServerVersion();\n";
+const DERIVED = "import { loadServerVersion } from './versionNotes.js';\nexport const HADRON_SERVER_VERSION = loadServerVersion();\n";
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), 'vclaim8581-'));
   scratch.push(dir);
@@ -87,6 +87,32 @@ describe('evaluate (the rules, with no I/O)', () => {
       'export const SOMETHING_ELSE = 1;', // the derived declaration is gone altogether
     ]) expect(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: bad }).ok, bad).toBe(false);
   });
+  it('a block comment holding the loader line, or a re-export, does not satisfy the rule (#8586 F3)', () => {
+    for (const bad of [
+      "/* export const HADRON_SERVER_VERSION = loadServerVersion(); */\nexport const HADRON_SERVER_VERSION = '0.150.0';",
+      "import { loadServerVersion } from './versionNotes.js';\nexport const HADRON_SERVER_VERSION = loadServerVersion();\nexport { HADRON_SERVER_VERSION } from './elsewhere.js';",
+      "import { loadServerVersion } from './elsewhere.js';\nexport const HADRON_SERVER_VERSION = loadServerVersion();",
+      "export * from './elsewhere.js';\n" + DERIVED,
+    ]) expect(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: bad }).ok, bad).toBe(false);
+  });
+  it('a v-prefixed version in an added note is read too (#8586 F2); a longer dotted number is not a version', () => {
+    const run1 = (text: string) => evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': text } });
+    expect(run1('ships in v0.139.0').ok).toBe(false);
+    expect(run1('pinned 10.139.0 and 0.139.0.1').ok).toBe(true);
+  });
+  it('a base that still holds a hand-set number: the derived one must be above it (#8586 F4)', () => {
+    const hand = "export const HADRON_SERVER_VERSION = '0.141.0';\n";
+    expect(evaluate({ base: [], head: ['1.md'], headVersionFile: DERIVED, baseVersionFile: hand }).ok).toBe(false);
+    expect(evaluate({ base: [], head: ['1.md'], headVersionFile: DERIVED, baseVersionFile: "export const HADRON_SERVER_VERSION = '0.137.0';\n" }).ok).toBe(true);
+  });
+  it('on a PR the added note is exactly <pr number>.md (#8586 F5)', () => {
+    const ev = (head: string[], prNumber: number | null) => evaluate({ base: ['1.md'], head: ['1.md', ...head], headVersionFile: DERIVED, prNumber });
+    expect(ev(['44.md'], 44).ok).toBe(true);
+    expect(ev([], 44).ok).toBe(true);
+    expect(ev(['999.md'], 44).ok).toBe(false);
+    expect(ev(['44.md', '45.md', '46.md'], 44).ok).toBe(false);
+    expect(ev(['999.md'], null).ok).toBe(true); // a merge group keeps the other rules only
+  });
   it('a quoted declaration in a comment is not a literal', () => ok(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: `// export const HADRON_SERVER_VERSION = '0.1.0'\n${DERIVED}` })));
   it('an added note that states a version above 0.137.0 fails; an old one may be cited', () => {
     const bad = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'This is 0.139.0.' } });
@@ -129,6 +155,41 @@ describe('the check on real git history', () => {
     expect(run({ env: { GITHUB_EVENT_NAME: 'pull_request' }, payload, git: r.gitFn }).ok).toBe(true);
     // The tip-to-head comparison it replaces would have called 202.md deleted by the PR.
     expect(checkBetween(r.gitFn, mainTip, prHead).ok).toBe(false);
+  });
+  it('a directory or a symlink named like a note is not a note (#8586 F1)', () => {
+    const r = repo();
+    const base = r.git('rev-parse', 'HEAD');
+    r.git('checkout', '-q', '-b', 'dir');
+    r.put(`${NOTES_DIR}/5.md/inner.txt`, 'x');
+    const asDir = r.commit('dir');
+    const d = checkBetween(r.gitFn, base, asDir);
+    expect(d.ok).toBe(false);
+    expect(d.lines.join('\n')).toMatch(/5\.md \(not a regular file/);
+    r.git('checkout', '-q', 'main');
+    r.git('checkout', '-q', '-b', 'link');
+    symlinkSync('100.md', join(r.dir, NOTES_DIR, '6.md'));
+    const asLink = r.commit('link');
+    const l = checkBetween(r.gitFn, base, asLink);
+    expect(l.ok).toBe(false);
+    expect(l.lines.join('\n')).toMatch(/6\.md \(not a regular file: 120000/);
+  });
+  it('merge_group: a group that deletes a note fails (the group head is not compared with itself)', () => {
+    const r = repo();
+    const base = r.git('rev-parse', 'HEAD');
+    r.git('rm', '-q', `${NOTES_DIR}/100.md`);
+    const head = r.commit('delete');
+    const res = run({ env: { GITHUB_EVENT_NAME: 'merge_group' }, payload: { merge_group: { base_sha: base, head_sha: head } }, git: r.gitFn });
+    expect(res.ok).toBe(false);
+    expect(res.lines.join('\n')).toMatch(/100\.md is gone/);
+  });
+  it('a PR that adds a note not named after itself fails, through run()', () => {
+    const r = repo();
+    const base = r.git('rev-parse', 'HEAD');
+    r.put(`${NOTES_DIR}/101.md`, 'x');
+    const head = r.commit('n');
+    const ev = (n: number) => run({ env: { GITHUB_EVENT_NAME: 'pull_request' }, payload: { pull_request: { number: n, base: { sha: base }, head: { sha: head } } }, git: r.gitFn });
+    expect(ev(101).ok).toBe(true);
+    expect(ev(7).ok).toBe(false);
   });
   it('an unreadable commit does not pass (never a pass it did not earn)', () => {
     const r = repo();
@@ -206,6 +267,26 @@ describe('two PRs, either order: no conflict, the number moves in each merge, ru
     r.commit('gone');
     const { problems } = mappingAt('HEAD', r.dir);
     expect(problems.join('\n')).toMatch(/never deleted or renamed/);
+  });
+  it('the mapping script exits 1 and names the problem when a note was deleted (#8586 F8)', () => {
+    const r = repo();
+    r.git('rm', '-q', `${NOTES_DIR}/100.md`);
+    r.commit('gone');
+    let status = 0; let err = '';
+    try { execFileSync('node', [join(dirname(fileURLToPath(import.meta.url)), 'server-version-map.mjs')], { cwd: r.dir, encoding: 'utf8', stdio: 'pipe' }); } catch (e) { status = (e as { status: number }).status; err = String((e as { stderr: string }).stderr); }
+    expect(status).toBe(1);
+    expect(err).toMatch(/PROBLEM/);
+  });
+  it('the mapping works from a subdirectory and refuses a shallow clone (#8586 F6)', () => {
+    const r = repo();
+    mkdirSync(join(r.dir, 'deep', 'er'), { recursive: true });
+    expect(mappingAt('HEAD', join(r.dir, 'deep', 'er')).entries.map((e) => e.note)).toEqual(['100.md']);
+    r.put(`${NOTES_DIR}/101.md`, 'x');
+    r.commit('second');
+    const shallow = join(r.dir, '..', `shallow-${Date.now()}`);
+    scratch.push(shallow);
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${r.dir}`, shallow]);
+    expect(() => mappingAt('HEAD', shallow)).toThrow(/shallow/);
   });
   it('mapFromLog reads a log with no notes as an empty mapping', () => {
     expect(mapFromLog('')).toEqual({ entries: [], problems: [] });
