@@ -108,11 +108,11 @@ describe('#2309 read gate, through the GraphQL executor', () => {
     // The existing gates' own answers for a caller who cannot read, pinned exactly: memory(ref:), agent(ref:) and, since hadron-internal#110,
     // app(ref:) answer an explicit null with no error. Any other failure (a database error, an
     // internal error) fails the pin.
-    const cases: Array<[string, string, string, 'null' | 'forbidden']> = [
-      ['memory', 'Memory', mem.id, 'null'], ['app', 'App', app.id, 'null'], ['agent', 'Agent', agent.id, 'null'],
+    const cases: Array<[string, string, string]> = [
+      ['memory', 'Memory', mem.id], ['app', 'App', app.id], ['agent', 'Agent', agent.id],
     ];
     try {
-      for (const [q, kind, ref, denial] of cases) {
+      for (const [q, kind, ref] of cases) {
         const query = `query($ref: ID!){ ${q}(ref: $ref){ urn portalUrl } }`;
         const seen = await run(query, ref, member.id);
         expect(seen.errors, kind).toBeUndefined();
@@ -127,13 +127,7 @@ describe('#2309 read gate, through the GraphQL executor', () => {
         const denied = await run(query, ref, outsider.id);
         expect(denied.data, kind).toEqual({ [q]: null });
         expect(JSON.stringify(denied), kind).not.toContain('/app/u/'); // no link anywhere in a denied response
-        if (denial === 'null') expect(denied.errors, kind).toBeUndefined();
-        else {
-          expect(denied.errors, kind).toHaveLength(1);
-          expect(denied.errors![0].message, kind).toBe('Forbidden');
-          expect(denied.errors![0].extensions?.code, kind).toBe('FORBIDDEN');
-          expect(denied.errors![0].path, kind).toEqual([q]);
-        }
+        expect(denied.errors, kind).toBeUndefined();
       }
     } finally { await server.stop(); }
   });
