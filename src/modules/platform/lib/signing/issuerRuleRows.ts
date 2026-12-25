@@ -23,11 +23,13 @@
  *
  * The signer's `users` row and the App's, its organization's and (a user-owned App's) owner's rows are the authority anchors
  * `withAuthorizedTx` holds shared. An organization other than the App's that a named memory or Agent belongs to is anchored too
- * (`issuerRuleOrgs`, called before the transaction opens), so a door that deletes or demotes a membership there takes that
- * anchor exclusive first, as it does for the App's own.
+ * (`issuerRuleOrgs`, called before the transaction opens), so a door that DELETES a membership there takes that anchor
+ * exclusive first, as it does for the App's own; a role CHANGE takes it shared and is ordered by the row lock below.
  *
- * Lock order, after the anchors: nodes, memories, agents (each ascending id), the signer's org_members rows ascending by
- * organization, then the grant. A decline holds none of these (QAAV = A: it activates nothing, so an unlocked decline cannot
+ * Lock order, after the anchors: memories, agents, nodes (each ascending id), the signer's org_members rows ascending by
+ * organization, then the grant. The memory rows come before the node rows, as in every node writer (A -> C -> P -> M -> N,
+ * nodeSubtreeMove.ts, #1777): a node is named, so its memory is read unlocked first, the memory is locked, then the node is
+ * locked and read again; a node that has moved to another memory meanwhile is not covered, and the ceremony is refused. A decline holds none of these (QAAV = A: it activates nothing, so an unlocked decline cannot
  * grant authority); the selection decline keeps only what its shared `lockPrefix` holds for both.
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -71,21 +73,26 @@ export function sameIssuerInputs(a: IssuerRuleGrant, b: IssuerRuleGrant): boolea
 }
 
 type Reader = Pick<PrismaClient, '$queryRawUnsafe'> | Pick<Prisma.TransactionClient, '$queryRawUnsafe'>;
-type NodeRow = { memory_id: string };
+type NodeRow = { id: string; memory_id: string };
 type MemoryRow = { id: string; class: string; organization_id: string | null };
 type AgentRow = { id: string; organization_id: string | null };
 
-/** The organizations the named nodes' and memories' rows lead to: the memory's own, and its Agent's when it is a system memory. */
-async function orgsOf(db: Reader, names: IssuerRuleNames, lock: boolean): Promise<{ orgIds: string[] }> {
+/**
+ * The organizations the named nodes' and memories' rows lead to: the memory's own, and its Agent's when it is a system memory.
+ * With `lock`, the rows are held in the order memories, agents, nodes; `moved` is true when a named node is no longer in the
+ * memory it was named from, so the rows held do not cover it.
+ */
+async function orgsOf(db: Reader, names: IssuerRuleNames, lock: boolean): Promise<{ orgIds: string[]; moved: boolean }> {
   const share = lock ? 'FOR SHARE' : '';
   const orgs = new Set<string>();
   const memoryIds = new Set(names.memoryIds);
+  const nodeMemory = new Map<string, string>();
   if (names.nodeIds.length > 0) {
-    const nodes = await db.$queryRawUnsafe<NodeRow[]>(
-      `SELECT memory_id FROM nodes WHERE id = ANY($1::text[]) ORDER BY id ${share}`, names.nodeIds);
-    for (const n of nodes) memoryIds.add(n.memory_id);
+    // Unlocked: it only NAMES the memories to lock first. A lock on the node comes after them.
+    const nodes = await db.$queryRawUnsafe<NodeRow[]>(`SELECT id, memory_id FROM nodes WHERE id = ANY($1::text[]) ORDER BY id`, names.nodeIds);
+    for (const n of nodes) { memoryIds.add(n.memory_id); nodeMemory.set(n.id, n.memory_id); }
   }
-  if (memoryIds.size === 0) return { orgIds: [] };
+  if (memoryIds.size === 0) return { orgIds: [], moved: false };
   const sorted = [...memoryIds].sort();
   const memories = await db.$queryRawUnsafe<MemoryRow[]>(
     `SELECT id, class, organization_id FROM memories WHERE id = ANY($1::text[]) ORDER BY id ${share}`, sorted);
@@ -96,7 +103,12 @@ async function orgsOf(db: Reader, names: IssuerRuleNames, lock: boolean): Promis
       `SELECT id, organization_id FROM agents WHERE system_memory_id = ANY($1::text[]) AND deleted_at IS NULL ORDER BY id ${share}`, systemIds);
     for (const a of agents) if (a.organization_id) orgs.add(a.organization_id);
   }
-  return { orgIds: [...orgs].sort() };
+  let moved = false;
+  if (lock && nodeMemory.size > 0) {
+    const held = await db.$queryRawUnsafe<NodeRow[]>(`SELECT id, memory_id FROM nodes WHERE id = ANY($1::text[]) ORDER BY id FOR SHARE`, names.nodeIds);
+    moved = held.some((n) => nodeMemory.get(n.id) !== n.memory_id) || held.length !== nodeMemory.size;
+  }
+  return { orgIds: [...orgs].sort(), moved };
 }
 
 /**
@@ -115,14 +127,15 @@ export async function issuerRuleOrgs(db: PrismaClient, grants: readonly IssuerRu
 /**
  * Under the completion's locks, after the App and org membership rows and before the grant: hold the rows the grants' issuer
  * rules read beyond them (see the table above). `anchoredOrgIds` are the organizations `issuerRuleOrgs` named; a live
- * organization these rows now lead to that is not among them (a memory moved, an Agent re-homed since the unlocked read) returns
- * false, and the caller refuses the ceremony rather than judge on rows it does not hold.
+ * organization these rows now lead to that is not among them (a memory moved, an Agent re-homed since the unlocked read), or a
+ * named node that is no longer in the memory it was named from, returns false, and the caller refuses the ceremony rather than judge on rows it does not hold.
  */
 export async function lockIssuerRuleRows(
   tx: Prisma.TransactionClient, signerId: string, grants: readonly IssuerRuleGrant[], appOrgId: string | null, anchoredOrgIds: readonly string[],
 ): Promise<boolean> {
   const names = issuerRuleNames(grants);
-  const { orgIds } = await orgsOf(tx, names, true);
+  const { orgIds, moved } = await orgsOf(tx, names, true);
+  if (moved) return false;
   const others = orgIds.filter((id) => id !== appOrgId);
   if (others.length === 0) return true;
   const live = (await tx.organization.findMany({ where: { id: { in: others }, deletedAt: null }, select: { id: true } })).map((o) => o.id).sort();

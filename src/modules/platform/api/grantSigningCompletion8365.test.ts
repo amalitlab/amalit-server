@@ -27,6 +27,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import { lockAppManagerMemberships } from '../lib/auth/appManagement.js';
+import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { leaveApp } from '../controller/operations/leaveApp.js';
 
 const ORIGIN = 'https://sign.example.test';
@@ -443,6 +444,52 @@ describe('#8417 item 2: completion holds the other rows the issuer rule reads', 
     it('completion first: a change of the named node\'s row waits', async () => {
       await writerWaitsThenLands(await sourceEdit(), `UPDATE nodes SET name = 'renamed' WHERE id = $1`, [sysNodeId], /nodes/);
     });
+  });
+
+  // QA at c4b22668 (Chip): the memory row comes before the node row in every node writer (A -> C -> P -> M -> N, nodeSubtreeMove.ts), so
+  // the completion takes the named node's memory first. A writer holding the memory row and then asking for the node row used to
+  // deadlock with a completion holding the node row and asking for the memory row; the completion now waits, then completes.
+  describe('the node-move door\'s order (memory row, then node row) against a completion', () => {
+    it('the move holding the memory row first: the completion waits behind it, the move takes the node row, and the completion then activates (no 40P01)', async () => {
+      const g = await sourceEdit();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      expect(p.json.canSign).toBe(true);
+      const body = signingBody(p, owner);
+      const [{ deadlocks: before }] = await db.$queryRaw<Array<{ deadlocks: bigint }>>`SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`;
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR NO KEY UPDATE', [sysMemoryId]);
+        const done = post(req.id, 'complete', body, p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the memory row first').toBe(true);
+        // The move's second statement: if the completion already held the node row this would close the cycle.
+        await b.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [sysNodeId]);
+        await b.c.query('COMMIT');
+        expect((await done).status).toBe(200);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      const [{ deadlocks: after }] = await db.$queryRaw<Array<{ deadlocks: bigint }>>`SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`;
+      expect(after - before).toBe(0n);
+      expect(await activatedAt(g)).not.toBeNull();
+    });
+  });
+
+  // BLIND at c4b22668 (Beckett): the one-grant decline shares `locate` with completion, so it must not anchor the other organizations
+  // either (a decline holds none of this, QAAV = A). Another door holding the memory's organization anchor EXCLUSIVE does not make it wait.
+  it('the one-grant decline takes no anchor in the other organization: it does not wait behind an exclusive holder of it', async () => {
+    const g = await sourceEdit();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const heldP = new Promise<void>((r) => { held = r; });
+    const holder = db.$transaction(async (t) => { await lockAuthorityAnchors(t, [{ kind: 'org', id: orgB.id }], 'exclusive'); held(); await gate; });
+    holder.catch(() => undefined);
+    try {
+      await heldP;
+      const r = await Promise.race([post(req.id, 'decline', { ceremonyId: p.json.signing.ceremonyId }, p.cookie), new Promise<'waited'>((res) => setTimeout(() => res('waited'), 4000))]);
+      expect(r === 'waited' ? 'waited' : r.status).toBe(200);
+    } finally { release(); await holder; }
   });
 
   describe('secret.use (SECRET_READ_CLIENT)', () => {

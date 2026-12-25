@@ -457,7 +457,7 @@ interface Located {
 }
 
 /** The unlocked pre-read that NAMES the anchors and rows to lock. It authorizes nothing: everything is read again under the locks. */
-async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: string }): Promise<Located> {
+async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: string }, o: { issuerRows: boolean }): Promise<Located> {
   const request = await db.grantSigningRequest.findUnique({ where: { id: a.requestId } });
   // #5001: a selection item never completes or declines through the one-grant ceremony.
   if (!request || request.selectionId) throw new CeremonyRefused();
@@ -469,7 +469,8 @@ async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: stri
     SELECT user_id FROM passkey_ceremonies WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SIGN'`;
   if (!peek?.user_id) throw new CeremonyRefused();
   // #8417: the issuer rule may read rows of another organization (a named memory's, an Agent's): anchor it as the App's own.
-  const issuerOrgs = await issuerRuleOrgs(db, [{ action: grant.action, action_values: grant.values }], app.organizationId);
+  // A decline holds none of this (QAAV = A), so it anchors none.
+  const issuerOrgs = o.issuerRows ? await issuerRuleOrgs(db, [{ action: grant.action, action_values: grant.values }], app.organizationId) : [];
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: grant.appId },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
@@ -579,7 +580,7 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
 export async function completeGrantSigning(db: PrismaClient, a: {
   requestId: string; ceremonyId: string; browserNonceHash: string; credentialId: Buffer; assertion: AssertionParts;
 }): Promise<void> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: true });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
     const { g, pins, credential, rpId } = await lockAndJudge(tx, txCtx, loc, a);
@@ -651,7 +652,7 @@ export async function ensureSecretReadClient(tx: Prisma.TransactionClient, g: Gr
 
 /** Decline: the proven issuer's own signing ceremony turns the request down. The grant stays pending. */
 export async function declineGrantSigning(db: PrismaClient, a: { requestId: string; ceremonyId: string; browserNonceHash: string }): Promise<void> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: false });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
     const [app] = await tx.$queryRaw<Array<{ organization_id: string | null; owner_user_id: string | null }>>`
