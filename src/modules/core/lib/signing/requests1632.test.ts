@@ -332,7 +332,7 @@ describe('signature state on read (cor:dmo:130:04)', () => {
     await db.$executeRaw`INSERT INTO node_signatures
       (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash, payload_version,
        rp_id, authenticator_data, client_data_json, signature)
-      VALUES ('forged', ${nodeId}, ${req.id}, ${signerId}, ${credential.id}, 1, ${req.approvalHash}, 'hadron-signature-v3',
+      VALUES ('forged', ${nodeId}, ${req.id}, ${signerId}, ${credential.id}, 1, ${req.approvalHash}, ${req.payloadVersion},
         ${RP}, ${good.authenticatorData}, ${good.clientDataJson}, ${Buffer.from('not-a-signature')})`;
     const s = await status();
     expect(s.signatures).toEqual([]);
