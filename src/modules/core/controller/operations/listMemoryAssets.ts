@@ -63,7 +63,7 @@ export async function listMemoryAssets(
   const skip = Math.max(0, input.skip ?? 0);
   const count = Math.min(MAX_COUNT, Math.max(1, input.count ?? DEFAULT_COUNT));
   // #603: a bad sort is refused before anything is read.
-  const orderBy = assetOrderBy(input.sort, { uploadedAt: 'desc' });
+  const orderBy = assetOrderBy(input.sort, [{ uploadedAt: 'desc' }, { id: 'desc' }]);
 
   // 007-entity-id-or-urn: input.memoryId may be a raw ID, a bare URN,
   // or a prefixed URN. Resolve to a definite ID first so all

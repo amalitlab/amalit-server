@@ -577,7 +577,7 @@ describe('the team-space narrowing applies to EVERY site that classifies one (@c
     expect((await Q.channelMessages({}, { channelRef: wch.id }, adminCtx(owner.id))).total).toBe(1);
 
     const imp = ctx(colleague.id, { impersonation: { orgId: org.id } } as Partial<Context>);
-    expect(await Q.teamChatMessages({}, { appRef: app.id }, imp)).toEqual({ items: [], total: 0 });
+    expect(await Q.teamChatMessages({}, { appRef: app.id }, imp)).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
   });
 
   it('chatLocFilter does not reach an agent chat in another user\'s SESSION memory', async () => {

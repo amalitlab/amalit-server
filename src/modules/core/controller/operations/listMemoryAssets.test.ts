@@ -303,3 +303,34 @@ async function seedOtherUsersAsset(filename: string) {
     },
   });
 }
+
+// #8500: rows tied on the sort key page without a repeat or a gap, because `id` is the last order key (as `listAssets` does).
+describe('listMemoryAssets: id tie-break across offset pages (#8500)', () => {
+  const TIED = new Date('2026-01-01T00:00:00.000Z');
+  const caller = () => ({ workerCredential: null, userId: user.id });
+
+  /** Seven rows tied on `uploadedAt`, created in ascending id order: the order a heap scan returns them in. */
+  async function seedTied(): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i += 1) ids.push((await makeAsset({ filename: `same-${i}.pdf`, uploadedAt: TIED })).id);
+    return ids;
+  }
+  async function pageThrough(sort?: Array<{ field: 'uploadedAt' | 'filename'; direction?: 'asc' | 'desc' }>): Promise<string[]> {
+    const seen: string[] = [];
+    for (let skip = 0; skip < 7; skip += 3) {
+      const page = await listMemoryAssets(db, caller(), { memoryId: memory.id, skip, count: 3, ...(sort ? { sort } : {}) });
+      seen.push(...page.assets.map((a) => a.id));
+    }
+    return seen;
+  }
+
+  it('the default order pages seven tied rows once each, id descending after uploadedAt descending', async () => {
+    const ids = await seedTied();
+    expect(await pageThrough()).toEqual([...ids].sort().reverse());
+  });
+
+  it('a caller-chosen sort on a tied key pages every row once each, id ascending last', async () => {
+    const ids = await seedTied();
+    expect(await pageThrough([{ field: 'uploadedAt', direction: 'desc' }])).toEqual([...ids].sort());
+  });
+});

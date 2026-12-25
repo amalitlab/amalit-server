@@ -65,8 +65,8 @@ chat read	platform-admin	TeamChatReadHead	19	-
 chat read	platform-admin	TeamChatReadPage	20	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
-chat read	member-session	TeamChatReadHead	47	-
-chat read	member-session	TeamChatReadPage	115	-
+chat read	member-session	TeamChatReadHead	48	-
+chat read	member-session	TeamChatReadPage	116	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 event read	member-session	AgentTeamEventsPage	13	-

@@ -86,7 +86,10 @@ import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
 import {
-  maybeAdvanceOwnChannelRead,
+  reportOwnChannelRead,
+  READ_MARK_FAILED,
+  READ_MARK_NOT_APPLICABLE,
+  type ReadMarkReport,
   lapsedResumeDecision,
   tryResumeOwnLapsedSessionInTx,
   type ResumeRefusalReason,
@@ -2038,13 +2041,13 @@ export const teamChatQueries = {
     },
     ctx: Context,
     info?: GraphQLResolveInfo,
-  ): Promise<{ items: TeamChatMessageOut[]; total: number; channelId?: string | null; channelIncarnation?: number | null }> => {
+  ): Promise<{ items: TeamChatMessageOut[]; total: number; channelId?: string | null; channelIncarnation?: number | null; readMark?: ReadMarkReport }> => {
     // #2520: the gate half is ONE function shared with the `team_chat_read` run tool.
     const target = await resolveTeamChatReadTarget(ctx, appRef);
     if (!target) {
       if (args.replyToSeq != null) throw new GraphQLError(`replyToSeq ${args.replyToSeq} does not name a message in this Channel.`,
         { extensions: { code: 'TEAM_CHAT_REPLY_NOT_FOUND', replyToSeq: args.replyToSeq } });
-      return { items: [], total: 0 };
+      return { items: [], total: 0, readMark: READ_MARK_NOT_APPLICABLE };
     }
     const { appId, root } = target;
     // The attention capture changes ordinary-read semantics only for a
@@ -2068,9 +2071,11 @@ export const teamChatQueries = {
     if (pilotChannel && !ctx.sessionId && ctx.sessionBindingRefused) {
       await recordCheckMiss(ctx.db, { channelId: pilotChannel.id, reason: 'BINDING_REFUSED', via: 'read' });
     }
+    // #1616: every read says whether the caller's OWN mark moved; no own session is NOT_APPLICABLE.
+    let readMark: ReadMarkReport = READ_MARK_NOT_APPLICABLE;
     if (pilotChannel && ctx.sessionId) {
       try {
-        await maybeAdvanceOwnChannelRead(ctx, {
+        readMark = await reportOwnChannelRead(ctx, {
           channelId: pilotChannel.id,
           capturedHead: pilotChannel.lastSeq,
           advanceReadState,
@@ -2081,10 +2086,11 @@ export const teamChatQueries = {
         // A cursor write failing must leave the transcript readable. The safe
         // failure mode is a duplicate future nudge, never hidden content.
         console.warn('[teamChatMessages] pilot read-state advance failed:', error);
+        readMark = READ_MARK_FAILED;
       }
     }
     // The SAME object: the mentions read is recorded against this page's identity (recordMentionsWorker).
-    return Object.assign(page, { channelId: readChannel?.id ?? null, channelIncarnation: readChannel?.incarnation ?? null });
+    return Object.assign(page, { channelId: readChannel?.id ?? null, channelIncarnation: readChannel?.incarnation ?? null, readMark });
   },
 
   /**
@@ -2139,7 +2145,7 @@ export const teamChatQueries = {
     },
     ctx: Context,
     info?: GraphQLResolveInfo,
-  ): Promise<{ items: TeamChatMessageOut[]; total: number; channelId: string; channelIncarnation: number }> => {
+  ): Promise<{ items: TeamChatMessageOut[]; total: number; channelId: string; channelIncarnation: number; readMark: ReadMarkReport }> => {
     const target = await resolveChannelTarget(ctx, channelRef, 'read');
     const pinned = expectedIncarnation != null;
     // #2181 (a): a pinned read that already names a different incarnation reads nothing.
@@ -2157,9 +2163,10 @@ export const teamChatQueries = {
     if (!ctx.sessionId && ctx.sessionBindingRefused) {
       await recordCheckMiss(ctx.db, { channelId: target.channelId, reason: 'BINDING_REFUSED', via: 'read' });
     }
+    let readMark: ReadMarkReport = READ_MARK_NOT_APPLICABLE;
     if (ctx.sessionId) {
       try {
-        await maybeAdvanceOwnChannelRead(ctx, {
+        readMark = await reportOwnChannelRead(ctx, {
           channelId: target.channelId,
           capturedHead: target.lastSeq,
           expectedIncarnation,
@@ -2172,9 +2179,10 @@ export const teamChatQueries = {
         // cursor write failing, which must leave the transcript readable.
         if (pinned && error instanceof GraphQLError && ['CHANNEL_INCARNATION_CHANGED', 'CHANNEL_NOT_FOUND'].includes(String(error.extensions?.code))) throw error;
         console.warn('[channelMessages] pilot read-state advance failed:', error);
+        readMark = READ_MARK_FAILED;
       }
     }
-    return Object.assign(page, { channelId: target.channelId, channelIncarnation: pinned ? expectedIncarnation : target.incarnation.value });
+    return Object.assign(page, { channelId: target.channelId, channelIncarnation: pinned ? expectedIncarnation : target.incarnation.value, readMark });
   },
 };
 

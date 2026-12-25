@@ -15,6 +15,7 @@
     "AgentTaskMatchPreviewRefusal": "value",
     "AgentTaskSkippedCandidate": "value",
     "NodeVectorMeta": "value",
+    "ChatReadMark": "value",
     "NodeHit": "value",
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
