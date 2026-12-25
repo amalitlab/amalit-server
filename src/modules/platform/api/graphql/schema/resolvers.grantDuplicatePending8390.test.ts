@@ -213,19 +213,22 @@ describe('what is not a duplicate', () => {
   });
 
   it('an earlier grant past its expiry reads expired, not pending, so the ask writes a new one', async () => {
-    // A pending grant whose expiry is already past, in a row no shipped path can make (the guard would refuse it): no sleeping past a
-    // near expiry, so no timing for the pin to depend on. The same grant with a live expiry is still the twin.
+    // Control: a pending grant with a LIVE expiry is still the twin (a twin query that only matched "no expiry" would fail here).
+    const live = await asWorker({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(live.errors, JSON.stringify(live)).toBeUndefined();
+    const sameLive = await asWorker();
+    expect(sameLive.data.createGrant.id).toBe(live.data.createGrant.id);
+    expect(await rows()).toHaveLength(1);
+    // A pending grant whose expiry is already past, for another holder, in a row no shipped path can make (the guard would refuse it): no
+    // sleeping past a near expiry, so no timing for the pin to depend on. The ask for that holder writes a new row.
     const expired = await insertGrantUnguarded(w, {
-      user_id: null, worker_id: w.workerId, action: 'schedule.create', action_values: { entryNode: pubNode }, requested_by_user_id: w.userId,
+      user_id: null, worker_id: otherWorkerId, action: 'schedule.create', action_values: { entryNode: pubNode }, requested_by_user_id: managerId,
       expires_at: raw(`${DB_NOW} - interval '1 hour'`),
     });
-    const b = await asWorker();
+    const b = await asManager({ holderRef: otherWorkerId });
     expect(b.errors, JSON.stringify(b)).toBeUndefined();
     expect(b.data.createGrant.id).not.toBe(expired);
-    expect(await rows()).toHaveLength(2);
-    const live = await asWorker({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
-    expect(live.data.createGrant.id).toBe(b.data.createGrant.id); // the live pending grant is the twin; the expired one never was
-    expect(await rows()).toHaveLength(2);
+    expect(await rows()).toHaveLength(3);
   });
 
   it('a SIGNED (active) grant is not pending, so the ask writes a new pending one', async () => {
