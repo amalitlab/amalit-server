@@ -104,7 +104,7 @@ describe('hadron-internal#103 the row check holds where no prefilter runs', () =
 });
 
 describe('hadron-internal#103 the shared row filter is not narrowed for its other callers', () => {
-  // hadron-internal#106 (BLIND F3): no caller hands the shared filter a user-owned row in practice (Organization.apps lists an
+  // hadron-internal#106: no caller hands the shared filter a user-owned row in practice (Organization.apps lists an
   // organization's Apps only), so its user-owned arm is pinned on the filter itself. The narrowing to the owner role lives in
   // the two Agent resolvers (keepInstallListAudience), after this filter.
   it('filterReadableAppRows keeps a user-owned App for a plain member: its user-owned member arm takes any role', async () => {

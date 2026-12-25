@@ -579,7 +579,7 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
     return a.organizationId === null || !readableOrgIds.has(a.organizationId);
   };
   const asker = ctx.userId && !ctx.impersonation ? ctx.userId : null;
-  // hadron-internal#106 (BLIND F1 of #103): a user-owned App's owner role is read by the same statement as the point query
+  // hadron-internal#106: a user-owned App's owner role is read by the same statement as the point query
   // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup.
   const userOwnedIds = asker ? apps.filter((a) => a.ownerUserId !== null && a.ownerUserId !== asker).map((a) => a.id) : [];
   const outsideOrgIds = asker ? apps.filter(outsideOrgApp).map((a) => a.id) : [];

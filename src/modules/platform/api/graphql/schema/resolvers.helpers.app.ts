@@ -174,7 +174,7 @@ export async function isUserOwnedAppOwnerMember(
 }
 
 /**
- * hadron-internal#106 (BLIND F1 of #103): the ONE `where` of "a current owner-role AppMember row of this user on a live
+ * hadron-internal#106: the ONE `where` of "a current owner-role AppMember row of this user on a live
  * USER-owned App", shared by the point query {@link isUserOwnedAppOwnerMember} and its batch sibling
  * {@link userOwnedAppOwnerMemberIds}, so the two never drift. The live App and the role are decided in the same statement.
  */
@@ -188,7 +188,7 @@ function userOwnedAppOwnerMemberRowWhere(userId: string, appIds: string[]): Pris
 }
 
 /**
- * hadron-internal#106 (BLIND F1 of #103): the batch form of {@link isUserOwnedAppOwnerMember}: of these App ids, the live
+ * hadron-internal#106: the batch form of {@link isUserOwnedAppOwnerMember}: of these App ids, the live
  * USER-owned Apps the user holds a CURRENT owner-role row on, in ONE statement (a demotion or removal committed before it
  * refuses). The caller decides who may ask (a real, non-impersonated user); an empty id list reads nothing.
  */

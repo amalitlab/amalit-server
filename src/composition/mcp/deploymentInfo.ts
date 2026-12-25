@@ -759,11 +759,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
 // 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
-// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience. Under `agentRef` the list now includes an App
-// the caller holds a CURRENT owner-role membership on (a user-owned App, or an organization's App the caller is outside of), in the
-// default view and in a platform ADMIN/OWNER's view, with `total` counting it; a plain member still gets no row. `Agent.apps` and
-// `Agent.appAgents` now list a user-owned App to its owning user even when that user holds no AppMember row. An impersonated session
-// is unchanged (nothing through the owner or member arms). Only widens, to people who hold the right. No migration, no MCP change.
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.140.0';
 
 /**

@@ -256,7 +256,7 @@ export const appQueries = {
             // #2089: user-owned Apps the caller is a member of. In the `where` itself, so count and paging see them.
             // #5761 (R1, cor:dmo:050:04): and an organization's App the caller is a member of, in the organization or not.
             // hadron-internal#106 (cor:dmo:050:02, :12): under an agent filter these arms take the OWNER role only, the audience
-            // of `Agent.apps`: a plain member is withheld the install fact (Riana's P3), an owner-role member holds the owner's
+            // of `Agent.apps`: a plain member is withheld the install fact, an owner-role member holds the owner's
             // right to it.
             if (f.agentRef == null) {
               ownerClauses.push(userOwnedAppMemberWhere(ctx.userId), orgAppMemberWhere(ctx.userId));

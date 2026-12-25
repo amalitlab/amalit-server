@@ -10,6 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { isUserOwnedAppOwnerMember, userOwnedAppOwnerMemberIds } from './resolvers.helpers.app.js';
 
 const A = (resolvers as any).Agent;
 const Q = (resolvers as any).Query;
@@ -128,5 +129,21 @@ describe('hadron-internal#106 the row check where no prefilter runs (platform ad
     expect(await appsSeenBy(admin(boss.id))).not.toContain(app.id);
     expect(await appAgentsSeenBy(admin(boss.id))).not.toContain(app.id);
     expect((await filtered(admin(boss.id))).ids).not.toContain(app.id);
+  });
+});
+
+describe('hadron-internal#106 the owner-role member row is read with the App, in one statement', () => {
+  it('a row loaded before the App was deleted does not admit, on the point query or the batch', async () => {
+    const stale = await db.app.findUniqueOrThrow({ where: { id: app.id } }); // loaded live
+    expect(await isUserOwnedAppOwnerMember(as(boss.id), stale)).toBe(true);
+    expect(await userOwnedAppOwnerMemberIds(db, boss.id, [app.id])).toEqual(new Set([app.id]));
+    await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
+    expect(await isUserOwnedAppOwnerMember(as(boss.id), stale)).toBe(false);
+    expect(await userOwnedAppOwnerMemberIds(db, boss.id, [app.id])).toEqual(new Set());
+  });
+
+  it('a plain member row does not count, and an empty id list reads nothing', async () => {
+    expect(await userOwnedAppOwnerMemberIds(db, cook.id, [app.id])).toEqual(new Set());
+    expect(await userOwnedAppOwnerMemberIds(db, boss.id, [])).toEqual(new Set());
   });
 });
