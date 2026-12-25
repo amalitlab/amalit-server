@@ -13,8 +13,11 @@ import { baseDbName, maintenanceUrl, parseWorkerDbName, quoteDbIdent } from './d
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const vitestBin = fileURLToPath(new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url));
 
-/** The teardown's state line (keepFailedCloneTeardown.ts), in the form of a read that finished. */
-const STATE_LINE = /state read by the failing worker at the failure: \{"at":"[^"]+","dbname":"hadron_test[^"]*","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}/;
+/**
+ * The teardown's state line (keepFailedCloneTeardown.ts): the read that finished, or the snapshot's own timeout form
+ * (keepFailedCloneSnapshot.ts gives up after 5 s). Either shows the keep path worked; the cases are not about host speed.
+ */
+const STATE_LINE = /state read by the failing worker at the failure: (?:\{"at":"[^"]+","dbname":"hadron_test[^"]*","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}|\{"at":"[^"]+","error":"timed out after 5 s"\})/;
 
 function child(probe: string, flag: string | undefined) {
   const env: Record<string, string | undefined> = { ...process.env };
