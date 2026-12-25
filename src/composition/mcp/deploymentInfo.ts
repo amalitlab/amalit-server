@@ -751,7 +751,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
 // PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
 // person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.132.0';
+// 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
+// `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.134.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
