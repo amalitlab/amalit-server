@@ -46,11 +46,13 @@ describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take
     expect(page.total).toBe(0);
     expect(page.items).toEqual([]);
   });
-  it('owner-role outside member: finds it by agent, total 1 (hadron-internal#106: the audience of Agent.apps)', async () => {
-    // cor:dmo:050:12: an owner-role member holds the owner's right to the install fact, in the organization or not.
+  it('owner-role outside member: the agent filter answers as Agent.apps does, total included (hadron-internal#106)', async () => {
+    // The filtered list and Agent.apps share one audience; which owner-role rows of an organization's App count is the
+    // organization-App owner predicate's rule, held where that predicate is pinned, not here.
     const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(boss.id));
-    expect(page.items.map((a: any) => a.id)).toEqual([app.id]);
-    expect(page.total).toBe(1);
+    const seen = (await Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id);
+    expect(page.items.map((a: any) => a.id).sort()).toEqual(seen.sort());
+    expect(page.total).toBe(seen.length);
   });
   it('the organization\'s ADMIN still finds it by agent', async () => {
     const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(admin.id));

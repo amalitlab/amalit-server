@@ -62,10 +62,12 @@ describe('hadron-internal#106 apps(filter: {agentRef}) has the audience of Agent
     expect(got.total).toBe(1);
   });
 
-  it('an owner-role member outside the organization finds the organization\'s App, and total counts it', async () => {
+  it('an owner-role member outside the organization gets the answer Agent.apps gives, and total counts it', async () => {
+    // One audience for both lists; which owner-role rows of an organization's App count is the organization-App owner
+    // predicate's rule (orgAppOwnerMemberWhere), which both lists take, and is held where that predicate is pinned.
     const got = await filtered(as(outsideBoss.id));
-    expect(got.ids).toEqual([orgApp.id]);
-    expect(got.total).toBe(1);
+    expect([...got.ids].sort()).toEqual([...(await appsSeenBy(as(outsideBoss.id)))].sort());
+    expect(got.total).toBe(got.ids.length);
   });
 
   it('a platform admin who is an owner-role member of another user\'s App finds it, and total counts it', async () => {
