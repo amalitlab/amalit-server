@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../formatError.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -271,7 +271,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // the apply is blocked on the holder's uncommitted rows
+    await waitForLockWaitersBlockedBy(db, h.pid()); // the apply is blocked on the holder's uncommitted rows
     await h.release();
     const r = await pending;
     expect(code(r)).toBe('CONFLICT');
@@ -340,7 +340,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, h.pid());
     await h.release();
     expect(code(await pending)).toBe('CONFLICT');
     expect((await rulesOf(mem.id)).map((x) => x.role)).toEqual(['notes', 'spec']);
@@ -410,7 +410,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, h.pid());
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
   });
@@ -432,8 +432,11 @@ describe('apply under concurrency (#1399 review)', () => {
     const holding = new Promise<void>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
+    let holderPid = 0;
     const done = db.$transaction(
       async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
         await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
         held();
@@ -444,7 +447,7 @@ describe('apply under concurrency (#1399 review)', () => {
     );
     await holding;
     const pending = apply(as(personalOwner), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the owner row; on an unfixed tree, on the deleted node with the template held
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the owner row; on an unfixed tree, on the deleted node with the template held
     open();
     const r = await pending;
     await done;
@@ -464,8 +467,11 @@ describe('apply under concurrency (#1399 review)', () => {
     const holding = new Promise<void>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
+    let holderPid = 0;
     const done = db.$transaction(
       async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
         held();
         await gate;
@@ -477,7 +483,7 @@ describe('apply under concurrency (#1399 review)', () => {
     );
     await holding;
     const pending = apply(as(personalOwner), t.id, personal.id);
-    await waitForLockWaiters(db); // queued on the owner row; with a late barrier, on the user row HOLDING the target
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the owner row; with a late barrier, on the user row HOLDING the target
     open();
     const r = await pending;
     await done;
