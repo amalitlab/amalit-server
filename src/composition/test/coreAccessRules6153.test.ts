@@ -285,7 +285,7 @@ afterAll(async () => {
 const KEYS = {
   definitionManagers: { kind: 'system-row', operation: ['write', 'read', 'record'], effect: 'widens' },
   strictOwnerHold: { kind: 'strict-owner-row', operation: ['read', 'write'], effect: 'narrows' },
-  memberHolding: { kind: 'member-holding-row', operation: ['read', 'write'], effect: 'narrows' },
+  memberHolding: { kind: 'member-holding-row', operation: ['read', 'write'], effect: 'replaces' },
   installedRow: { kind: 'installed-row', operation: ['read', 'write', 'delete', 'list'], effect: 'replaces' },
   appIdReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
   workingMemoryReach: { kind: 'app-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },

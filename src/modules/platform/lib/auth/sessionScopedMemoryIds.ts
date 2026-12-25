@@ -242,6 +242,7 @@ async function identityMemoryLicensed(
     ownerUserId: string | null;
     createdBy: string | null;
     userMemoryOfAgentId: string | null;
+    appMemberHolding: boolean;
   },
 ): Promise<boolean> {
   const strictClass = mem.class === 'personal' || mem.class === 'private';
@@ -255,7 +256,9 @@ async function identityMemoryLicensed(
   // reach it even when the App provisioned both.
   const owner = strictClass ? mem.userId : mem.createdBy;
   if (owner === null || owner !== session.userId) return false;
-  const licensedAgent = mem.appId !== null ? session.agentId : mem.userMemoryOfAgentId;
+  // A canonical member holding names no Agent of its own: the session's Agent is the one that must be subscribed (internal#5).
+  // Every other row keeps main's rule, the Agent its pointer names.
+  const licensedAgent = mem.appMemberHolding ? session.agentId : mem.userMemoryOfAgentId;
   if (licensedAgent === null) return false;
   const sub = await db.agentSubscription.findUnique({
     where: { userId_agentId: { userId: owner, agentId: licensedAgent } },

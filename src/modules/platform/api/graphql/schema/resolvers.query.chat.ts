@@ -76,6 +76,9 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
       { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, createdBy: ctx.userId },
     ] }, select: { id: true },
   });
+  // Which encrypted holdings list, and which titles decrypt, depends on the process-local `sessionKeyCache` (keyed by memory,
+  // not by credential): the owner's unlocked session on this server is what opens it. That is the model of every encrypted
+  // read here, only the owner reaches this listing, and no tenant boundary is involved (blind1 F4, stated as intended).
   // An encrypted holding with no key cached for this caller lists nothing (its chat roots are opaque), and it is kept out
   // of the query itself so paging and totals never count it.
   const keylessHoldings = (await ctx.db.memory.findMany({

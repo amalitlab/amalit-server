@@ -13,6 +13,7 @@ import { resyncDerivedIncludesForNodes } from '../../core/lib/includes/writeIncl
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { buildMemberSplitManifest, splitProofHash, splitRowSetHash, normalizedSplitProofs, type SplitInventory, type SplitProof, type SplitManifest } from './appMemberSplitManifest.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { memberHoldingTenant } from '../lib/appMemberHolding.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
 import { moveNodeSubtree } from '../../core/lib/nodeSubtreeMove.js';
 import { issueMemberSplitMove, splitMoveFields } from '../../core/lib/memberSplitMove.js';
@@ -300,10 +301,11 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         // A new target inherits no shares, subscriptions, integrations or
         // license grants from an uncertain source. Identity and provenance only.
         const id=splitProofHash({kind:'member-split-holding',proofHash:m.proofHash,appId}).slice(0,32);
-        const root=app.organizationId?(await tx.organization.findUniqueOrThrow({where:{id:app.organizationId}})).urn:(await tx.user.findUniqueOrThrow({where:{id:app.ownerUserId!}})).handle;
-        if(!root)return fail('SPLIT_DESTINATION_ROOT_REQUIRED');
-        const urn=await mintMemoryUrnV2(tx,{root,desiredSlug:id,authorRoot:'member'});
-        target=await tx.memory.create({data:{id,urn,name:'Member memory',class:needsEncryption?'private':'personal',appId,userId:input.ownerUserId,organizationId:app.organizationId,ownerUserId:app.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});
+        // The runtime's tenant rule, one helper for both writers (blind1 F1 on 082cfefd).
+        const tenant=await memberHoldingTenant(tx,app,origin.userMemoryOfAgentId!);
+        if(!tenant.root)return fail('SPLIT_DESTINATION_ROOT_REQUIRED');
+        const urn=await mintMemoryUrnV2(tx,{root:tenant.root,desiredSlug:id,authorRoot:'member'});
+        target=await tx.memory.create({data:{id,urn,name:'Member memory',class:needsEncryption?'private':'personal',appId,userId:input.ownerUserId,organizationId:tenant.organizationId,ownerUserId:tenant.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});
       }
       if(target.isEncrypted){const key=input.keys?.get(target.id)??input.keys?.get(`app:${appId}`);if(!key || !target.keyVerifier || !verifyDataKey(target.keyVerifier,key))return fail('SPLIT_DESTINATION_KEY_REQUIRED');}
       destinations.set(appId,target);

@@ -88,7 +88,8 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
   memberHolding: {
     kind: 'member-holding-row',
     operation: ['read', 'write'],
-    effect: 'narrows',
+    // The licence stands in for the per-Agent hold: a yes admits the holding's owner, a no refuses (cor:acl:020).
+    effect: 'replaces',
     licensed: async () => false,
   },
   // The owner's ruling for a server without Apps (2026-12-11, option A: every App rule answers nothing): for what this

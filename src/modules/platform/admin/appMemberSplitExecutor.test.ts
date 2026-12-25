@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { canonicalChatAgent } from '../lib/auth/canonicalChatAgent.js';
 import { encryptStorageKeyForMemory, decryptStorageKey } from '../../core/lib/asset/encryption.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
@@ -11,6 +10,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup } from './appMemberSplitExecutor.js';
+import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 let owner: string, source: string, a: string, b: string, root: string, child: string;
@@ -33,6 +33,26 @@ beforeEach(async()=>{
  proofs=[{sourceMemoryId:source,provenance:{creatingApp:{appId:a,evidenceRef:'reviewed-source'},chats:[{rootNodeId:root,appId:b,evidenceRef:'reviewed-chat'}]}}];
 });
 describe('offline App/member split executor',()=>{
+ it('owns a user-owned App member holding exactly as the runtime does: the Agent organization, not the App owner (blind1 F1)',async()=>{
+  const appOwner=await db.user.create({data:{handle:`ao-${generateId()}`}});
+  const agentRow=await db.memory.findUniqueOrThrow({where:{id:source}});
+  const agent=await db.agent.findUniqueOrThrow({where:{id:agentRow.userMemoryOfAgentId!}});
+  await db.agent.update({where:{id:agent.id},data:{visibility:'PUBLIC'}});
+  await db.app.updateMany({where:{id:{in:[a,b]}},data:{organizationId:null,ownerUserId:appOwner.id}});
+  // A personal App serves another owner's Agent while its owner holds a live subscription to it.
+  await db.agentSubscription.create({data:{userId:appOwner.id,agentId:agent.id,activatedAt:new Date()}});
+  const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  expect(preview.manifest.blockers).toEqual([]);
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash});
+  const split=await db.memory.findFirstOrThrow({where:{appId:b,userId:owner,appMemberHolding:true}});
+  const other=await db.user.create({data:{handle:`m-${generateId()}`}});
+  const runtime=await db.$transaction(tx=>findOrCreateAppMemberHolding(tx,{appId:b,userId:other.id,agentId:agent.id}));
+  const org=await db.organization.findUniqueOrThrow({where:{id:agent.organizationId!}});
+  for(const row of [split,runtime]){
+   expect({organizationId:row.organizationId,ownerUserId:row.ownerUserId}).toEqual({organizationId:agent.organizationId,ownerUserId:null});
+   expect(row.urn.startsWith(`${org.urn}:`)).toBe(true);
+  }
+ });
  it('defaults to dry preview and rejects a changed or missing proof before mutation',async()=>{
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
   expect(p.manifest.blockers).toEqual([]);

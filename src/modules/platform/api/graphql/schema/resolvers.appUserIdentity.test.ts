@@ -167,6 +167,17 @@ describe('canonical scope consumers', () => {
     await db.session.update({ where: { id: second.id }, data: { appId: otherAppId } });
     expect(await sessionScopedMemoryIds(db, otherAppId, second.id, {})).not.toContain(first.memoryId);
   });
+  it('keeps a legacy App-scoped holding licensed by the Agent its pointer names, not the session\'s Agent (blind1 F3)', async () => {
+    const second = await start(secondAgentId);
+    const legacy = await db.memory.create({ data: {
+      class: 'knowledge', name: 'legacy y', urn: `legacy-y:${generateId()}`, organizationId: orgId, appId, createdBy: userId,
+      userMemoryOfAgentId: agentId, visibility: 'ORGANIZATION',
+    } });
+    await db.session.update({ where: { id: second.id }, data: { memoryId: legacy.id } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id, {})).toContain(legacy.id);
+    await db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { revokedAt: new Date() } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id, {})).not.toContain(legacy.id);
+  });
   it('refuses the holding after the calling Agent is uninstalled', async () => {
     const first = await start();
     const second = await start(secondAgentId);
@@ -246,6 +257,9 @@ describe('canonical scope consumers', () => {
     }
     const count = await db.node.count({ where: { memoryId: root.memoryId } });
     const edges = vi.spyOn(db.edge, 'findMany');
+    // The degrade path must not read the Agent's definition: no node query names its system memory (blind1/blind2 P3).
+    const systemId = (await db.agent.findUniqueOrThrow({ where: { id: agentId } })).systemMemoryId!;
+    const nodeReads = [vi.spyOn(db.node, 'findFirst'), vi.spyOn(db.node, 'findMany'), vi.spyOn(db.node, 'findUnique')] as unknown as Array<{ mock: { calls: unknown[][] }; mockRestore(): void }>;
     try {
       if (invalid === 'uninstalled') {
         // Eden #205909: the recorded Agent is genuine but lost its install, so the turn degrades as every home does
@@ -256,9 +270,10 @@ describe('canonical scope consumers', () => {
         await expect(complete()).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
       }
       expect(edges).not.toHaveBeenCalled();
+      expect(nodeReads.flatMap(spy => spy.mock.calls).filter(([args]) => JSON.stringify(args).includes(systemId))).toEqual([]);
       // A refused completion writes nothing; the degraded one records its reply as any home's does.
       if (invalid !== 'uninstalled') expect(await db.node.count({ where: { memoryId: root.memoryId } })).toBe(count);
-    } finally { edges.mockRestore(); }
+    } finally { edges.mockRestore(); for (const spy of nodeReads) spy.mockRestore(); }
   });
   it('refuses the holding when the calling Agent cross-org license is revoked', async () => {
     const first = await start();

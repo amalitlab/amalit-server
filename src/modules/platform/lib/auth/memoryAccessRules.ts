@@ -60,7 +60,8 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
   memberHolding: {
     kind: 'member-holding-row',
     operation: ['read', 'write'],
-    effect: 'narrows',
+    // The licence stands in for the per-Agent hold: a yes admits the holding's owner, a no refuses (cor:acl:020).
+    effect: 'replaces',
     licensed: async ({ db, appId, userId }) => (await memberHolding()).memberHoldingLicensed(db, appId, userId),
   },
   installedRow: {

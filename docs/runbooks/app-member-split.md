@@ -172,6 +172,17 @@ caller read another tenant's data.
 - **Chat Agent attribution.** A migrated chat is stamped with its source memory's
   Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
   review the preview's chat rows when one user used several Agents.
+- **Shares of a retired source memory lapse.** A new destination holding inherits no
+  shares, subscriptions, integrations or licence grants; the source memory's `memory_shares`
+  and `memory_configs` are read by the census but not carried. Tell the owner to re-share
+  and to re-set any configuration they relied on after the split.
+- **Boot takes table locks.** The first migration adds a `CHECK` constraint and a
+  non-concurrent unique index on `memories`, so the boot that applies it holds those locks
+  for a scan and an index build. Apply it in a quiet period on a large table.
+- **Legacy-home refusal is per user.** While a user has any unmarked App-scoped personal or
+  private holding, a member `startChat` for that user refuses
+  `APP_MEMBER_HOLDING_MIGRATION_REQUIRED` in every App until the split has run for them;
+  an existing canonical holding of the App is returned first.
 
 Acceptance requires private exact-head CI plus independent before/after
 read/write/search/asset and interrupted/resumed execution in an owned stack.

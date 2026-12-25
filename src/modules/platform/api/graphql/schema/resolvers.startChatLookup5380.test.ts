@@ -96,6 +96,15 @@ describe('#5380 startChat never picks a private-class memory as the per-user hom
     expect(await startAndSend(ann)).toBe(personal);
   });
 
+  it('the legacy-home refusal comes after the usability gate: an App that does not install the Agent answers as an unknown Agent (LOCAL mutant)', async () => {
+    const legacy = await appMemory('personal');
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+    const memories = await db.memory.count();
+    await expect(start(ann)).rejects.toMatchObject({ name: 'AgentNotFoundError' });
+    expect(await db.memory.count()).toBe(memories);
+    expect(await nodesIn(legacy)).toBe(0);
+  });
+
   it('a legacy personal memory only: refused until the split, nothing provisioned, the row untouched', async () => {
     const legacy = await appMemory('personal');
     const before = await nodesIn(legacy);
