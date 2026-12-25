@@ -23,8 +23,12 @@ export const GRANT_SELECTION_PAYLOAD_V1 = 'hadron-grant-selection-signature-v1';
 /** #8231: the same v1 under a second prefix; verified and rebuilt, not yet signed (Holger, QYE B). */
 export const GRANT_SELECTION_PAYLOAD_V1_AMALIT = 'amalit-grant-selection-signature-v1';
 /** The closed list of tags a verifier accepts for a selection payload. Any other tag is refused. */
-export const ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS: readonly string[] = [GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT];
-export type GrantSelectionPayloadVersion = typeof GRANT_SELECTION_PAYLOAD_V1 | typeof GRANT_SELECTION_PAYLOAD_V1_AMALIT;
+export const ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS = [GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT] as const;
+export type GrantSelectionPayloadVersion = (typeof ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS)[number];
+/** True for a tag on the closed list above, and only for those (#8498 P3-2). */
+export function isAcceptedGrantSelectionPayloadVersion(version: string): version is GrantSelectionPayloadVersion {
+  return (ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS as readonly string[]).includes(version);
+}
 
 /** The selection payload version new selection requests pin: still `hadron-*` until the signing flip. */
 export const CURRENT_GRANT_SELECTION_PAYLOAD_VERSION: GrantSelectionPayloadVersion = GRANT_SELECTION_PAYLOAD_V1;
@@ -53,7 +57,7 @@ export function sortedSelectionItems<T extends { grantId: string }>(items: reado
 
 /** The exact payload bytes for `version` (cor:acl:140:09). A bad line is refused, never repaired. */
 export function grantSelectionPayloadBytes(version: string, input: GrantSelectionPayloadInput): Buffer {
-  if (!ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS.includes(version)) throw new UnsupportedSignaturePayloadError(version);
+  if (!isAcceptedGrantSelectionPayloadVersion(version)) throw new UnsupportedSignaturePayloadError(version);
   if (typeof input.selectionId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(input.selectionId)) {
     throw new Error('selection id must be 22 unpadded base64url characters');
   }
