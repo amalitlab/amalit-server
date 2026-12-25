@@ -13,24 +13,24 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { softPasskey, insertSoftPasskey } from '../test/softPasskey.js';
+import { softPasskey, insertSoftPasskey } from '../../modules/auth/test/softPasskey.js';
 
-const sent = vi.hoisted(() => [] as Array<{ to: string; url: string; purpose?: string }>);
-vi.mock('../auth/email.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../auth/email.js')>()),
-  sendCeremonySignInLink: async (to: string, url: string, purpose?: string) => { sent.push({ to, url, purpose }); },
-  isEmailSenderConfigured: () => true,
+// The mail provider is replaced (a package, not a module): every message the server sends lands here.
+const sent = vi.hoisted(() => [] as Array<{ to: string; subject: string; html: string; url: string }>);
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = { send: async (m: { to: string; subject: string; html: string }) => {
+      sent.push({ ...m, url: /href="([^"]+)"/.exec(m.html)?.[1]?.replace(/&amp;/g, '&') ?? '' });
+      return { data: { id: 'test' }, error: null };
+    } };
+  },
 }));
 
-const { createServer } = await import('../../../composition/server.js');
-const { db } = await import('../../../shared/integrations/db/client.js');
-const { cleanDb } = await import('../../../shared/test/helpers.js');
-const emailModule = await import('../auth/email.js');
-type LinkContent = (url: string, purpose: string) => { subject: string; html: string };
-const ceremonySignInLinkContent: LinkContent = (url, purpose) =>
-  ('ceremonySignInLinkContent' in emailModule ? (emailModule as unknown as { ceremonySignInLinkContent: LinkContent }).ceremonySignInLinkContent
-    : () => { throw new Error('ceremonySignInLinkContent is not exported'); })(url, purpose);
-const { FRESH_SIGN_IN_MAX_AGE_SECONDS } = await import('../lib/passkeys/freshSignIn.js');
+const { createServer } = await import('../server.js');
+const { db } = await import('../../shared/integrations/db/client.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
+const { ceremonySignInLinkContent } = await import('../../modules/auth/auth/email.js');
+const { FRESH_SIGN_IN_MAX_AGE_SECONDS } = await import('../../modules/auth/lib/passkeys/freshSignIn.js');
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -49,6 +49,8 @@ beforeEach(async () => {
   vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
   vi.stubEnv('BASE_URL', 'https://api.example.test');
   vi.stubEnv('FRONTEND_URL', 'https://portal.example.test');
+  vi.stubEnv('RESEND_API_KEY', 'test-key');
+  vi.stubEnv('EMAIL_FROM', 'Amalit <no-reply@example.test>');
   ana = (await db.user.create({ data: { handle: 'flow-ana', email: 'ana@example.test', roles: [] } })).id;
   server = httpServer(await createServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
@@ -243,9 +245,10 @@ describe('amalit-server#8429 the confirm page and the email say what happens in 
   it('the email says what the link is for, in the same words', async () => {
     const jar = new Jar();
     await sendLink(jar);
-    expect(sent[0].purpose).toBe('register');
+    expect(sent[0]).toMatchObject({ to: 'ana@example.test', subject: 'Confirm this is your email, then add your passkey' });
+    expect(sent[0].html).toContain('same browser');
     const mail = ceremonySignInLinkContent('https://api.example.test/x', 'register');
-    expect(mail.subject).toBe('Confirm this is your email, then add your passkey');
+    expect(mail.subject).toBe(sent[0].subject);
     expect(mail.html).not.toContain('does not sign you in');
     expect(mail.html).toContain('same browser');
   });

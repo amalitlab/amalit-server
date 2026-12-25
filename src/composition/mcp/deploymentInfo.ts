@@ -765,7 +765,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.140.0';
+// 0.146.0 — BEHAVIOUR (HTTP pages; no GraphQL or MCP change) (#8429, cor:aut:030, cor:aut:040:09): the add-a-passkey page and the
+// ceremony confirmation. Confirm renews this browser's binding for the confirmation's 10 minutes plus one ceremony; a link sent
+// before a second "Send link" still confirms in the same browser; `register/start` answers `{"error":"has-passkey"}` to the person a
+// live confirmation proved when they already hold a passkey (every other refusal is unchanged), and leaves the confirmation unspent.
+// The register page takes a fixed return target (`?return=account|action`), never a URL. The ceremony pages carry the brand header;
+// the link email and the confirm pages use plain words. No migration.
+export const HADRON_SERVER_VERSION = '0.146.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

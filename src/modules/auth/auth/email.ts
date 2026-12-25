@@ -447,18 +447,35 @@ function logMagicLinkSend(
  * #1631 PR1b slice 2: the passkey ceremony's email leg. The link proves the inbox to the ONE browser that started
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
-export async function sendCeremonySignInLink(to: string, verifyUrl: string): Promise<void> {
-  await sendAcked({
-    from: mailSender(),
-    to,
-    subject: 'Confirm it is you, to manage your Amalit passkeys',
+/** What a ceremony sign-in link leads to (amalit-server#8429): the step its confirmation is for. */
+export type CeremonyLinkPurpose = 'register' | 'window';
+
+/** What the step after the email is, in the words the email, the confirm page and the register page share. */
+export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string> = {
+  register: 'add your passkey',
+  window: "end your first passkey's cooling-off window",
+};
+
+/**
+ * amalit-server#8429: the ceremony link email's subject and HTML. Pure, so its words are pinned without a sender. The
+ * link must be opened in the browser that asked for it (cor:aut:040:09: a magic link counts only when bound to that
+ * browser), so the email says so; `verifyUrl` is built by the server from its own base URL and a random token.
+ */
+export function ceremonySignInLinkContent(verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): { subject: string; html: string } {
+  const next = CEREMONY_LINK_NEXT_STEP[purpose] ?? CEREMONY_LINK_NEXT_STEP.register;
+  return {
+    subject: `Confirm this is your email, then ${next}`,
     html: `
-      <p>Someone asked to confirm this address to manage passkeys on Amalit.</p>
-      <p><a href="${verifyUrl}">Confirm it is you</a></p>
-      <p>Open it in the same browser you started from. This link expires in ${TOKEN_EXPIRY_MINUTES} minutes and does not sign you in.</p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
+      <p>You asked to confirm this email address on Amalit, so that you can ${next}.</p>
+      <p><a href="${verifyUrl}">Confirm this is your email</a></p>
+      <p>Open the link in the same browser where you asked for it. The link works for ${TOKEN_EXPIRY_MINUTES} minutes.</p>
+      <p>If you didn't ask for this, you can ignore this email: nothing changes.</p>
     `,
-  });
+  };
+}
+
+export async function sendCeremonySignInLink(to: string, verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...ceremonySignInLinkContent(verifyUrl, purpose) });
 }
 
 /** What a passkey registration notice says (cor:aut:040:02). */

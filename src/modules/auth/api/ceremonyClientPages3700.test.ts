@@ -37,9 +37,15 @@ afterEach(async () => {
 const get = async (path: string) => (await fetch(`${base}${path}`)).text();
 const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
-/** Serve a page, run its script in a DOM built from it; `answers` are the fetch replies in order. */
-async function load(path: string, answers: Array<{ status?: number; body?: unknown }>) {
-  const html = await get(path);
+/**
+ * Serve a page, run its script in a DOM built from it; `answers` are the fetch replies in order. amalit-server#8429: the
+ * register page is loaded as this browser's confirmation being live (the state the add path runs in), unless `unconfirmed`.
+ */
+async function load(path: string, answers: Array<{ status?: number; body?: unknown }>, opts: { unconfirmed?: boolean } = {}) {
+  let html = await get(path);
+  if (path.startsWith('/passkeys/register') && !opts.unconfirmed) {
+    html = html.replace('<div id="confirm-choices">', '<p class="done" id="confirm-live" role="status"><span id="minutes-left" data-seconds-left="600">10 minutes left</span></p><div id="confirm-choices" hidden>');
+  }
   const { document, window } = parseHTML(html);
   const queue = structuredClone(answers); // the script mutates the options it is given
   const calls: Array<{ path: string; method?: string; body: unknown }> = [];
@@ -52,7 +58,7 @@ async function load(path: string, answers: Array<{ status?: number; body?: unkno
   runInNewContext(script, {
     document, window: Object.assign(window, { confirm: () => true }), fetch: fetchFake,
     navigator: { credentials: { get: async () => assertion, create: async () => ({ id: 'x', rawId: new Uint8Array([1]), type: 'public-key', response: { clientDataJSON: new Uint8Array([1]), attestationObject: new Uint8Array([1]) }, getClientExtensionResults: () => ({}) }) } },
-    btoa, atob, Uint8Array, JSON, Error, Date, Promise, Array,
+    btoa, atob, Uint8Array, JSON, Error, Date, Promise, Array, Number, Math, setInterval: () => 0, clearInterval: () => undefined,
   });
   const click = (id: string) => document.getElementById(id)!.dispatchEvent(new window.Event('click'));
   return { html, document, click, calls, unconsumed: () => queue.length };
@@ -61,7 +67,7 @@ async function load(path: string, answers: Array<{ status?: number; body?: unkno
 const options = { account: { handle: 'ana' }, publicKey: { challenge: 'AA', user: { id: 'AA' }, excludeCredentials: [] } };
 
 describe('R3: the account check follows the button that opened it', () => {
-  it('is served directly under the add button, not after "Already have a passkey?"', async () => {
+  it('is served directly under the add button, not after the later-passkey section', async () => {
     const { document } = await load('/passkeys/register', []);
     const box = document.getElementById('account-check')!;
     expect(document.getElementById('add-first')!.nextElementSibling).toBe(box);

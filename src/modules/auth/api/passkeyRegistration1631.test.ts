@@ -298,16 +298,16 @@ describe('the server-hosted pages', () => {
     expect(html).not.toMatch(/<script>(?!<\/script>)/);
   });
 
-  it('/passkeys/register shows step 1 done once this browser is confirmed, and gates step 2 until then (Uma P2-1)', async () => {
+  it('/passkeys/register shows step 1 done once this browser is confirmed (Uma P2-1); amalit-server#8429: the add button is never disabled', async () => {
     const before = await (await realFetch(`${base}/passkeys/register`)).text();
-    expect(before).toMatch(/<button id="add-first" disabled/);
-    expect(before).toContain('Available once step 1 is done');
-    expect(before).toContain('cooling-off window of 72 hours');
+    expect(before).toMatch(/<button id="add-first">/);
+    expect(before).toMatch(/<div id="confirm-choices">/);
     const browser = await signInLeg();
     const after = await (await realFetch(`${base}/passkeys/register`, { headers: { cookie: browser } })).text();
-    expect(after).toMatch(/Confirmed with GitHub<\/strong>, (10|9) minute\(s\) left/);
+    expect(after).toMatch(/Confirmed with GitHub<\/strong>\. <span id="minutes-left" data-seconds-left="\d+">(10|9) minutes left/);
     expect(after).toMatch(/<button id="add-first">/);
-    expect(after).not.toContain('action="/passkeys/sign-in/github/start"');
+    // The choices stay, hidden, so an expiry shows them again in place.
+    expect(after).toMatch(/<div id="confirm-choices" hidden>/);
     // Rendering spent nothing.
     expect(await db.freshSignIn.count({ where: { consumedAt: { not: null } } })).toBe(0);
   });
