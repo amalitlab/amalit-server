@@ -38,7 +38,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: otherOrgId, userId: boss.id, role: 'READER' } as never });
 });
 
-describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App member arm of any role', () => {
+describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App plain-member arm', () => {
   it('plain outside member: total 0, items []', async () => {
     // The control: without the filter the member lists the App, so the empty answer below is the filter's.
     expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).toEqual([app.id]);

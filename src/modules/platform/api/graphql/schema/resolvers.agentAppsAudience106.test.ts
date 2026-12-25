@@ -1,8 +1,9 @@
 /**
  * hadron-internal#106 (cor:dmo:050:02, cor:dmo:050:12): "this App runs this Agent" has one audience on every list that answers
- * it: `apps(filter: {agentRef})`, `Agent.apps` and `Agent.appAgents`. The App's owning user and a CURRENT owner-role member see
- * the App; a plain member of a user-owned App, and a plain member of an organization's App who is outside the organization, do
- * not; a member of the owning organization does, as before; an impersonated session gets nothing through the owner or member
+ * it: `apps(filter: {agentRef})`, `Agent.apps` and `Agent.appAgents`. The App's owning user and a CURRENT owner-role member of a
+ * user-owned App see the App; a plain member of a user-owned App, and a plain member of an organization's App who is outside the
+ * organization, do not; a member of the owning organization does, as before; an owner-role row on an organization's App counts
+ * as `orgAppOwnerMemberWhere` rules, the same on every list; an impersonated session gets nothing through the owner or member
  * arms. The filtered list decides in its `where`, so `total` and paging agree with the rows.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
