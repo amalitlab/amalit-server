@@ -6111,7 +6111,7 @@ const restTypeDefs = `#graphql
     startsAt: DateTime
     "Not usable after this time; must follow startsAt when both are given."
     expiresAt: DateTime
-    "At most this many uses once signed; a positive integer."
+    "At most this many uses once signed; a positive integer, at most 2,147,483,647 (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE)."
     maxUses: Int
     "Why the grant is asked for: at most 2,000 Unicode characters (code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Shown to the signer as the requester's words, labelled as theirs."
     reason: String!
