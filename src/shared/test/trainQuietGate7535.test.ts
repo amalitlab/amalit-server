@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as ts from 'typescript';
 import { ANCESTOR_STEPS, ancestorPids, exitIfTrainQuietHold, liveTrainQuietHold } from './trainQuietGate.js';
 
 let dir: string;
@@ -70,6 +71,21 @@ describe('#7535 the refusal is one line on screen', () => {
   }, 90_000);
 });
 
+/**
+ * Does this vitest config text list `src/shared/test/globalSetup.ts` under `globalSetup`? #8509: the text is parsed and
+ * printed again without its comments first, so a commented-out entry does not count. The config is read, never imported
+ * (importing it in a test hung the run), and the parser, not a regex, decides what is a comment, so a `//` inside a string,
+ * a template or a regex literal is kept.
+ */
+function registersGlobalSetup(config: string): boolean {
+  const source = ts.createSourceFile('vitest.config.ts', config, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const live = ts.createPrinter({ removeComments: true }).printFile(source);
+  return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(live);
+}
+
+/** #8524: a whole config around a `test:` body, so the literal fixtures parse as an object literal, not as labels. */
+const vitestConfig = (testBody: string) => `export default defineConfig({\n  test: {\n${testBody}\n  },\n});\n`;
+
 describe('#7535 globalSetup calls the gate', () => {
   const source = readFileSync(new URL('./globalSetup.ts', import.meta.url), 'utf8');
   const at = (needle: RegExp) => {
@@ -80,7 +96,23 @@ describe('#7535 globalSetup calls the gate', () => {
 
   it('the vitest config registers that file as a globalSetup', () => {
     const config = readFileSync(new URL('../../../vitest.config.ts', import.meta.url), 'utf8');
-    expect(config).toMatch(/^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m);
+    expect(registersGlobalSetup(config)).toBe(true);
+  });
+
+  // #8509: the pin reads the config's text, so a commented-out entry must not satisfy it.
+  it.each([
+    ['a live entry in a multi-line array', true, `  globalSetup: [\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['a live entry beside a comment that names another file', true, `  globalSetup: [\n    // './src/other.ts'\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with // inside a multi-line array', false, `  globalSetup: [\n    // './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with /* */ inside the array', false, `  globalSetup: [/* './src/shared/test/globalSetup.ts' */],`],
+    ['the whole line commented out', false, `  // globalSetup: ['./src/shared/test/globalSetup.ts'],`],
+    // #8524: a comment marker inside a literal, on the line before the live entry, is not a comment. A regex strip would
+    // drop the text from the marker on, and with it the `globalSetup: [` that follows, so these three need the parser.
+    ['a // inside a URL string before the live entry', true, vitestConfig(`    env: { API_URL: 'http://localhost:4000/graphql' }, globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],`)],
+    ['a // inside a regex literal before the live entry', true, vitestConfig(`    server: { deps: { inline: [/^https?:\\/\\//] } }, globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],`)],
+    ['a /* inside a string before the live entry', true, vitestConfig(`    exclude: ['dist/*'], globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],\n    include: ['src/**/*.test.ts'],`)],
+  ])('a config with %s registers it: %s', (_what, registered, config) => {
+    expect(registersGlobalSetup(config)).toBe(registered);
   });
 
   it('calls the gate after the host test hold and before anything is provisioned', () => {

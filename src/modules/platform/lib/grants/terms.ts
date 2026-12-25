@@ -27,7 +27,20 @@ export const GRANT_TERMS_V1 = 'hadron-grant-terms-v1';
 /** #8231: the same terms document under a second prefix; hashes under it are accepted, none is made yet (QYE B). */
 export const GRANT_TERMS_V1_AMALIT = 'amalit-grant-terms-v1';
 /** The closed list of terms tags. Any other tag is refused. */
-export const ACCEPTED_GRANT_TERMS_VERSIONS: readonly string[] = [GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT];
+export const ACCEPTED_GRANT_TERMS_VERSIONS = [GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT] as const;
+export type GrantTermsTag = (typeof ACCEPTED_GRANT_TERMS_VERSIONS)[number];
+/** True for a tag on the closed list above, and only for those (#8498 P3-2). */
+export function isAcceptedGrantTermsTag(tag: string): tag is GrantTermsTag {
+  return (ACCEPTED_GRANT_TERMS_VERSIONS as readonly string[]).includes(tag);
+}
+
+/** A terms tag no verifier accepts (#8498 P3-1). The message is the one the plain `Error` carried; `tag` is the refused value. */
+export class UnsupportedGrantTermsTagError extends Error {
+  constructor(readonly tag: string) {
+    super(`grant terms tag ${tag} is not supported by this server`);
+    this.name = 'UnsupportedGrantTermsTagError';
+  }
+}
 
 export const GRANT_HOLDER_KINDS = ['user', 'agent', 'worker', 'app'] as const;
 export type GrantHolderKind = (typeof GRANT_HOLDER_KINDS)[number];
@@ -192,7 +205,7 @@ function reasonLine(reason: unknown): string {
 
 /** The exact `hadron-grant-terms-v1` bytes (cor:acl:140:09). Every line is judged before any is written. */
 export function grantTermsBytes(terms: GrantTerms, tag: string = GRANT_TERMS_V1): Buffer {
-  if (!ACCEPTED_GRANT_TERMS_VERSIONS.includes(tag)) throw new Error(`grant terms tag ${tag} is not supported by this server`);
+  if (!isAcceptedGrantTermsTag(tag)) throw new UnsupportedGrantTermsTagError(tag);
   if (!terms.holder || !(GRANT_HOLDER_KINDS as readonly string[]).includes(terms.holder.kind)) {
     throw new GrantTermsError('BAD_HOLDER', 'grant terms: holder kind must be user, agent, worker or app');
   }

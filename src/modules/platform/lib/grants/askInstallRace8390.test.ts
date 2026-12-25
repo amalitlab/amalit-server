@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
+import { authorityAnchorDomain } from '../../../auth/lib/auth/authorityAnchors.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { grantCreateMutations } from '../../api/graphql/schema/resolvers.grantCreate.js';
@@ -58,9 +59,10 @@ describe('#8390 an ask for an agent holder and an install share one lock', () =>
       holding((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
       await held;
     }, { timeout: 30_000 });
+    let p: Promise<unknown> | undefined;
     try {
       const pid = await holdingP;
-      const p = ask(a.id, a.entry);
+      p = ask(a.id, a.entry);
       let waited = false;
       for (let i = 0; i < 400 && !waited; i++) {
         await new Promise((r) => setTimeout(r, 25));
@@ -70,19 +72,79 @@ describe('#8390 an ask for an agent holder and an install share one lock', () =>
       release();
       await blocker;
       expect(await p).toMatchObject({ id: expect.any(String) });
-    } finally { release(); await blocker.catch(() => undefined); }
+    } finally {
+      // A failed waiter check must not leave the ask running behind the next test: release the key, then settle the ask (#8518 item 3).
+      release();
+      await blocker.catch(() => undefined);
+      if (p) await Promise.allSettled([p]);
+    }
     expect(await pending(a.id)).toHaveLength(1);
   });
 
-  it('an ask racing the real install door never deadlocks and never leaves two pending grants', async () => {
-    for (let round = 0; round < 6; round++) {
-      const a = await agentWithRequest(`race${round}`);
-      const [asked, installed] = await Promise.all([ask(a.id, a.entry), M.installAgentIntoApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin))]);
-      expect(installed, `round ${round}`).toBeDefined();
+  // Steered: a blocker holds the App's authority anchor exclusively, both doors are started and wait on it, then it is released, so the two
+  // always meet at the anchor instead of one finishing before the other starts. Which of the two takes the anchor first is the database's
+  // call, so a given run may take only ONE of the two branches below (the ask refused, or the ask answering the install's grant): neither
+  // start order guarantees either branch, and the test does not claim to run both; whichever ran is checked, and the second ask comes
+  // after both settle (#8518 item 2).
+  // What this race pins and what it does not (#8518 item 7): it does NOT fail with the grant-request-install lock dropped, because the
+  // anchor blocker already serializes the two doors here. The exclusion itself is carried by the key-holding pins (the first test in this
+  // file, for the agent key, and the `grant-ask` key test in resolvers.grantDuplicatePending8390.test.ts); this case pins no deadlock and
+  // one pending grant once both doors have met.
+  for (const first of ['ask', 'install'] as const) {
+    it(`an ask and the real install door that both wait on the App anchor (${first} started first) never deadlock and leave one pending grant`, async () => {
+      const a = await agentWithRequest(`race-${first}`);
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      let holding!: (pid: number) => void;
+      const holdingP = new Promise<number>((r) => { holding = r; });
+      const blocker = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${authorityAnchorDomain('app')}), hashtext(${appId}))`;
+        holding((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
+        await held;
+      }, { timeout: 30_000 });
+      const waiters = async (pid: number, n: number) => {
+        for (let i = 0; i < 400; i++) {
+          if ((await lockWaitersBehind(db, pid)).size >= n) return;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error(`fewer than ${n} backends waited behind the anchor holder`);
+      };
+      const askP = () => ask(a.id, a.entry);
+      const installP = () => M.installAgentIntoApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
+      let asked: Awaited<ReturnType<typeof ask>>; let installed: unknown;
+      const started: Array<Promise<unknown>> = [];
+      try {
+        const pid = await holdingP;
+        const firstP = first === 'ask' ? askP() : installP();
+        started.push(firstP);
+        await waiters(pid, 1);
+        const secondP = first === 'ask' ? installP() : askP();
+        started.push(secondP);
+        await waiters(pid, 2);
+        expect(await pending(a.id)).toHaveLength(0); // neither has written: both are behind the anchor
+        release();
+        await blocker;
+        [asked, installed] = first === 'ask' ? [await firstP, await secondP] : [await secondP, await firstP];
+      } finally {
+        // A failed waiter check must not leave either door running behind the next test: release the anchor, then settle both (#8518 item 3).
+        release();
+        await blocker.catch(() => undefined);
+        await Promise.allSettled(started);
+      }
+      expect(installed).toBeDefined(); // the install succeeded whatever the ask did
+      expect(await db.appAgent.count({ where: { appId, agentId: a.id } })).toBe(1);
       // Before the install commits the agent is not installed here, so the ask is refused as any holder it may not name; after, it answers the twin.
       if ('code' in asked) expect(asked.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
-      expect((await pending(a.id)).length, `round ${round}`).toBeLessThanOrEqual(1);
-      if (!('code' in asked)) expect((await pending(a.id)).map((r) => r.id)).toEqual([asked.id]);
-    }
-  });
+      // Exactly one pending grant in BOTH outcomes before the re-ask: the install wrote it from the agent's request (an ask refused before the
+      // install committed wrote nothing), or the ask answered that very twin. `<= 1` would pass with the install writing no grant and the re-ask
+      // creating it (#8518 item 1).
+      expect(await pending(a.id), 'the install wrote the one pending grant').toHaveLength(1);
+      // Both settled: the ask now answers, and the agent has exactly one pending grant, which is the one the ask names.
+      const again = await ask(a.id, a.entry);
+      expect(again, JSON.stringify(again)).toMatchObject({ id: expect.any(String) });
+      const ids = (await pending(a.id)).map((r) => r.id);
+      expect(ids).toEqual([(again as { id: string }).id]);
+      if (!('code' in asked)) expect(asked.id).toBe(ids[0]);
+    });
+  }
 });
