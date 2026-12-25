@@ -28,6 +28,12 @@ vi.mock('./graphRoot.js', () => ({
   removeRunGraphRoot: () => {},
 }));
 
+// #8494: each case awaits setup(), whose first call imports globalSetup's whole module graph and runs up to the mocked
+// provisioning step in this process. On a saturated full test:all that cold work took longer than vitest's 5 s default
+// (hadron-internal#29's build), though both paths behave correctly. The whole file gets headroom, as branchRead5412 does,
+// and the assertions are unchanged.
+vi.setConfig({ testTimeout: 30_000 });
+
 /** Generating does not connect, so the URL only has to parse; it names the test database, never the dev one. */
 const COMMAND = 'DATABASE_URL=postgresql://holger@localhost:5432/hadron_test pnpm exec prisma generate';
 
