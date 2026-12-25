@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
@@ -150,9 +151,45 @@ describe('a second identical ask answers with the existing pending grant and wri
   });
 
   it('a refused ask is refused whether or not a twin exists (no oracle)', async () => {
+    // The same invalid terms, once for values that have a pending twin and once for values that have none: the two refusals must be
+    // the same answer, so the refusal says nothing about whether a twin exists.
+    const noTwin = await asWorker({ values: { entryNode: pubNode2 }, maxUses: 0 });
+    expect(noTwin.errors?.[0]?.extensions?.code).toBe('GRANT_TERMS_INVALID');
+    expect(await rows()).toHaveLength(0);
     await asWorker();
-    const bad = await asWorker({ values: { entryNode: pubNode }, maxUses: 0 });
-    expect(bad.errors?.[0]?.extensions?.code).toBe('GRANT_TERMS_INVALID');
+    const withTwin = await asWorker({ values: { entryNode: pubNode }, maxUses: 0 });
+    expect(withTwin.errors?.[0]?.extensions?.code).toBe('GRANT_TERMS_INVALID');
+    expect(withTwin.errors?.[0]?.message).toBe(noTwin.errors?.[0]?.message);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('an ask for a non-agent holder takes the grant-ask key: it waits behind a holder of it, then answers', async () => {
+    // The key a worker (or user, or App) holder is serialized on, `grant-ask:<app>:<kind>:<id>`, has no other door, so a pair of asks that
+    // never interleaves would pass without it. Hold the key from another transaction, start the ask, and see it wait on that backend.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let holding!: (pid: number) => void;
+    const holdingP = new Promise<number>((r) => { holding = r; });
+    const blocker = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`grant-ask:${w.appId}:worker:${otherWorkerId}`}))`;
+      holding((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
+      await held;
+    }, { timeout: 30_000 });
+    try {
+      const pid = await holdingP;
+      const asked = asManager({ holderRef: otherWorkerId });
+      let waited = false;
+      for (let i = 0; i < 400 && !waited; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        waited = (await lockWaitersBehind(db, pid)).size > 0;
+      }
+      expect(waited, 'the ask waited on the grant-ask key').toBe(true);
+      expect(await rows()).toHaveLength(0);
+      release();
+      await blocker;
+      const a = await asked;
+      expect(a.errors, JSON.stringify(a)).toBeUndefined();
+    } finally { release(); await blocker.catch(() => undefined); }
     expect(await rows()).toHaveLength(1);
   });
 });
@@ -176,14 +213,18 @@ describe('what is not a duplicate', () => {
   });
 
   it('an earlier grant past its expiry reads expired, not pending, so the ask writes a new one', async () => {
-    const a = await asWorker({ expiresAt: new Date(Date.now() + 1500).toISOString() });
-    expect(a.errors).toBeUndefined();
-    const same = await asWorker();
-    expect(same.data.createGrant.id).toBe(a.data.createGrant.id);
-    await new Promise((r) => setTimeout(r, 1800));
+    // A pending grant whose expiry is already past, in a row no shipped path can make (the guard would refuse it): no sleeping past a
+    // near expiry, so no timing for the pin to depend on. The same grant with a live expiry is still the twin.
+    const expired = await insertGrantUnguarded(w, {
+      user_id: null, worker_id: w.workerId, action: 'schedule.create', action_values: { entryNode: pubNode }, requested_by_user_id: w.userId,
+      expires_at: raw(`${DB_NOW} - interval '1 hour'`),
+    });
     const b = await asWorker();
-    expect(b.errors).toBeUndefined();
-    expect(b.data.createGrant.id).not.toBe(a.data.createGrant.id);
+    expect(b.errors, JSON.stringify(b)).toBeUndefined();
+    expect(b.data.createGrant.id).not.toBe(expired);
+    expect(await rows()).toHaveLength(2);
+    const live = await asWorker({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(live.data.createGrant.id).toBe(b.data.createGrant.id); // the live pending grant is the twin; the expired one never was
     expect(await rows()).toHaveLength(2);
   });
 
@@ -218,6 +259,7 @@ describe('what is not a duplicate', () => {
     });
     const b = await asManager({ holderRef: otherWorkerId });
     expect(b.data?.createGrant).toBeUndefined();
+    expect(b.errors?.[0]?.extensions?.code).toBe('GRANT_HOLDER_NOT_ALLOWED');
     expect(JSON.stringify(b)).not.toContain(a.data.createGrant.id);
     expect(await rows()).toHaveLength(1);
   });
