@@ -474,6 +474,11 @@ const restTypeDefs = `#graphql
     or a fully-qualified URN. The Agent must be one the caller can read: an
     unreadable, deleted, unresolvable or nonexistent Agent yields an empty page,
     never a not-found or forbidden error. Combines with ownedByMe and orgRef.
+    The filtered list answers "this App runs this Agent" to the audience of
+    Agent.apps (hrn:node:hadronmemory.com:specs:cor:dmo:050:02,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:12): an App's owning user and a
+    current owner-role member see it, a plain member of the App does not, and
+    total counts the same rows.
     """
     agentRef: ID
   }
@@ -3210,14 +3215,18 @@ const restTypeDefs = `#graphql
     contains every App where THIS Agent is one of the installed ones.
     #551: these are OTHER tenants' App objects (whose keys/members are not
     re-gated at the field level), so — unlike the Agent's own fields — this is
-    NOT public on a PUBLIC agent. Scoped to Apps in orgs the CALLER belongs to
-    (platform ADMIN/OWNER: all); a non-member gets an empty list.
+    NOT public on a PUBLIC agent. Lists an App to the members of its owning
+    organization (platform ADMIN/OWNER: every organization's App), to its owning
+    user, and to a current owner-role member of the App
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); a plain member of the
+    App, a non-member and an impersonated session (on the owner and member
+    arms) get no row for it (hrn:node:hadronmemory.com:specs:cor:dmo:050:02).
     """
     apps: [App!]!
     """
     023-app-shape: the AppAgent join rows where this Agent is installed.
-    Use App.appAgents to get the join rows from the App side. #551: same
-    caller-org scope as apps — never exposes a foreign org's App.
+    Use App.appAgents to get the join rows from the App side. #551: the same
+    audience as apps, row for row — never exposes a foreign org's App.
     """
     appAgents: [AppAgent!]!
     """

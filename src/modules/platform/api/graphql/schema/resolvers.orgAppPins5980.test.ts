@@ -38,16 +38,20 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: otherOrgId, userId: boss.id, role: 'READER' } as never });
 });
 
-describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App member arm', () => {
-  for (const [label, who] of [['plain', () => cook], ['owner-role', () => boss]] as const) {
-    it(`${label} outside member: total 0, items []`, async () => {
-      // The control: without the filter the member lists the App, so the empty answer below is the filter's.
-      expect((await Q.apps({}, {}, as(who().id))).items.map((a: any) => a.id)).toEqual([app.id]);
-      const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(who().id));
-      expect(page.total).toBe(0);
-      expect(page.items).toEqual([]);
-    });
-  }
+describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App member arm of any role', () => {
+  it('plain outside member: total 0, items []', async () => {
+    // The control: without the filter the member lists the App, so the empty answer below is the filter's.
+    expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).toEqual([app.id]);
+    const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(cook.id));
+    expect(page.total).toBe(0);
+    expect(page.items).toEqual([]);
+  });
+  it('owner-role outside member: finds it by agent, total 1 (hadron-internal#106: the audience of Agent.apps)', async () => {
+    // cor:dmo:050:12: an owner-role member holds the owner's right to the install fact, in the organization or not.
+    const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(boss.id));
+    expect(page.items.map((a: any) => a.id)).toEqual([app.id]);
+    expect(page.total).toBe(1);
+  });
   it('the organization\'s ADMIN still finds it by agent', async () => {
     const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(admin.id));
     expect(page.items.map((a: any) => a.id)).toEqual([app.id]);

@@ -758,7 +758,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.137.0';
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience. Under `agentRef` the list now includes an App
+// the caller holds a CURRENT owner-role membership on (a user-owned App, or an organization's App the caller is outside of), in the
+// default view and in a platform ADMIN/OWNER's view, with `total` counting it; a plain member still gets no row. `Agent.apps` and
+// `Agent.appAgents` now list a user-owned App to its owning user even when that user holds no AppMember row. An impersonated session
+// is unchanged (nothing through the owner or member arms). Only widens, to people who hold the right. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.140.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
