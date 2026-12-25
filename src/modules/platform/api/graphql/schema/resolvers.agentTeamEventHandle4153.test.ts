@@ -24,9 +24,10 @@ let other: { id: string };
 let member: { id: string };
 let stranger: { id: string };
 const ctx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
-const run = (source: string, contextValue = ctx()) => graphql({ schema, source, contextValue,
+/** `settled: false` runs the Query resolvers as they are, for a caller that makes the read a checked read itself. */
+const run = (source: string, contextValue = ctx(), settled = true) => graphql({ schema, source, contextValue,
   fieldResolver: (parent, args, context, info) => {
-    const fields = (info.parentType.name === 'Query' ? settledQueries : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;
+    const fields = (info.parentType.name === 'Query' ? (settled ? settledQueries : resolvers.Query) : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;
     const resolver = fields?.[info.fieldName];
     return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
   },
@@ -99,7 +100,8 @@ describe('AgentTeamEvent.taskHandle boundary and batching (#4153)', () => {
     const t = await task();
     await event(t.id); await event(t.id, 'task.assigned'); await event(t.id, 'task.completed');
     const many = vi.spyOn(db.agentTask, 'findMany');
-    const response = await run(pageQuery());
+    // #8569: the checked read may read again; the handles are loaded inside the read, so the count is per read.
+    const response = await checkedTeamEventRead(db, async () => { many.mockClear(); return run(pageQuery(), ctx(), false); });
     expect(response.errors).toBeUndefined();
     const rows = (response.data?.agentTeamEventsPage as any).events;
     expect(rows).toHaveLength(3);
@@ -117,7 +119,11 @@ describe('AgentTeamEvent.taskHandle boundary and batching (#4153)', () => {
     const unique = vi.spyOn(db.agentTask, 'findUnique');
     const first = vi.spyOn(db.agentTask, 'findFirst');
     // limit is explicit: the legacy default page is 20 (cor:api:120:04), so the pin must not lean on it (FIT note).
-    const response = await run(`{ agentTeamEvents(appRef:"${app.id}",limit:50) { taskId taskHandle } }`);
+    // #8569: the checked read may read again; the handles are loaded inside the read, so the counts are per read.
+    const response = await checkedTeamEventRead(db, async () => {
+      many.mockClear(); unique.mockClear(); first.mockClear();
+      return run(`{ agentTeamEvents(appRef:"${app.id}",limit:50) { taskId taskHandle } }`, ctx(), false);
+    });
     expect(response.errors).toBeUndefined();
     const rows = response.data?.agentTeamEvents as any[];
     expect(rows).toHaveLength(50);
