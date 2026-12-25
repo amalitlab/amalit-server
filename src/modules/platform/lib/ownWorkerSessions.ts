@@ -497,13 +497,18 @@ const READ_MARK_ADVICE: Record<ReadMarkReason, string> = {
 
 /** One text line stating a read's mark verdict, with where the mark stands (#1616). */
 export function describeReadMark(m: ReadMarkReport): string {
-  // #8520: a reason that reports standing but has no read position means a position is stored under another or unknown
-  // incarnation of the channel: say so, and (for a gap) point at sinceSeq 0, which is never a gap.
-  const unknown = m.readPosition == null && !READ_MARK_NO_STANDING.has(m.reason);
-  const advice = m.reason === 'GAP' && unknown
-    ? 'not moved: this read began past the mark (a gap), so skipped messages are not counted as read; your read position is unknown (stored under another incarnation of the channel), so read again with sinceSeq 0, which is never a gap, or mark it explicitly'
+  // #8520: a standing-reporting reason with no read position. When delivered-through was read, the standing read worked, so a
+  // position above 0 is stored under another or unknown incarnation of the channel. When neither was read, the standing
+  // read failed or the channel row is gone: say the positions could not be read, not a cause we do not know.
+  const noPosition = m.readPosition == null && !READ_MARK_NO_STANDING.has(m.reason);
+  const otherIncarnation = noPosition && m.deliveredThrough != null;
+  const advice = m.reason === 'GAP' && noPosition
+    ? `not moved: this read began past the mark (a gap), so skipped messages are not counted as read; your read position is unknown${otherIncarnation ? ' (stored under another incarnation of the channel)' : ''}, so read again with sinceSeq 0, which is never a gap, or mark it explicitly`
     : READ_MARK_ADVICE[m.reason];
-  const at = [m.readPosition != null ? `read position #${m.readPosition}` : unknown ? 'read position unknown' : null, m.deliveredThrough != null ? `delivered-through #${m.deliveredThrough}` : null].filter(Boolean).join(', ');
+  const at = [
+    m.readPosition != null ? `read position #${m.readPosition}` : otherIncarnation ? 'read position unknown' : noPosition ? 'positions could not be read' : null,
+    m.deliveredThrough != null ? `delivered-through #${m.deliveredThrough}` : null,
+  ].filter(Boolean).join(', ');
   return `read mark ${m.reason}: ${advice}${at ? ` (${at})` : ''}`;
 }
 

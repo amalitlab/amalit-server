@@ -3851,7 +3851,7 @@ const restTypeDefs = `#graphql
     reason: ChatReadMarkReason!
     "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, when the positions could not be read, and when a position above 0 is stored but from another or unknown incarnation of the channel (it is not claimed as current; a stored 0 is certain under any label and reports 0). A text surface prints it as unknown."
     readPosition: Int
-    "Where the caller's delivered-through stands for the channel's current incarnation. Null as readPosition."
+    "Where the caller's delivered-through stands for the channel's current incarnation (0 when none is stored). Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, and when the positions could not be read; it is not null for a read position from another incarnation."
     deliveredThrough: Int
   }
 

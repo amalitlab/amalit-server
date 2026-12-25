@@ -308,7 +308,7 @@ describe('#1616 a chat read reports its own read mark', () => {
     await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 2, channelIncarnation: 1 } });
     await db.channel.update({ where: { id: channel.id }, data: { deletedAt: new Date() } });
     const m = await reportOwnChannelRead(selfCtx(s), { channelId: channel.id, capturedHead: 3, sinceSeq: 2, expectedIncarnation: null, page: { items: [{ seq: 3 }], total: 1 } });
-    expect(m).toMatchObject({ moved: false, readPosition: null, deliveredThrough: null });
+    expect(m).toEqual({ moved: false, reason: 'NOT_ATTENDING', readPosition: null, deliveredThrough: null });
   });
 
   describe('#8520 a stored position under another or unknown incarnation label', () => {
@@ -350,16 +350,33 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(mark(await full(s, { sinceSeq: 0, limit: 1 }))).toMatchObject({ reason: 'ALREADY_CURRENT', readPosition: after.readPosition });
     });
 
-    it('the unknown position is said so on the text line, and a GAP names sinceSeq 0', () => {
+    it('the unknown position is said so on the text line, a GAP names sinceSeq 0, and no cause is claimed when nothing was read', () => {
       const gap = describeReadMark({ moved: false, reason: 'GAP', readPosition: null, deliveredThrough: 0 });
-      expect(gap).toMatch(/read position unknown/);
+      expect(gap).toMatch(/read position unknown, delivered-through #0/);
+      expect(gap).toMatch(/another incarnation/);
+      // Neither position read (a failed standing read, a gone channel row): no cause is claimed.
+      const none = describeReadMark({ moved: false, reason: 'GAP', readPosition: null, deliveredThrough: null });
+      expect(none).toMatch(/positions could not be read/);
+      expect(none).toMatch(/sinceSeq 0/);
+      expect(none).not.toMatch(/another incarnation/);
       expect(gap).toMatch(/sinceSeq 0/);
       expect(gap).not.toMatch(/sinceSeq set to the read position/);
       expect(describeReadMark({ moved: false, reason: 'DEFERRED', readPosition: null, deliveredThrough: 0 })).toMatch(/read position unknown/);
       expect(describeReadMark({ moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null })).not.toMatch(/unknown/);
     });
 
-    it('delivered-through is this worker\'s own row for this channel and incarnation, and a deleted channel reports nothing', async () => {
+    it('a stored 3 with no label after a recreate stays null, beside another worker\'s and another channel\'s 0 rows', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await row(3, null);
+      await db.channelReadState.create({ data: { workerId: rook.id, appId: app.id, channelId: channel.id, lastSeenSeq: 0, channelIncarnation: null } });
+      const other = await ensureChannelWithRoot(db, { memoryId: channel.memoryId, loc: 'chats:other', name: 'other', createdBy: manager.id });
+      await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: other.channel.id, lastSeenSeq: 0, channelIncarnation: null } });
+      await recreate();
+      expect(mark(await deferred(s))).toMatchObject({ reason: 'DEFERRED', readPosition: null });
+    });
+
+    it('delivered-through is this worker\'s own row for this channel and incarnation, and a recreated channel starts again at 0', async () => {
       const s = await ownSession();
       await seed(3);
       await db.workerDeliveryChannel.create({ data: { workerId: rook.id, channelId: channel.id, channelIncarnation: 1, deliveredThroughSeq: 7, deliveredAt: new Date() } });
