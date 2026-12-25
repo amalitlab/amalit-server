@@ -160,7 +160,8 @@ describe('abandoned config lock recovery', () => {
     plantRecord({ serverPid: await deadProcess(), gitChildPid: await deadProcess() });
     plantLock();
     await expect(inLock(() => write({
-      beforeUnlink: () => { unlinkSync(lockPath()); writeFileSync(lockPath(), 'new-owner-31'); },
+      // A hard link keeps the judged lock's inode allocated, so the replacement cannot reuse it.
+      beforeUnlink: () => { linkSync(lockPath(), `${lockPath()}.judged`); unlinkSync(lockPath()); writeFileSync(lockPath(), 'new-owner-31'); },
     }))).rejects.toMatchObject({ code: 'GIT_COMMAND_FAILED' });
     expect(readFileSync(lockPath(), 'utf8')).toBe('new-owner-31');
   });
