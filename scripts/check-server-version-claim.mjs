@@ -6,7 +6,8 @@
  * What is checked, between the base and the head of a PR (or of a merge group), by `git` alone (no network, no token):
  *
  *   1. NEVER LOWER: the number the head derives is not below the base's.
- *   2. A NOTE MOVES THE NUMBER: a head that adds a note derives a number above the base's.
+ *   2. A NOTE MOVES THE NUMBER: a head that adds a note derives a number above the base's. (Holds by construction: the number is
+ *      the file count, so an added note with no other note gone always raises it; a note gone is rule 3, and rule 1 words it.)
  *   3. NEVER DELETE OR RENAME: every note at the base is still at the head under the same name.
  *   4. THE DIRECTORY IS CLEAN: only `<pr number>.md` notes and the README; a stray file would make the runtime count and the
  *      mapping (scripts/server-version-map.mjs) disagree, and the server refuses to start on one.
@@ -51,7 +52,6 @@ export function evaluate({ base, head, headVersionFile, addedNoteTexts = {} }) {
   for (const n of head) if (n !== NOTES_README && !NOTE_FILE.test(n)) lines.push(`${NOTES_DIR}/${n} is not a note (<pr number>.md) nor the README.`);
   const added = headNotes.filter((n) => !base.includes(n));
   if (headNotes.length < baseNotes.length) lines.push(`The head derives ${versionForCount(headNotes.length)}, below the base's ${versionForCount(baseNotes.length)}: the number never goes down.`);
-  else if (added.length > 0 && headNotes.length <= baseNotes.length) lines.push(`The head adds ${added.join(', ')} but its number does not move.`);
   const vf = headVersionFile ?? '';
   if (!DERIVED_DECLARATION.test(vf) || [...vf.matchAll(new RegExp(OTHER_DECLARATION.source, 'gm'))].length !== 1) lines.push(`${VERSION_FILE} must declare HADRON_SERVER_VERSION once, as exactly \`export const HADRON_SERVER_VERSION = loadServerVersion();\`: it is derived from the notes (#8581) and nobody sets it.`);
   for (const [name, text] of Object.entries(addedNoteTexts)) {

@@ -189,15 +189,15 @@ describe('two PRs, either order: no conflict, the number moves in each merge, ru
   it('a note added on a branch with several commits counts once, at its merge; two notes in one commit are numbered by PR', () => {
     const r = repo();
     r.git('checkout', '-q', '-b', 'multi');
-    r.put(`${NOTES_DIR}/310.md`, 'x');
+    r.put(`${NOTES_DIR}/10.md`, 'x');
     r.commit('c1');
-    r.put(`${NOTES_DIR}/301.md`, 'y');
+    r.put(`${NOTES_DIR}/9.md`, 'y');
     r.put('src/other.txt', 'z');
     r.commit('c2');
     r.git('checkout', '-q', 'main');
-    r.git('merge', '-q', '--no-ff', '-m', 'Merge pull request #310', 'multi');
+    r.git('merge', '-q', '--no-ff', '-m', 'Merge pull request #10', 'multi');
     const { entries } = mappingAt('HEAD', r.dir);
-    expect(entries.map((e) => `${e.version} ${e.note}`)).toEqual(['0.138.0 100.md', '0.139.0 301.md', '0.140.0 310.md']);
+    expect(entries.map((e) => `${e.version} ${e.note}`)).toEqual(['0.138.0 100.md', '0.139.0 9.md', '0.140.0 10.md']);
     expect(entries[1].commit).toBe(entries[2].commit);
   });
   it('the mapping reports a deleted note and exits with a problem', () => {
