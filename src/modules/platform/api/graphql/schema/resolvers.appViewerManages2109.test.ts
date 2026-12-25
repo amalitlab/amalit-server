@@ -233,13 +233,13 @@ describe('the shared fold: managesApp and managesAppBatch agree on every ownersh
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgO, userId: revokedAdmin, role: 'ADMIN', deletedAt: new Date() } });
     const apps = await db.app.findMany({ select: { id: true, organizationId: true, ownerUserId: true } });
     for (const [userId, roles] of [[platformAdmin, ['ADMIN']], [orgAdmin, ['READER']], [appOwnerRole, ['READER']], [guideMember, ['READER']], [revokedAdmin, ['READER']], [userOwner, ['READER']], [stranger, ['READER']]] as const) {
-      const caller = { db, userId, roles };
+      const caller = { workerCredential: null, db, userId, roles };
       const batch = await managesAppBatch(caller, apps);
       for (const app of apps) expect(batch.get(app.id), `${userId} on ${app.id}`).toBe(await managesApp(caller, app));
     }
-    expect((await managesAppBatch({ db, userId: revokedAdmin, roles: ['READER'] }, apps)).get(orgApp)).toBe(false);
+    expect((await managesAppBatch({ workerCredential: null, db, userId: revokedAdmin, roles: ['READER'] }, apps)).get(orgApp)).toBe(false);
     const userOwned = apps.find((a) => a.id === userApp)!;
-    expect(await managesApp({ db, userId: platformAdmin, roles: ['ADMIN'] }, userOwned)).toBe(false);
-    expect((await managesAppBatch({ db, userId: platformAdmin, roles: ['ADMIN'] }, [userOwned])).get(userApp)).toBe(false);
+    expect(await managesApp({ workerCredential: null, db, userId: platformAdmin, roles: ['ADMIN'] }, userOwned)).toBe(false);
+    expect((await managesAppBatch({ workerCredential: null, db, userId: platformAdmin, roles: ['ADMIN'] }, [userOwned])).get(userApp)).toBe(false);
   });
 });

@@ -16,7 +16,7 @@ let memB: { id: string; urn: string };
 
 const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
-  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+  return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
 const filler = (n: number) => Array.from({ length: n }, () => generateId());
 const canRead = async () => true;

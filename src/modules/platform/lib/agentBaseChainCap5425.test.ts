@@ -21,7 +21,7 @@ import { retrofitAgentSkeletons } from './agentSkeleton.js';
 let n: number;
 let org: { id: string; urn: string };
 let admin: string;
-const ctx = (): Context => ({ db, userId: admin, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin, roles: ['READER'] });
 
 /**
  * `len` Agents with system memories, index 0 the bottom (extends index 1, ...), the last the root.

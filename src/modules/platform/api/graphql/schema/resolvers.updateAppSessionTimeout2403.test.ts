@@ -19,7 +19,7 @@ let app: { id: string };
 let orgId: string;
 let agentId: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function update(userId: string, args: Record<string, unknown>) {
   const out = await server.executeOperation(
     {

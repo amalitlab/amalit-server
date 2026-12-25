@@ -35,7 +35,7 @@ let jobs: Promise<void>[] = [];
 let warning: ReturnType<typeof vi.spyOn>;
 
 const fields = { content: 'target private body', abstract: 'target private summary', data: { secret: 'target private data' } };
-const ctx = (): Context => ({ db, userId: ownerId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: ownerId, roles: ['READER'] });
 const payload = async (): Promise<mirror.NodeForGit> => {
   const node = await db.node.findUniqueOrThrow({ where: { id: targetId }, include: { outgoingEdges: { include: { target: true } } } });
   return { ...node, ...fields, outgoingEdges: node.outgoingEdges };

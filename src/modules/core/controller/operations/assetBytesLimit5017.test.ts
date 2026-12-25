@@ -58,10 +58,10 @@ const asset = (memoryId: string | null, sizeBytes: number, over: Record<string, 
     } as never,
   });
 const begin = (size: number, userId = contrib.id, memoryId = memory.id) =>
-  beginAssetUploadV2(db, { userId }, { memoryId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: size, uploadIntent: 'USER' });
+  beginAssetUploadV2(db, { workerCredential: null, userId }, { memoryId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: size, uploadIntent: 'USER' });
 const complete = (uploadId: string, size: number, userId = contrib.id) => {
   headObjectMock.mockResolvedValue({ exists: true, contentLength: size, contentType: 'application/pdf' });
-  return completeAssetUpload(db, { userId }, { uploadId });
+  return completeAssetUpload(db, { workerCredential: null, userId }, { uploadId });
 };
 
 beforeEach(async () => {
@@ -179,7 +179,7 @@ describe('#5017 completion: two uploads begun under the cap cannot both land', (
 
 describe('#5017 restore: an un-delete adds live bytes', () => {
   const deleted = (size: number, over: Record<string, unknown> = {}) => asset(memory.id, size, { deletedAt: new Date(), ...over });
-  const restore = (id: string) => restoreAsset(db, { userId: contrib.id }, { assetId: id }, isAdminFor);
+  const restore = (id: string) => restoreAsset(db, { workerCredential: null, userId: contrib.id }, { assetId: id }, isAdminFor);
 
   it('a restore that would take the owner over the cap is refused and the file stays deleted', async () => {
     limits({ organization: { assetBytes: CAP } });

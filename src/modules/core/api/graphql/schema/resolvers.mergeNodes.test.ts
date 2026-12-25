@@ -20,7 +20,7 @@ let admin: { id: string };
 let memory: { id: string; urn: string };
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 async function makeNode(loc: string, fields: Record<string, unknown> = {}) {
@@ -313,7 +313,7 @@ describe('mergeNodes — encryption', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
 
     const key = generateDataKey().raw.toString('base64');
-    const appCtx: Context = { db, appId: app.id, roles: [], organizationId: org.id };
+    const appCtx: Context = { workerCredential: null, db, appId: app.id, roles: [], organizationId: org.id };
     const session = await withTestOperationKey(key, (appCtx).appId, () => resolvers.Mutation.startAgentSession(
       {},
       { agentRef: agent.id, externalUserId: 'mm-1' },
@@ -353,7 +353,7 @@ describe('mergeNodes — encryption', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
 
     const key = generateDataKey().raw.toString('base64');
-    const appCtx: Context = { db, appId: app.id, roles: [], organizationId: org.id };
+    const appCtx: Context = { workerCredential: null, db, appId: app.id, roles: [], organizationId: org.id };
     const session = await withTestOperationKey(key, (appCtx).appId, () => resolvers.Mutation.startAgentSession(
       {}, { agentRef: agent.id, externalUserId: 'mm-eo' }, appCtx,
     ));

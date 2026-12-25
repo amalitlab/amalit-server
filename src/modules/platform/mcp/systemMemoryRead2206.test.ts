@@ -61,19 +61,19 @@ describe('#2206 case 3: the App participant read fold', () => {
       const ids = await getAccessibleMemoryIds({ db, userId: who.id, roles: ['READER'] } as unknown as Context);
       expect(ids).toContain(second.systemMemoryId); // the list gate agrees with the point gate
       // and the GraphQL record gate (the memory row itself) admits the same participant, read-only
-      const grants = await systemMemoryReadGrants(db, { userId: who.id, roles: ['READER'] }, second.systemMemoryId);
+      const grants = await systemMemoryReadGrants(db, { workerCredential: null, userId: who.id, roles: ['READER'] }, second.systemMemoryId);
       expect(grants.some((g) => g.source === 'APP_MEMBER')).toBe(true);
       expect(grants.every((g) => !g.caps.write)).toBe(true);
     }
-    expect(await systemMemoryReadGrants(db, { userId: reader.id, roles: ['READER'] }, second.systemMemoryId)).toEqual([]);
+    expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: reader.id, roles: ['READER'] }, second.systemMemoryId)).toEqual([]);
   });
 
   it('no reach for non-participants; an App key reads the system memory of an installed licensed Agent (#6690); runs read definitions only through their App (#3233)', async () => {
     for (const who of [reader, outsider]) expect(await canReadMemory(db, authOf(who.id), second.systemMemoryId)).toBe(false);
-    const run = { userId: member.id, appId: app.id, roles: [], clientId: `run:${generateId()}` } as AuthContext;
+    const run = { workerCredential: null, userId: member.id, appId: app.id, roles: [], clientId: `run:${generateId()}` } as AuthContext;
     expect(await canReadMemory(db, run, second.systemMemoryId)).toBe(true);
     expect(await canWriteToMemory(db, run, second.systemMemoryId)).toBe(false);
-    const keyCtx = { appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext;
+    const keyCtx = { workerCredential: null, appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext;
     expect(await canReadMemory(db, keyCtx, second.systemMemoryId)).toBe(true);
     const contributorItem = await canReadMemory(db, authOf(contributor.id), item.id);
     expect(contributorItem).toBe(false);
@@ -111,7 +111,7 @@ describe('#2233 LOCAL P2 (Xan): only an Agent\'s OWN definition enters the parti
     expect(folded.has(second.systemMemoryId)).toBe(true); // the valid second Agent still folds
     for (const who of [member, contributor]) {
       expect(await canReadMemory(db, authOf(who.id), foreignSys.id)).toBe(false);
-      expect(await systemMemoryReadGrants(db, { userId: who.id, roles: ['READER'] }, foreignSys.id)).toEqual([]);
+      expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: who.id, roles: ['READER'] }, foreignSys.id)).toEqual([]);
       expect(await canReadMemory(db, authOf(who.id), second.systemMemoryId)).toBe(true);
     }
   });

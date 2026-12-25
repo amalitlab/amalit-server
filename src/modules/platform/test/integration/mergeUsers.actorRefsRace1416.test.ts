@@ -103,7 +103,7 @@ describe('expiry crossing while the merge waits', () => {
 });
 
 describe('actor-only writers around a merge', () => {
-  const asSource = (): Context => ({ db, userId: source.id, roles: [] });
+  const asSource = (): Context => ({ workerCredential: null, db, userId: source.id, roles: [] });
   const thirdPartySession = async () => {
     await db.orgMember.create({ data: { organizationId: org.id, userId: source.id, role: 'ADMIN' } });
     return db.impersonationSession.create({ data: {
@@ -145,7 +145,7 @@ describe('actor-only writers around a merge', () => {
   it('self-stop, a different stopper and an idempotent re-stop are unchanged', async () => {
     const s = await thirdPartySession();
     await db.orgMember.create({ data: { organizationId: org.id, userId: other.id, role: 'ADMIN' } });
-    const byOther: Context = { db, userId: other.id, roles: [] };
+    const byOther: Context = { workerCredential: null, db, userId: other.id, roles: [] };
     await resolvers.Mutation.stopImpersonation(null, { id: s.id }, byOther);
     await resolvers.Mutation.stopImpersonation(null, { id: s.id }, asSource());
     expect((await rowOf(s.id)).endedBy).toBe(other.id);

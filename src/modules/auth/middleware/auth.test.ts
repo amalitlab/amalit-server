@@ -37,12 +37,12 @@ async function makeJwt(
 describe('the credential a request carries', () => {
   it('returns empty context when no Authorization header', async () => {
     const ctx = await credentialContextOf(makeReq(), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   it('returns empty context for Authorization without Bearer prefix', async () => {
     const ctx = await credentialContextOf(makeReq('Basic sometoken'), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   it('resolves a valid JWT to user context', async () => {
@@ -83,7 +83,7 @@ describe('the credential a request carries', () => {
 
   it('returns empty context for a JWT whose subject does not exist or is deleted', async () => {
     const token = await makeJwt({ sub: 'ghost', githubUsername: 'ghost', roles: ['READER'], githubId: 3 });
-    expect(await credentialContextOf(makeReq(`Bearer ${token}`), db)).toEqual({});
+    expect(await credentialContextOf(makeReq(`Bearer ${token}`), db)).toEqual({ workerCredential: null });
   });
 
   it('returns empty context for an expired JWT', async () => {
@@ -92,7 +92,7 @@ describe('the credential a request carries', () => {
       { expiry: '-1s' },
     );
     const ctx = await credentialContextOf(makeReq(`Bearer ${token}`), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   it('returns empty context for a JWT with wrong issuer', async () => {
@@ -101,7 +101,7 @@ describe('the credential a request carries', () => {
       { issuer: 'bad-issuer' },
     );
     const ctx = await credentialContextOf(makeReq(`Bearer ${token}`), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   it('returns empty context for a JWT with wrong audience', async () => {
@@ -110,7 +110,7 @@ describe('the credential a request carries', () => {
       { audience: 'bad-audience' },
     );
     const ctx = await credentialContextOf(makeReq(`Bearer ${token}`), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   it('returns empty context for a non-prefixed bearer token', async () => {
@@ -119,7 +119,7 @@ describe('the credential a request carries', () => {
     // App Keys (`hdr_app_…` prefix). A 64-char hex token that fits
     // neither matches no auth path.
     const ctx = await credentialContextOf(makeReq(`Bearer ${'z'.repeat(64)}`), db);
-    expect(ctx).toEqual({});
+    expect(ctx).toEqual({ workerCredential: null });
   });
 
   // ── App Key auth ────────────────────────────────────────────────
@@ -185,7 +185,7 @@ describe('the credential a request carries', () => {
       const { rawKey } = await createAppWithKey();
       await db.appKey.update({ where: { id: 'key-1' }, data: { revokedAt: new Date() } });
       const ctx = await credentialContextOf(makeReq(`Bearer ${rawKey}`), db);
-      expect(ctx).toEqual({});
+      expect(ctx).toEqual({ workerCredential: null });
     });
 
     it('returns empty context for an unknown App Key', async () => {
@@ -193,7 +193,7 @@ describe('the credential a request carries', () => {
         makeReq(`Bearer hdr_app_${'0'.repeat(64)}`),
         db,
       );
-      expect(ctx).toEqual({});
+      expect(ctx).toEqual({ workerCredential: null });
     });
   });
 
@@ -272,7 +272,7 @@ describe('the credential a request carries', () => {
         data: { revokedAt: new Date() },
       });
       const ctx = await credentialContextOf(makeReq(`Bearer ${rawKey}`), db);
-      expect(ctx).toEqual({});
+      expect(ctx).toEqual({ workerCredential: null });
     });
 
     it('returns empty context for a soft-deleted user', async () => {
@@ -282,7 +282,7 @@ describe('the credential a request carries', () => {
         data: { deletedAt: new Date() },
       });
       const ctx = await credentialContextOf(makeReq(`Bearer ${rawKey}`), db);
-      expect(ctx).toEqual({});
+      expect(ctx).toEqual({ workerCredential: null });
     });
 
     it('returns empty context for an unknown User API Key', async () => {
@@ -290,7 +290,7 @@ describe('the credential a request carries', () => {
         makeReq(`Bearer ${USER_API_KEY_PREFIX}${'0'.repeat(64)}`),
         db,
       );
-      expect(ctx).toEqual({});
+      expect(ctx).toEqual({ workerCredential: null });
     });
 
     it('hashUserApiKey is deterministic over identical inputs', () => {
@@ -796,7 +796,7 @@ describe('the credential a request carries', () => {
         });
         const ended = await credentialContextOf(makeReq(`Bearer ${endedKey}`), db);
 
-        expect(JSON.stringify(unknown)).toBe('{}');
+        expect(JSON.stringify(unknown)).toBe('{"workerCredential":null}');
         for (const ctx of [revoked, deleted, ended]) {
           expect(JSON.stringify(ctx)).toBe(JSON.stringify(unknown));
         }

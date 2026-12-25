@@ -16,7 +16,7 @@ import { teamChatMutations } from '../../../../platform/api/graphql/schema/resol
 import { renderTicker } from '../../../mcp/tickerTools.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 let n = 0;
 let author: { id: string; handle: string };
 let stranger: { id: string };

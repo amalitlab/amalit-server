@@ -86,13 +86,14 @@ async function update(surface: string, patch: Record<string, unknown>, userId = 
         query: 'mutation($input:UpdateNodeInput!){updateNode(input:$input){id data content}}',
         variables: { input: { ref: node.id, ...patch } },
       },
-      { contextValue: { db, userId, roles: ['READER'] } },
+      { contextValue: { workerCredential: null, db, userId, roles: ['READER'] } },
     );
     if (out.body.kind !== 'single') throw new Error('unexpected incremental response');
     if (out.body.singleResult.errors?.length) throw new Error(out.body.singleResult.errors[0]!.message);
     return out.body.singleResult.data?.updateNode;
   }
   const client = createTestableMcpServer({
+    workerCredential: null,
     userId,
     roles: ['READER'],
     clientId: `user:${userId}`,
@@ -155,6 +156,7 @@ describe.each(['GraphQL', 'MCP'])('%s data replacement', (surface) => {
     it('no write authority returns the unchanged refusal and leaves data/history untouched', async () => {
       if (surface === 'MCP') {
         const client = createTestableMcpServer({
+          workerCredential: null,
           userId: outsider,
           roles: ['READER'],
           clientId: `user:${outsider}`,
@@ -188,6 +190,7 @@ it.each([false, true])(
   async (enc) => {
     if (enc) await encrypted();
     const client = createTestableMcpServer({
+      workerCredential: null,
       userId: owner,
       roles: ['READER'],
       clientId: `user:${owner}`,
@@ -207,7 +210,7 @@ it.each(['GraphQL', 'MCP'])(
     await encrypted();
     sessionKeyCache.clear();
     if (surface === 'MCP') {
-      const client = createTestableMcpServer({ userId: owner, roles: ['READER'], clientId: `user:${owner}` });
+      const client = createTestableMcpServer({ workerCredential: null, userId: owner, roles: ['READER'], clientId: `user:${owner}` });
       expect(client.toolParamSchema('amalit_update_node', 'data').parse(null)).toBeNull();
       const text = await client.callToolText('amalit_update_node', {
         urn: emitNodeUrnV2(memory.urn, node.loc),

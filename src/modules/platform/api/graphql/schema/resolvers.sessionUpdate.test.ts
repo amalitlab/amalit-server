@@ -21,7 +21,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 const M = resolvers.Mutation as any;
 
 function ctx(over: Partial<Context> = {}): Context {
-  return { db, roles: ['READER'], ...over };
+  return { db, roles: ['READER'], workerCredential: null, ...over };
 }
 
 let creator: { id: string };

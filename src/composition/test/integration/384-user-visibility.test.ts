@@ -33,7 +33,7 @@ const searchUsers = async (p: unknown, args: { query: string }, c: Context) =>
   ((await usersQuery(p, { filter: { query: args.query } }, c)) as { items: unknown[] }).items;
 
 function ctx(userId?: string, roles: Context['roles'] = []): Context {
-  return { db, userId, roles };
+  return { workerCredential: null, db, userId, roles };
 }
 
 interface Fx {

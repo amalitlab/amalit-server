@@ -56,7 +56,7 @@ function probeCtx(opts: { throwOn?: string; nullUrnOn?: string } = {}): { c: Con
       return ['organization', 'app', 'agent', 'hadronServer'].includes(String(p)) ? wrap(String(p), v) : v;
     },
   });
-  return { c: { db: proxied, userId: admin.id, roles: ['ADMIN'] } };
+  return { c: { workerCredential: null, db: proxied, userId: admin.id, roles: ['ADMIN'] } };
 }
 const warns = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((a) => String(a[0]).includes('[aiconf-urn]'));
 

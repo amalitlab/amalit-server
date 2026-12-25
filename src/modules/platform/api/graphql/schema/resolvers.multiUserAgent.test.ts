@@ -23,7 +23,7 @@ let app: { id: string };
 let app2: { id: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, workerCredential: null, ...overrides };
 }
 
 // PR3: Query.nodes was replaced by Query.findNodes. This helper preserves the
@@ -35,12 +35,12 @@ async function listNodes(args: any, ctx: any) {
 
 // Admin context for ADMIN-only mutations
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, workerCredential: null, ...overrides };
 }
 
 // App Key context (no active session)
 function appCtx(appId: string, overrides: Partial<Context> = {}): Context {
-  return { db, appId, roles: [], organizationId: orgA.id, ...overrides };
+  return { db, appId, roles: [], organizationId: orgA.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

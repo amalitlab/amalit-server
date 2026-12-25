@@ -162,7 +162,7 @@ describe('#3575 encryptMemory continues past an unauthenticated engine envelope,
   it('a caller without authority gets the existing refusal and no ids (authority and concealment come first)', async () => {
     await privateMemory({ blocked: 1 });
     const outsider = await db.user.create({ data: { id: generateId(), handle: `conv3575-out-${generateId()}` } });
-    const a = await ask({ db, userId: outsider.id, roles: [] } as Context, ENCRYPT, { m: memoryId, k: keyText(generateDataKey()) });
+    const a = await ask({ workerCredential: null, db, userId: outsider.id, roles: [] } as Context, ENCRYPT, { m: memoryId, k: keyText(generateDataKey()) });
     expect(a.error).not.toBeNull();
     expect(a.error?.extensions.code).not.toBe('ENCRYPTION_INCOMPLETE');
     expect(JSON.stringify(a.error)).not.toContain('blockedEngineState');
@@ -194,7 +194,7 @@ describe('#3575 anonymous promotion refuses whole on an unauthenticated engine e
     return { app, memory, healthy, blocked };
   }
   const promote = (appId: string, memId: string, key: EncryptionKey) =>
-    withTestOperationKey(keyText(key), appId, () => ask({ db, appId, roles: [] } as Context,
+    withTestOperationKey(keyText(key), appId, () => ask({ workerCredential: null, db, appId, roles: [] } as Context,
       `mutation($m: ID!) { linkMemoryToUser(memoryRef: $m, externalUserId: "promo-3575") { id isEncrypted } }`, { m: memId }));
 
   it('refuses with ENCRYPTION_INCOMPLETE and progressCommitted:false, exact count and ids, and commits nothing', async () => {
@@ -311,7 +311,7 @@ describe('#4724 pins for the conversion edge cases #4710 deferred', () => {
     });
     await locked;
     const key = generateDataKey();
-    const promoting = withTestOperationKey(keyText(key), app.id, () => ask({ db, appId: app.id, roles: [] } as Context,
+    const promoting = withTestOperationKey(keyText(key), app.id, () => ask({ workerCredential: null, db, appId: app.id, roles: [] } as Context,
       `mutation($m: ID!) { linkMemoryToUser(memoryRef: $m, externalUserId: "promo-4724") { id isEncrypted } }`, { m: memory.id }));
     try {
       await vi.waitFor(async () => {
@@ -377,7 +377,7 @@ describe('#4724 pins for the conversion edge cases #4710 deferred', () => {
     const ids = Array.from({ length: 105 }, () => generateId());
     await db.node.createMany({ data: ids.map((id, i) => ({ id, memoryId: memory.id, loc: `chats:c${i}`, name: 'c', nodeType: 'record', data: {} })) });
     await db.chatRootEngineState.createMany({ data: ids.map(id => ({ chatRootNodeId: id, state: TAMPERED as never })) });
-    const a = await withTestOperationKey(keyText(generateDataKey()), app.id, () => ask({ db, appId: app.id, roles: [] } as Context,
+    const a = await withTestOperationKey(keyText(generateDataKey()), app.id, () => ask({ workerCredential: null, db, appId: app.id, roles: [] } as Context,
       `mutation($m: ID!) { linkMemoryToUser(memoryRef: $m, externalUserId: "cap-4724") { id } }`, { m: memory.id }));
     expect(a.error?.extensions).toMatchObject({ code: 'ENCRYPTION_INCOMPLETE', operation: 'PROMOTE_ANONYMOUS_MEMORY', blockedEngineStateCount: 105, progressCommitted: false });
     expect(a.error?.extensions.blockedEngineStateRootIds).toEqual([...ids].sort().slice(0, 100));

@@ -14,11 +14,11 @@ import { writeNodeCore } from './resolvers.mutation.node.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryConfigExclusive, lockMemoryConfigShared } from '../../../lib/governedRole.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 let admin: { id: string };
 let memoryId: string;
-const ctx = (): Context => ({ db, roles: [], userId: admin.id }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, roles: [], userId: admin.id }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -163,8 +163,9 @@ describe('#1330 — strictSubRoles at writeNodeCore', () => {
       const holding = new Promise<void>((r) => (held = r));
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      const done = db.$transaction(async (tx) => { await lockMemoryConfigShared(tx, memoryId); held(); await gate; }, { timeout: 15_000 });
-      return { holding, release: () => { release(); return done; } };
+      let holderPid = 0;
+      const done = db.$transaction(async (tx) => { const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`; holderPid = pid; await lockMemoryConfigShared(tx, memoryId); held(); await gate; }, { timeout: 15_000 });
+      return { holding, pid: () => holderPid, release: () => { release(); return done; } };
     };
     const M = resolvers.Mutation as any;
     const errCode = (p: Promise<unknown>) => p.then(() => null, (e: any) => e?.extensions?.code ?? e?.name ?? String(e));
@@ -178,7 +179,7 @@ describe('#1330 — strictSubRoles at writeNodeCore', () => {
       const h = hold(); // a node write holds the shared side
       await h.holding;
       const pending = errCode(write());
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, h.pid());
       await db.orgMember.updateMany({ where: { userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
       await h.release();
       expect(await pending, label).not.toBeNull();

@@ -158,6 +158,16 @@ async function projectTeamRoster(readCtx: ContextBase, app: TaskApp, withPeople 
 }
 
 /**
+ * The reason a task weighs what it does, as free text for a human (no client is meant to parse it). #6702: a started task
+ * whose open-child count could not be read says so, instead of saying it has no open child.
+ */
+function taskLoadReason(t: { status: string; openChildren: number; openChildrenUnavailable?: true }): string {
+  if (t.status !== 'started') return 'pending';
+  if (t.openChildren > 0) return `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}`;
+  return t.openChildrenUnavailable ? 'started: open-child count unavailable' : 'started: no open child';
+}
+
+/**
  * #6113 (slice 1 of #6106): one worker's open-task load as the matcher reads it. Gate: the App's task audience through
  * `withReadableApp` (cor:agt:050:21, the App's own key as cor:agt:050:23 allows); anyone else is refused APP_NOT_FOUND, as
  * for an App that does not exist. A worker that is not in the App (or is retired) is WORKER_NOT_FOUND, judged after the gate.
@@ -193,7 +203,7 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
       // The rows the load was summed from, so the breakdown cannot disagree with the total.
       tasks: state.openTasks.map((t) => ({
         taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
-        reason: t.status === 'started' && t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        reason: taskLoadReason(t),
         taskWeight: t.taskWeightHundredths / WEIGHT_SCALE,
         basis: t.weighing.basis, expressionResult: t.weighing.expressionResult, fallbackReason: t.weighing.fallbackReason,
         inputs: t.weighing.inputs.map((i) => ({ name: i.name, value: JSON.stringify(i.value ?? null) })),

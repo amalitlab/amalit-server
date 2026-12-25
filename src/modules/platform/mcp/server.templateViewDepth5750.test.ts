@@ -34,8 +34,8 @@ let memId: string;
 let memUrn: string;
 let appId: string;
 
-const ctxOf = (userId: string): Context => ({ db, roles: [], userId, clientId: `user:${userId}` });
-const authOf = (userId: string): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, roles: [], userId, clientId: `user:${userId}` });
+const authOf = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 const nodeUrn = (loc: string): string => `hrn:node:${memUrn}:${loc}`;
 
 type Args = Record<string, unknown>;

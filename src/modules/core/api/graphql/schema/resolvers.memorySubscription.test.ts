@@ -24,11 +24,11 @@ let ownerAdminUser: { id: string };
 let subscriberAdminUser: { id: string };
 
 function adminCtx(userId: string): Context {
-  return { db, userId, roles: ['ADMIN'] };
+  return { workerCredential: null, db, userId, roles: ['ADMIN'] };
 }
 
 function readerCtx(userId: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 beforeEach(async () => {

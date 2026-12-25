@@ -49,7 +49,7 @@ const memIds: Partial<Record<Slot, string>> = {};
 const urnOf: Partial<Record<Slot, string>> = {};
 
 const callerCtx = (): Context => ({ db, roles: ['READER'], userId: ownerId, clientId: `user:${ownerId}` } as Context);
-const callerAuth = (): AuthContext => ({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+const callerAuth = (): AuthContext => ({ workerCredential: null, userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
 /** The context the run kernel executes under (`runContext`, src/modules/platform/jobs/appRunDeps.ts). */
 const principal = (onBehalf: boolean): AuthContext =>
   runAuthContext({ id: generateId(), appId, userId: onBehalf ? ownerId : null, organizationId: orgId });

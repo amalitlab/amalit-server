@@ -354,7 +354,7 @@ function holdNodeRows(ids: string[]) {
 
 describe('access revoked while a writer waits on its node row still refuses (#1777 D1777-fence, LOCAL F1)', () => {
   // No platform role: the org membership is the caller's only write authority, so revoking it must refuse.
-  const mcp = () => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` } as AuthContext);
+  const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` } as AuthContext);
   /** Another connection holds the node row, the writer waits on it, the caller's membership is revoked, the row is released. */
   async function revokedDuringNodeWait(rowIds: string[], start: () => Promise<unknown>) {
     const h = holdNodeRows(rowIds);

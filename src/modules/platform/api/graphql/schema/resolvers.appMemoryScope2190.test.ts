@@ -35,7 +35,7 @@ const user: Record<string, string> = {};
 const agent: Record<string, string> = {};
 const mem: Record<string, string> = {};
 
-const ctx = (who: string): Context => ({ db, userId: user[who], roles: ['READER'] });
+const ctx = (who: string): Context => ({ workerCredential: null, db, userId: user[who], roles: ['READER'] });
 
 async function memory(key: string, data: { orgId?: string; class?: string; appId?: string; sharedMemoryOfAgentId?: string; description?: string; isEncrypted?: boolean } = {}, withNode = true) {
   const o = data.orgId === foreignOrg?.id ? foreignOrg : org;

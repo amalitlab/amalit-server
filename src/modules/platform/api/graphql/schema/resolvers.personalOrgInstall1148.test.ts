@@ -20,7 +20,7 @@ const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }
 let ownerId:string, outsiderId:string, orgId:string, agentId:string, appId:string, installMemoryId:string;
-const context=(userId=ownerId):Context=>({db,userId,roles:['READER']});
+const context=(userId=ownerId):Context=>({ workerCredential: null, db,userId,roles:['READER']});
 beforeEach(async()=>{
  await cleanDb(db);
  ownerId=(await db.user.create({data:{id:generateId(),handle:'personal-owner',roles:['READER']}})).id;
@@ -329,7 +329,7 @@ it('the App-scoped chat serve refuses a platform admin outside the Agent organis
  await seedChatConversation();
  const adminId=(await db.user.create({data:{id:generateId(),handle:'platform-admin',roles:['ADMIN']}})).id;
  const agent=await db.agent.findUniqueOrThrow({where:{id:agentId}});
- const admin:Context={db,userId:adminId,roles:['ADMIN']};
+ const admin:Context={db,userId:adminId,roles:['ADMIN'],workerCredential:null};
  expect(await isAgentInstalledAndLicensed(db,appId,agentId)).toBe(true);
  expect(await db.orgMember.findFirst({where:{organizationId:orgId,userId:adminId}})).toBeNull();
  // The admin reaches the Agent itself (no App named), so the refusal below is the App guard's and not the Agent gate's.

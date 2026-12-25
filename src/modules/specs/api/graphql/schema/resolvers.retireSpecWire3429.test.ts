@@ -22,7 +22,7 @@ let base: string;
 let rawKey: string;
 let userId: string;
 let memoryId: string;
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 beforeAll(async () => {
   http = httpServer(await createServerOnCleanDb());
@@ -80,7 +80,7 @@ describe('#3429 the retire door over the real GraphQL wire', () => {
 });
 
 describe('#3429 the MCP tool result, as the client receives it', () => {
-  const mcp = () => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+  const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 
   it('an over-cap abstract is an error result carrying the typed prose, never an internal-error one', async () => {
     const x = await spec('w:020:01');

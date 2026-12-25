@@ -26,7 +26,7 @@ vi.mock('./desiredState.js', async (orig) => {
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -145,7 +145,7 @@ describe('#4231: one host failing does not stop the pass (#4257 blind F1, F2)', 
     await M.grantAppKeyScope({}, { id: k.id, scope: 'host:operate', hostId: 'orca9' }, ctx(admin.id));
     await M.registerHost({}, { input: { appRef: app2.id, label: 'Orca 9', pollIntervalSeconds: 600, workers: [
       { worker: kai.id, family: 'claude', worktrees: ['hadron-server/kai'] },
-    ] } }, { db, appId: app2.id, appKeyId: k.id, roles: [] } as Context);
+    ] } }, { workerCredential: null, db, appId: app2.id, appKeyId: k.id, roles: [] } as Context);
     await declareAllStopLanes(db, app2.id);
     await M.setAppSweepMode({}, { appRef: app2.id, mode: 'APPLY' }, ctx(admin.id));
     // The first App by id fails to list its hosts (the pass's first raw read).

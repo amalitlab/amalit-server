@@ -191,10 +191,10 @@ it('previews after both real fresh-login approvals and leaves that proof spendab
   const f = await fixture();
   const { beginUserMergeConsent, approveUserMergeConsent } = await import('../../../lib/userMergeConsent.js');
   const { transportRateIdentity } = await import('../../../lib/rateLimit/identity.js');
-  const { proof } = await beginUserMergeConsent(db, f.source.id, f.target.id, f.admin.id, transportRateIdentity({ userId: f.admin.id }));
+  const { proof } = await beginUserMergeConsent(db, f.source.id, f.target.id, f.admin.id, transportRateIdentity({ workerCredential: null, userId: f.admin.id }));
   const key = { proofHash: createHash('sha256').update(proof).digest('hex') };
   const issued = await db.userMergeConsent.findUniqueOrThrow({ where: key });
-  const context = (userId: string): AuthRequest => ({ db, userId, roles: ['READER'], login: { at: issued.createdAt.getTime(), method: 'email' } });
+  const context = (userId: string): AuthRequest => ({ workerCredential: null, db, userId, roles: ['READER'], login: { at: issued.createdAt.getTime(), method: 'email' } });
   await approveUserMergeConsent(context(f.source.id), proof, f.source.id, f.target.id);
   await approveUserMergeConsent(context(f.target.id), proof, f.source.id, f.target.id);
   const before = await db.userMergeConsent.findUniqueOrThrow({ where: key });

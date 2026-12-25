@@ -34,7 +34,7 @@ import { PLATFORM_ACTIONS } from '../grants/actions.js';
 import { GraphQLError } from 'graphql';
 import * as issuers from '../grants/issuers.js';
 import { GrantSummaryError, renderGrantSummary } from '../grants/summary.js';
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeWorkerUrnV2 } from '../../../../shared/lib/urn.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';
@@ -121,6 +121,16 @@ export async function mayIssue(ctx: ContextBase, action: string, appId: string, 
   }
 }
 
+/**
+ * hadron-internal#121 (cor:acl:140:05; QGW): a worker session asks for a grant for itself or its role agent only, so a secret.reveal
+ * grant a worker asked for a person is never signed, whenever the row was made. Asked at every signing door (the one-grant proof
+ * and completion, the selection proof and completion); a manager clears such a row with revokeGrant. A grant a person who manages
+ * the App asked for is not touched.
+ */
+export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>): boolean {
+  return g.requested_by_worker_id !== null && g.user_id !== null && g.action === 'secret.reveal';
+}
+
 export interface GrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
@@ -138,12 +148,12 @@ export async function readGrant(tx: Prisma.TransactionClient, grantId: string, a
   return row ?? null;
 }
 
-function termsHashOf(g: GrantRow): string | null {
+function termsHashOf(g: GrantRow, payloadVersion: string): string | null {
   try {
-    return grantTermsHash(grantTermsFromRow({
+    return grantTermsHashForPayload(grantTermsFromRow({
       appId: g.app_id, userId: g.user_id, agentId: g.agent_id, workerId: g.worker_id, granteeAppId: g.grantee_app_id,
       action: g.action, values: g.action_values, startsAt: g.starts_at, expiresAt: g.expires_at, maxUses: g.max_uses, reason: g.reason,
-    }));
+    }), payloadVersion);
   } catch (e) {
     if (e instanceof GrantTermsError) return null;
     throw e;
@@ -159,7 +169,7 @@ export function grantEnded(g: GrantRow, req: RequestPins, now: Date): 'STALE' | 
   if (g.activated_at || g.revoked_at || g.holder_departed_at) return 'STALE';
   // A grant past its expiry can never be signed (ruling 0255 item 16).
   if (g.expires_at !== null && g.expires_at.getTime() <= now.getTime()) return 'EXPIRED';
-  if (g.version !== req.version || termsHashOf(g) !== req.termsHash) return 'STALE';
+  if (g.version !== req.version || termsHashOf(g, req.payloadVersion) !== req.termsHash) return 'STALE';
   return null;
 }
 
@@ -401,7 +411,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
     await tx.$executeRaw`UPDATE passkey_ceremonies SET consumed_at = (clock_timestamp() AT TIME ZONE 'UTC')
       WHERE purpose = 'GRANT_SIGN' AND user_id = ${cred.owner_id}
         AND browser_nonce_hash IN (${a.browserNonceHash}, ${sha256Hex(sessionNonce)}) AND consumed_at IS NULL`;
-    if (summary === null) return { outcome: 'open' as const, view, canSign: false };
+    if (summary === null || workerAskedForPerson(g)) return { outcome: 'open' as const, view, canSign: false };
     let challenge: Buffer;
     try { challenge = grantSigningChallenge(row); } catch { return { outcome: 'ended' as const, state: 'STALE' }; }
     await tx.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind)
@@ -523,6 +533,8 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (ended) throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This grant can no longer be signed.', { state: ended });
   // The signer must still be able to ISSUE the grant (cor:acl:140:04), judged under the locks on the transaction's context.
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
+  // hadron-internal#121: nobody signs it (the proof already showed it as not signable).
+  if (workerAskedForPerson(g)) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
   // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation. Judged only here, after the ceremony's
   // binding to this request, the request state and the issuer check: the typed answer (#4635) must not tell a caller who is not the proven
   // issuer of this grant one of its terms.

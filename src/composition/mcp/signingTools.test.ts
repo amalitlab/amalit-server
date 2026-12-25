@@ -25,8 +25,8 @@ let writer: { id: string };
 let reader: { id: string };
 let memory: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
-const mcpAs = (userId: string) => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+const mcpAs = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 const nodeUrn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
 const node = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, content: `Body ${loc}` } });
 const requestIdOf = (text: string) => /Signing request (\S+)/.exec(text)![1];
@@ -111,7 +111,7 @@ describe('a revoked hdr_user_ key cannot write through the signing tools (Riana 
   /** An MCP connection authenticated by `userId`'s user API key, which is then revoked before the call. */
   async function revokedKeyConnection(userId: string) {
     const { userApiKey } = await mintUserApiKey(db, { userId, createdBy: userId, label: 'presented key', issuedVia: 'portal' });
-    const mcp = createTestableMcpServer({ userId, apiKeyId: userApiKey.id, roles: [], clientId: `user:${userId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId, apiKeyId: userApiKey.id, roles: [], clientId: `user:${userId}` });
     return { mcp, revoke: () => M.revokeUserApiKey(null, { id: userApiKey.id }, as(userId)) };
   }
   const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;

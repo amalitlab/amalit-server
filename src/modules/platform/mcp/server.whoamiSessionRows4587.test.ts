@@ -22,7 +22,7 @@ let user: { id: string };
 let agent: { id: string };
 let sfx: string;
 
-const auth = (): AuthContext => ({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` });
 
 beforeEach(async () => {
   await cleanDb(db);

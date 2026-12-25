@@ -34,7 +34,7 @@ const stubClient: EmbeddingClient = {
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
-const as = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, args, as());
 const types = (res: { hits: Array<{ node: { nodeType: string } }> }) => [...new Set(res.hits.map((h) => h.node.nodeType))];
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -152,7 +152,7 @@ describe('findNodes content scope (cor:dmo:110:08)', () => {
 describe('agent and other surfaces', () => {
   it('amalit_find_nodes: content by default; nodeKind COMMENTS labels each hit as feedback about its target', async () => {
     await seed(3);
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
     const plain = await mcp.callToolText('amalit_find_nodes', { query: 'feedback', memoryUrn: urn });
     expect(plain).not.toMatch(/COMMENT:/);
@@ -168,7 +168,7 @@ describe('agent and other surfaces', () => {
 
   it('amalit_list_nodes and global search leave comments out', async () => {
     await seed(1);
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
     const listed = await mcp.callToolText('amalit_list_nodes', { memoryUrn: urn, depth: 3 });
     expect(listed).toContain('doc:0000');
@@ -239,7 +239,7 @@ describe('#1674 review cycle (Jane)', () => {
     await db.orgMember.create({ data: { organizationId: (await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).organizationId!, userId: other.id, role: 'CONTRIBUTOR' } });
     const rootId = (await db.commentMeta.findFirstOrThrow({ where: { threadRootId: null } })).nodeId;
     for (let i = 0; i < 15; i++) await M.replyToComment(null, { commentRef: rootId, body: `retention top ${i}` }, as());
-    const deep = await M.replyToComment(null, { commentRef: rootId, body: 'retention low-ranked' }, { db, userId: other.id, roles: [] });
+    const deep = await M.replyToComment(null, { commentRef: rootId, body: 'retention low-ranked' }, { workerCredential: null, db, userId: other.id, roles: [] });
     void target;
     await sweep();
     const res = await findNodes({ query: 'retention', mode: 'vector', filter: { memoryRefs: [memory.id], contentScope: 'COMMENTS', createdBy: other.id }, limit: 1 });

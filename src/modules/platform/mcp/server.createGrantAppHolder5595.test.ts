@@ -23,7 +23,7 @@ let outsider: string; // a READER of the App's organization: manages nothing
 let kb: { id: string };
 
 const mcp = (userId: string) => createTestableMcpServer(
-  { userId, roles: [], clientId: `user:${userId}`, appId: w.appId, organizationId: w.orgId } as AuthContext,
+  { workerCredential: null, userId, roles: [], clientId: `user:${userId}`, appId: w.appId, organizationId: w.orgId } as AuthContext,
   { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
 const ctxOf = (userId: string): Context => ({ db, userId, roles: [] } as unknown as Context);
 const input = (over: Record<string, unknown> = {}): Record<string, unknown> & { startsAt?: string; expiresAt?: string } => ({

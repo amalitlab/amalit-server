@@ -21,7 +21,7 @@ const app: Record<string, string> = {};
 const agent: Record<string, string> = {};
 const mem: Record<string, string> = {};
 
-const ctx = (who: string): Context => ({ db, userId: user[who], roles: ['READER'] });
+const ctx = (who: string): Context => ({ workerCredential: null, db, userId: user[who], roles: ['READER'] });
 
 async function appMemory(
   key: string,

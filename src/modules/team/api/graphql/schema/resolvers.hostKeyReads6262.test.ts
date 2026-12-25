@@ -40,7 +40,7 @@ let hy: string;
 let foreign: string;
 
 const user = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const key = (appKeyId: string, appId = app.id): Context => ({ db, roles: [], appId, appKeyId, organizationId: org.id }) as Context;
+const key = (appKeyId: string, appId = app.id): Context => ({ workerCredential: null, db, roles: [], appId, appKeyId, organizationId: org.id }) as Context;
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 async function gql(query: string, variables: Record<string, unknown>, contextValue: Context) {

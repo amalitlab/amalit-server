@@ -81,7 +81,7 @@ let otherSystem: Mem;
 const ORG_URN = 'instr-place.example';
 
 const ctx = (): Context => ({ db, userId: adminId, roles: [], clientId: `user:${adminId}` }) as unknown as Context;
-const mcp = () => createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: adminId, roles: [], clientId: `user:${adminId}` });
 const memOf = (c: Case) => (c.in === 'knowledge' ? knowledge : system);
 /** The memory of the other class, for a move INTO the case's memory. */
 const otherClassOf = (c: Case) => (c.in === 'knowledge' ? otherSystem : otherKnowledge);
@@ -438,7 +438,7 @@ describe('#6153 a caller the write gate refuses gets the write gate\'s answer, n
       const as = { db, userId: who, roles: [], clientId: `user:${who}` } as unknown as Context;
       seen[`${name} createNode`] = (await gqlRefusal(M.createNode(null, { input: { memoryRef: knowledge.id, loc: 'g:new', name: 'n', role: 'prompt.other' } }, as))).code;
       seen[`${name} updateNode`] = (await gqlRefusal(M.updateNode(null, { input: { ref: plain.id, role: 'prompt.other' } }, as))).code;
-      const text = await createTestableMcpServer({ userId: who, roles: [], clientId: `user:${who}` })
+      const text = await createTestableMcpServer({ workerCredential: null, userId: who, roles: [], clientId: `user:${who}` })
         .callToolText('amalit_create_node', { urn: nodeUrn(knowledge, 'g:mcp'), name: 'n', content: 'x', role: 'prompt.other' });
       expect(text).not.toContain('instruction_');
       expect(text).toMatch(/not found|denied|access/i);

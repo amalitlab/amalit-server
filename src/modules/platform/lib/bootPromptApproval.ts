@@ -41,7 +41,7 @@ export type BootPromptApprovalCaller = {
   impersonation?: unknown;
   roles?: readonly string[];
   clientId?: string | null;
-  workerCredential?: Readonly<{ id: string }>;
+  workerCredential: Readonly<{ id: string }> | null;
 };
 
 /**

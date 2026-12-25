@@ -35,7 +35,7 @@ let vendorOrg: { id: string; urn: string };
 let memoryId: string;
 const user: Record<string, string> = {};
 
-const as = (who: string, roles: Context['roles'] = []): Context => ({ db, userId: user[who], roles, clientId: `user:${user[who]}` });
+const as = (who: string, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId: user[who], roles, clientId: `user:${user[who]}` });
 async function code(p: Promise<unknown>): Promise<string> {
   try { await p; return 'OK'; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
@@ -291,7 +291,7 @@ describe('the write doors: generic GraphQL, MCP and the run tool path share the 
   });
 
   it('MCP, a person: a contributor writes and a reader is refused (OWNER is not ALL)', async () => {
-    const mcpAs = (who: string) => createTestableMcpServer({ userId: user[who]!, roles: [] as never, clientId: `user:${user[who]}` });
+    const mcpAs = (who: string) => createTestableMcpServer({ workerCredential: null, userId: user[who]!, roles: [] as never, clientId: `user:${user[who]}` });
     expect(await mcpAs('contrib').callToolText('amalit_create_node', { urn: `hrn:node:${org.urn}:mem:mc`, name: 'mc', content: 'x', role: 'vault' }))
       .not.toContain('role_writer');
     expect(await mcpAs('reader').callToolText('amalit_create_node', { urn: `hrn:node:${org.urn}:mem:mr`, name: 'mr', content: 'x', role: 'vault' }))

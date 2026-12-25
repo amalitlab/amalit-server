@@ -30,7 +30,7 @@ let admin: string;
 let outsider: string;
 let seen: Array<{ use: NodeUse; ids: string[]; client: string | undefined }>;
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: 'pin-6912' });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'], clientId: 'pin-6912' });
 
 beforeEach(async () => {
   ({ dir: graphsPath, cleanup } = makeTmpDir());

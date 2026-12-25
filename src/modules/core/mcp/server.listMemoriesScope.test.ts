@@ -53,7 +53,7 @@ async function createFreeStanding(ownerId: string, cls: 'personal' | 'private', 
 }
 
 function userAuth(userId: string): AuthContext {
-  return { userId, roles: [], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, roles: [], clientId: `user:${userId}` };
 }
 
 describe('amalit_list_memories — own personal memories + scope (#282)', () => {
@@ -100,7 +100,7 @@ describe('amalit_list_memories — own personal memories + scope (#282)', () => 
     const someUser = await createUser('pers-owner');
     await createFreeStanding(someUser.id, 'personal', 'should-not-appear');
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
     const text = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {});
 
     expect(text).toContain('Scope: App key');
@@ -123,7 +123,7 @@ describe('amalit_list_memories — own personal memories + scope (#282)', () => 
       data: { class: 'knowledge', id: generateId(), name: 'admin-kn', urn: `${orgId}:admin-kn`, organizationId: orgId },
     });
 
-    const auth: AuthContext = { userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
+    const auth: AuthContext = { workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` };
     const text = await createTestableMcpServer(auth).callToolText('amalit_list_memories', {});
 
     expect(text).toContain('admin-kn');

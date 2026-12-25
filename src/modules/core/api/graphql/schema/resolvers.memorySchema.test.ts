@@ -27,7 +27,7 @@ let adminId: string;
 let memId: string;
 let memUrn: string;
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: adminId } as Context);
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const updateMemory = (input: Record<string, unknown>) => (resolvers.Mutation as any).updateMemory(null, input, admin());
 
 beforeEach(async () => {

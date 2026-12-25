@@ -18,6 +18,7 @@ import { mintAppRun, executeAppRun, type RunExecutionDeps } from '../../../jobs/
 import { makeProdRunDeps } from '../../../jobs/appRunDeps.js';
 import { storedAutomationPin } from '../../../lib/automation/pins.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // The time limit of every test in this file. Almost every test builds the same fixture (an organization, an App, a
@@ -386,7 +387,7 @@ describe('the audit stream', () => {
     const f = await fixture();
     await approve(f, 'SCHEDULE');
     const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
-    await resolvers.Mutation.deleteUser({}, {}, { db, userId: f.user.id, roles: ['READER'] } as never);
+    await resolvers.Mutation.deleteUser({}, {}, { db, userId: f.user.id, roles: ['READER'], ...portalPersonFields(f.user.id) } as never);
     const rows = await events(f.app.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ actorUserId: f.user.id, action: 'APPROVE' });

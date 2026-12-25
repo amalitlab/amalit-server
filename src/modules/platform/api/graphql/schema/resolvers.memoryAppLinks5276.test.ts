@@ -288,7 +288,7 @@ describe('#5276 5: who may not list', () => {
       expect((await list(ann, own.id)).body.data.memory.appLinksPage.total, klass).toBe(1);
       // Over HTTP the outer read already hides the memory from Dana; the field itself must refuse too, whoever hands it the object.
       const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
-      expect(await field(own, {}, { db, userId: dana, roles: [] } as Context), klass).toBeNull();
+      expect(await field(own, {}, { workerCredential: null, db, userId: dana, roles: [] } as Context), klass).toBeNull();
     }
   });
 
@@ -296,7 +296,7 @@ describe('#5276 5: who may not list', () => {
     const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
     const parent = await db.memory.findUniqueOrThrow({ where: { id: guide.id } });
     await db.memory.update({ where: { id: guide.id }, data: { deletedAt: new Date() } });
-    expect(await field(parent, {}, { db, userId: dana, roles: [] } as Context)).toBeNull();
+    expect(await field(parent, {}, { workerCredential: null, db, userId: dana, roles: [] } as Context)).toBeNull();
   });
 
   it('an App key, a run, a worker session and an impersonation are refused as for detach; a platform admin gets no bypass', async () => {

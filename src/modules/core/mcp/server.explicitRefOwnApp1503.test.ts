@@ -48,7 +48,7 @@ beforeEach(async () => {
 
 /** The owner's personal/private memory in App A (with an active subscription to its Agent), holding one node. */
 async function ownedAppAMemory(memoryClass: 'personal' | 'private') {
-  const ownerCtx: Context = { db, userId: owner.id, roles: ['READER'] };
+  const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
   const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${memoryClass}-1503`, memoryClass } as never, ownerCtx);
   const agent = await db.agent.create({ data: {
     id: generateId(), organizationId: org.id, urn: `org-1503.example:${memoryClass}-agent`, name: `${memoryClass} agent`,
@@ -61,7 +61,7 @@ async function ownedAppAMemory(memoryClass: 'personal' | 'private') {
 }
 
 const userSelecting = (userId: string, appId: string, extra: Partial<AuthContext> = {}): AuthContext => ({
-  userId, appId, signInCredential: true, roles: userId === admin.id ? ['OWNER'] : ['READER'], clientId: `user:${userId}`, ...extra,
+  workerCredential: null, userId, appId, signInCredential: true, roles: userId === admin.id ? ['OWNER'] : ['READER'], clientId: `user:${userId}`, ...extra,
 });
 const content = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).content;
 
@@ -128,7 +128,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('an inferred run dependency stays with the selected App: run_action under App B does not inline the App-A memory (Anne P1)', async () => {
     const { node: target, urn: targetUrn } = await ownedAppAMemory(memoryClass);
     // An org-readable runnable node whose edge points at the owner's App-A memory.
-    const ownerCtx: Context = { db, userId: owner.id, roles: ['READER'] };
+    const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
     const open = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `open-${memoryClass}-1503` } as never, ownerCtx);
     const runner = await db.node.create({ data: {
       id: generateId(), memoryId: open.id, loc: 'tasks:run-me', name: 'Run me', nodeType: 'info',
@@ -177,7 +177,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('a traversal stays with the selected App: a task link into App A renders as restricted in get_node and get_nodes alike', async () => {
     const { node: task } = await ownedAppAMemory(memoryClass);
     // A source node in the owner's App-B personal memory, authored by the App-A task.
-    const ownerCtx: Context = { db, userId: owner.id, roles: ['READER'] };
+    const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
     const memB = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${memoryClass}-b-1503`, memoryClass } as never, ownerCtx);
     const agentB = await db.agent.create({ data: {
       id: generateId(), organizationId: org.id, urn: `org-1503.example:${memoryClass}-agent-b`, name: 'agent b',
@@ -238,9 +238,9 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('CONTROL: a pure App key of either App is refused, and nothing is written', async () => {
     const { mem, node, urn } = await ownedAppAMemory(memoryClass);
     for (const appId of [appA.id, appB.id]) {
-      expect(await tryBothWrites({ appId, clientId: `app:${appId}` }, urn, node.id)).toBe('cat sentinel');
-      expect(await canWriteToMemory(db, { appId }, mem.id, EXPLICIT_REF)).toBe(false);
-      expect(await canReadMemory(db, { appId }, mem.id, EXPLICIT_REF)).toBe(false);
+      expect(await tryBothWrites({ workerCredential: null, appId, clientId: `app:${appId}` }, urn, node.id)).toBe('cat sentinel');
+      expect(await canWriteToMemory(db, { workerCredential: null, appId }, mem.id, EXPLICIT_REF)).toBe(false);
+      expect(await canReadMemory(db, { workerCredential: null, appId }, mem.id, EXPLICIT_REF)).toBe(false);
     }
   });
 
@@ -249,7 +249,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     await db.agentSubscription.create({ data: { userId: admin.id, agentId: agent.id, activatedAt: new Date() } });
     await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
     const nonOwner = userSelecting(admin.id, appA.id);
-    const key = { appId: appA.id, appKeyId: generateId(), clientId: `app:${appA.id}` };
+    const key = { workerCredential: null, appId: appA.id, appKeyId: generateId(), clientId: `app:${appA.id}` };
     for (const auth of [nonOwner, key]) {
       expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
       expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(false);
@@ -278,7 +278,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it.each(['user-key', 'scoped-user-key', 'sign-in'] as const)('#5669 admits a verified %s credential after revocation', async (kind) => {
     const { mem, agent } = await ownedAppAMemory(memoryClass);
     await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
-    const auth: AuthContext = { ...userSelecting(owner.id, appA.id), ...(kind === 'sign-in' ? { signInCredential: true as const } : { signInCredential: undefined, apiKeyId: generateId(), ...(kind === 'scoped-user-key' ? { oauthScopes: ['mcp'] } : {}) }) };
+    const auth: AuthContext = { ...userSelecting(owner.id, appA.id), ...(kind === 'sign-in' ? { signInCredential: true as const } : { signInCredential: undefined, apiKeyId: generateId(), ...(kind === 'scoped-user-key' ? { oauthScopes: ['mcp'] } : {}) }), workerCredential: null };
     expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
   });
@@ -286,7 +286,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('#5669 CONTROL: an unclassified principal with the owner id cannot claim the direct owner arm', async () => {
     const { mem, agent } = await ownedAppAMemory(memoryClass);
     await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
-    const unknown: AuthContext = { userId: owner.id, appId: appA.id, clientId: 'future:unknown' };
+    const unknown: AuthContext = { workerCredential: null, userId: owner.id, appId: appA.id, clientId: 'future:unknown' };
     expect(await canReadMemory(db, unknown, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canWriteToMemory(db, unknown, mem.id, EXPLICIT_REF)).toBe(false);
   });
@@ -302,6 +302,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('CONTROL: an impersonation of the owner is not substituted', async () => {
     const { mem } = await ownedAppAMemory(memoryClass);
     const impersonating: AuthContext = {
+      workerCredential: null,
       userId: owner.id, roles: [], appId: appB.id,
       impersonation: { sessionId: generateId(), actorUserId: admin.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) },
     };
@@ -329,7 +330,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('CONTROL: an AppRun on the owner\'s behalf in App B is not substituted (a run acts for its App)', async () => {
     const { mem } = await ownedAppAMemory(memoryClass);
     // runContext's shape: App + on-behalf-of user, clientId run:<id>, no session.
-    const run: AuthContext = { appId: appB.id, userId: owner.id, organizationId: org.id, clientId: `run:${generateId()}` };
+    const run: AuthContext = { workerCredential: null, appId: appB.id, userId: owner.id, organizationId: org.id, clientId: `run:${generateId()}` };
     expect(await canWriteToMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
   });
@@ -338,7 +339,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   // refuses it anyway, so an explicit reference never moves an App's key into another App.
   it('CONTROL: an App key of App B that carries the owner is not substituted, read and write', async () => {
     const { mem } = await ownedAppAMemory(memoryClass);
-    const appKey: AuthContext = { userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` };
+    const appKey: AuthContext = { workerCredential: null, userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` };
     expect(await canReadMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canWriteToMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
   });

@@ -222,7 +222,7 @@ describe('a memory.read grant on an Agent\'s system memory reads while its signe
       await setRole(member, 'ADMIN');
       expect(await reads(agentR.systemMemoryId)).toBe(true);
     } finally {
-      registerOwnRightReader((ctx, memoryId) => holdsContentReadIndependently(ctx as Context, memoryId));
+      registerOwnRightReader((ctx, memoryId) => holdsContentReadIndependently(ctx as unknown as Context, memoryId));
     }
   });
 

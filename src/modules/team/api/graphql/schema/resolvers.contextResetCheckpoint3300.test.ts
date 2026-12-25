@@ -190,7 +190,7 @@ it.each(['person', 'plain-key', 'session-bound', 'revoked', 'other-app', 'not-co
     await joinHostForKey(db, key.id, 'orca1');
     await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(f.manager.id));
     appRef = app.id;
-    context = { db, appId: app.id, appKeyId: key.id, roles: [] };
+    context = { workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] };
     expected = 'CONTEXT_RESET_NOT_FOUND';
   }
   if (kind === 'not-collected') {

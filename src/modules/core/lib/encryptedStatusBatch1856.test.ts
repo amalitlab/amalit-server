@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 let admin: { id: string };
 let plain: { id: string };
 let secret: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 
 type Row = Record<string, unknown> & { id: string };
 const ids: Record<string, string> = {};

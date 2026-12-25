@@ -8,7 +8,7 @@ import { resolvers } from '../../../../../composition/api/graphql/schema/resolve
 import type { Context } from './resolvers.helpers.js';
 
 const M = resolvers.Mutation as any;
-const userCtx = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` });
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [], clientId: `user:${userId}` });
 
 beforeEach(async () => { await cleanDb(db); });
 
@@ -74,7 +74,7 @@ const clear = (ctx: Context, nodeRef: string) => M.clearNodeHistory({}, { nodeRe
 const outsiders: Array<[string, (f: F) => Context]> = [
   ['a user in no organization', (f) => userCtx(f.stranger.id)],
   ['another organization\'s admin', (f) => userCtx(f.neighbour.id)],
-  ['another organization\'s App key', (f) => ({ db, appId: f.app.id, roles: [], clientId: `app:${f.app.id}` })],
+  ['another organization\'s App key', (f) => ({ workerCredential: null, db, appId: f.app.id, roles: [], clientId: `app:${f.app.id}` })],
 ];
 const spellings = ['id', 'urn'] as const;
 const modes: Array<[string, object]> = [

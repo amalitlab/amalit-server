@@ -28,7 +28,9 @@ afterEach(async () => {
   server = undefined;
 });
 
-const ALIASES = 100;
+// 40 x ~100 KB is 4 MB of ref text: inside the per-request URN-text budget (hadron-internal#115), so every alias still reaches
+// the ref check. The shapes past the budget are in urnTextBudget115.test.ts.
+const ALIASES = 40;
 const SUFFIX_REPEATS = 10_000;
 const TIME_BUDGET_MS = 5000;
 const ABORT_MS = 20_000;

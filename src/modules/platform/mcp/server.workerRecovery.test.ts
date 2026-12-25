@@ -68,7 +68,7 @@ beforeEach(async () => {
 
 /** A user caller with an active-App selection — the ordinary MCP shape. */
 function hybridAuth(userId = user.id): AuthContext {
-  return { userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /**
@@ -77,12 +77,12 @@ function hybridAuth(userId = user.id): AuthContext {
  * 400-vs-404 — this is the state #1005 was filed about).
  */
 function reconnectedAuth(userId = user.id): AuthContext {
-  return { userId, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /** A pure App-key principal — a credential, no user identity. */
 function appKeyAuth(): AuthContext {
-  return { appId: app.id, roles: [] };
+  return { workerCredential: null, appId: app.id, roles: [] };
 }
 
 const worker = (name: string, slug: string, extra: Record<string, unknown> = {}) =>

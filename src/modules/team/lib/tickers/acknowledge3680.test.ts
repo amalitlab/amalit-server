@@ -63,7 +63,7 @@ async function ticker(over: Record<string, unknown> = {}) {
   await db.tickerSubscription.create({ data: { tickerId: t.id, workerId: worker.id } });
   return t;
 }
-const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
 const proof = (tickerId: string, k: number, issuedAt: number) => signWakeProof({
   v: 3, kind: 'wake-proof', appId: app.id, workerId: worker.id, requester: { userId: user.id },
   channels: [], ticks: [{ tickerId, k }], tasks: [], exempt: false, issuedAt, wakeKey: `w-${tickerId}-${k}-${issuedAt}`,

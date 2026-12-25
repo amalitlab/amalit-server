@@ -15,7 +15,7 @@ let admin: { id: string };
 let memory: { id: string };
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 beforeEach(async () => {

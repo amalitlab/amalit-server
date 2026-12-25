@@ -35,7 +35,7 @@ async function people() {
 
 /** An ordinary person's unbound sign-in JWT context: no platform role. */
 const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
-  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+  ({ workerCredential: null, db, userId, roles: ['READER'], signInCredential: true, ...extra });
 const begin = (ctx: AuthRequest, source: string, target: string) =>
   orgMutations.beginMergeUsersConsent({}, { source, target }, ctx);
 const freshLogin = async (proof: string, userId: string, at?: number): Promise<AuthRequest> => {
@@ -73,7 +73,7 @@ describe('#8145 either account holder starts a merge without a platform role', (
 
   it('the library admits a holder as requester under its locks', async () => {
     const p = await people();
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.target.id, transportRateIdentity({ userId: p.target.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.target.id, transportRateIdentity({ workerCredential: null, userId: p.target.id })))
       .resolves.toMatchObject({ proof: expect.any(String) });
   });
 });
@@ -124,13 +124,13 @@ describe('#8145 every refusal stays', () => {
 
   it('the library refuses a requester who is neither a party nor a platform admin, a deleted platform admin and a deleted holder, under its locks', async () => {
     const p = await people();
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.outsider.id, transportRateIdentity({ userId: p.outsider.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.outsider.id, transportRateIdentity({ workerCredential: null, userId: p.outsider.id })))
       .rejects.toMatchObject(consentRequired);
     await db.user.update({ where: { id: p.admin.id }, data: { deletedAt: new Date() } });
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.admin.id, transportRateIdentity({ userId: p.admin.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.admin.id, transportRateIdentity({ workerCredential: null, userId: p.admin.id })))
       .rejects.toMatchObject(consentRequired);
     await db.user.update({ where: { id: p.source.id }, data: { deletedAt: new Date() } });
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.source.id, transportRateIdentity({ userId: p.source.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.source.id, transportRateIdentity({ workerCredential: null, userId: p.source.id })))
       .rejects.toMatchObject(consentRequired);
     expect(await db.userMergeConsent.count()).toBe(0);
   });
@@ -170,7 +170,7 @@ describe('#8145 execution (QYI A): whoever started it executes it, and no one el
     return { ...p, proof };
   }
 
-  it('the holder who started it executes without a platform role (was: refused FORBIDDEN before QYI A)', async () => {
+  it('the holder who started it executes without a platform role', async () => {
     const p = await approvedByBoth();
     await expect(orgMutations.mergeUsers({}, { input: { source: p.source.id, target: p.target.id, consentProof: p.proof } }, person(p.source.id)))
       .resolves.toMatchObject({ id: p.target.id });
@@ -198,7 +198,7 @@ describe('#8292 a begin by a caller who is no platform admin is charged before a
     return rows.reduce((m, r) => (r.used > m ? r.used : m), 0n);
   };
   const IP = '203.0.113.81';
-  const holder = (userId: string) => person(userId, { limiterIdentity: transportRateIdentity({ userId }, IP) });
+  const holder = (userId: string) => person(userId, { limiterIdentity: transportRateIdentity({ workerCredential: null, userId }, IP) });
 
   it('a holder probing a ref that names no account is charged as a hit is', async () => {
     const p = await people();
@@ -234,9 +234,9 @@ describe('#8292 a begin by a caller who is no platform admin is charged before a
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-// #8292 BLIND P3 (Axel): the platform admin's path, which this PR keeps as on main.
-describe('#8292 a platform admin keeps the path it had', () => {
-  it('a platform admin naming a missing account gets the ref error it saw on main, and nothing is written', async () => {
+// #8292 BLIND P3 (Axel): the platform admin's path, whose begin keeps its own ref errors and its single charge.
+describe('#8292 a platform admin begin path', () => {
+  it('a platform admin naming a missing account gets the ref error, and nothing is written', async () => {
     const p = await people();
     await expect(begin(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, 'hrn:user:no-such-person')).rejects.toBeInstanceOf(UserNotFoundError);
     expect(await db.userMergeConsent.count()).toBe(0);
@@ -249,11 +249,11 @@ describe('#8292 a platform admin keeps the path it had', () => {
     expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id });
   });
 
-  it('a platform admin is charged once per begin, as on main', async () => {
+  it('a platform admin is charged once per begin', async () => {
     const p = await people();
     await assertRateReadiness(db);
     await withinOneRateWindow(db, 'CREDENTIALS');
-    await begin(person(p.admin.id, { roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ userId: p.admin.id }, '203.0.113.82') }), p.source.id, p.target.id);
+    await begin(person(p.admin.id, { roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ workerCredential: null, userId: p.admin.id }, '203.0.113.82') }), p.source.id, p.target.id);
     const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'principal' }, select: { used: true } });
     expect(rows.reduce((m, r) => (r.used > m ? r.used : m), 0n)).toBe(1n);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);

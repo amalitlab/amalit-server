@@ -14,7 +14,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { assertRoleWritersForNodes, RoleWriterLevelError } from '../../../lib/nodeRoleWriters.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 // Pass-through spy on the bulk writer-level check, so a test can tell that a door CALLED it (blind review, #4613): with the
 // OWNER level built, no supported level separates a managing caller from the extraction gate, so the call itself is the pin.
@@ -31,7 +31,7 @@ let contrib: { id: string };
 let reader: { id: string };
 let platform: { id: string };
 
-const as = (u: { id: string }, roles: Context['roles'] = []): Context => ({ db, userId: u.id, roles, clientId: `user:${u.id}` });
+const as = (u: { id: string }, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId: u.id, roles, clientId: `user:${u.id}` });
 const REFUSED = 'ROLE_WRITER_LEVEL_REQUIRED';
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -215,7 +215,7 @@ describe('every writer path honors the level (the inventory)', () => {
 
   it('MCP amalit_update_node and amalit_create_node (inline writers)', async () => {
     await node('p1', { role: 'policy' });
-    const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+    const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
     const refused = await mcp(contrib).callToolText('amalit_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'mcp edit' });
     expect(refused).toContain('role_writer_level_required');
     expect((await state('p1'))!.content).toBe('body');
@@ -352,14 +352,17 @@ describe('races (acceptance 3): the write is judged on the committed rulebook an
     const holding = new Promise<void>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
+    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await lockMemoryConfigExclusive(tx, memoryId);
       held();
       await gate;
     }, { timeout: 15_000 });
     await holding;
     const pending = code(update(admin, 'p1', { content: 'by a revoked admin' }));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: orgId, userId: admin.id } },
       data: { role: 'CONTRIBUTOR' },

@@ -61,7 +61,7 @@ async function waitForReads(ids: string[]): Promise<void> {
 const Q = resolvers.Query as any;
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 let org: { id: string; urn: string };
 let member: { id: string };
@@ -112,7 +112,7 @@ it('#1189 drains the MCP action-run writer before cleanDb deletes its FK parents
   let done = false;
   const firstDelete = vi.spyOn(db.pendingLoginState, 'deleteMany');
   try {
-    const server = createTestableMcpServer({ userId: member.id, roles: ['READER'], clientId: `user:${member.id}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: member.id, roles: ['READER'], clientId: `user:${member.id}` });
     await server.callToolText('amalit_run_action', { urn: `hrn:node:${mem.urn}:${action.loc}`, args: { subject: 'cleanup boundary' } });
     await entered;
     await waitForReads([action.id, dep.id]);

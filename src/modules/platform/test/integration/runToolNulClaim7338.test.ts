@@ -35,7 +35,7 @@ beforeEach(async () => {
   });
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'free', name: 'free', content: 'body' } });
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'governed', name: 'governed', content: 'body', role: 'guide' } });
-  const principal = { db, roles: [], userId } as Context;
+  const principal = { workerCredential: null, db, roles: [], userId } as Context;
   run = { principal, db, run: { id: 'run', organizationId: org.id } } as unknown as RunToolContext;
 });
 

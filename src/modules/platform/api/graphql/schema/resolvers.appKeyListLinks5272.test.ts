@@ -123,7 +123,7 @@ describe('#5272 GraphQL memories for a pure App key lists what its grants let it
 
   it('a key without the grant:read scope lists only the Agent memory, on both list surfaces', async () => {
     const bare = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'b' } })).id;
-    const auth = { appId: app.id, appKeyId: bare, roles: [], clientId: `app:${app.id}` } as AuthContext;
+    const auth = { workerCredential: null, appId: app.id, appKeyId: bare, roles: [], clientId: `app:${app.id}` } as AuthContext;
     expect((await list({ db, ...auth } as unknown as Context)).ids).toEqual([agentMemory.id]);
     expect([...(await getMemoryAccess(db as never, auth)).keys()]).toEqual([agentMemory.id]);
   });
