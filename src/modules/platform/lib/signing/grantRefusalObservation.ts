@@ -33,7 +33,7 @@ export async function recordGrantRefusalObservation(db: PrismaClient, observatio
   } catch (error) {
     // Optional observability only: never turn this into an eligibility decision, expose identifiers, or print DB errors.
     // #4610: one low-cardinality class, so a routine lock timeout (55P03) is told apart from a permanent fault.
-    console.warn('grant.signing.refusal_observation_failed', { errorClass: observationFailureClass(error) });
+    console.warn('grant.signing.refusal_observation_failed', { errorClass: driverErrorClass(error) });
   }
 }
 
@@ -41,13 +41,15 @@ const SQLSTATE = /^[0-9A-Z]{5}$/;
 const PRISMA_CODE = /^P[0-9]{4}$/;
 
 /**
- * #4610: the class of an observer failure, from a closed shape only: `sqlstate:<SQLSTATE>` when PostgreSQL's code
+ * #4610: the class of a database-driver failure, from a closed shape only: `sqlstate:<SQLSTATE>` when PostgreSQL's code
  * reached Prisma's `meta.code`, else `prisma:<Pnnnn>`, else `other`. Never the message, the SQL, or any value that could
  * carry a key, a signer, a request or a grant identifier; anything outside the two code shapes collapses to `other`.
- * Assumes the error comes from this file's own Prisma transaction, so `meta.code` is PostgreSQL's SQLSTATE as the driver
- * reported it, not caller-supplied metadata; even if it were not, five characters of [0-9A-Z] cannot hold an identifier.
+ * Written for this file's own Prisma transaction, where `meta.code` is PostgreSQL's SQLSTATE as the driver reported it;
+ * the ceremony routes' failure class (grantSigningCeremonyRoutes.ts, #8368) applies it to any error, which is safe
+ * because five characters of [0-9A-Z], or `P` and four digits, cannot hold an identifier whatever their source.
+ * (Named `observationFailureClass` until #8406, which shared it with the routes.)
  */
-export function observationFailureClass(error: unknown): string {
+export function driverErrorClass(error: unknown): string {
   if (typeof error !== 'object' || error === null) return 'other';
   const { code, meta } = error as { code?: unknown; meta?: unknown };
   const state = typeof meta === 'object' && meta !== null ? (meta as { code?: unknown }).code : undefined;

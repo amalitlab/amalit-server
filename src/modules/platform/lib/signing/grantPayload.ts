@@ -18,9 +18,13 @@ import { isGrantToken } from '../grants/terms.js';
 import { UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
 
 export const GRANT_SIGNATURE_PAYLOAD_V1 = 'hadron-grant-signature-v1';
-export type GrantSignaturePayloadVersion = typeof GRANT_SIGNATURE_PAYLOAD_V1;
+/** #8231: the same v1 under a second prefix; verified and rebuilt, not yet signed (Holger, QYE B). */
+export const GRANT_SIGNATURE_PAYLOAD_V1_AMALIT = 'amalit-grant-signature-v1';
+/** The closed list of tags a verifier accepts for a one-grant payload. Any other tag is refused. */
+export const ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS: readonly string[] = [GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT];
+export type GrantSignaturePayloadVersion = typeof GRANT_SIGNATURE_PAYLOAD_V1 | typeof GRANT_SIGNATURE_PAYLOAD_V1_AMALIT;
 
-/** The grant payload version new grant signing requests pin. */
+/** The grant payload version new grant signing requests pin: still `hadron-*` until the signing flip. */
 export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V1;
 
 export interface GrantSignaturePayloadInput {
@@ -35,7 +39,7 @@ export interface GrantSignaturePayloadInput {
 
 /** The exact payload bytes for `version` (cor:acl:140:09). A bad line is refused, never repaired. */
 export function grantSignaturePayloadBytes(version: string, input: GrantSignaturePayloadInput): Buffer {
-  if (version !== GRANT_SIGNATURE_PAYLOAD_V1) throw new UnsupportedSignaturePayloadError(version);
+  if (!ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS.includes(version)) throw new UnsupportedSignaturePayloadError(version);
   if (!isGrantToken(input.grantId)) {
     throw new Error('grant id must be one token');
   }
@@ -45,6 +49,6 @@ export function grantSignaturePayloadBytes(version: string, input: GrantSignatur
   if (!/^[0-9a-f]{64}$/.test(input.termsHash)) throw new Error('terms hash must be 64 lowercase hex');
   if (!/^[A-Za-z0-9_-]{22}$/.test(input.requestId)) throw new Error('request id must be 22 unpadded base64url characters');
   return Buffer.from(
-    `${GRANT_SIGNATURE_PAYLOAD_V1}\ngrant ${input.grantId}\nversion ${input.recordVersion}\n`
+    `${version}\ngrant ${input.grantId}\nversion ${input.recordVersion}\n`
     + `terms-hash ${input.termsHash}\nrequest ${input.requestId}\n`, 'utf8');
 }

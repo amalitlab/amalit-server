@@ -20,9 +20,13 @@ import { isGrantToken } from '../grants/terms.js';
 import { UnsupportedSignaturePayloadError } from '../../../core/lib/signing/payload.js';
 
 export const GRANT_SELECTION_PAYLOAD_V1 = 'hadron-grant-selection-signature-v1';
-export type GrantSelectionPayloadVersion = typeof GRANT_SELECTION_PAYLOAD_V1;
+/** #8231: the same v1 under a second prefix; verified and rebuilt, not yet signed (Holger, QYE B). */
+export const GRANT_SELECTION_PAYLOAD_V1_AMALIT = 'amalit-grant-selection-signature-v1';
+/** The closed list of tags a verifier accepts for a selection payload. Any other tag is refused. */
+export const ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS: readonly string[] = [GRANT_SELECTION_PAYLOAD_V1, GRANT_SELECTION_PAYLOAD_V1_AMALIT];
+export type GrantSelectionPayloadVersion = typeof GRANT_SELECTION_PAYLOAD_V1 | typeof GRANT_SELECTION_PAYLOAD_V1_AMALIT;
 
-/** The selection payload version new selection requests pin. */
+/** The selection payload version new selection requests pin: still `hadron-*` until the signing flip. */
 export const CURRENT_GRANT_SELECTION_PAYLOAD_VERSION: GrantSelectionPayloadVersion = GRANT_SELECTION_PAYLOAD_V1;
 
 /** The most grants one selection holds (cor:acl:140:09; Decided, Holger, 2026-11-24, hadron-server#5001). */
@@ -49,7 +53,7 @@ export function sortedSelectionItems<T extends { grantId: string }>(items: reado
 
 /** The exact payload bytes for `version` (cor:acl:140:09). A bad line is refused, never repaired. */
 export function grantSelectionPayloadBytes(version: string, input: GrantSelectionPayloadInput): Buffer {
-  if (version !== GRANT_SELECTION_PAYLOAD_V1) throw new UnsupportedSignaturePayloadError(version);
+  if (!ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS.includes(version)) throw new UnsupportedSignaturePayloadError(version);
   if (typeof input.selectionId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(input.selectionId)) {
     throw new Error('selection id must be 22 unpadded base64url characters');
   }
@@ -65,5 +69,5 @@ export function grantSelectionPayloadBytes(version: string, input: GrantSelectio
   }
   const lines = sortedSelectionItems(input.items)
     .map((i) => `grant ${i.grantId}\nversion ${i.recordVersion}\nterms-hash ${i.termsHash}\n`).join('');
-  return Buffer.from(`${GRANT_SELECTION_PAYLOAD_V1}\nselection ${input.selectionId}\n${lines}`, 'utf8');
+  return Buffer.from(`${version}\nselection ${input.selectionId}\n${lines}`, 'utf8');
 }

@@ -24,6 +24,10 @@ import { createHash } from 'node:crypto';
 import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 
 export const GRANT_TERMS_V1 = 'hadron-grant-terms-v1';
+/** #8231: the same terms document under a second prefix; hashes under it are accepted, none is made yet (QYE B). */
+export const GRANT_TERMS_V1_AMALIT = 'amalit-grant-terms-v1';
+/** The closed list of terms tags. Any other tag is refused. */
+export const ACCEPTED_GRANT_TERMS_VERSIONS: readonly string[] = [GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT];
 
 export const GRANT_HOLDER_KINDS = ['user', 'agent', 'worker', 'app'] as const;
 export type GrantHolderKind = (typeof GRANT_HOLDER_KINDS)[number];
@@ -187,12 +191,13 @@ function reasonLine(reason: unknown): string {
 }
 
 /** The exact `hadron-grant-terms-v1` bytes (cor:acl:140:09). Every line is judged before any is written. */
-export function grantTermsBytes(terms: GrantTerms): Buffer {
+export function grantTermsBytes(terms: GrantTerms, tag: string = GRANT_TERMS_V1): Buffer {
+  if (!ACCEPTED_GRANT_TERMS_VERSIONS.includes(tag)) throw new Error(`grant terms tag ${tag} is not supported by this server`);
   if (!terms.holder || !(GRANT_HOLDER_KINDS as readonly string[]).includes(terms.holder.kind)) {
     throw new GrantTermsError('BAD_HOLDER', 'grant terms: holder kind must be user, agent, worker or app');
   }
   const lines = [
-    GRANT_TERMS_V1,
+    tag,
     `app ${token('app', terms.appId)}`,
     `holder ${terms.holder.kind} ${token('holder id', terms.holder.id)}`,
     `action ${token('action', terms.action)}`,
@@ -206,6 +211,25 @@ export function grantTermsBytes(terms: GrantTerms): Buffer {
 }
 
 /** The terms hash: SHA-256 of the terms bytes, as 64 lowercase hex. */
-export function grantTermsHash(terms: GrantTerms): string {
-  return createHash('sha256').update(grantTermsBytes(terms)).digest('hex');
+export function grantTermsHash(terms: GrantTerms, tag: string = GRANT_TERMS_V1): string {
+  return createHash('sha256').update(grantTermsBytes(terms, tag)).digest('hex');
+}
+
+/**
+ * The terms tag a payload tag implies (#8231, BLIND P2-2): the same prefix. A `hadron-*` payload pairs with
+ * `hadron-grant-terms-v1` and an `amalit-*` payload with `amalit-grant-terms-v1`; a mixed pair is not accepted, so a pin
+ * means one thing. Null for a tag that is neither.
+ */
+export function termsTagForPayload(payloadVersion: string): string | null {
+  // From the closed payload lists (grantPayload.ts, grantSelectionPayload.ts), never by prefix: a tag no verifier accepts implies
+  // no terms tag. The strings are written out because those files import this one; a pin compares them with the lists.
+  if (payloadVersion === 'hadron-grant-signature-v1' || payloadVersion === 'hadron-grant-selection-signature-v1') return GRANT_TERMS_V1;
+  if (payloadVersion === 'amalit-grant-signature-v1' || payloadVersion === 'amalit-grant-selection-signature-v1') return GRANT_TERMS_V1_AMALIT;
+  return null;
+}
+
+/** The terms hash a request or record with this payload tag pins, or null when the tag implies no terms tag. */
+export function grantTermsHashForPayload(terms: GrantTerms, payloadVersion: string): string | null {
+  const tag = termsTagForPayload(payloadVersion);
+  return tag === null ? null : grantTermsHash(terms, tag);
 }

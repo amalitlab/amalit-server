@@ -31,7 +31,7 @@ const plain: Scope = (fn) => fn();
 /** `prepare` writes the rows a principal stands on (for the account holder `holderId`) and returns its extra context. */
 interface Principal { label: string; extra: Partial<AuthRequest>; scope?: Scope; prepare?: (holderId: string) => Promise<Partial<AuthRequest>> }
 
-/** BLIND P3 (Andi): a session row bound to a worker the holder holds, so the pin does not rest on a dangling session id. */
+/** A session row bound to a worker the holder holds, so the pin does not rest on a dangling session id. */
 async function workerSession(holderId: string): Promise<Partial<AuthRequest>> {
   const o = await db.organization.create({ data: { id: generateId(), name: 'M8394 Org', urn: `m8394-${generateId()}.test` } });
   const app = await db.app.create({ data: { organizationId: o.id, name: 'M8394 App', urn: `${o.urn}:app` } });
@@ -39,6 +39,13 @@ async function workerSession(holderId: string): Promise<Partial<AuthRequest>> {
   const worker = await db.worker.create({ data: { appId: app.id, agentId: agent.id, name: 'M8394 Worker', slug: 'm8394-worker',
     heldByUserId: holderId, signature: '', trailer: '' } });
   const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: holderId, tool: 'vitest' } });
+  return { sessionId: session.id };
+}
+
+/** A session row with NO worker, held by the account holder: the credential is bound to a real session, but not to a worker. */
+async function workerlessSession(holderId: string): Promise<Partial<AuthRequest>> {
+  const session = await db.session.create({ data: { id: generateId(), userId: holderId, tool: 'vitest' } });
+  expect(session.workerId).toBeNull();
   return { sessionId: session.id };
 }
 
@@ -58,6 +65,7 @@ const PRINCIPALS: Principal[] = [
   { label: 'an App key', extra: { appId: 'm8394-app', appKeyId: 'm8394-app-key' } as Partial<AuthRequest> },
   { label: 'a session-bound credential', extra: { sessionId: 'm8394-session' } },
   { label: 'a worker-bound session, with its session row', extra: {}, prepare: workerSession },
+  { label: 'a session-bound credential on a real session row with no worker', extra: {}, prepare: workerlessSession },
   { label: 'an impersonation', extra: { impersonation } },
   { label: 'no user', extra: { userId: undefined } },
   { label: 'a refused session binding', extra: { sessionBindingRefused: true } as Partial<AuthRequest> },
@@ -170,7 +178,7 @@ describe('#8394 item 1: org support, answers as on main', () => {
     ['an org ADMIN whose own membership is revoked', async (t: Awaited<ReturnType<typeof trio>>) => {
       await org([[t.support.id, 'ADMIN', 'revoked'], [t.source.id, 'READER'], [t.target.id, 'READER']]);
     }],
-    ['a caller in none of the orgs, while another user is ADMIN of an org both accounts are in (LOCAL P2, Antonio)', async (t: Awaited<ReturnType<typeof trio>>) => {
+    ['a caller in none of the orgs, while another user is ADMIN of an org both accounts are in', async (t: Awaited<ReturnType<typeof trio>>) => {
       const admin = await db.user.create({ data: { handle: 'm8394-other-admin' } });
       await org([[admin.id, 'OWNER'], [t.source.id, 'READER'], [t.target.id, 'READER']]);
     }],
@@ -230,7 +238,7 @@ describe('#8394 item 1: org support costs one statement, however many orgs the t
     let answer: boolean | undefined;
     expect(await statements(async () => { answer = await isMergeOrgSupport(logged, t.support.id, t.source.id, t.target.id); })).toBe(1);
     expect(answer).toBe(admitted);
-    // BLIND P2 (Andi): one statement is also what the old load-every-membership findMany sent; what changed is that the
+    // One statement is also what the old load-every-membership findMany sent; what changed is that the
     // database is asked for one org, not every membership of the three. The statement asks for one row.
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatch(/\bLIMIT\b/i);

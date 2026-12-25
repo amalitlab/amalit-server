@@ -44,6 +44,9 @@ import { SUBSCRIBABLE_ALARM_TYPES } from './alarmWords.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
+/** #6571: the handle of the daily-budget alarm's task reason. The budget-spent exemption (`dueWakes.ts`) matches on it. */
+export const WAKE_BUDGET_ALARM_HANDLE = 'WAKEBUDGET';
+
 export type TaskWakeEvent = 'ASSIGNED' | 'REASSIGNED' | 'MATCHED' | 'CHILD_FINISHED' | 'CHILD_CANCELLED' | 'ALARM' | 'END_SESSION' | 'ANSWERED' | 'REJECTED' | 'EVENT';
 
 /** One event a worker is due a wake for. `chainIndex` is 0 except for an alarm's woken position. */
@@ -291,7 +294,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
     // it is an ordinary alarm, due until delivered or acknowledged. Words only: the nudge names no worker or ticker.
     db.$queryRaw<(Row & { chainIndex: number })[]>(Prisma.sql`
       SELECT (e.chain -> s.chain_index ->> 'workerId') AS "workerId", e.id AS "taskId", e.id AS "eventId", e.type,
-             'The daily wake budget is spent' AS title, 'WAKEBUDGET' AS handle, e.created_at AS at, s.chain_index AS "chainIndex"
+             'The daily wake budget is spent' AS title, ${WAKE_BUDGET_ALARM_HANDLE}::text AS handle, e.created_at AS at, s.chain_index AS "chainIndex"
       FROM agent_team_events e
       JOIN agent_team_alarm_schedule s ON s.event_id = e.id AND s.woken_at IS NOT NULL
       JOIN workers w ON w.id = (e.chain -> s.chain_index ->> 'workerId') AND w.app_id = e.app_id
@@ -418,7 +421,7 @@ export async function pendingSubscribedAlarmWakes(
                 WHEN e.type = 'alarm.stale-sweep' THEN 'A host stopped reporting'
                 WHEN e.type = 'alarm.host-delivery' THEN 'A host stopped delivering wakes and chat' END AS title,
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.handle}::text`), ' ')}
-                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = ${WAKE_BUDGET_EVENT_TYPE} THEN 'WAKEBUDGET' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP'
+                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = ${WAKE_BUDGET_EVENT_TYPE} THEN ${WAKE_BUDGET_ALARM_HANDLE}::text WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP'
                 WHEN e.type = 'alarm.host-delivery' THEN 'HOSTDELIVERY' END AS handle,
            e.created_at AS at, e.episode_start AS "episodeStart"
     FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)

@@ -85,12 +85,12 @@ const statusOf = async (grantId: string) => {
 };
 
 /** The terms hash of the row as stored, the way the ceremony computes it. */
-async function rowTermsHash(grantId: string): Promise<string> {
+async function rowTermsHash(grantId: string, termsTag?: string): Promise<string> {
   const g = await db.grant.findUniqueOrThrow({ where: { id: grantId } });
   return grantTermsHash(grantTermsFromRow({
     appId: g.appId, userId: g.userId, agentId: g.agentId, workerId: g.workerId, granteeAppId: g.granteeAppId,
     action: g.action, values: g.values, startsAt: g.startsAt, expiresAt: g.expiresAt, maxUses: g.maxUses, reason: g.reason,
-  }));
+  }), termsTag);
 }
 
 interface Signed { g: string; r: string; s: string; passkeyId: string; termsHash: string }
@@ -100,22 +100,23 @@ interface Signed { g: string; r: string; s: string; passkeyId: string; termsHash
  * payload of the record's pins. `pinHash` signs (validly) over a terms hash other than the row's; `activate` activates it
  * through the guard's arm (the signer becomes the issuer).
  */
-async function signGrant(opts: { activate?: boolean; firstWindow?: boolean; pinHash?: string; signer?: string } = {}): Promise<Signed> {
+async function signGrant(opts: { activate?: boolean; firstWindow?: boolean; pinHash?: string; signer?: string; payloadVersion?: string; termsTag?: string } = {}): Promise<Signed> {
   const signer = opts.signer ?? w.user2Id;
   const g = await insertGrant(w, { user_id: null, worker_id: w.workerId });
-  const termsHash = opts.pinHash ?? await rowTermsHash(g);
+  const termsHash = opts.pinHash ?? await rowTermsHash(g, opts.termsTag);
+  const pv = opts.payloadVersion ?? GRANT_SIGNATURE_PAYLOAD_V1;
   const r = newSigningRequestId();
   await exec(`INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at)
-    VALUES ($1, $2, 1, $3, $4, $5, ${DB_NOW}, ${DB_NOW} + interval '1 hour')`, r, g, termsHash, GRANT_SIGNATURE_PAYLOAD_V1, w.userId);
+    VALUES ($1, $2, 1, $3, $4, $5, ${DB_NOW}, ${DB_NOW} + interval '1 hour')`, r, g, termsHash, pv, w.userId);
   const key = softPasskey();
   const passkeyId = await insertSoftPasskey(db, signer, key, { rpId: RP, firstWindow: opts.firstWindow, label: 'Signer key' });
-  const payload = grantSignaturePayloadBytes(GRANT_SIGNATURE_PAYLOAD_V1, { grantId: g, recordVersion: 1, termsHash, requestId: r });
+  const payload = grantSignaturePayloadBytes(pv, { grantId: g, recordVersion: 1, termsHash, requestId: r });
   const a = key.assert({ payload, origin: ORIGIN, rpId: RP });
   const s = generateId();
   await exec(`INSERT INTO grant_signatures (id, grant_id, signing_request_id, signer_id, passkey_credential_id, version, terms_hash,
       holder_kind, holder_id, payload_version, rp_id, authenticator_data, client_data_json, signature)
     VALUES ($1, $2, $3, $4, $5, 1, $6, 'worker', $7, $8, $9, $10, $11, $12)`,
-  s, g, r, signer, passkeyId, termsHash, w.workerId, GRANT_SIGNATURE_PAYLOAD_V1, RP, a.authenticatorData, a.clientDataJson, a.signature);
+  s, g, r, signer, passkeyId, termsHash, w.workerId, pv, RP, a.authenticatorData, a.clientDataJson, a.signature);
   await exec(`UPDATE grant_signing_requests SET state = 'completed' WHERE id = $1`, r);
   if (opts.activate ?? true) {
     await exec(`UPDATE grants SET activated_at = ${DB_NOW}, verification_kind = 'passkey', verified_by = $2, signature_id = $3 WHERE id = $1`,
@@ -187,6 +188,18 @@ describe('S1: every grant read shows its signature state, re-verified on read', 
     expect((await statusOf(g)).state).toBe('CURRENT');
     await forge(s, 'terms_hash = $2', 'c'.repeat(64));
     expect(await statusOf(g)).toEqual({ state: null, signatures: [], integrityProblems: 1 });
+  });
+
+  it('#8231: a record signed under the amalit payload tag with the amalit terms hash reads CURRENT; a mixed pair reads EARLIER', async () => {
+    const amalit = await signGrant({ payloadVersion: 'amalit-grant-signature-v1', termsTag: 'amalit-grant-terms-v1' });
+    const ok = await statusOf(amalit.g);
+    expect(ok.integrityProblems).toBe(0);
+    expect(ok.state).toBe('CURRENT');
+    expect(ok.signatures[0]).toMatchObject({ payloadVersion: 'amalit-grant-signature-v1' });
+    const hadronOverAmalitTerms = await signGrant({ activate: false, payloadVersion: 'hadron-grant-signature-v1', termsTag: 'amalit-grant-terms-v1' });
+    expect((await statusOf(hadronOverAmalitTerms.g)).state).toBe('EARLIER');
+    const amalitOverHadronTerms = await signGrant({ activate: false, payloadVersion: 'amalit-grant-signature-v1', termsTag: 'hadron-grant-terms-v1' });
+    expect((await statusOf(amalitOverHadronTerms.g)).state).toBe('EARLIER');
   });
 
   it('a record that verifies over terms other than the row\'s reads EARLIER (not current)', async () => {
