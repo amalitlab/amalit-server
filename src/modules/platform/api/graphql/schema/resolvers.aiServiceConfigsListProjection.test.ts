@@ -1,7 +1,7 @@
 /**
  * hadron-internal#38 (QZE = B): the owner-class projection of the unfiltered `aiServiceConfigs` list (the platform-only
  * cross-owner view). A personal-owned Agent's row answers `hasApiKey` and no `apiKeyPreview`, as `Agent.aiApiKeyPreview` and
- * the point query do; every other row is unchanged. User-owned App rows are out of scope (cor:dmo:050:10 is open).
+ * the point query do; every other row is unchanged.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
