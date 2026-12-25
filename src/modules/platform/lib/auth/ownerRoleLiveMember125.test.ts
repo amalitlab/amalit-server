@@ -5,7 +5,8 @@
  * pinned here once more; the read-time half is what these pins are red for: an owner row whose holder is no longer a
  * live member (a row older than the write-time check, or one a departure did not reach) must not authorize.
  *
- * Readers pinned: `managesApp`, `managesAppBatch`, `appManagerUserIds` and the question-log gate (`createQuestionLog`). The
+ * Readers pinned here: `managesApp`, `managesAppBatch`, `appManagerUserIds` and the question-log gate (`createQuestionLog`); the
+ * App read surfaces (member-only view, apps list, install lists) are pinned in resolvers.orgAppMemberRead5761.test.ts. The
  * owner arm of `listableInstallMemoryIds` and the login candidates go through the same two predicates but have no pin of
  * their own: a legacy owner is still an App participant, so the install-memory listing reaches them by that arm (a pin
  * written against the owner arm passed with the old predicate restored), and the login candidates are not reachable from
@@ -30,7 +31,7 @@ let admin: string, member: string, legacy: string, stranger: string, userOwner: 
 let memoryId: string;
 
 const appRow = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true } });
-const manages = async (userId: string, id = appId) => managesApp({ db, userId, roles: ['READER'] }, await appRow(id));
+const manages = async (userId: string, id = appId) => managesApp({ db, userId, roles: ['READER'], workerCredential: null }, await appRow(id));
 const roleOf = async (id: string, userId: string) => (await db.appMember.findUnique({ where: { appId_userId: { appId: id, userId } } }))?.role ?? null;
 const join = (userId: string, organizationId = orgId) =>
   db.orgMember.upsert({
@@ -105,7 +106,7 @@ describe('managesApp (single)', () => {
 
 describe('managesAppBatch (App.viewerManages)', () => {
   const batch = async (userId: string, ids: string[]) =>
-    managesAppBatch({ db, userId, roles: ['READER'] }, await Promise.all(ids.map(appRow)));
+    managesAppBatch({ db, userId, roles: ['READER'], workerCredential: null }, await Promise.all(ids.map(appRow)));
 
   it('answers each App on its own: the legacy owner is refused on the organization\'s Apps and admitted on the other cases', async () => {
     const got = await batch(legacy, [appId, app2Id, otherOrgAppId, userAppId]);
@@ -170,7 +171,7 @@ describe('a removal racing a manage call', () => {
     const checkedP = new Promise<void>((r) => { checked = r; });
     const check = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${appId} AND user_id = ${member} FOR SHARE`;
-      const ok = await managesApp({ db: tx as never, userId: member, roles: ['READER'] }, await appRow(appId));
+      const ok = await managesApp({ db: tx as never, userId: member, roles: ['READER'], workerCredential: null }, await appRow(appId));
       checked();
       await hold;
       return ok;

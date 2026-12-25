@@ -5,13 +5,14 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and an App is `platform`'s. The App helpers the memory layer's own gates still call stay in that file for now.
  */
-import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { log } from '../../../../../shared/lib/log/index.js';
+import { ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
@@ -90,16 +91,23 @@ export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
 }
 
 /**
- * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role
- * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
+ * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role,
+ * which on an organization's App counts only for a live member of it ({@link ownerRoleOfPerson}, hadron-internal#125).
+ * The prefilter of the inverse install lists.
  */
 export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ...liveOrgAppWhere(), members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
+  return { ...liveOrgAppWhere(), members: { some: ownerRoleOfPerson(userId) } };
 }
 
-/** #5761 (cor:dmo:050:12): is the caller an OWNER-role member of this live organization's App (a manager, in the organization or not)? */
-export function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
-  return orgAppMemberRow(ctx, app, APP_OWNER_MEMBER_ROLE);
+/** #5761 (cor:dmo:050:12): does the caller hold an owner role that counts on this live organization's App ({@link ownerRoleOfPerson})? */
+export async function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
+  const member = await ctx.db.appMember.findFirst({
+    where: { appId: app.id, ...ownerRoleOfPerson(ctx.userId), app: { deletedAt: null, ...liveOrgAppWhere() } },
+    select: { appId: true },
+  });
+  return member !== null;
 }
 
 /**
@@ -217,7 +225,7 @@ export async function appAsItsOwnReadAnswers<T extends { id: string; organizatio
 /** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */
 export function appAdmissionOf(ctx: Context, app: object | null | undefined): AppAdmission | undefined {
   const record = app ? appAdmissions.get(app) : undefined;
-  return record && record.ctx === ctx ? { via: record.via, ownerRoleMember: record.ownerRoleMember } : undefined;
+  return record && record.ctx === ctx ? { via: record.via } : undefined;
 }
 
 /**
@@ -227,8 +235,7 @@ export function appAdmissionOf(ctx: Context, app: object | null | undefined): Ap
  */
 export function memberOnlyFromAdmission(ctx: Context, admission: AppAdmission): boolean {
   if (!ctx.userId || ctx.impersonation) return false;
-  if (admission.via === 'member') return !admission.ownerRoleMember;
-  return false;
+  return admission.via === 'member';
 }
 
 /**

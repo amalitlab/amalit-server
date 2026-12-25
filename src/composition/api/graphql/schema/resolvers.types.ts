@@ -11,6 +11,7 @@ import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDel
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { ownerRoleOfPerson } from '../../../../modules/platform/lib/auth/appManagement.js';
 import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
@@ -422,7 +423,7 @@ export async function filterReadableAppRows<T extends {
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
-  const memberRoleOf = new Map<string, string>(
+  const memberOf = new Set<string>(
     memberIds.length === 0
       ? []
       : (await ctx.db.appMember.findMany({
@@ -433,21 +434,21 @@ export async function filterReadableAppRows<T extends {
             // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
             app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, liveOrgAppWhere()] },
           },
-          select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
-        })).map((m) => [m.appId, m.role] as [string, string]),
+          select: { appId: true },
+        })).map((m) => m.appId),
   );
   const readable = apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
-      return app.ownerUserId === ctx.userId || memberRoleOf.has(app.id);
+      return app.ownerUserId === ctx.userId || memberOf.has(app.id);
     }
     if (app.organizationId === null) return false;
     // #5965: record the arm that admitted this row (one list resolution's own object), so its fields decide without a statement.
-    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false }); return true; }
-    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false }); return true; }
-    if (ctx.impersonation || !ctx.userId || !memberRoleOf.has(app.id)) return false; // #5761
-    recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
+    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform' }); return true; }
+    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization' }); return true; }
+    if (ctx.impersonation || !ctx.userId || !memberOf.has(app.id)) return false; // #5761
+    recordAppAdmission(ctx, app, { via: 'member' });
     return true;
   });
   // hadron-internal#202: the list form of `canReadApp` narrows as it does, for a caller the credential rule narrows.
@@ -582,7 +583,7 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
     : [];
   const ownerRoleOf = candidateIds.length > 0
     ? new Set((await ctx.db.appMember.findMany({
-        where: { userId: ctx.userId!, appId: { in: candidateIds }, role: APP_OWNER_MEMBER_ROLE, app: { deletedAt: null } },
+        where: { appId: { in: candidateIds }, ...ownerRoleOfPerson(ctx.userId!), app: { deletedAt: null } },
         select: { appId: true },
       })).map((m) => m.appId))
     : new Set<string>();

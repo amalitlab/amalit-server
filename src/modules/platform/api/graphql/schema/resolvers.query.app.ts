@@ -17,7 +17,6 @@ import {
   pageArgs,
   requireOrgRole,
   requireAppRead,
-  APP_OWNER_MEMBER_ROLE,
   liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
@@ -134,8 +133,8 @@ async function recordListAppAdmissions(
   const rest: typeof items = [];
   for (const app of items) {
     if (app.ownerUserId !== null || app.organizationId === null || app.deletedAt) continue;
-    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false });
-    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
+    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform' });
+    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization' });
     else rest.push(app);
   }
   if (rest.length === 0) return;
@@ -145,12 +144,11 @@ async function recordListAppAdmissions(
       appId: { in: rest.map((a) => a.id) },
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { appId: true, role: true },
+    select: { appId: true },
   });
-  const roleOf = new Map(rows.map((m) => [m.appId, m.role] as const));
+  const memberOf = new Set(rows.map((m) => m.appId));
   for (const app of rest) {
-    const role = roleOf.get(app.id);
-    if (role !== undefined) recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE });
+    if (memberOf.has(app.id)) recordAppAdmission(ctx, app, { via: 'member' });
   }
 }
 
