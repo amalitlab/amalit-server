@@ -1,12 +1,12 @@
 /**
- * hadron-internal#71: createMemory with a supplied slug, cloneMemory and extractParentNodeToMemory answer an address
- * that a memory already holds with one refusal, MEMORY_NAME_UNAVAILABLE, the same for every holder: the caller's own
+ * hadron-internal#71: createMemory with a supplied slug, cloneMemory, extractParentNodeToMemory and (QACZ = A) the
+ * updateMemory rename answer an address that a memory already holds with one refusal, MEMORY_NAME_UNAVAILABLE, the same for every holder: the caller's own
  * memory, one they can read, one they cannot, and another person's deleted personal or private memory. The message and
  * extensions name no URN, slug, holder or class, nor the slug the caller sent (hrn:node:hadronmemory.com:specs:cor:api:140:03).
  *
  * The full refusal (name, message, extensions) is compared per holder kind and per door, so a door that answers one
- * holder differently fails here. Clone and extract are also pinned for a holder that commits after the door's
- * pre-check read: the insert meets it, and the answer must be the same refusal (as createMemory's #6081 path is).
+ * holder differently fails here. Clone, extract and rename are also pinned for a holder that commits after the door's
+ * pre-check read: the write meets it, and the answer must be the same refusal (as createMemory's #6081 path is).
  *
  * Unchanged and pinned as controls: a derived slug (no `slug`) never refuses (hrn:node:hadronmemory.com:specs:cor:urn:010:01),
  * and a deleted holder the caller may reclaim is still reclaimed.
@@ -81,7 +81,11 @@ const DOORS = {
     const { parent } = await source();
     return M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${ORG}:${slug}` }, as(adminId));
   },
+  updateMemory: async (slug: string) => M.updateMemory({}, { ref: (await mover()).id, urn: slug }, as(adminId)),
 } as const;
+
+/** A memory of the org's that the caller (an ADMIN) may rename. */
+const mover = () => holder(`mover-${generateId().slice(-6).toLowerCase()}`, { class: 'knowledge', visibility: 'ORGANIZATION' });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -154,6 +158,44 @@ describe('hadron-internal#71: a holder that commits after the door\'s pre-check'
       expect(await db.memory.count({ where: { urn: `${ORG}:${slug}` } })).toBe(1);
     });
   }
+});
+
+describe('hadron-internal#71 (QACZ = A): a rename onto an address committed after the locked read', () => {
+  it('updateMemory: the unique violation on the rename write answers the same refusal, and the memory keeps its URN', async () => {
+    const m = await mover();
+    const target = `${ORG}:late-rename`;
+    let fired = false;
+    // The rename reads the target under the memory's row lock; the holder commits from another connection right after
+    // that read, so the rename's own UPDATE meets the unique index (a real P2002, not a stub).
+    const racing = new Proxy(db, {
+      get(t, key, recv) {
+        if (key !== '$transaction') return Reflect.get(t, key, recv);
+        return (fn: (tx: unknown) => unknown, ...rest: unknown[]) => (t.$transaction as any)((tx: any) => fn(new Proxy(tx, {
+          get(tt, k, r) {
+            if (k !== 'memory') return Reflect.get(tt, k, r);
+            return new Proxy(tt.memory, {
+              get(mm, mk, mr) {
+                if (mk !== 'findUnique') return Reflect.get(mm, mk, mr);
+                return async (a: any) => {
+                  const found = await mm.findUnique(a);
+                  if (!fired && a?.where?.urn === target) {
+                    fired = true;
+                    await holder('late-rename', { class: 'private', userId: aliceId });
+                  }
+                  return found;
+                };
+              },
+            });
+          },
+        })), ...rest);
+      },
+    });
+    const r = await refusal(M.updateMemory({}, { ref: m.id, urn: 'late-rename' }, { ...as(adminId), db: racing } as Context));
+    expect(fired).toBe(true);
+    expect(r).toEqual(EXPECTED);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: m.id } })).urn).toBe(m.urn);
+    expect(await db.memory.count({ where: { urn: target } })).toBe(1);
+  });
 });
 
 describe('hadron-internal#71 controls: what does not refuse', () => {
