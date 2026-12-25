@@ -17,6 +17,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 const server = new ApolloServer({ typeDefs, resolvers });
 /** The statements one more system memory may add to a list call (measured: see the PR); a single call costs about 113. */
 const PER_RESOURCE_MAX = 12;
+const COST_TEST_TIMEOUT_MS = 120_000;
 let admin: string;
 const memUrns: string[] = [];
 let logged: import('../../../../../generated/prisma/index.js').PrismaClient;
@@ -86,7 +87,9 @@ describe('#8600 the list form\'s statement count', () => {
     expect((after.data as { effectiveAccesses: unknown[] }).effectiveAccesses).toEqual(answers);
     expect(after.statements).toBeLessThanOrEqual(904);
     expect(after.statements * 4).toBeLessThanOrEqual(before);
-  });
+    // 33 operations of about 200 statements: far past the 5 s default on a shared runner. A timed-out test keeps running, and
+    // its statements would land in the next test's counted windows (CI at 152ec731: 21.25 per resource), so the bound is wide.
+  }, COST_TEST_TIMEOUT_MS);
 
   it('the statements grow by a small constant per resource, not by a single call\'s cost', async () => {
     const half = await listOp(memUrns.slice(0, 16));
@@ -94,5 +97,5 @@ describe('#8600 the list form\'s statement count', () => {
     const perResource = (whole.statements - half.statements) / 16;
     console.log(`#8600 list call: ${half.statements} statements for 16, ${whole.statements} for 32 (${perResource} per extra resource)`);
     expect(perResource).toBeLessThanOrEqual(PER_RESOURCE_MAX);
-  });
+  }, COST_TEST_TIMEOUT_MS);
 });
