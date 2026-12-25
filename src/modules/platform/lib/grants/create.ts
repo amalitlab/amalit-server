@@ -90,7 +90,7 @@ export const MAX_GRANT_USES = 2_147_483_647;
 export const MAX_GRANT_USES_TEXT = String(MAX_GRANT_USES).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /**
- * #8391 (QAAO, answered A by Holger 2026-12-24; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
+ * #8391 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
  * per requester, and per App, before an ask is refused GRANT_LIMIT_REACHED. Install-written grants (`requested_by_agent_id`) are neither
  * counted nor refused. See {@link pendingCapReached}.
  */
@@ -530,7 +530,7 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
   }
 
   // #8390: a pending twin is returned FIRST and nothing is written, so a repeated ask at the cap gets its existing grant back and never
-  // GRANT_LIMIT_REACHED (merge order agreed with #8390, team chat #204324).
+  // GRANT_LIMIT_REACHED (#8390).
   if (reuse) {
     const twin = await findPendingTwin(tx, appId, holder, action.name, values);
     if (twin) return { id: twin, existing: true };
@@ -558,14 +558,14 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
 }
 
 /**
- * #8391 (QAAO A; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): whether this App already holds {@link MAX_PENDING_GRANTS_PER_APP} live
+ * #8391 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): whether this App already holds {@link MAX_PENDING_GRANTS_PER_APP} live
  * pending grants, or this requester {@link MAX_PENDING_GRANTS_PER_REQUESTER} of them in this App.
  *
  * PENDING is the one derivation's (`grantStateSql`, cor:acl:140:03): never activated, not withdrawn, revoked or holder-gone, and not past
  * its expiry. So a withdrawal, revocation, signature, expiry or departure frees a slot. Install-written grants (`requested_by_agent_id`)
- * are counted toward neither cap (QAAO: an install is not a requester's ask).
+ * are counted toward neither cap (an install is not a requester's ask).
  *
- * THE REQUESTER is the one the withdraw door matches (resolvers.grantManage.ts, `withdrawGrant`; Xabat confirmed in team chat #204317): a
+ * THE REQUESTER is the one the withdraw door matches (resolvers.grantManage.ts, `withdrawGrant`): a
  * worker by its worker id; a person by their user id on a request no worker made; a run-made grant by its HOLDER AGENT, so every run of
  * the agent is one requester and a fresh run per ask cannot start a new count. Counted within this App only.
  *
