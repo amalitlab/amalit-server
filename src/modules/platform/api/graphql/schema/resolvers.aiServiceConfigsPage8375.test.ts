@@ -173,7 +173,7 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
     const ref = agentUrn('other'), nobody = agentUrn('nobody');
     const [old, page] = await both({ appRef: app.id, agentRef: ref }, ctx(member.id));
     const unknown = await refusal('resolveAiServiceConfigsPage', { appRef: app.id, agentRef: nobody }, ctx(member.id));
-    const scrubbed = (result: typeof page, ref: string) => result && { ...result, message: result.message.split(ref).join('<ref>') };
+    const scrubbed = (result: typeof page, needle: string) => result && { ...result, message: result.message.split(needle).join('<ref>') };
     expect(unknown?.code).toBe('AGENT_NOT_FOUND');
     expect(scrubbed(page, ref)).toEqual(scrubbed(unknown, nobody));
     expect(page).toEqual(old);
