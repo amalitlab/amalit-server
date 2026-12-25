@@ -12,6 +12,9 @@
 --
 -- A failed CONCURRENTLY build leaves an INVALID index under this name, which IF NOT EXISTS would then skip. If
 -- `\d wake_ceiling_episodes` ever shows it INVALID, drop it and re-run this statement by hand.
+-- A failed run also leaves this migration recorded as failed in _prisma_migrations, and `prisma migrate deploy` then refuses
+-- to start (P3009). After dropping the INVALID index, run `prisma migrate resolve --rolled-back
+-- 20261224200000_wake_ceiling_worker_ended_idx`, then `prisma migrate deploy` builds it again.
 -- prisma/wake-alarm-invariants.sql carries the same index for the push + post-push path.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS wake_ceiling_episodes_worker_id_ended_at_idx
   ON wake_ceiling_episodes (worker_id, ended_at);
