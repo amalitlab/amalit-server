@@ -34,22 +34,40 @@ function liveStranger(): number {
 }
 
 describe('#7535 the refusal is one line on screen', () => {
-  it('a one-file vitest run under a live hold prints the refusal once, with no missing-file framing and no stack, and exits 1', () => {
-    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
-    const run = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'src/shared/test/trainQuietGate7502.test.ts'], {
+  /**
+   * #8491: a bare node child (a nested `vitest run` overran its timeout on a loaded host). It runs the entry point
+   * `globalSetup` calls, so it pins what is printed and the exit code; that vitest runs that entry point is pinned by the
+   * two `globalSetup` tests below, which read the config and the file.
+   */
+  const runGate = (gateModule: string) => {
+    const script = join(dir, 'gate.mts');
+    writeFileSync(script, `import { exitIfTrainQuietHold } from ${JSON.stringify(gateModule)};\nexitIfTrainQuietHold();\nprocess.stdout.write('GATE-PASSED\\n');\n`);
+    return spawnSync(process.execPath, ['--import', 'tsx', script], {
       encoding: 'utf8',
-      timeout: 120_000,
+      timeout: 60_000,
       env: { ...process.env, TRAIN_QUIET_DIR: dir, TRAIN_QUIET_OVERRIDE: undefined, FORCE_COLOR: '0' },
     });
+  };
+  const gateUrl = new URL('./trainQuietGate.ts', import.meta.url).href;
+
+  it('a run under a live hold prints the refusal once, with no stack, and exits 1', () => {
+    writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 'train7535', pid: liveStranger(), since: '2026-12-20T17:00:00Z' }));
+    const run = runGate(gateUrl);
     expect(run.error).toBeUndefined();
     expect(run.status).toBe(1);
     const output = strip(`${run.stdout}${run.stderr}`);
     expect(output.split(REFUSAL)).toHaveLength(2); // exactly once
-    expect(output).not.toMatch(/No test files found/);
-    expect(output).not.toMatch(/Unhandled Error/);
+    expect(output).not.toMatch(/GATE-PASSED/); // the process stopped at the gate
     expect(output).not.toMatch(/^\s*(at |❯)/m); // no stack
-    expect(output).not.toMatch(/filter:|include:|exclude:/);
-  }, 130_000);
+  }, 90_000);
+
+  it('with no hold the same child runs past the gate (the refusal above is the hold, not the harness)', () => {
+    const run = runGate(gateUrl);
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    expect(strip(run.stdout)).toContain('GATE-PASSED');
+    expect(strip(run.stderr)).not.toContain('train-quiet:');
+  }, 90_000);
 });
 
 describe('#7535 globalSetup calls the gate', () => {
@@ -59,6 +77,11 @@ describe('#7535 globalSetup calls the gate', () => {
     expect(m, `globalSetup.ts must contain ${needle}`).not.toBeNull();
     return m!.index;
   };
+
+  it('the vitest config registers that file as a globalSetup', () => {
+    const config = readFileSync(new URL('../../../vitest.config.ts', import.meta.url), 'utf8');
+    expect(config).toMatch(/^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m);
+  });
 
   it('calls the gate after the host test hold and before anything is provisioned', () => {
     const hold = at(/await waitForTestHold\(\);/);
