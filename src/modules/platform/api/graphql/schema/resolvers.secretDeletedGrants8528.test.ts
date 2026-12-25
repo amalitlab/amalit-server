@@ -12,6 +12,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant } from '../../../lib/grants/create.js';
 import { deriveGrantState, grantStateSql } from '../../../lib/grants/state.js';
+import { getGrantForManager, listGrantsForPerson } from '../../../lib/grants/read.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { endGrant } from '../../../lib/grants/manage.js';
 import { deleteLockedAppSecret } from '../../../lib/secrets/autoDelete.js';
 import { lockSecretRow } from '../../../lib/secrets/appSecrets.js';
@@ -23,6 +25,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 let ownerId: string, appId: string, workerId: string;
 const ctxOf = (): Context => ({ db, userId: ownerId, roles: [] } as unknown as Context);
 const code = (p: Promise<unknown>) => p.then(() => 'OK', (e: { extensions?: { code?: string }; code?: string }) => e.extensions?.code ?? e.code ?? String(e));
+const typeDefsText = () => (Array.isArray(typeDefs) ? typeDefs.map(String).join('\n') : String(typeDefs));
 const PREFIX = 'https://api.example.test/v1/';
 
 async function secret(kind: 'generic' | 'webfetch-auth' = 'generic', name = `s-${generateId()}`): Promise<string> {
@@ -153,6 +156,33 @@ describe('#8528 deleting an App secret ends its grants', () => {
     release(); await deleting;
     expect(['GRANT_VALUES_INVALID', 'OK']).toContain(await outcome);
     expect(await db.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`SELECT count(*) AS n FROM grants g WHERE g.action_values->>'secret' = ${s} AND ${grantStateSql('g')} = 'PENDING'`).then((r) => Number(r[0]!.n))).toBe(0);
+  });
+
+  it('the guard admits a PAST stamp, on a row whose expiry has since passed (the backfill #8536 stamps at the deletion\'s own time)', async () => {
+    const s = await secret(); const g = await pending(s); await activate(g);
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRawUnsafe(`UPDATE grants SET starts_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '3 hours', expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 hour' WHERE id = $1`, g);
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    // The secret goes without this door (a row deleted by hand, as the backfill finds one): the grant is unstamped and past its expiry.
+    await db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', s);
+    await db.$executeRawUnsafe(`UPDATE grants SET secret_deleted_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '2 hours' WHERE id = $1`, g);
+    expect((await db.grant.findUniqueOrThrow({ where: { id: g } })).secretDeletedAt).not.toBeNull();
+    // The stamp (-2h) is before the expiry (-1h), so the first end is the deletion.
+    expect(await stateOf(g)).toBe('SECRET_DELETED');
+  });
+
+  it('GraphQL Grant.secretDeletedAt reads the stamp, and null when unstamped', async () => {
+    const s = await secret(); const kept = await pending(s); const other = await secret(); const live = await pending(other);
+    await del(s);
+    // The manager's read and the person's read both carry it (the field has no audience gate: it is a stamp on a grant the reader can read).
+    const read = async (id: string) => (await getGrantForManager(db, appId, id, true, false))!.secretDeletedAt;
+    const asPerson = async () => (await listGrantsForPerson(db, ownerId, { take: 50 })).items.map((g) => [g.id, g.secretDeletedAt] as const);
+    expect(await read(kept)).toBeInstanceOf(Date);
+    expect(await read(live)).toBeNull();
+    for (const [id, at] of await asPerson()) if (id === kept) expect(at).toBeInstanceOf(Date);
+    expect(typeDefsText()).toMatch(/secretDeletedAt: DateTime/);
   });
 
   it('the restore step names secret.use as a read-client action (cor:sec:010:03)', () => {
