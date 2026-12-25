@@ -765,7 +765,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.140.0';
+// 0.143.0 — ANSWER CHANGE (GraphQL; no SDL shape change) (#7706, cor:dmo:050:10; QUF = A): `startChat` called with an App key (no person signed in) and a non-null `aiConfigChoice` is
+// refused BAD_USER_INPUT, in the words `sendChatMessage` uses, before the id is looked at: `default`, an id of the App's configs and an id that does not exist answer alike, and nothing is
+// written. It answered success (and stored the choice) for `default` and AiServiceConfigNotFoundError for an unknown id. A person in the chat stores the choice as before; a key that sends
+// no choice, or null, is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.143.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
