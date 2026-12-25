@@ -139,6 +139,27 @@ describe('#7053 the answer about one memory is the list\'s answer', () => {
     expect((await ask(auth, BATCH, { refs: [node] })).data!.nodeBatch).toEqual({ unavailable: [node], nodes: [] });
   });
 
+  // #8435 (cor:api:040:01, cor:api:040:03, cor:urn:030:02): the batch's own gate decides whether a `#data` ref's literal is a
+  // hit. Here the literal resolves (the key reads the named PUBLIC memory, as node(ref:) does) but the batch does not admit it,
+  // so it is a miss and the parent decides: an old address ambiguous between two nodes the key reads refuses the whole batch.
+  it('a #data literal the batch does not admit is a miss: an ambiguous parent the caller reads refuses the batch', async () => {
+    const { id: memoryId, urn } = memories['k:o2:public']!;
+    const tag = generateId();
+    const literal = await db.node.create({ data: { id: generateId(), memoryId, loc: `amb${tag}#data`, name: 'lit', content: 'lit' } });
+    for (const loc of [`one${tag}`, `two${tag}`]) {
+      const claimant = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: loc } });
+      await db.urnAlias.create({ data: { urn: `${urn}:amb${tag}`, entityType: 'NODE', entityId: claimant.id, reason: 'RENAME' } });
+    }
+    const auth = callers['key:app1']!;
+    const ref = `hrn:node:${urn}:amb${tag}#data`;
+    expect((await ask(auth, NODE, { ref })).data!.node.id).toBe(literal.id); // the single read admits the literal
+    const refused = await ask(auth, BATCH, { refs: [ref] });
+    expect(refused.data).toBeNull();
+    expect(refused.errors?.[0]?.message).toContain('AMBIGUOUS_LEGACY_URN');
+    // Control: the parent address alone refuses the same way.
+    expect((await ask(auth, BATCH, { refs: [`hrn:node:${urn}:amb${tag}`] })).errors?.[0]?.message).toBe(refused.errors?.[0]?.message);
+  });
+
   it('a branch grant admits a node inside the branch and refuses one outside it', async () => {
     const run = callers['run:app1:userless']!;
     const { 'b:in': inside, 'c:out': outside } = nodes['k:o2:branch']!;
