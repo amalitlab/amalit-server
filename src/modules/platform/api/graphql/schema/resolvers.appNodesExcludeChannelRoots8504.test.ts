@@ -16,6 +16,7 @@ import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query
 import { coreTypeDefs } from '../../../../core/api/graphql/schema/typeDefs.js';
 import { appNodeQueries } from './resolvers.query.appNodes.js';
 import { channelQueries } from './resolvers.channel.js';
+import { listedChannelsWhere } from '../../../lib/listedChannels.js';
 
 type Page = { items: Array<{ id: string }>; total: number; hasMore: boolean };
 type Filter = Record<string, unknown> | null | undefined;
@@ -142,7 +143,7 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
     const on = await page(asUser(member), appId, { nodeType: 'chat', excludeChannelRoots: true }, 200);
     expect(new Set(on.items.map((n) => n.id))).toEqual(new Set([kept, legacy]));
     expect(on.total).toBe(2);
-    expect(left).not.toBe(kept);
+    expect((await page(asUser(member), appId, { nodeType: 'chat' }, 200)).items.map((n) => n.id)).toContain(left);
   });
 
   it('5: findNodes refuses true with BAD_USER_INPUT naming the field; false reads as today', async () => {
@@ -150,21 +151,79 @@ describe('#8504 excludeChannelRoots on appNodesPage / appNodes', () => {
     await expect(find(null, { filter: { excludeChannelRoots: true } }, asUser(member))).rejects.toMatchObject({
       message: expect.stringContaining('excludeChannelRoots'), extensions: { code: 'BAD_USER_INPUT' },
     });
-    await expect(find(null, { filter: { excludeChannelRoots: false } }, asUser(member))).resolves.toBeDefined();
+    await chatRoot(appMemoryId, 'chats:found', 'live');
+    for (const value of [false, null]) {
+      expect(JSON.stringify(await find(null, { filter: { nodeType: 'chat', excludeChannelRoots: value } }, asUser(member))))
+        .toBe(JSON.stringify(await find(null, { filter: { nodeType: 'chat' } }, asUser(member))));
+    }
   });
 
-  it('one predicate: what the option leaves out is exactly the roots channels(filter: {appRef}) lists to the caller', async () => {
-    await chatRoot(appMemoryId, 'chats:a', 'live');
-    await chatRoot(appMemoryId, 'chats:b', 'live');
-    await chatRoot(appMemoryId, 'chats:legacy', 'none');
-    await chatRoot(await linkedMemory('linked'), 'chats:linked', 'live');
-    for (const ctx of [asUser(member)]) {
-      const off = new Set((await page(ctx, appId, { nodeType: 'chat' }, 200)).items.map((n) => n.id));
-      const on = new Set((await page(ctx, appId, { nodeType: 'chat', excludeChannelRoots: true }, 200)).items.map((n) => n.id));
-      const leftOut = new Set([...off].filter((id) => !on.has(id)));
+  it('one predicate: for every caller kind and memory shape, what is left out is exactly what channels(filter: {appRef}) lists and the page held', async () => {
+    // Callers: the App participant who is an org reader; an org reader who is not a participant; a participant outside the org.
+    const orgReader = (await db.user.create({ data: { handle: `x8504r-${sfx}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: orgReader, role: 'READER' } });
+    const outsider = (await db.user.create({ data: { handle: `x8504p-${sfx}`, roles: ['READER'] } })).id;
+    await db.appMember.create({ data: { appId, userId: outsider, role: 'member' } });
+    // Shapes: the App's own memory (from beforeEach), a linked memory with no appId, a linked knowledge memory carrying the
+    // App's id, the Agent's system memory, and an install memory of this App. Each holds a registered root and a legacy one.
+    const shapes: Array<[string, Record<string, unknown>, boolean]> = [
+      ['linked', { class: 'knowledge' }, true],
+      ['kapp', { class: 'knowledge', appId }, true],
+      ['sys', { class: 'system' }, true],
+      ['install', { class: 'system', appId, isInstallMemory: true, installOfAgentId: agentId }, true],
+    ];
+    const memoryIds = [appMemoryId];
+    for (const [name, data, link] of shapes) {
+      const mem = await db.memory.create({ data: { organizationId: orgId, name, urn: `${orgUrn}:${name}`, ...data } as never });
+      if (link) await db.agentMemoryItem.create({ data: { agentId, memoryId: mem.id, role: 'read' } });
+      memoryIds.push(mem.id);
+    }
+    for (const [i, memoryId] of memoryIds.entries()) {
+      await chatRoot(memoryId, `chats:reg${i}`, 'live');
+      await chatRoot(memoryId, `chats:leg${i}`, 'none');
+    }
+    const leftOutSizes: number[] = [];
+    for (const ctx of [asUser(member), asUser(orgReader), asUser(outsider)]) {
+      const off = await page(ctx, appId, { nodeType: 'chat' }, 200);
+      const on = await page(ctx, appId, { nodeType: 'chat', excludeChannelRoots: true }, 200);
+      const onIds = new Set(on.items.map((n) => n.id));
+      const leftOut = new Set(off.items.map((n) => n.id).filter((id) => !onIds.has(id)));
       const listed = await listedRoots(ctx, appId);
-      expect(leftOut).toEqual(new Set([...listed].filter((id) => off.has(id))));
-      expect(leftOut.size).toBe(2);
+      expect(leftOut).toEqual(new Set(off.items.map((n) => n.id).filter((id) => listed.has(id))));
+      expect(on.total).toBe(off.total - leftOut.size);
+      expect([...onIds].every((id) => off.items.some((n) => n.id === id))).toBe(true);
+      leftOutSizes.push(leftOut.size);
+    }
+    // The participants have the App's own root left out; the non-participant org reader cannot list it and keeps their page.
+    expect(leftOutSizes[0]).toBeGreaterThan(0);
+    expect(leftOutSizes[1]).toBe(0);
+    expect(leftOutSizes[2]).toBeGreaterThan(0);
+  });
+
+  it('it ANDs with the other filters: locPrefix and excludeChannelRoots together', async () => {
+    const legacy = await fixture231();
+    const on = await page(asUser(member), appId, { nodeType: 'chat', locPrefix: 'chats:c1', excludeChannelRoots: true }, 200);
+    const expected = (await db.node.findMany({ where: { id: { in: legacy }, loc: { startsWith: 'chats:c1' } }, select: { id: true } })).map((n) => n.id);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(new Set(on.items.map((n) => n.id))).toEqual(new Set(expected));
+    expect(on.total).toBe(expected.length);
+  });
+
+  it('listedChannelsWhere (helper): positive and under NOT, it splits the roots exactly in two, NULL appId and NULL org included', async () => {
+    const own = await chatRoot(appMemoryId, 'chats:own', 'live');
+    const noApp = await chatRoot(await linkedMemory('linked'), 'chats:noapp', 'live');
+    const userOwned = (await db.memory.create({ data: { ownerUserId: member, class: 'knowledge', name: 'u', urn: `x8504u-${sfx}:u` } })).id;
+    const noOrg = await chatRoot(userOwned, 'chats:noorg', 'live');
+    const legacy = await chatRoot(appMemoryId, 'chats:legacy', 'none');
+    const all = [own, noApp, noOrg, legacy];
+    const ctx = asUser(member);
+    for (const narrowing of [{ appId }, { appId, scopedOrgId: orgId }, { scopedOrgId: orgId }, {}]) {
+      const listed = await listedChannelsWhere(ctx, narrowing);
+      const inIds = (await db.node.findMany({ where: { id: { in: all }, channel: { is: listed } }, select: { id: true } })).map((n) => n.id);
+      const outIds = (await db.node.findMany({ where: { id: { in: all }, NOT: { channel: { is: listed } } }, select: { id: true } })).map((n) => n.id);
+      expect(new Set([...inIds, ...outIds])).toEqual(new Set(all));
+      expect(inIds.filter((id) => outIds.includes(id))).toEqual([]);
+      expect(outIds).toContain(legacy);
     }
   });
 
