@@ -19,7 +19,7 @@ beforeEach(() => cleanDb(db));
 
 const hash = (proof: string) => createHash('sha256').update(proof).digest('hex');
 const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
-  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+  ({ workerCredential: null, db, userId, roles: ['READER'], signInCredential: true, ...extra });
 
 async function supportMerge() {
   const [source, target, support] = await Promise.all(['source', 'target', 'support']

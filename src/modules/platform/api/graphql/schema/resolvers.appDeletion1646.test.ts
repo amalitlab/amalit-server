@@ -53,7 +53,7 @@ async function assertPreserved(f: Awaited<ReturnType<typeof fixture>>) {
     expect(await db.nodeRevision.findUniqueOrThrow({ where: { id: revision.id } })).toEqual(revision);
     expect(await db.asset.findUniqueOrThrow({ where: { id: asset.id } })).toEqual(asset);
     for (const ref of [memory.id, memory.urn]) {
-      const read = await resolvers.Query.memory({}, { ref }, { db, userId: f.owner.id, roles: ['READER'] });
+      const read = await resolvers.Query.memory({}, { ref }, { workerCredential: null, db, userId: f.owner.id, roles: ['READER'] });
       expect(read?.id).toBe(memory.id);
     }
   }

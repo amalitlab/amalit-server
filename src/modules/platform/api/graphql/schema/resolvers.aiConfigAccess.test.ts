@@ -13,7 +13,7 @@ import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js'
 const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const KEY = 'fixture-provider-key';
 let vendor: Organization, customer: Organization, admin: User, manager: User, member: User, agent: Agent, app: App, config: AiServiceConfig;
-const ctx = (userId = admin.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const ref = () => `hrn:agent:${agent.urn}`;
 const query = 'query($app: ID!, $agent: ID!) { resolveAIConfig(appRef:$app, agentRef:$agent) { configId name provider model ownerType effectiveEndpoint effectiveApiStyle params apiKey } }';
 

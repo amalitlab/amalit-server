@@ -31,8 +31,8 @@ let memoryId: string;
 let memoryUrn: string;
 let entry: { id: string };
 
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const eventCodeUrn = (code = CODE) => `hrn:eventcode:${agent.urn}:${code}`;
 const oldActionUrn = (code = CODE) => `hrn:action:${agent.urn}:${code}`;
 const mcp = () => createTestableMcpServer(auth(admin.id));

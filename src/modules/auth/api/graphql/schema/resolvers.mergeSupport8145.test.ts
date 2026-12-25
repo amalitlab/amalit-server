@@ -42,7 +42,7 @@ async function org(members: Array<[string, Role]>, { deleted = false } = {}) {
 
 /** An ordinary person's unbound sign-in JWT context: no platform role. */
 const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
-  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+  ({ workerCredential: null, db, userId, roles: ['READER'], signInCredential: true, ...extra });
 const begin = (ctx: AuthRequest, source: string, target: string) =>
   orgMutations.beginMergeUsersConsent({}, { source, target }, ctx);
 const execute = (ctx: AuthRequest, source: string, target: string, consentProof?: string) =>
@@ -74,7 +74,7 @@ describe('#8145 org support: an org ADMIN or OWNER of an org where both accounts
   it('the library admits an org-support requester under its locks', async () => {
     const p = await people();
     await org([[p.support.id, 'ADMIN'], [p.source.id, 'READER'], [p.target.id, 'READER']]);
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id, workerCredential: null })))
       .resolves.toMatchObject({ proof: expect.any(String) });
   });
 
@@ -84,7 +84,7 @@ describe('#8145 org support: an org ADMIN or OWNER of an org where both accounts
     await org([[p.support.id, 'OWNER'], [p.target.id, 'READER']]);
     for (const [s, t] of [[p.source.id, p.target.id], [p.target.id, p.source.id], [p.source.id, 'hrn:user:no-such-person']])
       await expect(begin(person(p.support.id), s, t)).rejects.toMatchObject(forbidden);
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id, workerCredential: null })))
       .rejects.toMatchObject(consentRequired);
     expect(await db.userMergeConsent.count()).toBe(0);
   });
@@ -93,7 +93,7 @@ describe('#8145 org support: an org ADMIN or OWNER of an org where both accounts
     const p = await people();
     await org([[p.support.id, role], [p.source.id, 'READER'], [p.target.id, 'READER']]);
     await expect(begin(person(p.support.id), p.source.id, p.target.id)).rejects.toMatchObject(forbidden);
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id, workerCredential: null })))
       .rejects.toMatchObject(consentRequired);
     expect(await db.userMergeConsent.count()).toBe(0);
   });
@@ -109,7 +109,7 @@ describe('#8145 org support: an org ADMIN or OWNER of an org where both accounts
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: tgt, userId: p.target.id } }, data: { deletedAt: gone } });
     await org([[p.support.id, 'OWNER'], [p.source.id, 'READER'], [p.target.id, 'READER']], { deleted: true });
     await expect(begin(person(p.support.id), p.source.id, p.target.id)).rejects.toMatchObject(forbidden);
-    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id })))
+    await expect(beginUserMergeConsent(db, p.source.id, p.target.id, p.support.id, transportRateIdentity({ userId: p.support.id, workerCredential: null })))
       .rejects.toMatchObject(consentRequired);
     expect(await db.userMergeConsent.count()).toBe(0);
   });

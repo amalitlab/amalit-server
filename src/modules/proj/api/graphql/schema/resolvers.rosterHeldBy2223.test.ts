@@ -21,7 +21,7 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 
 type Roles = Context['roles'];
-const ctx = (userId?: string, roles: Roles = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Roles = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 let org: { id: string };
 let app: { id: string };
@@ -138,7 +138,7 @@ describe('#2223 TeamRosterEntry.heldBy — disclosure matrix', () => {
   });
 
   it('an App-key caller is gated like the Worker surface (own App reads; no user, so no name)', async () => {
-    const r = await Q.teamRoster({}, { appRef: app.id }, { db, roles: [], appId: app.id } as Context).catch((e: unknown) => e);
+    const r = await Q.teamRoster({}, { appRef: app.id }, { workerCredential: null, db, roles: [], appId: app.id } as Context).catch((e: unknown) => e);
     // The roster itself decides whether a bare appId context is an audience; whatever it answers, no name leaks.
     if (!(r instanceof Error)) {
       for (const e of r.workers) expect(e.heldBy?.name ?? null).toBeNull();

@@ -21,7 +21,7 @@ let source: { id: string };
 let target: { id: string };
 
 function adminCtx(): Context {
-  return { db, userId: admin.id, roles: ['ADMIN'] };
+  return { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
 }
 
 async function merge(sourceRef: string, targetRef: string, ctx = adminCtx()) {
@@ -120,7 +120,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
   // the source's, the target's, and a deleted org).
   it('rejects a caller who did not start the proof', async () => {
     await expect(
-      merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),
+      merge(source.id, target.id, { workerCredential: null, db, userId: target.id, roles: ['READER'] }),
     ).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
     // A pair outside the proof, including one account named twice, is pinned in
     // src/modules/auth/api/graphql/schema/resolvers.mergePairFirst8392.test.ts (#8392, #8414).
@@ -148,6 +148,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       });
 
       await expect(merge(source.id, target.id, {
+        workerCredential: null,
         db,
         userId: orgAdmin.id,
         roles: ['READER'],
@@ -177,7 +178,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       ],
     });
 
-    await expect(merge(source.id, target.id, { db, userId: orgAdmin.id, roles: ['READER'] }))
+    await expect(merge(source.id, target.id, { workerCredential: null, db, userId: orgAdmin.id, roles: ['READER'] }))
       .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
     expect(await db.user.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ roles: ['READER'] });
     expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: null, roles: ['ADMIN'] });
@@ -190,7 +191,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
   });
 
   it('refuses unauthenticated and ordinary-member callers before resolving account refs (#1642, #8145)', async () => {
-    await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', { db, roles: [] } as Context))
+    await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', { workerCredential: null, db, roles: [] } as Context))
       .rejects.toMatchObject({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
     await expect(merge('hrn:user:no-such-source', 'hrn:user:no-such-target', { db, userId: target.id, roles: ['READER'] } as Context))
       .rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });

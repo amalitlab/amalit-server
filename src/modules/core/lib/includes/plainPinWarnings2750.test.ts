@@ -39,7 +39,7 @@ beforeEach(async () => {
     id: generateId(), name: 'Private capture', urn: 'pins2750.example:private', class: 'private',
     userId: other.id, ownerUserId: other.id,
   } })).id;
-  reader = { db, userId: user.id, roles: ['READER'] };
+  reader = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -71,7 +71,7 @@ it.each(['current', 'readable foreign', 'null'] as const)(
 
 it('a userless principal has bounded scope and cannot use history advice', async () => {
   const { target } = await movedCapture(foreignId);
-  const principal: Context = { db, roles: [] };
+  const principal: Context = { workerCredential: null, db, roles: [] };
   expect(await getAccessibleMemoryIds(principal)).not.toBeNull();
   await expect(history.nodeQueries.nodeRevisions(null, { nodeRef: target.id }, principal)).rejects.toMatchObject({
     extensions: { code: 'FORBIDDEN' },

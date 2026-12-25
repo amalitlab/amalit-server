@@ -28,7 +28,7 @@ vi.mock('../../../../modules/core/lib/events/nodeWritten.js', async (importOrigi
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;
 let memoryId: string, writerId: string, readerId: string;
-const ctx = (userId = writerId): Context => ({ db, userId, roles: [] });
+const ctx = (userId = writerId): Context => ({ workerCredential: null, db, userId, roles: [] });
 const node = (loc: string, extra: Record<string, unknown> = {}) => db.node.create({ data: {
   id: generateId(), memoryId, loc, name: loc, content: 'raw {{missing}}', deletedAt: new Date('2026-01-01'), ...extra,
 } });
@@ -61,7 +61,7 @@ describe('explicit recovery reads', () => {
     expect(inventory.hits.map((hit: any) => hit.node.id)).toEqual([live.id]);
     const both = await Q.findNodes({}, { ...search, filter: { memoryRefs: [memoryId], includeDeleted: true, contentScope: 'BOTH', nodeType: 'comment' }, sort: 'loc', limit: 1 }, ctx());
     expect(both.hits.map((hit: any) => hit.node.id)).toEqual([live.id]);
-    const mcp = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });
     expect(await mcp.callTool('amalit_get_recovery_node', { nodeRef: removed.id })).toMatchObject({ isError: true });
     expect(JSON.parse(await mcp.callToolText('amalit_list_recovery_nodes', { memoryRef: memoryId }))).toMatchObject({ total: 0, items: [] });
     expect(await mcp.callToolText('amalit_list_recovery_edges', { memoryRef: memoryId })).not.toContain(removed.id);
@@ -104,8 +104,8 @@ describe('explicit recovery reads', () => {
   });
   it('keeps MCP recovery and restore behind the same reader/writer gates', async () => {
     const retained = await node('a');
-    const writer = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
-    const reader = createTestableMcpServer({ userId: readerId, roles: [], clientId: `user:${readerId}` });
+    const writer = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });
+    const reader = createTestableMcpServer({ workerCredential: null, userId: readerId, roles: [], clientId: `user:${readerId}` });
     expect(await reader.callTool('amalit_get_recovery_node', { nodeRef: retained.id })).toMatchObject({
       isError: true, content: [{ type: 'text', text: '[not_found] No deleted node you can recover at that reference.' }],
     });
@@ -656,7 +656,7 @@ describe('recoveryEdges(edgeRefs:) (#2818, renamed #5280)', () => {
       } });
     expect(read.errors).toBeUndefined();
     expect(read.data).toEqual({ recoveryEdges: { total: 2, items: direct.items.map((item: any) => ({ id: item.id })) } });
-    const writer = createTestableMcpServer({ userId: writerId, roles: [], clientId: `user:${writerId}` });
+    const writer = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });
     expect(JSON.parse(await writer.callToolText('amalit_list_recovery_edges', { memoryRef: memoryId, edgeIds: set }))).toEqual(direct);
     expect(await writer.callTool('amalit_list_recovery_edges', { memoryRef: memoryId, edgeIds: [] })).toMatchObject({
       isError: true, content: [{ type: 'text', text: expect.stringMatching(/^\[bad_user_input\] /) }],

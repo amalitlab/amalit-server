@@ -50,7 +50,7 @@ describe('#5094 the anonymous promotion holds the memory FOR UPDATE across its f
     }, { timeout: 30_000 });
     await insertedP;
 
-    const appCtx: Context = { db, appId: app.id, roles: [] };
+    const appCtx: Context = { workerCredential: null, db, appId: app.id, roles: [] };
     const promote = (async () => withTestOperationKey(dataKey, app.id, () =>
       resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promotion-owner-4904' }, appCtx)))();
     await waitForLockWaiters(db, 1);

@@ -31,7 +31,7 @@ const field = async (name: string, row: unknown, c: Context) => {
 };
 
 function ctx(userId?: string, roles: Context['roles'] = []): Context {
-  return { db, userId, roles };
+  return { workerCredential: null, db, userId, roles };
 }
 
 interface Fx {

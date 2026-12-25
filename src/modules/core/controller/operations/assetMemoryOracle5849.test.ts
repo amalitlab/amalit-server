@@ -61,13 +61,13 @@ async function answer(run: () => Promise<unknown>): Promise<string> {
 }
 
 const begin = (userId: string, memoryId: string) => () =>
-  beginAssetUploadV2(db, { userId, roles: ['READER'] as never }, {
+  beginAssetUploadV2(db, { workerCredential: null, userId, roles: ['READER'] as never }, {
     memoryId, filename: 'x.pdf', mimeType: 'application/pdf', sizeBytes: 1024, uploadIntent: 'USER',
   });
 
 let assetId: string;
 const reference = (userId: string, nodeUrn: string) => () =>
-  createAssetReferenceNode(db, { userId, roles: ['READER'] as never }, { db, userId, roles: ['READER'] } as never, { assetRef: assetId, nodeUrn });
+  createAssetReferenceNode(db, { workerCredential: null, userId, roles: ['READER'] as never }, { db, userId, roles: ['READER'] } as never, { assetRef: assetId, nodeUrn });
 
 beforeEach(async () => {
   await cleanDb(db);

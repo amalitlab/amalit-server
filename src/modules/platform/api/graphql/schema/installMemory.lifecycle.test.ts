@@ -464,7 +464,7 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 describe('#2044 install memory — MCP target', () => {
-  const mcpAuth = (userId: string) => ({ userId, organizationId: orgId, roles: [], clientId: `user:${userId}` }) as AuthContext;
+  const mcpAuth = (userId: string) => ({ workerCredential: null, userId, organizationId: orgId, roles: [], clientId: `user:${userId}` }) as AuthContext;
 
   it('amalit_create_node / amalit_update_node write the install memory; a non-manager is refused and nothing is created', async () => {
     const f = await fixture();

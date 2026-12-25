@@ -10,7 +10,7 @@ const H = 'a'.repeat(40), H2 = 'b'.repeat(40);
 const REMEDY = 'Post the verdict as a signed PR receipt at the exact head, which is the record when a seat cannot bind.';
 const UNBINDABLE = 'post the verdict as a signed PR receipt at the exact head, which is then the record.';
 let owner: any, author: any, reviewer: any, app: any, build: any;
-const ctx = (userId: string) => ({ db, userId, roles: ['READER' as const] });
+const ctx = (userId: string) => ({ workerCredential: null, db, userId, roles: ['READER' as const] });
 const refused = (code: string, message: string) => ({ extensions: { code }, message });
 const PR = [{ kind: 'PULL_REQUEST', target: 'https://github.com/example/project/pull/1' }];
 const child = (parent: string, who = author.id) => M.createAgentTask!({}, { input: { parentTaskRef: parent, title: 'Seat', source: 'synthetic', assignee: { user: reviewer.id } } }, ctx(who));

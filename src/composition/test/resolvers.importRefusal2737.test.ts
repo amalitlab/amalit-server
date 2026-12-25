@@ -21,7 +21,7 @@ beforeEach(async () => {
   const org = await db.organization.create({data:{name:'Import refusal',urn:'import2737.test'}});
   const user = await db.user.create({data:{githubId:273701,githubUsername:'import2737-admin',roles:['ADMIN']}});
   await db.orgMember.create({data:{organizationId:org.id,userId:user.id,role:'ADMIN'}});
-  ctx={db,userId:user.id,roles:['ADMIN'],clientId:`user:${user.id}`};
+  ctx={ workerCredential: null,db,userId:user.id,roles:['ADMIN'],clientId:`user:${user.id}`};
   const memory=await db.memory.create({data:{name:'Imports',urn:'import2737.test:imports',organizationId:org.id,class:'knowledge'}});
   memoryId=memory.id;
   const app=await db.app.create({data:{name:'Import App',urn:'import2737.test:app',organizationId:org.id}});

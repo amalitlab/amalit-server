@@ -106,7 +106,7 @@ describe('amalit_set_active_scope — rung 2, persisted, re-authorized', () => {
   });
 
   it("a pure App key's `global` is its credential's organization, and reads no org knowledge (Codex/Copilot on #1161, #1376)", async () => {
-    const srv = createTestableMcpServer({ appId: app.id, roles: [] } as AuthContext, { sessionId: `sl-${generateId()}` });
+    const srv = createTestableMcpServer({ workerCredential: null, appId: app.id, roles: [] } as AuthContext, { sessionId: `sl-${generateId()}` });
     const out = await srv.callToolText('amalit_find_nodes', { query: '*', scope: 'global' });
     expect(out).toContain(`scope: global — organization hrn:org:${org.urn}`);
     // #1376: a bare key reaches no org-owned ORGANIZATION knowledge, even through its Agent's item.

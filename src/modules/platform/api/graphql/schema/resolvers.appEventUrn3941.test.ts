@@ -35,8 +35,8 @@ let appY: { id: string; urn: string };
 let keyX: { id: string };
 let keyY: { id: string };
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
-const keyCtx = (app: { id: string }, key: { id: string }): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
+const keyCtx = (app: { id: string }, key: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] });
 const user = (githubId: number) => db.user.create({ data: { id: generateId(), githubId, githubUsername: `u${githubId}-${generateId().slice(0, 6)}`, roles: ['READER'] }, select: { id: true } });
 
 let server: ApolloServer<Context>;

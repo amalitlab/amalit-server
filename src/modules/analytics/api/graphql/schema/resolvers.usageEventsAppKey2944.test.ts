@@ -135,10 +135,10 @@ describe('#2944 item 1: an App-key request records its key; nothing else does', 
   });
 
   it('only a pure App-key principal is attributed: a key id beside a user or under impersonation records none', () => {
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k' })).toBe('k');
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k', userId: 'u' })).toBeNull();
-    expect(usageAppKeyOf({ appId: 'a', appKeyId: 'k', impersonation: { orgId: 'o' } })).toBeNull();
-    expect(usageAppKeyOf({ appId: 'a', userId: 'u' })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k' })).toBe('k');
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k', userId: 'u' })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', appKeyId: 'k', impersonation: { orgId: 'o' } })).toBeNull();
+    expect(usageAppKeyOf({ workerCredential: null, appId: 'a', userId: 'u' })).toBeNull();
   });
 
   it('a keyless event in the same App and memory is never returned by a key filter', async () => {

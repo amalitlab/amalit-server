@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { tickBatch } from './tickBatch.js';
 import type { Context } from './resolvers.helpers.js';
 
-const ctxOf = (name: string): Context => ({ db: { name } as never, roles: ['READER'] });
+const ctxOf = (name: string): Context => ({ workerCredential: null, db: { name } as never, roles: ['READER'] });
 
 describe('#3947 tickBatch', () => {
   it('two Contexts in one tick: one flush each, with its own Context and only its own keys', async () => {

@@ -11,7 +11,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const query = async (source: string, slug: string) => {
   const result = await server.executeOperation(
     { query: source, variables: { slug } },
-    { contextValue: { db, roles: [] } as Context },
+    { contextValue: { workerCredential: null, db, roles: [] } as Context },
   );
   if (result.body.kind !== 'single') throw new Error('unexpected incremental result');
   return result.body.singleResult;
@@ -62,7 +62,7 @@ describe('public invitation projection', () => {
     expect(forbidden.data).toBeUndefined();
 
     const projected = await resolvers.Query.invitation(
-      {}, { slug: invite.slug }, { db, roles: [] } as Context,
+      {}, { slug: invite.slug }, { workerCredential: null, db, roles: [] } as Context,
     );
     expect(Object.keys(projected ?? {}).sort()).toEqual([
       'activationCount', 'expiresAt', 'maxActivations', 'memberRole', 'organization', 'sender',

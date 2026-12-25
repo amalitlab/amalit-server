@@ -11,7 +11,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../middleware/auth.js';
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 let me: { id: string; handle: string; email: string | null };
 let stranger: { id: string; handle: string };

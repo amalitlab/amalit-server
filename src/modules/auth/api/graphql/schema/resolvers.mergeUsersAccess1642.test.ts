@@ -21,7 +21,7 @@ const consolidate = vi.mocked(mergeUsers);
 const requestedPair = vi.mocked(requestedMergePair);
 const request = (roles: AuthRequest['roles'], userId?: string) => orgMutations.mergeUsers(
   {}, { input: { source: 'source-ref', target: 'target-ref', consentProof: 'mock-proof' } },
-  { db: {} as AuthRequest['db'], roles, userId },
+  { workerCredential: null, db: {} as AuthRequest['db'], roles, userId },
 );
 
 beforeEach(() => {

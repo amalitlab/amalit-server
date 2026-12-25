@@ -204,7 +204,7 @@ let alice: string;
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function gql(query: string, variables: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: { db, ...keyAuth() } as unknown as Context });
   if (res.body.kind !== 'single') throw new Error('incremental');

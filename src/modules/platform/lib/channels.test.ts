@@ -604,6 +604,7 @@ describe('protection (S4)', () => {
     const deleting = surface === 'GraphQL'
       ? M.deleteNode({}, { nodeRef: messages.id, recursive: true }, ctx(admin.id))
       : createTestableMcpServer({
+          workerCredential: null,
           userId: admin.id,
           roles: ['ADMIN'],
           clientId: `user:${admin.id}`,

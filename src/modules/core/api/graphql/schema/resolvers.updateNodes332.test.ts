@@ -52,6 +52,7 @@ const stampOf = async (id: string) => {
 const errorOf = async (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e) => e);
 /** A client whose every database call throws: proves a refusal is judged before any read. */
 const poisoned = (): Context => ({
+  workerCredential: null,
   userId: writerId, roles: ['CONTRIBUTOR'],
   db: new Proxy({}, { get: () => { throw new Error('a database read happened'); } }) as never,
 } as Context);
@@ -364,7 +365,7 @@ describe('#332 a writer who may not read the content learns nothing from the out
   it('a platform admin on a user-owned Agent\'s system memory: a matching and a differing value answer alike, real run and dry run', async () => {
     const admin = await db.user.create({ data: { handle: 'upd332-padmin', email: 'upd332-padmin@example.test', roles: ['ADMIN'] } });
     const owner = await db.user.create({ data: { handle: 'upd332-aowner', email: 'upd332-aowner@example.test' } });
-    const agent = await M.createAgent({}, { name: 'Personal 332' }, { db, userId: owner.id, roles: [] } as Context);
+    const agent = await M.createAgent({}, { name: 'Personal 332' }, { workerCredential: null, db, userId: owner.id, roles: [] } as Context);
     const sys = agent.systemMemoryId as string;
     const same = await makeNode('same', { nodeType: 'info', tags: ['x'] }, sys);
     const differs = await makeNode('differs', { nodeType: 'note', tags: ['y'] }, sys);

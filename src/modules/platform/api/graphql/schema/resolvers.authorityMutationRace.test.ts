@@ -118,6 +118,7 @@ describe('#1551 actual mutation races', () => {
   it('keeps platform roles empty in an impersonated transaction context', async () => {
     await db.user.update({ where: { id: ownerId }, data: { roles: ['ADMIN'] } });
     const result = await withAuthorizedTx({
+      workerCredential: null,
       db, userId: ownerId, roles: [],
       impersonation: { sessionId: generateId(), actorUserId: ownerId, orgId, expiresAt: new Date(Date.now() + 60_000) },
     }, [{ kind: 'org', id: orgId }], async (txCtx) => {

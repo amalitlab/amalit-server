@@ -40,7 +40,7 @@ import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
 import { splitNodeUrnTolerant } from '../lib/splitNodeUrnTolerant.js';
-import type { NodeRef } from '../needs.js';
+import type { InheritanceReader, NodeRef } from '../needs.js';
 import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds } from './access-control.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from './branchRead.js';
 import { mcpScopeCtx, mcpValidationReadCtx } from './callContext.js';
@@ -52,7 +52,7 @@ import {
 } from './readProjection.js';
 import { federatedRefResult, federationRefusalResult, refusalResult, urnRefusalResult } from './toolError.js';
 import {
-  memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveMemoryByUrn, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
+  memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
@@ -74,15 +74,34 @@ const MALFORMED_BATCH_REF_REFUSAL =
  * literal loc matched, so nothing was resolved away and the read carries no fragment notice.
  */
 export async function inheritedNodeAtRef(
-  child: { memoryId: string; readable: boolean } | null,
+  client: InheritanceReader,
+  child: { memoryId: string; callerReadsWhole: boolean } | null,
   ref: { loc: string; literalLoc?: string },
 ): Promise<{ effective: { id: string; memoryId: string; inheritedFrom: InheritedFrom } | null; matchedLiteral: boolean }> {
-  if (!child?.readable) return { effective: null, matchedLiteral: false };
-  const literal = await inheritedNodeAtLoc(db, child.memoryId, ref.literalLoc ?? ref.loc);
-  if (literal?.inheritedFrom) return { effective: literal, matchedLiteral: !!ref.literalLoc };
+  if (!child?.callerReadsWhole) return { effective: null, matchedLiteral: false };
+  // `inheritedNodeAtLoc` answers null or a node WITH its base, so a non-null answer is already an inherited one.
+  const literal = await inheritedNodeAtLoc(client, child.memoryId, ref.literalLoc ?? ref.loc);
+  if (literal) return { effective: literal, matchedLiteral: !!ref.literalLoc };
   if (!ref.literalLoc) return { effective: null, matchedLiteral: false };
-  const parent = await inheritedNodeAtLoc(db, child.memoryId, ref.loc);
-  return { effective: parent?.inheritedFrom ? parent : null, matchedLiteral: false };
+  return { effective: await inheritedNodeAtLoc(client, child.memoryId, ref.loc), matchedLiteral: false };
+}
+
+/**
+ * #8288 (the #1955 narrow-catch class): the child memory of an inherited ref in the batch read, judged as the batch's main
+ * path judges it (`resolveReadableMemoryByUrn`: an ambiguous address no claimant of which the caller reads is concealed as
+ * absent). Only the parser's own refusals mean "no such memory" here; a database failure, or anything else, is a fault and
+ * surfaces as one, never as an `unavailable` ref.
+ */
+export async function resolveInheritedChildMemory(
+  memoryUrn: string,
+  canRead: (memoryId: string) => Promise<boolean>,
+): Promise<{ id: string; urn: string } | null> {
+  try {
+    return await resolveReadableMemoryByUrn(memoryUrn, canRead);
+  } catch (e) {
+    if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) return null;
+    throw e;
+  }
 }
 
 export function registerNodeReadTools(
@@ -357,10 +376,10 @@ export function registerNodeReadTools(
           // in the same order). The answer keeps the base's address and says
           // it is inherited.
           // #8194 / #8235: the literal loc, then the parent loc for a `#data` ref, under the child-memory gate (`sourceReadable`).
-          const looked = await inheritedNodeAtRef(memory ? { memoryId: memory.id, readable: sourceReadable } : null, { loc, literalLoc });
-          const effective = looked.effective;
-          if (looked.matchedLiteral) matchedLiteral = true;
-          if (!effective?.inheritedFrom) return missing();
+          const inheritedAtRef = await inheritedNodeAtRef(db, memory ? { memoryId: memory.id, callerReadsWhole: sourceReadable } : null, { loc, literalLoc });
+          const effective = inheritedAtRef.effective;
+          matchedLiteral ||= inheritedAtRef.matchedLiteral;
+          if (!effective) return missing();
           node = await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: nodeReadInclude });
           if (!node) return missing();
           inheritedFrom = effective.inheritedFrom;
@@ -706,7 +725,7 @@ export function registerNodeReadTools(
         // #1885 (cor:dmo:050:14) — a ref with no live node and no moved one
         // reads through an Agent's system memory to the nearest base that
         // passes one down, exactly as amalit_get_node does (cor:api:040:01).
-        const childGate = new Map<string, { memoryId: string; readable: boolean } | null>();
+        const childGate = new Map<string, { memoryId: string; callerReadsWhole: boolean } | null>();
         for (const r of movedFallbacks) {
           const id = movedIdByRef.get(r.raw);
           const row = id && movedRowById.get(id);
@@ -716,18 +735,19 @@ export function registerNodeReadTools(
           }
           if (!childGate.has(r.memoryUrn)) {
             // A branch-only memory never reads through to a base (canReadMemory is false for it).
-            const mem = await resolveMemoryByUrn(r.memoryUrn).catch(() => null);
-            childGate.set(r.memoryUrn, mem ? { memoryId: mem.id, readable: await canReadMemory(db, auth, mem.id, EXPLICIT_REF) } : null);
+            const reads = (id: string) => canReadMemory(db, auth, id, EXPLICIT_REF);
+            const mem = await resolveInheritedChildMemory(r.memoryUrn, reads);
+            childGate.set(r.memoryUrn, mem ? { memoryId: mem.id, callerReadsWhole: await reads(mem.id) } : null);
           }
           // #8194 / #8235: the literal loc, then the parent loc for a `#data` ref, under the child's gate, as amalit_get_node.
-          const looked = await inheritedNodeAtRef(childGate.get(r.memoryUrn) ?? null, { loc: r.loc, literalLoc: r.literalLoc });
-          const effective = looked.effective;
+          const inheritedAtRef = await inheritedNodeAtRef(db, childGate.get(r.memoryUrn) ?? null, { loc: r.loc, literalLoc: r.literalLoc });
+          const effective = inheritedAtRef.effective;
           // A literal match resolved nothing away, so it carries no notice (as the live lookup above).
-          if (looked.matchedLiteral) fragmentByRef.delete(r.raw);
-          const inherited = effective?.inheritedFrom
+          if (inheritedAtRef.matchedLiteral) fragmentByRef.delete(r.raw);
+          const inherited = effective
             ? await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: projectionInclude, omit: { content: true } })
             : null;
-          if (inherited && effective?.inheritedFrom) {
+          if (inherited && effective) {
             markInherited([inherited], new Map([[inherited.memoryId, effective.inheritedFrom]]));
             nodeByRef.set(r.raw, inherited as unknown as ReadProjectionNode & { id: string });
           } else {

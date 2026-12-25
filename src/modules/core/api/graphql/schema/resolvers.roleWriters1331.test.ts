@@ -31,7 +31,7 @@ let contrib: { id: string };
 let reader: { id: string };
 let platform: { id: string };
 
-const as = (u: { id: string }, roles: Context['roles'] = []): Context => ({ db, userId: u.id, roles, clientId: `user:${u.id}` });
+const as = (u: { id: string }, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId: u.id, roles, clientId: `user:${u.id}` });
 const REFUSED = 'ROLE_WRITER_LEVEL_REQUIRED';
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -215,7 +215,7 @@ describe('every writer path honors the level (the inventory)', () => {
 
   it('MCP amalit_update_node and amalit_create_node (inline writers)', async () => {
     await node('p1', { role: 'policy' });
-    const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+    const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
     const refused = await mcp(contrib).callToolText('amalit_update_node', { urn: `hrn:node:${memoryUrn}:p1`, content: 'mcp edit' });
     expect(refused).toContain('role_writer_level_required');
     expect((await state('p1'))!.content).toBe('body');

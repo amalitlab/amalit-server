@@ -12,8 +12,8 @@ const orgUrn = 'root-2513';
 const memoryName = 'notes';
 const memoryUrn = `hrn:mem:${orgUrn}:${memoryName}`;
 
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
-const server = () => createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+const server = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const createMemory = (name = memoryName) => resolvers.Mutation.createMemory(
   {}, { orgRef: orgId, name, vectorIndexEnabled: false }, ctx(),
 );

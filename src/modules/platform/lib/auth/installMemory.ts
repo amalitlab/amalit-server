@@ -48,7 +48,7 @@ export type InstallPrincipal = {
   appId?: string | null;
   sessionId?: string | null;
   /** #1880: a worker session's credential, carried so the App's rules can bound it (#7701 item 3). */
-  workerCredential?: Readonly<{ id: string; sessionId: string; workerId: string }>;
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
   /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
   membershipReadsCache?: MembershipReads;
 };

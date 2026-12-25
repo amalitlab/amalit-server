@@ -47,7 +47,7 @@ let keyX: { id: string };
 let taskX: Task;
 let taskY: Task;
 
-const userCtx = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const userCtx = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const search = (ctx: Context, query: string, extra: Record<string, unknown> = {}) =>
   Q.globalSearch({}, { query, entityTypes: ['agentTask'], ...extra }, ctx);
 const mkTask = async (u: { id: string }, appRef: string, title: string) =>
@@ -179,8 +179,8 @@ describe('#3950 item 4: the #3945 gate holds through URN input', () => {
 
   it('a userless caller gets no task hit by URN: the App\'s own key and a run', async () => {
     const urnX = await served(taskX, userCtx(participant));
-    const keyCtx: Context = { db, appId: appX.id, appKeyId: keyX.id, roles: [] };
-    const runCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: 'run:r1', roles: [] };
+    const keyCtx: Context = { workerCredential: null, db, appId: appX.id, appKeyId: keyX.id, roles: [] };
+    const runCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: orgId, clientId: 'run:r1', roles: [] };
     for (const c of [keyCtx, runCtx]) {
       const r = await search(c, urnX);
       expect(r.hits).toEqual([]);
@@ -209,7 +209,7 @@ describe('#3950 item 4: the #3945 gate holds through URN input', () => {
   it('MCP amalit_search returns no task for the full URN, though GraphQL does for the same caller', async () => {
     const urnX = await served(taskX, userCtx(participant));
     expect(ids(await Q.globalSearch({}, { query: urnX }, userCtx(participant)))).toContain(taskX.id);
-    const text = await createTestableMcpServer({ userId: participant.id, roles: ['READER'] }).callToolText('amalit_search', { query: urnX });
+    const text = await createTestableMcpServer({ workerCredential: null, userId: participant.id, roles: ['READER'] }).callToolText('amalit_search', { query: urnX });
     expect(text).not.toContain('[agentTask]');
     expect(text).not.toContain('Rotate the zebra keys');
   });

@@ -25,7 +25,7 @@ let admin: { id: string; handle: string | null };
 let memory: { id: string; urn: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: admin.id, workerCredential: null, ...overrides };
 }
 
 beforeEach(async () => {

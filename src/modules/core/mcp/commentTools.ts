@@ -175,7 +175,6 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
-    workerCredential: auth.workerCredential,
     // #1868: the presented hdr_user_ key, so the shared authorized transaction
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
@@ -185,6 +184,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   });
 
   server.tool(

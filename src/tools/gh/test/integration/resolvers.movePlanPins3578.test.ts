@@ -16,7 +16,7 @@ vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: 
 const M = resolvers.Mutation as any;
 let orgId: string; let memoryId: string; let memoryUrn: string; let destId: string;
 let admin: { id: string }; let contrib: { id: string };
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [], clientId: `user:${u.id}` });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [], clientId: `user:${u.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 async function rule(memory: string, role: string, writers: 'ALL' | 'ADMIN') {
   const config = (await db.memoryConfig.findUnique({ where: { memoryId: memory } }))

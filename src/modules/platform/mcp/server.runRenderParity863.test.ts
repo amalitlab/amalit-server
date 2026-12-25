@@ -30,7 +30,7 @@ let memId: string;
 let memUrn: string;
 let stepId: string;
 
-const auth = (): AuthContext => ({ userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: ownerId, roles: ['ADMIN'], clientId: `user:${ownerId}` });
 const nodeUrn = (loc: string): string => {
   const i = memUrn.indexOf(':');
   return `${memUrn.slice(0, i)}::${memUrn.slice(i + 1)}::${loc}`;
@@ -61,7 +61,7 @@ beforeEach(async () => {
   const owner = await db.user.create({ data: { githubId: 86301, githubUsername: `rp-owner-${generateId()}`, roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'ADMIN' } });
   ownerId = owner.id;
-  const ctx: Context = { db, roles: ['ADMIN'], userId: owner.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: owner.id };
   const created = (await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: `Flow-${generateId()}` }, ctx)) as { id: string };
   const mem = await db.memory.findUniqueOrThrow({ where: { id: created.id }, select: { id: true, urn: true } });
   memId = mem.id;

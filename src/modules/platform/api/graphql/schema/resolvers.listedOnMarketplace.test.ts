@@ -13,7 +13,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 
 let org: { id: string; urn: string };
 let admin: { id: string };

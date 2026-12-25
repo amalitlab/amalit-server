@@ -65,7 +65,7 @@ describe('operation usage lifecycle', () => {
         db,
         'read',
         Array.from({ length: 1001 }, () => node),
-        {},
+        { workerCredential: null },
       ),
     ).toBeUndefined();
     await entered.promise;
@@ -101,13 +101,13 @@ describe('operation usage lifecycle', () => {
         await second.promise;
       }
     });
-    recordNodeUsage(db, 'write', node, {});
+    recordNodeUsage(db, 'write', node, { workerCredential: null });
     await enteredFirst.promise;
     let drained = false;
     const draining = drainNodeUsage(db).then(() => {
       drained = true;
     });
-    recordNodeUsage(db, 'read', node, {});
+    recordNodeUsage(db, 'read', node, { workerCredential: null });
     await enteredSecond.promise;
     await cleanDb(client(async () => {}));
     expect(drained).toBe(false);
@@ -149,7 +149,7 @@ describe('operation usage lifecycle', () => {
         db,
         'read',
         Array.from({ length: 501 }, () => node),
-        {},
+        { workerCredential: null },
       ),
     ).not.toThrow();
     await cleanDb(db);

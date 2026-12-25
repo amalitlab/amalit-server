@@ -26,7 +26,7 @@ let agentId: string;
 let secretAppId: string;
 let plainAppId: string;
 
-const ctx = (appId: string): Context => ({ db, appId, roles: [], organizationId: orgId });
+const ctx = (appId: string): Context => ({ workerCredential: null, db, appId, roles: [], organizationId: orgId });
 const start = (key: string, externalUserId = 'u1') =>
   withTestOperationKey(key, secretAppId, () =>
     resolvers.Mutation.startAgentSession({}, { agentRef: agentId, externalUserId }, ctx(secretAppId)));

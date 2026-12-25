@@ -25,7 +25,7 @@ let owner: { id: string };
 let member: { id: string };
 
 const ctx = (userId: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 const membershipRow = () =>
   db.orgMember.findUnique({

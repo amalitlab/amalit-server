@@ -80,7 +80,7 @@ async function pair() {
 /** A consent the source holder started; `approved` has both accounts approve it with a fresh login. */
 async function started({ approved }: { approved: boolean }) {
   const p = await pair();
-  const { proof } = await beginUserMergeConsent(db, p.source.id, p.target.id, p.source.id, transportRateIdentity({ userId: p.source.id }));
+  const { proof } = await beginUserMergeConsent(db, p.source.id, p.target.id, p.source.id, transportRateIdentity({ userId: p.source.id, workerCredential: null }));
   const row = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
   const login = { at: row.createdAt.getTime(), method: 'email' as const };
   if (approved) {

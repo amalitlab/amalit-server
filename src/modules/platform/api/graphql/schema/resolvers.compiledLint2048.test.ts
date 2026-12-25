@@ -20,7 +20,7 @@ beforeEach(async () => {
   sourceId = (await db.node.create({ data: { memoryId, loc: 'boot:source', name: 'source', content: 'source', role: 'boot-prompt' } })).id;
   compiledId = (await withCompileWrite(() => db.node.create({ data: { memoryId, loc: 'boot:compiled', name: 'compiled', content: 'expanded text without tags', role: 'prompt.boot.compiled', nodeType: 'system' } }))).id;
   await record(1);
-  ctx = { db, userId: user.id, roles: [] } as Context;
+  ctx = { workerCredential: null, db, userId: user.id, roles: [] } as Context;
 });
 async function record(rev: number, pin: number | null = null) {
   await db.compiledPromptRevision.create({ data: {

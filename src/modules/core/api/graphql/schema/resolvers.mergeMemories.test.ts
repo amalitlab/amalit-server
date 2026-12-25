@@ -20,7 +20,7 @@ let srcMem: { id: string; urn: string };
 let tgtMem: { id: string; urn: string };
 
 function ctx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 async function makeNode(memoryId: string, loc: string, fields: Record<string, unknown> = {}) {

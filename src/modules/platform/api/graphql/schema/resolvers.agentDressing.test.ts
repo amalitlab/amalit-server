@@ -27,7 +27,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
