@@ -1,0 +1,49 @@
+/** #8502: `merge-train test --keep-failed-clone` is the only way AMALIT_TEST_KEEP_FAILED_CLONE reaches the train's suite. */
+import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { runBuiltSuite } from './merge-train-test.mjs';
+import { parseArgs } from './merge-train.mjs';
+
+const GUIDE = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
+const passThrough = (command: string, args: string[]) => [command, args];
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
+const batch = { worktree: '/disk/train' };
+const reportOpts = { tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' };
+const passingReport = JSON.stringify({ numTotalTests: 1, numFailedTestSuites: 0, numFailedTests: 0, testResults: [] });
+const quiet = '';
+const okRun = () => vi.fn(async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? passingReport : undefined, unhandledReport: o.report ? quiet : undefined }));
+const envs = (run: ReturnType<typeof vi.fn>) => (run.mock.calls as unknown as [string, string[], { env: Record<string, string> }][]).map((c) => c[2].env);
+
+describe('#8502 test --keep-failed-clone', () => {
+  // Kills: the option not forwarded, or forwarded to only some steps.
+  it('sets AMALIT_TEST_KEEP_FAILED_CLONE=1 for every step when asked', async () => {
+    const run = okRun();
+    await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, keepFailedClone: true });
+    expect(envs(run).length).toBeGreaterThan(0);
+    for (const env of envs(run)) expect(env.AMALIT_TEST_KEEP_FAILED_CLONE).toBe('1');
+  });
+  // Kills: the flag on by default, or passed through from the operator's own environment (the list is an allow-list).
+  it('leaves it out by default, even when the operator\'s environment holds it', async () => {
+    vi.stubEnv('AMALIT_TEST_KEEP_FAILED_CLONE', '1');
+    try {
+      const run = okRun();
+      await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts });
+      for (const env of envs(run)) expect('AMALIT_TEST_KEEP_FAILED_CLONE' in env).toBe(false);
+      const truthy = okRun();
+      await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run: truthy, ...reportOpts, keepFailedClone: 'yes' as unknown as boolean });
+      for (const env of envs(truthy)) expect('AMALIT_TEST_KEEP_FAILED_CLONE' in env).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
+  });
+  // Kills: the option not parsed for `test`, or parsed for another command.
+  it('parses for test only', () => {
+    expect(parseArgs(['test', '--worktree', '/w', '--keep-failed-clone']).keepFailedClone).toBe(true);
+    expect(parseArgs(['test', '--worktree', '/w']).keepFailedClone).toBe(false);
+  });
+  // Kills: the runbook not naming the option and the variable.
+  it('the guide names the option, the variable, the drop command and the 24-hour retention', () => {
+    const row = GUIDE.split('\n').find((l) => l.startsWith('| `--keep-failed-clone` |')) ?? '';
+    expect(row).toContain('AMALIT_TEST_KEEP_FAILED_CLONE=1');
+    expect(row).toContain('DROP DATABASE');
+    expect(row).toContain('24 hours');
+  });
+});

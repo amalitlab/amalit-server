@@ -11,7 +11,7 @@
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
- *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
+ *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot] [--keep-failed-clone]
  *
  * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
  * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
@@ -1254,7 +1254,7 @@ function renderBuild(b) {
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null, historical: false, noPush: false, worktree: null, workers: null, testSlot: false };
+  const opts = { command, json: false, prs: [], specs: [], operator: null, repo: DEFAULT_REPO, base: null, historical: false, noPush: false, worktree: null, workers: null, testSlot: false, keepFailedClone: false };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--json') opts.json = true;
@@ -1270,6 +1270,7 @@ export function parseArgs(argv) {
     }
     else if (command === 'test' && a === '--workers') opts.workers = positiveInt(rest[++i], '--workers');
     else if (command === 'test' && a === '--test-slot') opts.testSlot = true;
+    else if (command === 'test' && a === '--keep-failed-clone') opts.keepFailedClone = true;
     else if (command === 'build' && a === '--base') opts.base = required(rest[++i], '--base');
     else if (command === 'build' && a === '--no-push') opts.noPush = true;
     else if (command === 'build' && a === '--historical') opts.historical = true;
@@ -1346,7 +1347,7 @@ export const USAGE = [
   'usage: node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]',
   '       node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push|--verify-only]',
   `       TMPDIR=<short on-disk dir, at most ${TMPDIR_MAX_BYTES} bytes> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]\n       historical: build <n>... --historical --base <commit> --no-push`,
-  '       node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot]',
+  '       node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot] [--keep-failed-clone]',
   '       node scripts/merge-train.mjs record --result <path> --signature <signed operator> [--repo <owner/name>]',
 ].join('\n');
 
@@ -1403,6 +1404,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
     if (opts.operator) args.push('--operator', opts.operator);
     if (opts.workers !== null) args.push('--workers', String(opts.workers));
     if (opts.testSlot) args.push('--test-slot');
+    if (opts.keepFailedClone) args.push('--keep-failed-clone');
     const result = run(process.execPath, args);
     if (result.stdout) out(result.stdout.trimEnd());
     if (result.stderr) err(result.stderr.trimEnd());
