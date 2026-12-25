@@ -69,7 +69,10 @@ function rewrittenError(err: unknown, args: readonly unknown[]): unknown {
  * `fn`, its result passed through `out` and its error's text rewritten. `readsUrnText`: the function reads its first
  * argument as a whole URN, so that text is counted against the request's URN-text budget (`urnTextBudget.ts`, hadron-internal#115)
  * before the library sees it. Composers and the slug validators are not counted: they write what the server decided, or
- * judge one short part.
+ * judge one short part. A client string that reaches a composer is counted where a caller first reads it; a composer is not
+ * itself a gate (hadron-internal#250: `urnTextBudgetDoor250.test.ts` holds the list of what is uncounted, and why).
+ * The `out` functions below read their input a second time without a charge: a constant factor, inside the ceiling that
+ * `urnTextBudgetMargin250.test.ts` holds.
  */
 function wrapped<A extends unknown[], R>(fn: (...args: A) => R, out?: (result: R, ...args: A) => R, readsUrnText = false) {
   const wrapper = (...args: A): R => {
