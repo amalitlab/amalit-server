@@ -9,9 +9,10 @@ import * as door from './urn.js';
 import { UrnTextBudgetError, withUrnTextBudget } from './urnTextBudget.js';
 
 const lib = vi.hoisted(() => ({ calls: 0 }));
+// The library's specifier appears only here, in vi.mock: urnLibDoor4534.test.ts holds `src/` to one import of it (urn.ts).
 vi.mock('@amalit/urn-lib-js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('@amalit/urn-lib-js')>();
-  return { ...real, parseUrnV2: (...a: Parameters<typeof real.parseUrnV2>) => { lib.calls += 1; return real.parseUrnV2(...a); } };
+  const real = await importOriginal<{ parseUrnV2: (...a: unknown[]) => unknown }>();
+  return { ...real, parseUrnV2: (...a: unknown[]) => { lib.calls += 1; return real.parseUrnV2(...a); } };
 });
 
 /** Functions that take no whole URN as text: composers write what the server decided, slug validators judge one short part, `parseFor` takes a stored row. */
