@@ -2081,7 +2081,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   // (E001's LOCAL delta at a99c4fdc: `</textarea>` / `- -\t-` / `  ```` / blank / ` ````). The line above is read once per walk; the last
   // blank line once per text ({@link lastBlankLineOf}), as a walk runs once per end tag (E001's LOCAL delta at 1d8e7e77, F1).
   const htmlAbove = from >= 0 && text[from] === '\n' && ((above: string): boolean => HTML_BLOCK_START_LINE.test(above) ||
-    HTML_ONE_TAG_LINE.test(above.replace(/^ {0,3}/, '').replace(/[ \t]*$/, '')))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
+    HTML_ONE_TAG_LINE.test(trimSpacesTabsEnd(above.replace(/^ {0,3}/, ''))))(text.slice(text.lastIndexOf('\n', from - 1) + 1, from).replace(/\r$/, ''));
   const htmlHoldsLine = (e: number): boolean => htmlAbove && e !== -1 && lastBlankLineOf(text) > e;
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
   // such line in the range is found once, on the first question, so each later one is a comparison (Jorge's BLIND delta at f093476c: a scan
@@ -2480,7 +2480,7 @@ function trimBlankEnd(line: string): string {
  * hadron-internal#205 — `line` without the blanks a final carriage return closes, read once from the end: what
  * `line.replace(/[ \t]*\r?$/, '')` gives (spaces and tabs, then an optional CR at the very end; a CR with blanks after it is left in place).
  */
-function trimBlanksBeforeCrEnd(line: string): string {
+function trimEndCrAndBlanks(line: string): string {
   let end = line.length;
   if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
   while (end > 0) {
@@ -2491,9 +2491,25 @@ function trimBlanksBeforeCrEnd(line: string): string {
   return end === line.length ? line : line.slice(0, end);
 }
 
-/** Test seams for the two trims above, compared with the patterns they replace (bodyEndBlankRun205.test.ts). */
+/**
+ * hadron-internal#205 — `line` without the spaces and tabs at its end (a carriage return is not one), read once from the end: what
+ * `line.replace(/[ \t]*$/, '')` gives. The pattern is not used because a carriage return after a long run of blanks stops it at the run's end, and it
+ * restarts at every blank (a closer line that holds a run and a CR is "alone on its line", as `trim()` reads a CR as a blank).
+ */
+function trimSpacesTabsEnd(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/** Test seams for the trims above, compared with the patterns they replace (bodyEndBlankRun205.test.ts). */
 export const trimBlankEndForTests = trimBlankEnd;
-export const trimBlanksBeforeCrEndForTests = trimBlanksBeforeCrEnd;
+export const trimEndCrAndBlanksForTests = trimEndCrAndBlanks;
+export const trimSpacesTabsEndForTests = trimSpacesTabsEnd;
 
 /**
  * #6427 — a complete tag alone on its line, as CommonMark's type 7 HTML block starts (it cannot interrupt a paragraph): a start tag of types 1 to
@@ -3029,7 +3045,7 @@ function lastBlockMayHoldHtml(text: string): boolean {
     const start = text.lastIndexOf('\n', end - 1) + 1;
     const line = text.slice(start, end);
     if (/^[ \t]*\r?$/.test(line)) return false;
-    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(trimBlanksBeforeCrEnd(line.replace(/^ {0,3}/, '')))) return true;
+    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(trimEndCrAndBlanks(line.replace(/^ {0,3}/, '')))) return true;
     if (start === 0) return false;
     end = start - 1;
   }

@@ -1,10 +1,10 @@
 /**
  * hadron-internal#205: the body-end pass takes time in proportion to the body on one long run of blanks. A closer tag at the start of a body,
- * a run of blanks (spaces, tabs, carriage returns) and a later fence line are the shape; each case below doubles the run's length up to 128 KB
- * and bounds the whole call by the clock, with a margin of several times what the call takes.
+ * a run of blanks (spaces, tabs, carriage returns) and a later fence line are the shape; each case below runs one length (131,072 blanks, 65,536
+ * for the list-item case) and bounds the whole call by the clock, with a margin of several times what the call takes.
  */
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd, trimBlankEndForTests, trimBlanksBeforeCrEndForTests } from './unterminatedHtml.js';
+import { neutraliseBodyEnd, trimBlankEndForTests, trimEndCrAndBlanksForTests, trimSpacesTabsEndForTests } from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
 const msOf = (body: string): number => {
@@ -13,7 +13,7 @@ const msOf = (body: string): number => {
   return performance.now() - start;
 };
 
-/** Clark's table: n blanks up to 131,072 in under a second; the bound here is two seconds so a loaded host does not turn a pass red. */
+/** The requirement: a run of up to 131,072 blanks takes under a second; the bound here is two seconds so a loaded host does not turn a pass red. */
 const BOUND_MS = 2000;
 
 describe('hadron-internal#205: the body-end pass on a long run of blanks', () => {
@@ -31,8 +31,9 @@ describe('hadron-internal#205: the body-end pass on a long run of blanks', () =>
     expect(msOf(body)).toBeLessThan(BOUND_MS);
   }, 120_000);
 
-  it('doubling the run does not multiply the time by four: the ratio at 32,768 to 131,072 stays below ten', () => {
-    const at = (n: number): number => Math.max(msOf(`</textarea>${' '.repeat(n)}y\na\n  ~~~`), 1);
+  it('four times the run does not take sixteen times as long: the time at 131,072 blanks over the time at 32,768 stays below ten', () => {
+    // The best of three samples per size, so one pause of the host does not decide the ratio.
+    const at = (n: number): number => Math.max(Math.min(...[0, 1, 2].map(() => msOf(`</textarea>${' '.repeat(n)}y\na\n  ~~~`))), 1);
     // 4x the length: linear is about 4x, the old shape about 16x; warm the function once so the first call is not the slow one.
     at(2_048);
     expect(at(131_072) / at(32_768)).toBeLessThan(10);
@@ -52,13 +53,14 @@ describe('hadron-internal#205: what the pass writes is unchanged', () => {
   });
 
   // The two trims are compared with the patterns they replace over every string of up to seven characters from the alphabet that decides
-  // them (blanks of each kind, a letter, a line feed): the empty string and 5 + 25 + ... + 5^7 more: 97,656 strings, each by both patterns.
-  it('both trims equal the patterns they replace on every short string', () => {
+  // them (blanks of each kind, a letter, a line feed): the empty string and 5 + 25 + ... + 5^7 more: 97,656 strings, each by all three patterns.
+  it('the three trims equal the patterns they replace on every short string', () => {
     const alphabet = [' ', '\t', '\r', 'x', '\n'];
     let seen = 0;
     const walk = (prefix: string, left: number): void => {
       expect(trimBlankEndForTests(prefix)).toBe(prefix.replace(/[ \t\r]+$/, ''));
-      expect(trimBlanksBeforeCrEndForTests(prefix)).toBe(prefix.replace(/[ \t]*\r?$/, ''));
+      expect(trimEndCrAndBlanksForTests(prefix)).toBe(prefix.replace(/[ \t]*\r?$/, ''));
+      expect(trimSpacesTabsEndForTests(prefix)).toBe(prefix.replace(/[ \t]*$/, ''));
       seen += 1;
       if (left === 0) return;
       for (const c of alphabet) walk(prefix + c, left - 1);
@@ -88,4 +90,3 @@ describe('hadron-internal#205: a closer line that holds blanks and a carriage re
     expect(neutraliseBodyEnd(body, quiet)).toBe(written);
   });
 });
-
