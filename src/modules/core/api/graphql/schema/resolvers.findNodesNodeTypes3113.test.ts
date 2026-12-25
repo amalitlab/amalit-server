@@ -151,11 +151,16 @@ describe('filter-only list: union, exact total, paging', () => {
     const sys = await db.memory.create({ data: { class: 'system', organizationId: orgId, name: 'nt system', urn: `${orgId}:nt-system` } });
     await mk('s.info', 'info', {}, sys.id);
     await mk('s.sys', 'system', {}, sys.id);
+    // hadron-internal#32: a system memory is read through its Agent, so the caller manages one that points at it.
+    const manager = await db.user.create({ data: { githubId: 311399, githubUsername: 'nt-manager', handle: 'nt-manager', roles: ['ADMIN'] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: manager.id, role: 'ADMIN' } });
+    await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'nt agent', urn: `${orgId}:nt-agent-${generateId().toLowerCase()}`, visibility: 'ORGANIZATION', systemMemoryId: sys.id } });
+    const asManager = { db, roles: ['ADMIN'], userId: manager.id } as Context;
     // No memory named: the SYSTEM class stays out, whatever the list.
-    const all = await findNodes({ filter: { nodeTypes: ['info', 'system'] } });
+    const all = await findNodes({ filter: { nodeTypes: ['info', 'system'] } }, asManager);
     expect(locs(all).filter((l: string) => l.startsWith('s.'))).toEqual([]);
     // Naming the system memory is the existing override; the list still narrows.
-    const named = await findNodes({ filter: { memoryRefs: [sys.id], nodeTypes: ['system'] } });
+    const named = await findNodes({ filter: { memoryRefs: [sys.id], nodeTypes: ['system'] } }, asManager);
     expect(locs(named)).toEqual(['s.sys']);
   });
 

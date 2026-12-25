@@ -931,26 +931,27 @@ async function canReadMemoryRowAsHolder(
   // on this memory via *any* of their App memberships?"
   // #6715 (QMT A, QMX A; cor:dmo:050:13): never for an Agent's instructions, a `system` row a live Agent points at (an
   // install memory answered above). A platform ADMIN/OWNER, by that role, does not read them; a manager reads them
-  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
-  // live Agent points at is nobody's instructions and keeps the shortcut.
-  let platformAdminOnDefinition = false;
+  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts).
+  // hadron-internal#32 (cor:acl:120:01): a `system` row opens through a live Agent, as the record gate
+  // (`systemMemoryReadGrants`) has it, so the role shortcut is for every other class and the rows below reach the map.
+  let platformAdminOnSystemRow = false;
   if (isPlatformAdmin(auth)) {
-    if (!await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
-    // #6715 fix forward: an Agent's instructions, which the role does not open. The commonest way a platform admin
-    // still reads them is managing the Agent: ask that one question before the whole access map below, which carries
-    // the same answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches
-    // (an App the admin takes part in, for one).
+    if (memory.class !== 'system') return true;
+    // A `system` row, which the role does not open. The commonest way a platform admin still reads one is managing
+    // its Agent (#6715 fix forward): ask that one question before the whole access map below, which carries the same
+    // answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches (an App the
+    // admin takes part in, for one).
     if (opts.managedDefinitionIds?.has(memory.id)) return true;
     if (!opts.access && !opts.managedDefinitionIds &&
       await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId: memory.id })) return true;
-    platformAdminOnDefinition = true;
+    platformAdminOnSystemRow = true;
   }
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
   // #6715 fix forward: for the case #6826 added (a platform admin on an Agent's instructions), one map per MCP tool call
   // (memoryAccessMemo.ts), so a tool that reads several Agents' instructions builds it once.
-  const access = opts.access ?? (platformAdminOnDefinition
+  const access = opts.access ?? (platformAdminOnSystemRow
     ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
     : await getMemoryAccess(db, auth));
   if (access.has(memory.id)) return true;
