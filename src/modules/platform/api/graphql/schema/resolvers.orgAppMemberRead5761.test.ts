@@ -3,7 +3,8 @@
  * #5636. A member of an ORGANIZATION's App who is not a member of that organization (an "outside member") reads the App:
  *   - a plain (non-owner) outside member gets the member projection: identity, properties, the member's own answers and
  *     `organizationId`; every other field answers `null` = withheld and `keys` refuses;
- *   - an outside member holding the `owner` role gets the manager's view: each field as an organization ADMIN reads it, except
+ *   - an owner-role member who is also a member of the organization (hadron-internal#125: the role manages an org App only
+ *     for a live member; an outside owner-role member reads the member projection) gets the manager's view: each field as an organization ADMIN reads it, except
  *     `organization` (its own gate, #2557), the Agent fields (the Agent's own read gate), `canDelete` (deleteApp's own gate)
  *     and the viewer's own answers (`selfJoin`, `viewerAppUserMemoryClasses`).
  * Every caller who read the App before keeps their view.
@@ -28,6 +29,7 @@ let orgUrn: string;
 let app: { id: string; urn: string };
 /** cook: plain outside member. boss: outside owner-role member. admin / reader: the organization's ADMIN and READER.
  * readerCook: an org READER who also holds a plain AppMember row. stranger: no row at all. */
+let liveBoss: { id: string };
 let cook: { id: string }, boss: { id: string }, admin: { id: string }, reader: { id: string }, readerCook: { id: string }, stranger: { id: string };
 let agentId: string;
 let teamId: string;
@@ -35,8 +37,8 @@ let keyId: string;
 
 beforeEach(async () => {
   await cleanDb(db);
-  [cook, boss, admin, reader, readerCook, stranger] = await Promise.all(
-    ['oacook', 'oaboss', 'oaadmin', 'oareader', 'oareadercook', 'oastranger'].map(user),
+  [cook, boss, admin, reader, readerCook, stranger, liveBoss] = await Promise.all(
+    ['oacook', 'oaboss', 'oaadmin', 'oareader', 'oareadercook', 'oastranger', 'oaliveboss'].map(user),
   );
   orgUrn = `oaorg-${generateId().slice(-6)}`;
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'OaOrg', urn: orgUrn } })).id;
@@ -52,6 +54,9 @@ beforeEach(async () => {
   });
   await createDbAppMember(db, app.id, cook.id, 'cook');
   await createDbAppMember(db, app.id, boss.id, 'owner');
+  // hadron-internal#125: the owner role manages an org App only for a live member of the organization (liveBoss), not for boss.
+  await db.orgMember.create({ data: { organizationId: orgId, userId: liveBoss.id, role: 'READER' } as never });
+  await createDbAppMember(db, app.id, liveBoss.id, 'owner');
   await createDbAppMember(db, app.id, readerCook.id, 'cook');
   // A PUBLIC Agent, so the Agent's own read gate admits every reader and the install fields can be compared byte for byte.
   const agent = await db.agent.create({ data: { id: generateId(), name: 'OaAg', urn: `${orgUrn}:oaag`, organizationId: orgId, visibility: 'PUBLIC' } });
@@ -282,12 +287,19 @@ describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
 
 describe('#5761 (viii) an outside owner-role member reads the manager\'s view', () => {
   it('every field answers as the org ADMIN reads it, byte for byte', async () => {
-    const [mine, theirs] = await Promise.all([readApp(FULL, as(boss.id)), readApp(FULL, as(admin.id))]);
+    const [mine, theirs] = await Promise.all([readApp(FULL, as(liveBoss.id)), readApp(FULL, as(admin.id))]);
     expect(mine.errors?.map((e) => e.message)).toBeUndefined();
     expect(theirs.errors?.map((e) => e.message)).toBeUndefined();
     expect(JSON.stringify(mine.data)).toBe(JSON.stringify(theirs.data));
     expect((mine.data as any).app.keys.map((k: any) => k.id)).toEqual([keyId]);
     expect((mine.data as any).app.viewerManages).toBe(true);
+  });
+  // hadron-internal#125: boss holds the owner role but is no member of the organization, so the role manages nothing here.
+  it('an owner-role member outside the organization reads the member projection, not the manager\'s view', async () => {
+    const r = await readApp('id viewerManages', as(boss.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).app).toMatchObject({ id: app.id, viewerManages: false });
+    expect((await readApp('keys { id }', as(boss.id))).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
   it('the exceptions answer by their own gates: organization null, canDelete false (deleteApp is org ADMIN), selfJoin MEMBER', async () => {
     const r = await readApp(VIEWER_OR_OWN_GATE, as(boss.id));
@@ -425,7 +437,7 @@ describe('#5761 blind F10: the outside owner-role member reads every App field a
     const differ: string[] = [];
     for (const { name, sel } of fields) {
       if (OWN_GATE.has(name)) continue;
-      const [mine, theirs] = await Promise.all([readApp(sel, as(boss.id)), readApp(sel, as(admin.id))]);
+      const [mine, theirs] = await Promise.all([readApp(sel, as(liveBoss.id)), readApp(sel, as(admin.id))]);
       if (JSON.stringify(mine) !== JSON.stringify(theirs)) differ.push(name);
     }
     expect(differ).toEqual([]);

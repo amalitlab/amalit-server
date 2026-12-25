@@ -102,6 +102,8 @@ beforeEach(async () => {
   otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'reader' } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwnerMember.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: appOwnerMember.id, role: 'owner' } });
 
   anne = await worker(app.id, 'Anne');
@@ -933,17 +935,26 @@ describe('integrity', () => {
 // ── #1713 review round (Rook §10, Diego cross-provider) ───────────────────
 
 describe('#1731: the strict App manager of #1713 (Rook P1-1) is replaced by #7790', () => {
-  it('an owner-role AppMember outside the org manages the App: reassigns, cancels, assigns and names owners', async () => {
+  it('an owner-role AppMember who is a live org member manages the App: reassigns, cancels, assigns and names owners', async () => {
     // #1714 closed self-join, so the row stands for one a manager granted.
+    await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+    const theirs = await anneTask({ start: true });
+    await M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(appOwnerMember.id));
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: theirs.id } })).assigneeWorkerId).toBe(liam.id);
+    await M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(appOwnerMember.id));
+    const queued = await create(ctx(member.id), {});
+    await M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(appOwnerMember.id));
+    expect((await create(ctx(appOwnerMember.id), { owner: { user: member.id } })).ownerUserId).toBe(member.id);
+  });
+
+  it('hadron-internal#125: an owner-role AppMember outside the org does not manage the App', async () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
     const theirs = await anneTask({ start: true });
-    await M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(outsider.id));
-    expect((await db.agentTask.findUniqueOrThrow({ where: { id: theirs.id } })).assigneeWorkerId).toBe(liam.id);
-    await M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(outsider.id));
+    await expectCode(M.reassignAgentTask({}, { taskRef: theirs.id, assignee: { worker: 'Liam' } }, ctx(outsider.id)), 'TASK_NOT_OWNER');
+    await expectCode(M.cancelAgentTask({}, { taskRef: theirs.id }, ctx(outsider.id)), 'TASK_NOT_OWNER');
     const queued = await create(ctx(member.id), {});
-    await M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(outsider.id));
-    expect((await create(ctx(outsider.id), { owner: { user: member.id } })).ownerUserId).toBe(member.id);
+    await expectCode(M.assignAgentTask({}, { taskRef: queued.id, assignee: { worker: 'Liam' } }, ctx(outsider.id)), 'TASK_NOT_OWNER');
   });
 
   it('demoted from owner, the same member manages nothing again', async () => {

@@ -27,6 +27,8 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Filter', urn: 'filter3386.test' } });
   const app = await db.app.create({ data: { name: 'A', urn: org.urn + ':a', organizationId: org.id } });
   const other = await db.app.create({ data: { name: 'B', urn: org.urn + ':b', organizationId: org.id } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'owner' } });
   const agent = await db.agent.create({ data: { name: 'Caller', urn: org.urn + ':agent', organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });

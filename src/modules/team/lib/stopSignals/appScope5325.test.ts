@@ -145,6 +145,8 @@ describe('cor:agt:090:01 / :06 — setting and lifting an APP signal', () => {
   });
 
   it('A5: a worker in its own session is refused, even when the person holding it could manage the App', async () => {
+    // hadron-internal#125: an owner of an org App is a live member of it
+    await db.orgMember.create({ data: { organizationId: org.id, userId: mia.id, role: 'CONTRIBUTOR' } });
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: mia.id } }, data: { role: 'owner' } });
     const e = await refusal(asWorker(ada, () => set(ctx(mia.id), { level: 'PAUSE_DISPATCH', scope: 'APP' })));
     expect(e.extensions).toMatchObject({ code: 'APP_MANAGER_REQUIRED', right: 'manage-app' });

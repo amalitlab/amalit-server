@@ -410,6 +410,7 @@ describe('there is no lift any more, so no door is special (#5453 Ask 5; was #38
 
   it('the Agent system-memory source: who signed a grant is no longer asked (was Riana F3, V54); the holder manages the Agent, so the edit is admitted', async () => {
     const s = await src(agentMemoryId, 'boot:source');
+    await db.orgMember.create({ data: { organizationId: orgId, userId: stranger.id, role: 'READER' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId, userId: stranger.id, role: 'owner' } });
     const g = await grant(s.id, { verified_by: stranger.id, issuer_user_id: stranger.id });
     expect(await codeOf(edit(s.id))).toBe('NO_ERROR');

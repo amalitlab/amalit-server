@@ -105,6 +105,8 @@ beforeEach(async () => {
   teamAgent = { id: created.id };
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: appOwner.id, role: 'CONTRIBUTOR' } });
   for (const [u, role] of [[appOwner, 'owner'], [member, 'member'], [liamHolder, 'member'], [coordHolder, 'member']] as const) {
     await db.appMember.create({ data: { appId: app.id, userId: u.id, role } });
   }

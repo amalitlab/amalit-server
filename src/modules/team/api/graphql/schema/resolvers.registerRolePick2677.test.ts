@@ -190,12 +190,20 @@ describe('#2677 routing order: named, role holder, subscriber, managers, empty',
   });
 
   it('no subscriber either: every App manager as USER entries in the helper order, only for a manager caller', async () => {
+    // hadron-internal#125: an owner of an org App is a live member of it
+    await db.orgMember.create({ data: { organizationId: org.id, userId: outsider.id, role: 'CONTRIBUTOR' } });
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
     const r = await pick(admin.id);
     expect(r.entries.every((e: any) => e.kind === 'USER')).toBe(true);
 
     expect(new Set(r.entries.map((e: any) => e.id))).toEqual(new Set([admin.id, outsider.id]));
     expect(await pick(member.id)).toMatchObject({ entries: [] });
+  });
+
+  it('hadron-internal#125: an owner-role row of a non-member of the org is no App manager, so it is not a USER entry', async () => {
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
+    const r = await pick(admin.id);
+    expect(new Set(r.entries.map((e: any) => e.id))).toEqual(new Set([admin.id]));
   });
 
   it('a platform admin is not a manager of the App for the routed event (Holger, #43360)', async () => {

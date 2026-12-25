@@ -48,6 +48,8 @@ beforeEach(async () => {
   await db.orgMember.createMany({ data: [
     { organizationId: org.id, userId: orgAdminId, role: 'ADMIN' },
     { organizationId: org.id, userId: orgOwnerId, role: 'OWNER' },
+    // hadron-internal#125: an owner of an org App is a live member of it
+    { organizationId: org.id, userId: ownerId, role: 'CONTRIBUTOR' },
   ] });
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'ET Agent' }, ctx(orgAdminId))).id;
   appId = (await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `et-${n}.test:team` } })).id;
@@ -114,6 +116,8 @@ describe('#4937 the report: never reported by default, made by whoever manages t
     const id = generateId();
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId, agentId, name: `W-${id}`, slug: `w-${id}`, role: 'triager', heldByUserId: memberId } });
     const s = await db.session.create({ data: { id: generateId(), appId, agentId, workerId: id, family: 'claude', llmModel: 'claude-sonnet-5-5', startedAt: new Date(), updatedAt: new Date() } });
+    const { organizationId } = await db.app.findUniqueOrThrow({ where: { id: appId }, select: { organizationId: true } });
+    await db.orgMember.create({ data: { organizationId: organizationId!, userId: memberId, role: 'CONTRIBUTOR' } });
     await db.appMember.update({ where: { appId_userId: { appId, userId: memberId } }, data: { role: 'owner' } });
     expect(await code(runAsActor({ workerId: id, agentId }, () => report(true, ctx(memberId, { sessionId: s.id }))))).toBe('APP_MANAGER_REQUIRED');
     expect((await row()).externalTasksExist).toBeNull();

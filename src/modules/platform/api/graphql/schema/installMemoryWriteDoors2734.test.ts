@@ -28,6 +28,11 @@ async function fixture() {
  return { org, agent, app, admin, member, outsider, node, target, edge, revision, memory };
 }
 type F = Awaited<ReturnType<typeof fixture>>;
+// hadron-internal#125: an owner of an org App is a live member of it
+const ownerOfOrgApp = async (f: F) => {
+ await db.orgMember.create({ data: { organizationId: f.org.id, userId: f.outsider.id, role: 'CONTRIBUTOR' } });
+ return createDbAppMember(db,f.app.id,f.outsider.id,'owner');
+};
 const doors: Array<[string, (f: F, ctx: Context) => Promise<unknown>]> = [
  ['moveNode', (f,c) => M.moveNode({}, { sourceRef: f.node.id, targetUrn: `hrn:node:${f.memory.urn}:moved` }, c)],
  ['searchReplaceInNodes', (f,c) => M.searchReplaceInNodes({}, { input: { nodeRefs: [f.node.id], oldText: 'before', newText: 'after', fields: ['content'] } }, c)],
@@ -172,7 +177,7 @@ it.each(['retired','tombstone','dry-run'] as const)('rechecks %s authority despi
 });
 
 it.each(['updateEdge','deleteEdge'] as const)('%s refuses when a real move puts the source in another memory after preflight', async door => {
- const f=await fixture();await createDbAppMember(db,f.app.id,f.outsider.id,'owner');
+ const f=await fixture();await ownerOfOrgApp(f);
  const privateMemory=await db.memory.create({data:{name:'Private destination',urn:`${f.org.urn}:private-destination`,class:'private',ownerUserId:f.outsider.id,userId:f.outsider.id}});
  let moved=false;
  const wrapped=new Proxy(db,{get(target,key){
@@ -189,7 +194,7 @@ it.each(['updateEdge','deleteEdge'] as const)('%s refuses when a real move puts 
 });
 
 it.each(['deleteNodeRevision','updateNodeRevision','clearNodeHistory'] as const)('%s refuses history carried into another memory by a real move', async door => {
- const f=await fixture();await createDbAppMember(db,f.app.id,f.outsider.id,'owner');
+ const f=await fixture();await ownerOfOrgApp(f);
  const destination=await db.memory.create({data:{name:'Private history',urn:`${f.org.urn}:private-history`,class:'private',ownerUserId:f.outsider.id,userId:f.outsider.id}});
  let moved=false;let before:any;
  const wrapped=new Proxy(db,{get(target,key){
@@ -207,7 +212,7 @@ it.each(['deleteNodeRevision','updateNodeRevision','clearNodeHistory'] as const)
 });
 
 it.each(['mergeNodes','deleteNode'] as const)('%s refuses a newly attached foreign edge rather than acquiring its authority late', async door => {
- const f=await fixture();await createDbAppMember(db,f.app.id,f.outsider.id,'owner');
+ const f=await fixture();await ownerOfOrgApp(f);
  const {app:foreignApp}=await createDbAppWithKey(db,'foreign-app',f.org.id);
  await createDbAppAgent(db,foreignApp.id,f.agent.id);
  await createDbAppMember(db,foreignApp.id,f.outsider.id,'owner');
