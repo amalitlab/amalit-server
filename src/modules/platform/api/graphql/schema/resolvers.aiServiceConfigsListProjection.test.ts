@@ -60,16 +60,30 @@ describe('unfiltered aiServiceConfigs: owner-class projection', () => {
     }
   });
 
-  it('the page is the same rows in the same order; only the personal Agent row differs from the plain projection', async () => {
-    const page = await Q.aiServiceConfigs(null, { limit: 2, offset: 0 }, ctx(platform.id, ['ADMIN']));
-    expect(page.items.map((i: { name: string }) => i.name)).toEqual(['a-personal-agent', 'b-org-agent']);
-    expect(page.items[0].apiKeyPreview).toBeNull();
-    expect(page.items[1].apiKeyPreview).toBe(PREVIEW);
+  it('paging keeps the projection per row: the personal Agent row is masked on page one, the others on page two keep their preview', async () => {
+    const first = await Q.aiServiceConfigs(null, { limit: 2, offset: 0 }, ctx(platform.id, ['ADMIN']));
+    expect(first.items.map((i: { name: string }) => i.name)).toEqual(['a-personal-agent', 'b-org-agent']);
+    expect(first.items[0].apiKeyPreview).toBeNull();
+    expect(first.items[1].apiKeyPreview).toBe(PREVIEW);
+    const second = await Q.aiServiceConfigs(null, { limit: 2, offset: 2 }, ctx(platform.id, ['ADMIN']));
+    expect(second.items.map((i: { name: string }) => i.name)).toEqual(['c-org', 'd-org-app']);
+    for (const item of second.items) expect(item.apiKeyPreview).toBe(PREVIEW);
+  });
+
+  it('a soft-deleted personal Agent keeps its row masked', async () => {
+    await db.agent.update({ where: { id: (await db.aiServiceConfig.findUniqueOrThrow({ where: { id: rows.personalAgent.id } })).agentId! }, data: { deletedAt: new Date() } });
+    const got = byId((await Q.aiServiceConfigs(null, {}, ctx(platform.id, ['ADMIN']))).items);
+    expect(got[rows.personalAgent.id]).toMatchObject({ hasApiKey: true, apiKeyPreview: null });
+  });
+
+  it('a platform admin filtering on the personal Agent is refused, so the filtered form shows staff no preview', async () => {
+    const agent = await db.agent.findFirstOrThrow({ where: { ownerUserId: owner.id } });
+    await expect(Q.aiServiceConfigs(null, { filter: { ownerType: 'AGENT', ownerRef: agent.id } }, ctx(platform.id, ['ADMIN']))).rejects.toThrow();
   });
 
   it('an ordinary caller is refused and an anonymous one is unauthenticated, as before', async () => {
     await expect(Q.aiServiceConfigs(null, {}, ctx(orgAdmin.id))).rejects.toThrow('Forbidden');
-    await expect(Q.aiServiceConfigs(null, {}, ctx(undefined))).rejects.toThrow();
+    await expect(Q.aiServiceConfigs(null, {}, ctx(undefined))).rejects.toMatchObject({ extensions: { code: expect.stringMatching(/UNAUTHENTICATED/i) } });
   });
 
   it('the owner still reads the preview on their own surfaces', async () => {
@@ -81,6 +95,10 @@ describe('unfiltered aiServiceConfigs: owner-class projection', () => {
 
   it('no list response carries key material', async () => {
     const page = await Q.aiServiceConfigs(null, {}, ctx(platform.id, ['ADMIN']));
-    expect(JSON.stringify(page)).not.toContain('apiKeyEncrypted');
+    const wire = JSON.stringify(page);
+    const stored = await db.aiServiceConfig.findMany({ select: { apiKeyEncrypted: true } });
+    for (const { apiKeyEncrypted } of stored) expect(wire).not.toContain(apiKeyEncrypted as string);
+    expect(wire).not.toContain('apiKeyEncrypted');
+    expect(wire).not.toMatch(/"(apiKey|key|secret|token)"/i);
   });
 });

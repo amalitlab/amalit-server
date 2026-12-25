@@ -478,9 +478,11 @@ export const agentQueries = {
                 take,
               }),
         ]);
-        // The cross-owner view answers a personal-owned Agent's row as `Agent.aiApiKeyPreview` and the point query do: the key is
-        // set (`hasApiKey`), and no preview. One lookup for the page, not one per row. The filtered form already refuses staff on
-        // such an Agent. Rows of every other owner class are unchanged (QZE = B; user-owned Apps wait on cor:dmo:050:10).
+        // In this cross-owner view, a row owned by a personal Agent answers `hasApiKey` and no `apiKeyPreview`, the same as
+        // `Agent.aiApiKeyPreview` and the point query. A filter always names one owner (`AiServiceConfigFilter`), and the filtered
+        // form already refuses platform staff on a personal Agent, so only the unfiltered view needs the lookup. Rows of every
+        // other owner class are unchanged; a user-owned App's rows stay as they are until cor:dmo:050:10's open question is decided.
+        // One lookup for the whole page, not one per row.
         const agentIds = filter ? [] : [...new Set(configs.flatMap((c) => (c.agentId ? [c.agentId] : [])))];
         const personalAgentIds = new Set(
           agentIds.length === 0
