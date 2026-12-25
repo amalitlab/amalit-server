@@ -9,7 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 let orgId: string;
 let memoryId: string;
@@ -207,20 +207,18 @@ describe('writer levels: dependent edge writes', () => {
 describe('writer levels: concurrent changes', () => {
   it('node write queued behind a rule change', async () => {
     const r = await rule('task', { writers: 'ALL' });
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
-      held();
+      held(pid);
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = code(door('createTaskNode', contrib, { loc: 'late', isRunnable: true }));
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();
@@ -233,20 +231,18 @@ describe('writer levels: concurrent changes', () => {
     const r = await rule('task', { writers: 'ALL' });
     const t = await node('task', { isRunnable: true });
     const tgt = await node('other');
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
-      held();
+      held(pid);
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = code(resolvers.Mutation.createEdge(null, { sourceRef: t.id, targetRef: tgt.id, name: 'late' }, as(contrib)));
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();
@@ -259,20 +255,18 @@ describe('writer levels: concurrent changes', () => {
     await rule('task', { writers: 'ADMIN' });
     const src = await node('src'); // not runnable yet
     const tgt = await node('other');
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let holderPid = 0;
     const flip = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${src.id} FOR UPDATE`;
       await tx.node.update({ where: { id: src.id }, data: { isRunnable: true } });
-      held();
+      held(pid);
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = code(resolvers.Mutation.createEdge(null, { sourceRef: src.id, targetRef: tgt.id, name: 'late' }, as(contrib)));
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();
@@ -286,17 +280,15 @@ describe('writer levels: lock order and locked rows', () => {
   async function holdOpen<T>(work: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<T>) {
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let locked!: () => void;
-    const ready = new Promise<void>((res) => (locked = res));
-    let holderPid = 0;
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((res) => (locked = res));
     const done = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await work(tx);
-      locked();
+      locked(pid);
       await gate;
     }, { timeout: 20_000 });
-    await ready;
+    const holderPid = await Promise.race([ready, done.then(() => { throw new Error('the holding transaction ended before it held its lock'); })]);
     return { release, done, pid: holderPid };
   }
 
@@ -328,18 +320,16 @@ describe('writer levels: lock order and locked rows', () => {
     // behind it, reaches for the edge row. If updateEdge held the edge row while waiting for the node, this would deadlock.
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let locked!: () => void;
-    const ready = new Promise<void>((res) => (locked = res));
-    let holderPid = 0;
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((res) => (locked = res));
     const writer = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${n.id} FOR UPDATE`;
-      locked();
+      locked(pid);
       await gate;
       await tx.edge.deleteMany({ where: { sourceId: n.id, governedKind: null } });
     }, { timeout: 20_000 }).then(() => 'ok', (err: Error) => err.message);
-    await ready;
+    const holderPid = await ready;
     const updating = code(resolvers.Mutation.updateEdge(null, { edgeRef: e.id, name: 'renamed' }, as(admin)));
     await waitForLockWaitersBlockedBy(db, holderPid); // updateEdge waits for the node row, holding no edge lock
     release();

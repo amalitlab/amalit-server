@@ -3704,6 +3704,9 @@ export const coreTypeDefs = `#graphql
     Accepts the node's ID or URN. Access-gated on the node's memory: a node
     whose memory the caller can't read returns an empty list (no existence
     disclosure).
+
+    #8601: a limit over 200 is served as 200 (never a refusal); default 20, a negative limit is an empty list. To read
+    past 200, page with nodeRevisionsPage (offset, total, hasMore).
     """
     nodeRevisions(nodeRef: ID!, limit: Int): [NodeRevision!]!
     """
@@ -3711,6 +3714,9 @@ export const coreTypeDefs = `#graphql
     target, newest first (default 20). A separate record, never a NodeRevision: revisions stay snapshots of the node's
     own fields. A soft delete keeps its edges and records nothing. Same read gate as nodeRevisions; a node you cannot
     read returns an empty list. hrn:node:hadronmemory.com:specs:cor:dmo:010:04
+
+    #8601: no upper bound on limit, unlike nodeRevisions and nodeUsage (capped at 200): this field has no page sibling or
+    offset, so a cap would leave rows past it unreachable (the CLI documents no upper bound on --limit).
     """
     nodeEdgeRemovals(nodeRef: ID!, limit: Int): [NodeEdgeRemoval!]!
     """

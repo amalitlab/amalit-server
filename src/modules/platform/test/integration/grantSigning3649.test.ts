@@ -80,7 +80,11 @@ describe('prisma/grant-signing-invariants.sql parity', () => {
     // The newest carrier holds the current file exactly once, and the grant guard file after it (the order post-push.sql applies them).
     const newest = read('prisma/migrations/20261225140000_grant_secret_deleted/migration.sql');
     expect(newest.split(current).length - 1, 'exactly one copy').toBe(1);
-    expect(newest.indexOf(current)).toBeLessThan(newest.indexOf(read('prisma/grant-invariants.sql')));
+    // #8366: a later migration carries grant-invariants.sql with its own edits, so this carrier holds that file as it stood (it is found by
+    // its first line, which every carrier keeps), and the order is the one that matters.
+    const guardFirstLine = read('prisma/grant-invariants.sql').split('\n')[0]!;
+    expect(newest.indexOf(guardFirstLine), 'the grant guard file is in this carrier').toBeGreaterThan(-1);
+    expect(newest.indexOf(current)).toBeLessThan(newest.indexOf(guardFirstLine));
     const postPush = read('prisma/post-push.sql');
     expect(postPush.indexOf('\\ir grant-signing-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir grant-invariants.sql'));
   });
@@ -318,7 +322,7 @@ describe('D3: an open request ends stale when its grant is revoked, its holder g
   });
 
   it('a write that moves none of those leaves it open, and an already-ended request is not touched', async () => {
-    const g = await insertGrant(w, { issuer_user_id: w.user2Id });
+    const g = await insertGrantUnguarded(w, { issuer_user_id: w.user2Id });
     const open = await insertRequest(g);
     const ended = await insertRequest(g);
     await exec(`UPDATE grant_signing_requests SET state = 'withdrawn' WHERE id = $1`, ended);

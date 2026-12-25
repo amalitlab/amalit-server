@@ -16,6 +16,8 @@ import {
   type Removed,
   refuseInput,
   removeTheRest,
+  type Rules,
+  STAMP_GROUP,
 } from './engine.js';
 import { applyRename, newUrnOf, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
@@ -167,15 +169,16 @@ export async function connected<T>(url: string, run: (c: Client) => Promise<T>):
   }
 }
 
-/** What would happen. Rolled back, so nothing stays but the answer. */
-export async function plan(url: string, input: KeepInput, safety: Safety): Promise<Plan> {
+/** What would happen. Rolled back, so nothing stays but the answer. `rules` is for tests only (#8268 item 5): the
+ * command line never passes it, and `apply` and `check` always read `RULES`. */
+export async function plan(url: string, input: KeepInput, safety: Safety, rules: Rules = RULES): Promise<Plan> {
   refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseServing(c, safety);
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     try {
       await room(c);
-      const cat = await readCatalog(c);
+      const cat = await readCatalog(c, rules);
       await buildKeepSets(c, cat, input);
       return await makePlan(c, cat, input, me);
     } finally {
@@ -283,12 +286,11 @@ async function switchOffKeptRows(c: Client, input: KeepInput): Promise<void> {
     WHERE id IN (SELECT id FROM pg_temp.keep_memories)
       AND num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`);
   await c.query(`UPDATE ai_service_configs SET api_key_encrypted = NULL, api_key_preview = NULL`);
-  // The stamp keys are ours and encrypted, so the stamps made with them go as a whole (chk_node_signature_stamp).
+  // The stamp keys are ours and encrypted, and never kept (stamp_signing_keys is 'none', pinned in the test), so every
+  // stamp made with them goes as a whole (chk_node_signature_stamp). The columns are the plan's STAMP_GROUP (#8268).
   await c.query(
-    `UPDATE node_signatures
-      SET ceremony_stamp = NULL, stamp_key_id = NULL, stamp_memory_id = NULL,
-        stamp_owner_kind = NULL, stamp_owner_id = NULL
-      WHERE stamp_key_id IS NOT NULL`,
+    `UPDATE ${STAMP_GROUP.table} SET ${STAMP_GROUP.columns.map((col) => `${col} = NULL`).join(', ')}
+      WHERE ${STAMP_GROUP.key} IS NOT NULL`,
   );
 
   await c.query(`UPDATE agent_schedules SET enabled = false, next_run_at = NULL`);
@@ -428,9 +430,9 @@ export async function findings(
     [input.keepOrganizations],
   );
   for (const t of cat.tables)
-    if (RULES[t] === 'none')
+    if (cat.rules[t] === 'none')
       await count(`rows in ${t}, which must be empty`, `SELECT count(*) AS n FROM ${quoteIdent(t)}`);
-  for (const r of cat.refs.filter((x) => x.fk && RULES[x.table] !== 'none')) {
+  for (const r of cat.refs.filter((x) => x.fk && cat.rules[x.table] !== 'none')) {
     await count(
       `${r.table}.${r.column} names a missing row of ${r.target}`,
       `SELECT count(*) AS n FROM ${quoteIdent(r.table)} t WHERE t.${quoteIdent(r.column)} IS NOT NULL
@@ -666,7 +668,7 @@ export async function removedValues(
   const unread = all.filter(
     (x) =>
       !SCANNED.test(x.ty) &&
-      RULES[x.t] !== 'none' &&
+      cat.rules[x.t] !== 'none' &&
       cat.tables.includes(x.t) &&
       (x.plain || x.elcat === 'S' || ['json', 'jsonb'].includes(x.elname) || ['json', 'jsonb'].includes(x.ty)),
   );
@@ -678,7 +680,7 @@ export async function removedValues(
   const out: Finding[] = [];
   const handles = handlePatterns(removed.handles);
   const urns = orgUrnPatterns(removed.urns);
-  const read = rows.filter((x) => RULES[x.t] !== 'none' && cat.tables.includes(x.t));
+  const read = rows.filter((x) => cat.rules[x.t] !== 'none' && cat.tables.includes(x.t));
   const unknown = [...allowed.keys()].filter((k) => !read.some((x) => `${x.t}.${x.col}` === k));
   if (unknown.length)
     throw new KeepRefusal(`allowReferences names a column the scan does not read: ${unknown.join(', ')}`);
