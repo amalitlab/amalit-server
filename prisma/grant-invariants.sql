@@ -22,12 +22,15 @@
 --     an agent's own withdrawal through a run names no person, so withdrawn_at (the same instant, on a row never
 --     activated) pairs with revoked_at instead. The first end stands:
 --     a row already revoked, departed, expired or spent (an ACTIVATED row past its expiry or at its count) is not stamped (ruling 0259).
+--     A departure records its CAUSE (holder_departure_reason, #4180) in the same statement, never afterwards; the cause must
+--     fit the holder's kind and what happened to the holder. A stamp with no cause is admitted (the previous image's) and stays so;
 --   * it ends ONCE more, when the App secret it names is DELETED (#8528, cor:acl:140:03, Vera V2(c); QACO = A): secret_deleted_at is
 --     stamped (NULL to a time, never back) by deleteLockedAppSecret in the deleting transaction, AFTER the secret row is gone, and only on a
 --     secret.reveal or secret.use grant whose secret row no longer exists; a row already revoked, departed, expired or spent is not
 --     stamped, and a stamped row takes no revoke or departure stamp afterwards (the first end stands, ruling 0259);
---     A departure records its CAUSE (holder_departure_reason, #4180) in the same statement, never afterwards; the cause must
---     fit the holder's kind and what happened to the holder. A stamp with no cause is admitted (the previous image's) and stays so;
+--     ROLLOUT ONLY: an old-image revoke or departure UPDATE that reaches a row already stamped SECRET_DELETED is skipped (the row is left
+--     as it is, the rest of the statement completes), as the current image's own `secret_deleted_at IS NULL` filter does. Drop the skip
+--     once no old image serves (#8528).
 --   * an erased issuer's or requester's link goes: issuer_user_id or requested_by_user_id becomes NULL and the reason stays (cor:acl:140:08), and only when that
 --     person is ERASED (the users row is soft-deleted, or gone), never for a live person;
 --   * along a user merge ALREADY recorded in user_merges (mergeUsers writes that row before it rewrites links; the
@@ -236,6 +239,17 @@ BEGIN
   IF ROW(NEW.activated_at, NEW.verification_kind, NEW.signature_id) IS DISTINCT FROM ROW(OLD.activated_at, OLD.verification_kind, OLD.signature_id) THEN
     RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
   END IF;
+  -- #8528, ROLLOUT ONLY: a revoke or a departure stamp aimed at a row its secret's deletion already ended is SKIPPED, not refused. The
+  -- current image never aims one (its enders filter on secret_deleted_at); the PREVIOUS image's set-based enders do not know the column,
+  -- and one stamped row in their statement would otherwise abort the whole statement (account erasure, worker retire, App delete) until
+  -- that image drains. The first end stands (ruling 0259), so skipping is what a filter would have done. Narrow on purpose: only a
+  -- NULL-to-time revoke or departure, moving nothing else, on a row whose stamp stays as it is. Any other change to a stamped row, and
+  -- every direct stamp, clear or move of the stamp, still reaches the refusals below. Drop this block once no old image serves.
+  IF OLD.secret_deleted_at IS NOT NULL AND NEW.secret_deleted_at IS NOT DISTINCT FROM OLD.secret_deleted_at AND (
+       (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL AND NEW.holder_departed_at IS NOT DISTINCT FROM OLD.holder_departed_at)
+    OR (OLD.holder_departed_at IS NULL AND NEW.holder_departed_at IS NOT NULL AND NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at)) THEN
+    RETURN NULL;
+  END IF;
   -- The one revoke: stamped once, together with its revoker (the shape CHECK pairs the two). #4767: a run-withdrawn row has
   -- revoked_by NULL, so the already-ended test is on revoked_at itself, not on the revoker the row may not carry.
   IF NEW.revoked_at IS DISTINCT FROM OLD.revoked_at THEN
@@ -263,12 +277,15 @@ BEGIN
   END IF;
   -- #8528: the secret's deletion ends a grant ONCE: stamped (NULL to a time, never moved or cleared) only on a secret.reveal or
   -- secret.use grant not already ended, in a statement that moves no other end stamp, and only once the secret it names is GONE (the
-  -- deleting door stamps after its DELETE, in the same transaction), so a stamp by hand on a live secret is refused.
+  -- deleting door stamps after its DELETE, in the same transaction), so a stamp by hand on a live secret is refused. The time may be
+  -- PAST (the backfill #8536 stamps at the deletion's own time, even on a row whose expiry has since passed) and never in the future.
   IF NEW.secret_deleted_at IS DISTINCT FROM OLD.secret_deleted_at AND (
        OLD.secret_deleted_at IS NOT NULL OR NEW.secret_deleted_at IS NULL
     OR OLD.revoked_at IS NOT NULL OR OLD.holder_departed_at IS NOT NULL
     OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at OR NEW.holder_departed_at IS DISTINCT FROM OLD.holder_departed_at
     OR OLD.action NOT IN ('secret.reveal', 'secret.use')
+    OR NEW.secret_deleted_at > db_now
+    OR OLD.action_values->>'secret' IS NULL
     OR EXISTS (SELECT 1 FROM secrets sd WHERE sd.id = OLD.action_values->>'secret')) THEN
     RAISE EXCEPTION 'grants are append-only' USING ERRCODE = '23514';
   END IF;

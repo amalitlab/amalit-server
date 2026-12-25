@@ -14,6 +14,8 @@ import { createPendingGrant } from '../../../lib/grants/create.js';
 import { deriveGrantState, grantStateSql } from '../../../lib/grants/state.js';
 import { getGrantForManager, listGrantsForPerson } from '../../../lib/grants/read.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { readGrantForUpdate, isGrantLive, grantLiveSql } from '../../../lib/grants/live.js';
+import { workersReachedByGrant } from '../../../lib/grants/reach.js';
 import { endGrant } from '../../../lib/grants/manage.js';
 import { deleteLockedAppSecret } from '../../../lib/secrets/autoDelete.js';
 import { lockSecretRow } from '../../../lib/secrets/appSecrets.js';
@@ -120,10 +122,78 @@ describe('#8528 deleting an App secret ends its grants', () => {
     expect((await db.grant.findUniqueOrThrow({ where: { id: g } })).secretDeletedAt).toBeNull();
   });
 
-  it('the guard refuses to clear or move a stamp', async () => {
+  it('the guard still raises 23514 on a direct stamp, clear or move; a stamp needs a secret, a secret action, a past-or-now time', async () => {
     const s = await secret(); const g = await pending(s); await del(s);
-    await expect(db.$executeRawUnsafe(`UPDATE grants SET secret_deleted_at = NULL WHERE id = $1`, g)).rejects.toThrow();
-    await expect(db.$executeRawUnsafe(`UPDATE grants SET revoked_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, g)).rejects.toThrow();
+    for (const sql of [
+      `UPDATE grants SET secret_deleted_at = NULL WHERE id = $1`,
+      `UPDATE grants SET secret_deleted_at = secret_deleted_at - interval '1 minute' WHERE id = $1`,
+      `UPDATE grants SET secret_deleted_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_by = NULL WHERE id = $1`,
+    ]) await expect(db.$executeRawUnsafe(sql, g), sql).rejects.toThrow(/append-only|23514/);
+    // A stamp aimed at a fresh, unstamped grant of a gone secret: a future time, no `secret` value, a non-secret action all refuse.
+    const s2 = await secret(); const g2 = await pending(s2); await db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', s2);
+    await expect(db.$executeRawUnsafe(`UPDATE grants SET secret_deleted_at = (clock_timestamp() AT TIME ZONE 'UTC') + interval '1 hour' WHERE id = $1`, g2)).rejects.toThrow();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRawUnsafe(`UPDATE grants SET action_values = action_values - 'secret' WHERE id = $1`, g2);
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    await expect(db.$executeRawUnsafe(`UPDATE grants SET secret_deleted_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, g2)).rejects.toThrow();
+  });
+
+  it('rollout skip: an old-image set-based revoke over one stamped row finishes, the stamped row keeps its first end, the others end', async () => {
+    const gone = await secret(); const other = await secret();
+    const stamped = await pending(gone); const plain = await pending(other);
+    await del(gone);
+    // The previous image's door: no secret_deleted_at filter, one statement over every pending grant of the worker.
+    const n = await db.$executeRawUnsafe(
+      `UPDATE grants SET revoked_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_by = $2, updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
+        WHERE worker_id = $1 AND revoked_at IS NULL AND holder_departed_at IS NULL`, workerId, ownerId);
+    expect(n).toBe(1);
+    expect(await stateOf(stamped)).toBe('SECRET_DELETED');
+    const row = await db.grant.findUniqueOrThrow({ where: { id: stamped } });
+    expect(row.revokedAt).toBeNull(); expect(row.secretDeletedAt).not.toBeNull();
+    expect(await stateOf(plain)).toBe('REVOKED');
+  });
+
+  it('rollout skip: an old-image departure stamp on a stamped row is skipped and the statement completes', async () => {
+    const s = await secret(); const g = await pending(s); await del(s);
+    const n = await db.$executeRawUnsafe(`UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), holder_departure_reason = 'WORKER_RETIRED' WHERE id = $1`, g);
+    expect(n).toBe(0);
+    expect(await stateOf(g)).toBe('SECRET_DELETED');
+  });
+
+  it('a stamped grant allows nothing and reaches nothing (isGrantLive, grantLiveSql, workersReachedByGrant)', async () => {
+    const s = await secret(); const g = await pending(s); await activate(g);
+    const live = async () => db.$transaction(async (tx) => (await readGrantForUpdate(tx, g))!.live);
+    expect(await live()).toBe(true);
+    expect(await workersReachedByGrant(db, g)).toEqual([workerId]);
+    await del(s);
+    expect(await live()).toBe(false);
+    const row = await db.grant.findUniqueOrThrow({ where: { id: g } });
+    expect(isGrantLive({ activatedAt: row.activatedAt, revokedAt: null, holderDepartedAt: null, secretDeletedAt: row.secretDeletedAt, appDeletedAt: null, startsAt: null,
+      expiresAt: null, maxUses: null, useCount: 0, actionMaxUses: null, actionLifetimeSeconds: null }, new Date())).toBe(false);
+    expect((await db.$queryRaw<Array<{ ok: boolean }>>(Prisma.sql`SELECT ${grantLiveSql('g')} AS ok FROM grants g WHERE g.id = ${g}`))[0]!.ok).toBe(false);
+    expect(await workersReachedByGrant(db, g)).toEqual([]);
+  });
+
+  it('an open signing request goes stale when the secret is deleted', async () => {
+    const s = await secret(); const g = await pending(s);
+    const req = await db.$transaction((tx) => createGrantSigningRequestInTransaction(tx, g, { appId, requester: { userId: ownerId, appId: null, workerId: null, sessionId: null } }));
+    await del(s);
+    const [{ state }] = await db.$queryRaw<Array<{ state: string }>>(Prisma.sql`SELECT state FROM grant_signing_requests WHERE id = ${req.id}`);
+    expect(state).toBe('stale');
+  });
+
+  it('a grant already expired but never revoked keeps EXPIRED as its first end', async () => {
+    const s = await secret(); const g = await pending(s); await activate(g);
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRawUnsafe(`UPDATE grants SET starts_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '3 hours', expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 hour' WHERE id = $1`, g);
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    await del(s);
+    expect(await stateOf(g)).toBe('EXPIRED');
+    expect((await db.grant.findUniqueOrThrow({ where: { id: g } })).secretDeletedAt).toBeNull();
   });
 
   it('a grant for a secret that is gone is refused at the door, for secret.reveal too', async () => {
@@ -154,7 +224,8 @@ describe('#8528 deleting an App secret ends its grants', () => {
     const outcome = code(ask);
     await new Promise((r) => setTimeout(r, 300)); // the ask is now parked on the secret row lock
     release(); await deleting;
-    expect(['GRANT_VALUES_INVALID', 'OK']).toContain(await outcome);
+    // Parked on the secret row lock, then the secret is gone: refused. Without the lock the ask would pass its ownership read and write a grant.
+    expect(await outcome).toBe('GRANT_VALUES_INVALID');
     expect(await db.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`SELECT count(*) AS n FROM grants g WHERE g.action_values->>'secret' = ${s} AND ${grantStateSql('g')} = 'PENDING'`).then((r) => Number(r[0]!.n))).toBe(0);
   });
 
