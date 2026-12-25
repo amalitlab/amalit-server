@@ -313,7 +313,7 @@ it('lists and resolves the Agent of a migrated legacy chat',async()=>{
  const memory=await db.memory.findUniqueOrThrow({where:{id:row.memoryId}});
  const listed=await resolvers.Query.myChats({}, {agentRef:sourceRow.userMemoryOfAgentId!},{db,userId:owner,appId:b,roles:[],workerCredential:null});
  expect(listed.map(n=>n.id)).toContain(root);
- expect((await canonicalChatAgent(db,memory,row.data as Record<string,unknown>)).id).toBe(sourceRow.userMemoryOfAgentId);
+ expect((await canonicalChatAgent(db,memory,row.data as Record<string,unknown>,root))!.id).toBe(sourceRow.userMemoryOfAgentId);
  expect(row.data).toMatchObject({appId:b,agentId:sourceRow.userMemoryOfAgentId});
 });
 

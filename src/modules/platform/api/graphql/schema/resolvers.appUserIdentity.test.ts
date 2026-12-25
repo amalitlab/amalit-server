@@ -226,7 +226,7 @@ describe('canonical scope consumers', () => {
     expect(await canReadMemory(db, principal, session.memoryId!)).toBe(false);
     expect(await canWriteToMemory(db, principal, session.memoryId!)).toBe(false);
   });
-  it.each(['uninstalled', 'foreign', 'missing'])('refuses completion through a %s chat Agent before reading edges', async invalid => {
+  it.each(['uninstalled', 'foreign', 'missing'])('a %s chat Agent never reaches the edges: forged pointers refuse, a genuine uninstalled one degrades', async invalid => {
     const created = await chat(agentId, appId);
     const complete = () => resolvers.Mutation.processChatResponse({}, {
       chatId: created.chatId, toolResponse: { message: 'done', next_stage: null },
@@ -247,9 +247,17 @@ describe('canonical scope consumers', () => {
     const count = await db.node.count({ where: { memoryId: root.memoryId } });
     const edges = vi.spyOn(db.edge, 'findMany');
     try {
-      await expect(complete()).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      if (invalid === 'uninstalled') {
+        // Eden #205909: the recorded Agent is genuine but lost its install, so the turn degrades as every home does
+        // (cor:cht:020:01): no handoff, no error, and no definition or edge read. Forged pointers still refuse, below.
+        const done = await complete();
+        expect(done.conversationHandoff).toBeNull();
+      } else {
+        await expect(complete()).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      }
       expect(edges).not.toHaveBeenCalled();
-      expect(await db.node.count({ where: { memoryId: root.memoryId } })).toBe(count);
+      // A refused completion writes nothing; the degraded one records its reply as any home's does.
+      if (invalid !== 'uninstalled') expect(await db.node.count({ where: { memoryId: root.memoryId } })).toBe(count);
     } finally { edges.mockRestore(); }
   });
   it('refuses the holding when the calling Agent cross-org license is revoked', async () => {

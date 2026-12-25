@@ -134,6 +134,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
   app_members: need({ app_id: 'apps', user_id: 'full_users' }),
+  // internal#5: the completion ledger of the offline member split; it follows the person whose holdings it moved.
+  app_member_split_runs: sql('t.owner_user_id IN ({full_users})'),
   principals: sql(
     "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
     'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',

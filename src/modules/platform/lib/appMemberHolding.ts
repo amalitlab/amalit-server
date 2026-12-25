@@ -31,14 +31,18 @@ export async function findOrCreateAppMemberHolding(
   const app = await tx.app.findUniqueOrThrow({ where: { id: input.appId } });
   const user = await tx.user.findUniqueOrThrow({ where: { id: input.userId } });
   if (app.deletedAt || app.uninstalledAt || user.deletedAt) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-  const root = app.organizationId
-    ? (await tx.organization.findUniqueOrThrow({ where: { id: app.organizationId }, select: { urn: true } })).urn
+  // The App's tenant owns the holding. A user-owned App has none, so the provisioning Agent's organization does, as the
+  // session memory always was (hadron-internal#99); an Agent with neither falls back to the App owner's handle root.
+  const agent = await tx.agent.findUniqueOrThrow({ where: { id: input.agentId }, select: { organizationId: true } });
+  const organizationId = app.organizationId ?? agent.organizationId;
+  const root = organizationId
+    ? (await tx.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { urn: true } })).urn
     : (await tx.user.findUniqueOrThrow({ where: { id: app.ownerUserId! }, select: { handle: true } })).handle;
   const id = generateId();
   const urn = await mintMemoryUrnV2(tx, { root, desiredSlug: id, authorRoot: 'member' });
   return insertAppMemberHolding(tx, {
-    id, urn, name: `Member memory (${app.name})`, organizationId: app.organizationId,
-    ownerUserId: app.ownerUserId, appId: app.id, userId: user.id, createdBy: user.id,
+    id, urn, name: `Member memory (${app.name})`, organizationId,
+    ownerUserId: organizationId ? null : app.ownerUserId, appId: app.id, userId: user.id, createdBy: user.id,
     userMemoryOfAgentId: input.agentId,
     class: input.encrypted ? 'private' : 'personal', visibility: null,
     isEncrypted: input.encrypted ?? false, keyVerifier: input.keyVerifier ?? null,

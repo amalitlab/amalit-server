@@ -2569,6 +2569,11 @@ export const sessionMutations = {
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
           if (!user) {
+            // A key is accepted outside SECRET mode only for an existing encrypted holding, and a user not known yet has
+            // none: the key gate still answers before the user lookup refusal (#6607) and before any user is created.
+            if (app.identifyUserMethod !== 'SECRET' && hasSuppliedKey) {
+              throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+            }
             if (app.createUserPermission !== 'IMPLICIT') {
               // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
               throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');

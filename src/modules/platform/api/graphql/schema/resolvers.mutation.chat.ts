@@ -1242,7 +1242,7 @@ export const chatMutations = {
         where: { id: chatNode.memoryId },
         select: { class: true, appMemberHolding: true, appId: true },
       });
-      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData);
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,
@@ -1266,7 +1266,7 @@ export const chatMutations = {
       // deleted Agent through the serve gate before any write (#3654); keep that refusal. App-class chats retain their empty result.
       // An App member holding names no Agent pointer: its Agent is the chat's own, judged against the App's install.
       const { agent, deletedAgentId } = memory.appMemberHolding
-        ? { agent: await canonicalChatAgent(ctx.db, memory, chatData), deletedAgentId: null }
+        ? { agent: await canonicalChatAgent(ctx.db, memory, chatData, chatNode.id), deletedAgentId: null }
         : await resolveChatHomeAgent(ctx.db, memory, undefined, chatNode.id);
       if (memory.class !== 'app' && deletedAgentId) throw new AgentNotFoundError(deletedAgentId);
       // #4070: an App-less home the caller can no longer reach is refused here, before the pinned revision is read.
@@ -1798,7 +1798,7 @@ export const chatMutations = {
         where: { id: chatNode.memoryId },
         select: { class: true, appMemberHolding: true, appId: true },
       });
-      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData);
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData, chatNode.id);
       validateChatScopeInvariants({
         scope: chatData.scope,
         memoryClass: chatScopeCheckMemory.class,

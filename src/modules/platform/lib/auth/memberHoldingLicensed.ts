@@ -1,5 +1,4 @@
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 
@@ -12,7 +11,7 @@ import { isAgentInstalledAndLicensed } from '../appAgent.js';
 export async function memberHoldingLicensed(db: DbClient, appId: string, userId: string): Promise<boolean> {
   const subscriptions = await db.agentSubscription.findMany({ where: { userId } });
   for (const sub of subscriptions) {
-    if (isActiveAgentSubscription(sub) && await isAgentInstalledAndLicensed(db as PrismaClient, appId, sub.agentId)) return true;
+    if (isActiveAgentSubscription(sub) && await isAgentInstalledAndLicensed(db, appId, sub.agentId)) return true;
   }
   return false;
 }

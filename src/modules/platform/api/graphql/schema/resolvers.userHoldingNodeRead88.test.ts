@@ -65,7 +65,7 @@ beforeEach(async () => {
   const started = await M.startChat({}, { agentRef: agentId, appRef: seedApp.id, scope: 'private', conversationName: 'flow' }, gql('creator'));
   const root = await chatNodeByLocOrThrow(db, started.chatId);
   holdingId = root.memoryId;
-  await db.memory.update({ where: { id: holdingId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+  await db.memory.update({ where: { id: holdingId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
   await db.app.delete({ where: { id: seedApp.id } });
   nodeId = root.id;
   nodeLoc = root.loc;
