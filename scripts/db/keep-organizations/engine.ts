@@ -647,10 +647,14 @@ const DETACHES = {
   when: "t.class IN ('personal', 'private')",
 };
 
-/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When its key goes, the
- * whole stamp goes and the signature stays, as `apply` clears it (#8258): clearing the key alone would break the CHECK.
- * Pinned equal to apply's own clear of the stamp in keep-organizations.test.ts. */
+/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When any of them is lost,
+ * the whole stamp goes and the signature stays (#8258, #8268 item 1): clearing one column alone would break the CHECK.
+ * `apply` clears a stamp twice over: `removeTheRest` through `afterClearing` below, where a column of the group is lost,
+ * and `switchOffKeptRows` in apply.ts, which clears every stamp with a key, as stamp keys are never kept
+ * (`stamp_signing_keys` is 'none', pinned in keep-organizations.test.ts). Both read this list (#8268 item 4). */
 export const STAMP_GROUP = {
+  table: 'node_signatures',
+  key: 'stamp_key_id',
   link: 'node_signatures.stamp_key_id',
   columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
 } as const;
@@ -660,10 +664,14 @@ function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );
-  const key = lost.find((r) => `${r.table}.${r.column}` === STAMP_GROUP.link);
-  if (key)
+  const stamp = lost.filter(
+    (r) => r.table === STAMP_GROUP.table && (STAMP_GROUP.columns as readonly string[]).includes(r.column),
+  );
+  if (stamp.length) {
+    const anyLost = stamp.map((r) => isLost(cat, r)).join(' OR ');
     for (const column of STAMP_GROUP.columns)
-      value.set(column, `CASE WHEN ${isLost(cat, key)} THEN NULL ELSE t.${quoteIdent(column)} END`);
+      value.set(column, `CASE WHEN ${anyLost} THEN NULL ELSE t.${quoteIdent(column)} END`);
+  }
   const agent = lost.find((r) => `${r.table}.${r.column}` === DETACHES.link);
   if (agent)
     value.set(

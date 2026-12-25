@@ -384,19 +384,23 @@ describe('keep-organizations: the wipe', () => {
           sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x03', '\\x04',
           NULL, NULL, NULL, NULL, NULL);
       COMMIT`;
-    const stamp = `SELECT id, num_nonnulls(${STAMP_GROUP.columns.join(', ')})::text AS set FROM node_signatures ORDER BY id`;
+    const stampColumnsSet = `SELECT id, num_nonnulls(${STAMP_GROUP.columns.join(', ')})::text AS set
+      FROM node_signatures ORDER BY id`;
+    const plainRow = `SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`;
 
     it('plan passes, and apply clears all five stamp columns and keeps the signature; an unstamped one is untouched', async () => {
       await sql(url, STAMPED);
-      const plain = await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`);
-      const p = await plan(url, INPUT, SAFE);
-      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+      const plainBefore = await column(plainRow);
+      // Before #8258, plan refused here; say that it passes, not only that it counts (#8268 item 3).
+      const planning = plan(url, INPUT, SAFE);
+      await expect(planning).resolves.toBeDefined();
+      expect((await planning).lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
       await cutDown();
-      expect(await sql(url, stamp)).toEqual([
+      expect(await sql(url, stampColumnsSet)).toEqual([
         { id: 'ns-plain', set: '0' },
         { id: 'ns-stamped', set: '0' },
       ]);
-      expect(await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s WHERE id = 'ns-plain'`)).toEqual(plain);
+      expect(await column(plainRow)).toEqual(plainBefore);
     });
 
     it('plan clears the stamp only where its key goes: a stamp whose key is kept is not a lost link', async () => {
@@ -407,8 +411,8 @@ describe('keep-organizations: the wipe', () => {
           stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
         COMMIT`);
       // Key 2 is kept, key 1 goes: rules passed to this plan only, never the module's RULES (#8268 item 5).
-      const p = await plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'sql t.id = 2' });
-      expect(p.lostLinks['node_signatures.stamp_key_id > stamp_signing_keys']).toBe(1);
+      const keptKey = await plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'sql t.id = 2' });
+      expect(keptKey.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
     });
 
     it('plan clears the whole stamp when a grouped column other than the key is lost: the memory goes, the key stays', async () => {
@@ -418,20 +422,20 @@ describe('keep-organizations: the wipe', () => {
       await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
         UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
         COMMIT`);
-      const planned = plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'all' });
-      await expect(planned).resolves.toBeDefined();
-      const p = await planned;
-      expect(p.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
-      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBeUndefined();
+      const planning = plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'all' });
+      await expect(planning).resolves.toBeDefined();
+      const memoryGone = await planning;
+      expect(memoryGone.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
+      expect(memoryGone.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBeUndefined();
     });
 
-    it("pins the plan's stamp group to apply's own clear of the stamp, so the two cannot drift", () => {
-      const source = readFileSync(join(ROOT, 'scripts/db/keep-organizations/apply.ts'), 'utf8');
-      const set = /UPDATE node_signatures\s+SET ([^`]*?)\s+WHERE stamp_key_id IS NOT NULL/.exec(source);
-      expect(set, 'apply clears the stamp in one UPDATE').not.toBeNull();
-      const cleared = set![1].split(',').map((a) => a.trim().replace(/\s*=\s*NULL$/, ''));
-      expect(cleared.sort()).toEqual([...STAMP_GROUP.columns].sort());
-      expect(STAMP_GROUP.columns).toContain(STAMP_GROUP.link.split('.')[1]);
+    it("stamp keys are never kept, so apply's clear of every stamp with a key stays right (#8268 item 2)", () => {
+      expect(
+        RULES.stamp_signing_keys,
+        "switchOffKeptRows in apply.ts clears every stamp WHERE stamp_key_id IS NOT NULL: before keeping any stamp key, make that clear spare the stamps of kept keys",
+      ).toBe('none');
+      expect(STAMP_GROUP.columns).toContain(STAMP_GROUP.key);
+      expect(STAMP_GROUP.link).toBe(`${STAMP_GROUP.table}.${STAMP_GROUP.key}`);
     });
   });
 

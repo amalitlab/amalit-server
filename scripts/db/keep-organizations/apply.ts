@@ -17,6 +17,7 @@ import {
   refuseInput,
   removeTheRest,
   type Rules,
+  STAMP_GROUP,
 } from './engine.js';
 import { applyRename, newUrnOf, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
@@ -285,12 +286,11 @@ async function switchOffKeptRows(c: Client, input: KeepInput): Promise<void> {
     WHERE id IN (SELECT id FROM pg_temp.keep_memories)
       AND num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`);
   await c.query(`UPDATE ai_service_configs SET api_key_encrypted = NULL, api_key_preview = NULL`);
-  // The stamp keys are ours and encrypted, so the stamps made with them go as a whole (chk_node_signature_stamp).
+  // The stamp keys are ours and encrypted, and never kept (stamp_signing_keys is 'none', pinned in the test), so every
+  // stamp made with them goes as a whole (chk_node_signature_stamp). The columns are the plan's STAMP_GROUP (#8268).
   await c.query(
-    `UPDATE node_signatures
-      SET ceremony_stamp = NULL, stamp_key_id = NULL, stamp_memory_id = NULL,
-        stamp_owner_kind = NULL, stamp_owner_id = NULL
-      WHERE stamp_key_id IS NOT NULL`,
+    `UPDATE ${STAMP_GROUP.table} SET ${STAMP_GROUP.columns.map((col) => `${col} = NULL`).join(', ')}
+      WHERE ${STAMP_GROUP.key} IS NOT NULL`,
   );
 
   await c.query(`UPDATE agent_schedules SET enabled = false, next_run_at = NULL`);
