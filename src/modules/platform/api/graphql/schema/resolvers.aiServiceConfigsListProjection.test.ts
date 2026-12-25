@@ -78,7 +78,7 @@ describe('unfiltered aiServiceConfigs: owner-class projection', () => {
 
   it('a platform admin filtering on the personal Agent is refused, so the filtered form shows staff no preview', async () => {
     const agent = await db.agent.findFirstOrThrow({ where: { ownerUserId: owner.id } });
-    await expect(Q.aiServiceConfigs(null, { filter: { ownerType: 'AGENT', ownerRef: agent.id } }, ctx(platform.id, ['ADMIN']))).rejects.toThrow();
+    await expect(Q.aiServiceConfigs(null, { filter: { ownerType: 'AGENT', ownerRef: agent.id } }, ctx(platform.id, ['ADMIN']))).rejects.toThrow('Forbidden');
   });
 
   it('an ordinary caller is refused and an anonymous one is unauthenticated, as before', async () => {
@@ -91,6 +91,15 @@ describe('unfiltered aiServiceConfigs: owner-class projection', () => {
     expect(byId(filtered.items)[rows.personalAgent.id].apiKeyPreview).toBe(PREVIEW);
     const point = await Q.aiServiceConfig(null, { ref: rows.personalAgent.id }, ctx(owner.id));
     expect(point.apiKeyPreview).toBe(PREVIEW);
+  });
+
+  // The list skips the owner lookup when a filter is present, because a filter always names one owner (`AiServiceConfigFilter`:
+  // `ownerType` and `ownerRef`, both required, no other field). A filter that names no owner is refused, so no filter shape
+  // returns cross-owner rows to staff.
+  it('a filter that names no owner returns no rows to platform staff', async () => {
+    for (const filter of [{}, { ownerType: 'AGENT' }, { ownerRef: rows.personalAgent.id }]) {
+      await expect(Q.aiServiceConfigs(null, { filter }, ctx(platform.id, ['ADMIN']))).rejects.toThrow();
+    }
   });
 
   it('no list response carries key material', async () => {
