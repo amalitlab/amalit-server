@@ -765,9 +765,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
+// 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
 // 0.145.0 — BEHAVIOUR (GraphQL and MCP; no SDL shape change) (hadron-internal#125, cor:dmo:050:12): the owner role on an
 // organization's App counts for a live member of that organization, on every read of the role. A user-owned App is unchanged.
-// No migration. (0.141.0-0.144.0 are claimed by open PRs.)
+// No migration. (0.141.0, 0.143.0 and 0.144.0 are claimed by open PRs; 0.142.0 is #8433.)
 export const HADRON_SERVER_VERSION = '0.145.0';
 
 /**
