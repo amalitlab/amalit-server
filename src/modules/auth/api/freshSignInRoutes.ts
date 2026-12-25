@@ -74,6 +74,9 @@ const purposeOf = (next: NextPage): CeremonyLinkPurpose => (next === 'window' ? 
  * The confirmation's own 10 minutes are decided by the database (`consumeFreshSignIn`); this only keeps the cookie.
  */
 export const CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS = FRESH_SIGN_IN_MAX_AGE_SECONDS + PASSKEY_CEREMONY_TTL_SECONDS;
+if (CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 > LOGIN_STATE_TTL_MS) {
+  throw new Error('the renewed ceremony browser cookie must not outlive the pending login state');
+}
 /** The browser binding outlives an IdP round trip, but never the pending login state it rides with. */
 export const CEREMONY_BROWSER_TTL_SECONDS = FRESH_SIGN_IN_LEG_TTL_SECONDS;
 if (CEREMONY_BROWSER_TTL_SECONDS * 1000 > LOGIN_STATE_TTL_MS) {

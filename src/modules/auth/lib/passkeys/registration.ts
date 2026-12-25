@@ -83,11 +83,11 @@ export async function bindFirstRegistration(
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
     const user = await liveUser(tx, userId);
     if (!user) return null;
-    // Under the anchor and after the recheck below would be the same answer: the sign-in still names this one user.
+    if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId) return null;
+    // Last, after every other gate held (amalit-server#8429): only then is the reason told apart.
     if ((await unrevokedCredentialIds(tx, userId)).length > 0) return HAS_PASSKEY;
-    if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash))) return null;
     // Nothing is written before this point, so every refusal above leaves the sign-in unspent.
     const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'register' });
     if (!spent) throw new RegistrationRefused();
