@@ -168,14 +168,15 @@ describe('#8231: the amalit form of the selection tag is admitted, and a selecti
     const f = await amalitFixture();
     const t = await insertTouch(f.sel, [item(f.g)], { payload_version: SEL_AMALIT });
     // amalit request, hadron-tagged signature; and the reverse on a hadron selection.
-    await refused(insertItemSignature(t, f.r, f.g, { payload_version: SEL }), /exactly what its request pinned|chk_grant_signature_shape|payload version/);
-    // The selection_signature_id tie: the one-grant tag (hadron or amalit) is refused on a row that names a touch.
-    await refused(insertItemSignature(t, f.r, f.g, { payload_version: 'amalit-grant-signature-v1' }), /exactly what its request pinned|chk_grant_signature_shape|payload version/);
+    await refused(insertItemSignature(t, f.r, f.g, { payload_version: SEL }), /must sign exactly what its request pinned/);
+    // The selection_signature_id tie: the one-grant tag (hadron or amalit) is refused on a row that names a touch. The
+    // request-pin trigger refuses it first, as the tag differs from the request's; 'P19 per-grant records' pins the CHECK.
+    await refused(insertItemSignature(t, f.r, f.g, { payload_version: 'amalit-grant-signature-v1' }), /must sign exactly what its request pinned/);
     expect(await insertItemSignature(t, f.r, f.g, { payload_version: SEL_AMALIT })).toBeTruthy();
     const h = await fixture();
     const th = await insertTouch(h.sel, [item(h.g1)]);
-    await refused(insertItemSignature(th, h.r1, h.g1, { payload_version: SEL_AMALIT }), /exactly what its request pinned|chk_grant_signature_shape|payload version/);
-    await refused(insertItemSignature(th, h.r1, h.g1, { payload_version: 'hadron-grant-signature-v1' }), /exactly what its request pinned|chk_grant_signature_shape|payload version/);
+    await refused(insertItemSignature(th, h.r1, h.g1, { payload_version: SEL_AMALIT }), /must sign exactly what its request pinned/);
+    await refused(insertItemSignature(th, h.r1, h.g1, { payload_version: 'hadron-grant-signature-v1' }), /must sign exactly what its request pinned/);
     expect(await insertItemSignature(th, h.r1, h.g1)).toBeTruthy();
   });
 });
