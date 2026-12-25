@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
@@ -17,7 +18,7 @@ const Q = resolvers.Query as any;
 const LOC = 'prompts:boot';
 const BODY = 'BODY-23';
 let org: { id: string }, u: { id: string }, support: { id: string };
-let agent: { urn: string }, memId: string, memUrn: string, nodeId: string;
+let agent: { id: string; urn: string }, memId: string, memUrn: string, nodeId: string;
 let owned: { id: string; urn: string }, shared: { id: string; urn: string };
 
 const plain = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
@@ -43,7 +44,7 @@ beforeEach(async () => {
   const row = await db.agent.findUniqueOrThrow({ where: { id: created.id } });
   expect(row.ownerUserId).toBe(u.id);
   expect(row.organizationId).toBeNull();
-  agent = { urn: row.urn };
+  agent = { id: row.id, urn: row.urn };
   memId = row.systemMemoryId as string;
   const mem = await db.memory.findUniqueOrThrow({ where: { id: memId } });
   expect(mem.class).toBe('system');
@@ -118,11 +119,13 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
       const got = await mcp(viewer()).callToolText('amalit_find_nodes', args);
       expect(got).not.toContain(nodeUrn());
       expect(got).not.toContain(nodeId);
+      expect(got).not.toContain(BODY);
     }
   });
 
   it('the access map owned arm leaves it out', async () => {
     expect((await getMemoryAccess(db, viewer())).has(owned.id)).toBe(false);
+    expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(owned.id);
   });
 
   it('the access map organization set leaves out the definition of an Agent the person owns', async () => {
@@ -151,6 +154,44 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
       expect(await canReadMemory(db, viewer(), mine.id)).toBe(false);
       expect(await canWriteToMemory(db, viewer(), mine.id)).toBe(false);
       expect((await getMemoryAccess(db, viewer())).has(mine.id)).toBe(false);
+      expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(mine.id);
+    }
+  });
+
+  it('the team space and a held working memory of a person-owned App stay refused, their own App or another person\'s', async () => {
+    for (const ownerId of [u.id, support.id]) {
+      const s = generateId().toLowerCase();
+      const app = await db.app.create({ data: { id: generateId(), ownerUserId: ownerId, name: s, urn: `u${s}:app` } });
+      await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
+      const space = await memoryWithNode({ class: 'app', appId: app.id, ownerUserId: ownerId });
+      const working = await memoryWithNode({ class: 'app', appId: app.id, ownerUserId: ownerId });
+      await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: s, slug: s, memoryId: working.id, heldByUserId: u.id } });
+      for (const id of [space.id, working.id]) {
+        expect(await canReadMemory(db, plain(u.id), id)).toBe(true);
+        expect((await getMemoryAccess(db, viewer())).has(id)).toBe(false);
+        expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(id);
+        expect(await canReadMemory(db, viewer(), id)).toBe(false);
+        expect(await canWriteToMemory(db, viewer(), id)).toBe(false);
+      }
+    }
+  });
+
+  it('an App of the person\'s own brings none of their memories back, into the access map or into search', async () => {
+    const s = generateId().toLowerCase();
+    const app = await db.app.create({ data: { id: generateId(), ownerUserId: u.id, name: s, urn: `u${s}:own` } });
+    await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'owner' } });
+    const space = await memoryWithNode({ class: 'app', appId: app.id, ownerUserId: u.id });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    const search = (a: AuthContext) => mcp(a).callToolText('amalit_find_nodes', { query: LOC, allMemories: true });
+    const spaceNode = emitNodeUrnV2(space.urn, LOC);
+    expect(await search(plain(u.id))).toContain(spaceNode);
+    const got = await search(viewer());
+    expect(got).not.toContain(spaceNode);
+    expect(got).not.toContain(nodeUrn());
+    for (const id of [space.id, memId]) {
+      expect((await getMemoryAccess(db, plain(u.id))).has(id)).toBe(true);
+      expect((await getMemoryAccess(db, viewer())).has(id)).toBe(false);
+      expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(id);
     }
   });
 
