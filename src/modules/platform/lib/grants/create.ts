@@ -240,9 +240,20 @@ export async function askPendingGrant(tx: Prisma.TransactionClient, args: Create
   return writePendingGrant(tx, args, true);
 }
 
+/** The grants column that names a holder of this kind. Exhaustive: a new {@link GrantHolderKind} fails to compile here until it names its column (#8461). */
+function holderColumn(kind: GrantHolderKind): Prisma.Sql {
+  switch (kind) {
+    case 'user': return Prisma.sql`user_id`;
+    case 'agent': return Prisma.sql`agent_id`;
+    case 'worker': return Prisma.sql`worker_id`;
+    case 'app': return Prisma.sql`grantee_app_id`;
+    default: { const unreachable: never = kind; throw new Error(`no grants column for holder kind ${String(unreachable)}`); }
+  }
+}
+
 /** The pending twin of a grant ask, judged the way the install path judges it (installRequests.ts) and the lifecycle reads `pending` (cor:acl:140:03). */
 async function findPendingTwin(tx: Prisma.TransactionClient, appId: string, holder: { kind: GrantHolderKind; id: string }, action: string, values: unknown): Promise<string | null> {
-  const column = holder.kind === 'user' ? Prisma.sql`user_id` : holder.kind === 'agent' ? Prisma.sql`agent_id` : holder.kind === 'worker' ? Prisma.sql`worker_id` : Prisma.sql`grantee_app_id`;
+  const column = holderColumn(holder.kind);
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT id FROM grants WHERE app_id = ${appId} AND ${column} = ${holder.id} AND action = ${action}
       AND action_values = ${JSON.stringify(values)}::jsonb
