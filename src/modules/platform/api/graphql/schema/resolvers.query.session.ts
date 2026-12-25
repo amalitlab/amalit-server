@@ -584,7 +584,7 @@ export const sessionQueries = {
       _: unknown,
       args: { connectionRef: string; limit?: number | null; offset?: number | null },
       ctx: Context,
-    ) => pageOfKeyedRows(await readCalendars(ctx, args.connectionRef), (c) => c.id, args),
+    ) => pageOfKeyedRows(await readCalendars(ctx, args.connectionRef), (c) => c?.id, args),
 
     calendarEvents: async (
       _: unknown,

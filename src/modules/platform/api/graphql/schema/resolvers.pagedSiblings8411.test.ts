@@ -209,27 +209,27 @@ describe('an impersonated caller is refused on the connection surface, as on the
 
 describe('a row without a usable id refuses the whole reply, on every page of it (#8567)', () => {
   const bad = (page: Promise<unknown>) => expect(page).rejects.toMatchObject({ extensions: { code: PAGE_ROW_KEY_INVALID } });
-  // a folder or a calendar by the shape each read maps to: the id is the only field that matters here
+  // a folder or a calendar by the shape each read maps to; the id is the only field that matters here
   const kinds = [
-    { page: 'folders', arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }), row: (id: unknown) => ({ ...folder('x'), id }) },
-    { page: 'calendars', arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }), row: (id: unknown) => ({ ...calendar('x'), id }) },
-  ] as const;
+    { page: 'folders' as const, arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }), make: folder, noId: { name: 'no id', totalCount: 1, unreadCount: 0 }, old: () => Q.exchangeFolders({}, { connectionId: mailId }, ctxFor(owner.id)) },
+    { page: 'calendars' as const, arm: (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }), make: calendar, noId: { name: 'no id', description: null, timeZone: 'UTC', isPrimary: false, canEdit: true }, old: () => Q.calendars({}, { connectionRef: calId }, ctxFor(owner.id)) },
+  ];
 
-  describe.each(kinds)('$page', ({ page, arm, row }) => {
+  describe.each(kinds)('$page', ({ page, arm, make, noId, old }) => {
     const call = (a: object) => pages[page].call(a);
+    const row = (id: unknown) => ({ ...make('x'), id });
 
-    it('one row without an id, two without, a null, an empty string and a float are refused', async () => {
-      for (const rows of [
-        [folder('a'), { name: 'no id', totalCount: 1, unreadCount: 0 }],
-        [{ name: 'no id' }, { name: 'also no id' }, folder('a')],
-        [row(null), row('a')],
-        [row(''), row('a')],
-        [row(1.5), row('a')],
-        [row({ id: 'a' }), row('a')],
-      ]) {
-        arm(rows);
-        await bad(call({}));
-      }
+    it.each([
+      ['one row without an id', () => [make('a'), noId]],
+      ['two rows without an id', () => [noId, { ...noId, name: 'also no id' }, make('a')]],
+      ['a null id', () => [row(null), row('a')]],
+      ['an empty id', () => [row(''), row('a')]],
+      ['a float id', () => [row(1.5), row('a')]],
+      ['an unsafe integer id', () => [row(2 ** 60), row('a')]],
+      ['an object id', () => [row({ id: 'a' }), row('a')]],
+    ])('is refused: %s', async (_label, rows) => {
+      arm(rows());
+      await bad(call({}));
     });
 
     it('every page of the same reply answers alike, limit 0 and a page past the end included', async () => {
@@ -244,27 +244,34 @@ describe('a row without a usable id refuses the whole reply, on every page of it
       arm([row(7), row('9'), row(10)]);
       const p = await call({});
       expect(p.total).toBe(3);
-      expect(p.items.map((i: { id: unknown }) => i.id)).toEqual([10, 7, '9']) // by the digits, in code-unit order: '10' < '7' < '9';
+      expect(p.items.map((i: { id: unknown }) => i.id)).toEqual([10, 7, '9']); // code-unit order of the digits: '10' < '7' < '9'
       arm([row(7), row('7'), row('8')]);
       const dup = await call({});
       expect(dup.total).toBe(2);
       expect(dup.items[0].id).toBe(7); // the first of the pair is kept, with its own type
     });
 
-    it('the error carries no row content', async () => {
+    it('the error is the typed one and carries no row content', async () => {
       arm([{ ...row(null), name: 'SECRET-PROVIDER-VALUE' }]);
-      await expect(call({})).rejects.toSatisfy((e: Error) => !e.message.includes('SECRET-PROVIDER-VALUE'));
+      const err = await call({}).catch((e: Error) => e);
+      expect((err as Error).message).not.toContain('SECRET-PROVIDER-VALUE');
+      expect(err).toMatchObject({ extensions: { code: PAGE_ROW_KEY_INVALID } });
+    });
+
+    it('the unpaged field is as it was: it serves a reply with a row without an id', async () => {
+      arm([noId]);
+      expect(await old()).toHaveLength(1);
     });
   });
 
-  it('tools: a tool without a usable name refuses the reply, on every page', async () => {
+  it('calendars: a null row is refused like a row without an id, not a TypeError', async () => {
+    vi.mocked(runEmailOperation).mockResolvedValue({ calendars: [null, calendar('a')] });
+    await bad(pages.calendars.call({}));
+  });
+
+  it('tools: the upstream client drops a nameless tool, but a page that was handed one refuses the reply', async () => {
     vi.mocked(listMcpTools).mockResolvedValue([tool('ok_one'), { ...tool('x'), name: undefined as unknown as string }]);
     await bad(pages.tools.call({}));
     await bad(pages.tools.call({ limit: 0 }));
-  });
-
-  it('the unpaged fields are as they were: they serve a reply with a row without an id', async () => {
-    vi.mocked(runEmailOperation).mockResolvedValue({ folders: [{ name: 'no id', totalCount: 1, unreadCount: 0 }] });
-    expect(await Q.exchangeFolders({}, { connectionId: mailId }, ctxFor(owner.id))).toHaveLength(1);
   });
 });

@@ -112,8 +112,8 @@ export const mcpQueries = {
    * nothing about upstream tools a run cannot see. A duplicate upstream name keeps the first in this request's upstream
    * order and drops the rest before counting (a server that repeats a name with different content can serve either copy
    * on two requests); the page is ordered by `name`, because the upstream order can differ between two calls and each page
-   * request makes a fresh one. A name that is not a usable key (#8567) refuses the whole reply, not just one page. A page
-   * past the end is an empty page, not null.
+   * request makes a fresh one. The upstream client already drops a tool without a string name, so a name that is not a usable key (#8567) cannot
+   * reach the page; the page would refuse the whole reply if one did. A page past the end is an empty page, not null.
    */
   mcpServerToolsPage: async (
     _: unknown,
