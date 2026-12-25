@@ -67,7 +67,7 @@ export const CEREMONY_NEXT_PAGES = {
 export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
 export const nextPageOf = (v: unknown): NextPage => (typeof v === 'string' && Object.hasOwn(CEREMONY_NEXT_PAGES, v) ? v as NextPage : 'register');
 /** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
-const purposeOf = (next: NextPage): CeremonyLinkPurpose => (next === 'window' ? 'window' : 'register');
+const purposeOf = (next: NextPage): CeremonyLinkPurpose => (next === 'window' || next === 'revoke' ? next : 'register');
 /**
  * amalit-server#8429: after Confirm the binding lasts the confirmation's 10 minutes (cor:aut:040:09) plus one ceremony
  * opened at their very end, so the browser never loses it while the confirmation or a ceremony bound from it is live.
@@ -281,7 +281,6 @@ export function mountFreshSignInRoutes(
       const [secret, channel] = token !== undefined ? [token, 'email' as const] : [legCookie, 'idp' as const];
       const next = nextPageOf(cookieValue(req, CEREMONY_NEXT_COOKIE));
       const previous = cookieValue(req, CEREMONY_BROWSER_PREV_COOKIE);
-      if (previous) clearRenamedCookie(res, CEREMONY_BROWSER_PREV_COOKIE, cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH));
       // amalit-server#8429: the current binding first, then the one it replaced (a link sent before a second "Send
       // link"). Both are bindings this server minted for this browser; the leg must still match one of them.
       const candidates = [cookieValue(req), previous].filter((v): v is string => typeof v === 'string' && LEG_SECRET.test(v));
@@ -291,6 +290,9 @@ export function mountFreshSignInRoutes(
         if (await confirmFreshSignIn(db, { legSecret: secret, browserNonceHash: sha256Hex(nonce), channel })) { confirmedWith = nonce; break; }
       }
       if (!confirmedWith) return void refusePage(res, 403, next);
+      // Only a confirm that succeeded forgets the earlier binding, whichever binding it matched: a refused one leaves both
+      // for the right link (#8640 F3).
+      if (previous) clearRenamedCookie(res, CEREMONY_BROWSER_PREV_COOKIE, cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH));
       // Renew the binding from Confirm (amalit-server#8429): the email's wait no longer eats the 10 minutes.
       setRenamedCookie(res, CEREMONY_BROWSER_COOKIE, confirmedWith, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 });
       setRenamedCookie(res, CEREMONY_NEXT_COOKIE, next, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 });

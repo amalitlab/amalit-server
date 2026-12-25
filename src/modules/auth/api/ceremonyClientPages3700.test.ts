@@ -41,7 +41,8 @@ const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) =
  * Serve a page, run its script in a DOM built from it; `answers` are the fetch replies in order. amalit-server#8429: the
  * register page is loaded as this browser's confirmation being live (the state the add path runs in), unless `unconfirmed`.
  */
-async function load(path: string, answers: Array<{ status?: number; body?: unknown }>, opts: { unconfirmed?: boolean } = {}) {
+async function load(path: string, answers: Array<{ status?: number; body?: unknown }>, opts: { unconfirmed?: boolean; createFailures?: number } = {}) {
+  let createFailures = opts.createFailures ?? 0;
   let html = await get(path);
   if (path.startsWith('/passkeys/register') && !opts.unconfirmed) {
     html = html.replace('<div id="confirm-choices">', '<p class="done" id="confirm-live" role="status"><span id="minutes-left" data-seconds-left="600">10 minutes left</span></p><div id="confirm-choices" hidden>');
@@ -57,7 +58,7 @@ async function load(path: string, answers: Array<{ status?: number; body?: unkno
   const script = await get('/passkeys/assets/ceremony.js');
   runInNewContext(script, {
     document, window: Object.assign(window, { confirm: () => true }), fetch: fetchFake,
-    navigator: { credentials: { get: async () => assertion, create: async () => ({ id: 'x', rawId: new Uint8Array([1]), type: 'public-key', response: { clientDataJSON: new Uint8Array([1]), attestationObject: new Uint8Array([1]) }, getClientExtensionResults: () => ({}) }) } },
+    navigator: { credentials: { get: async () => assertion, create: async () => (createFailures-- > 0 ? Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' })) : { id: 'x', rawId: new Uint8Array([1]), type: 'public-key', response: { clientDataJSON: new Uint8Array([1]), attestationObject: new Uint8Array([1]) }, getClientExtensionResults: () => ({}) }) } },
     btoa, atob, Uint8Array, JSON, Error, Date, Promise, Array, Number, Math, setInterval: () => 0, clearInterval: () => undefined,
   });
   const click = (id: string) => document.getElementById(id)!.dispatchEvent(new window.Event('click'));
@@ -172,6 +173,53 @@ describe('R3 (BLIND P2): a second attempt cannot move the pending account check'
     expect(calls.length).toBeGreaterThan(before);
     expect(calls.slice(before)[0]).toMatchObject({ path: '/passkeys/register/challenge', method: 'POST' });
     expect(document.getElementById('add-later')!.nextElementSibling).toBe(document.getElementById('account-check'));
+  });
+});
+
+describe('#8640 SECOND F2: the add path end to end in the page script', () => {
+  it('a cancelled creation offers Try again, which re-prompts inside the same ceremony and adds the passkey', async () => {
+    const { document, click, calls } = await load('/passkeys/register', [
+      { body: { ceremonyId: 'c', challenge: 'AA' } }, { body: options }, { body: { kind: 'first' } }], { createFailures: 1 });
+    click('add-first');
+    await flush();
+    document.getElementById('confirm-account')!.dispatchEvent(new (document.defaultView as any).Event('click'));
+    await flush();
+    const status = document.getElementById('status-first')!;
+    expect(status.textContent).toContain("Your passkey wasn't created");
+    const retry = status.querySelector('button')!;
+    expect(retry.textContent).toBe('Try again');
+    retry.dispatchEvent(new (document.defaultView as any).Event('click'));
+    await flush();
+    expect(status.textContent).toContain('Passkey added');
+    expect(calls.filter((c) => c.path === '/passkeys/register/challenge').length).toBe(1);
+  });
+
+  it('a refused start shows the sign-in choices again under the expired heading', async () => {
+    const { document, click } = await load('/passkeys/register', [{ body: { ceremonyId: 'c', challenge: 'AA' } }, { status: 403, body: { error: 'forbidden' } }]);
+    click('add-first');
+    await flush();
+    expect(document.getElementById('confirm-choices')!.hasAttribute('hidden')).toBe(false);
+    expect(document.getElementById('confirm-expired')!.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('has-passkey offers the later path as a button', async () => {
+    const { document, click } = await load('/passkeys/register', [{ body: { ceremonyId: 'c', challenge: 'AA' } }, { status: 403, body: { error: 'has-passkey' } }]);
+    click('add-first');
+    await flush();
+    const status = document.getElementById('status-first')!;
+    expect(status.textContent).toContain('already has a passkey');
+    expect(status.querySelector('button')!.textContent).toBe('Use a passkey I have');
+  });
+});
+
+describe('#8640 UX 1: a failure that asks for an action carries its button', () => {
+  it('a refused revoke start offers "Prove it\'s you again" in the same status line', async () => {
+    const { document, click } = await load('/passkeys/revoke', [{ status: 403 }]);
+    click('revoke-passkey');
+    await flush();
+    const status = document.getElementById('status-revoke')!;
+    expect(status.textContent).toContain('nothing was removed');
+    expect(status.querySelector('button')!.textContent).toBe("Prove it's you again");
   });
 });
 
@@ -360,7 +408,9 @@ describe('R6: success states say what happens next, in text', () => {
     expect(calls.at(-1)).toEqual({ path: '/passkeys/revoke/finish', method: 'POST', body: { ceremonyId: 'cer-1', credentialId: 'cred-a' } });
     expect(calls.every((c) => c.method === 'POST')).toBe(true);
     expect(unconsumed()).toBe(0);
-    expect(document.getElementById('status-revoke')!.textContent).toBe('Not removed. Start again.');
+    // #8640 UX 1: the refusal carries the button that starts again.
+    expect(document.getElementById('status-revoke')!.textContent).toBe("Not removed. Prove it's you again to try once more. Prove it's you again");
+    expect(document.getElementById('status-revoke')!.querySelector('button')!.textContent).toBe("Prove it's you again");
     expect(document.querySelectorAll('#passkey-list li').length).toBe(1);
   });
 });

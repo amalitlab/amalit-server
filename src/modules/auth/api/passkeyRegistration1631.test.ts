@@ -304,7 +304,7 @@ describe('the server-hosted pages', () => {
     expect(before).toMatch(/<div id="confirm-choices">/);
     const browser = await signInLeg();
     const after = await (await realFetch(`${base}/passkeys/register`, { headers: { cookie: browser } })).text();
-    expect(after).toMatch(/Confirmed with GitHub<\/strong>\. <span id="minutes-left" data-seconds-left="\d+">(10|9) minutes left/);
+    expect(after).toMatch(/<span role="status"><strong>Confirmed with GitHub<\/strong>\.<\/span> <span id="minutes-left" data-seconds-left="\d+" role="timer">(10|9) minutes left/);
     expect(after).toMatch(/<button id="add-first">/);
     // The choices stay, hidden, so an expiry shows them again in place.
     expect(after).toMatch(/<div id="confirm-choices" hidden>/);

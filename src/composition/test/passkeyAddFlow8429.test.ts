@@ -252,4 +252,32 @@ describe('amalit-server#8429 the confirm page and the email say what happens in 
     expect(mail.html).not.toContain('does not sign you in');
     expect(mail.html).toContain('same browser');
   });
+
+  // #8640 BLIND F1: each leg's pages name its own next step.
+  it('a revoke leg says "remove a passkey", never "add your passkey"', async () => {
+    const jar = new Jar();
+    const token = await sendLink(jar, 'revoke');
+    expect(sent[0].subject).toBe('Confirm this is your email, then remove a passkey');
+    const verify = await (await realFetch(`${base}/passkeys/sign-in/email/verify?token=${token}`, { headers: { cookie: jar.header() } })).text();
+    expect(verify).toContain('then remove a passkey');
+    expect(verify).not.toContain('add your passkey');
+  });
+
+  // #8640 BLIND F3: a refused confirm does not forget the earlier binding.
+  it('a refused confirm keeps the earlier binding, so the first link still confirms afterwards', async () => {
+    const jar = new Jar();
+    const first = await sendLink(jar);
+    await sendLink(jar);
+    const bad = await confirmLink(jar, 'A'.repeat(43));
+    expect(bad.status).toBe(403);
+    expect((await confirmLink(jar, first)).status).toBe(200);
+  });
+
+  // #8640 UX 2: the countdown is a timer outside the confirmation's live region.
+  it('the minutes-left countdown is not inside a status region', async () => {
+    const jar = new Jar();
+    expect((await confirmLink(jar, await sendLink(jar))).status).toBe(200);
+    const html = await (await realFetch(`${base}/passkeys/register`, { headers: { cookie: jar.header() } })).text();
+    expect(html).toMatch(/<span role="status">[^]*?<\/span> <span id="minutes-left" data-seconds-left="\d+" role="timer">/);
+  });
 });
