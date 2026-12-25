@@ -760,7 +760,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // acting as themselves is unchanged. No migration, no MCP change.
 // 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
 // alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.138.0';
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.140.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
