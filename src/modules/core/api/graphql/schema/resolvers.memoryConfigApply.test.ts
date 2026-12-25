@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../formatError.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -257,8 +257,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const holding = new Promise<void>((r) => (held = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const done = db.$transaction(async (tx) => { await hold(tx); held(); await gate; }, { timeout: 15_000 });
-    return { holding, release: () => { release(); return done; } };
+    let holderPid = 0;
+    const done = db.$transaction(async (tx) => { const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`; holderPid = pid; await hold(tx); held(); await gate; }, { timeout: 15_000 });
+    return { holding, pid: () => holderPid, release: () => { release(); return done; } };
   }
 
   it('a rule created concurrently for one of the roles fails the apply with CONFLICT, and nothing is half-applied', async () => {
@@ -287,7 +288,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // the apply has passed its pre-checks and is queued behind the rule lock
+    await waitForLockWaitersBlockedBy(db, h.pid()); // the apply has passed its pre-checks and is queued behind the rule lock
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     const r = await pending;
@@ -305,7 +306,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the config row
+    await waitForLockWaitersBlockedBy(db, h.pid()); // queued on the config row
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
@@ -321,7 +322,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the rulebook lock
+    await waitForLockWaitersBlockedBy(db, h.pid()); // queued on the rulebook lock
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
@@ -377,7 +378,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the rulebook lock, past its first reference check
+    await waitForLockWaitersBlockedBy(db, h.pid()); // queued on the rulebook lock, past its first reference check
     await db.orgMember.deleteMany({ where: { organizationId: other.id, userId: orgAdmin } });
     await h.release();
     expect(code(await pending)).toBe('NODE_NOT_FOUND');
@@ -392,7 +393,7 @@ describe('apply under concurrency (#1399 review)', () => {
     });
     await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id, { v: 99 }); // stale revision
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, h.pid());
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     const r = await pending;
