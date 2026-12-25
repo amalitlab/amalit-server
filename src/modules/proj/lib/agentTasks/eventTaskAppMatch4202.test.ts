@@ -17,6 +17,7 @@ import { pendingTaskWakes } from './taskWakes.js';
 import { loadTeamRoster } from './roster.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { thisDatabaseEventHorizon } from '../../../../shared/integrations/db/eventHorizon.js';
+import { checkedTeamEventRead } from '../../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #6127: the feed helper below waits on the horizon by hand. It held the #6101 gate; #8569 retired the gate, since
@@ -353,7 +354,9 @@ describe('#4202 the roster and the external-id change feed', () => {
     }
     if (!reached) throw new Error(`the change feed's visibility condition was never reached (xmin did not pass ${x} within ${wait.attempts} x ${wait.intervalMs} ms): a transaction elsewhere on the cluster is still open, so this pin cannot examine the planted event`);
     const ctx = { db, userId: A.user.id, roles: ['READER'] } as Context;
-    return (resolvers as any).Query.agentTaskExternalIdChanges(null, { appRef: A.app.id }, ctx);
+    // #8569 (E001 BLIND P2): the read is the checked read, so a horizon lowered by another database's transaction ending
+    // during it cannot make a negative pin pass without examining the planted event.
+    return checkedTeamEventRead(db, () => (resolvers as any).Query.agentTaskExternalIdChanges(null, { appRef: A.app.id }, ctx));
   };
 
   it('#4315 item 7: when the visibility condition is never reached the helper throws its descriptive error, never a silent pass', async () => {

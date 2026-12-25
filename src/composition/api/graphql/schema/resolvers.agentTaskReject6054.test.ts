@@ -17,7 +17,7 @@ import { MAX_OWNER_WALK_DEPTH } from '../../../../modules/proj/api/graphql/schem
 import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 
-// The change-feed test waits on the instance-wide event horizon, so no known long transaction may run beside this file.
+// The change-feed test waits on the event horizon (#8569: this database's), through the checked read.
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;

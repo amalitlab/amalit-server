@@ -1,6 +1,6 @@
 /**
- * #5165: a horizon timeout names the transaction that held it; the passing path is unchanged. The horizon is
- * instance-wide, so nothing here may depend on the cluster being quiet: the wait's shape is pinned with a stub
+ * #5165: a horizon timeout names the transaction that held it; the passing path is unchanged. The horizon was
+ * instance-wide then (this database's since #8569), and nothing here may depend on the cluster being quiet: the wait's shape is pinned with a stub
  * client, and the one real-database test holds its own transaction open and asserts only what that guarantees.
  */
 import { describe, expect, it } from 'vitest';

@@ -236,9 +236,9 @@ describe('#1346 anonymous encrypted promotion', () => {
       try { return await complete(...args); }
       finally { completionMs = Math.round(performance.now() - started); }
     });
-    let started = performance.now();
     // One promotion transaction of many seconds (#8569: no longer under the retired #6101 gate).
-    try { started = performance.now(); await promote(); }
+    const started = performance.now();
+    try { await promote(); }
     finally {
       completion.mockRestore();
       console.info(`#1346 ${count}-node promotion phases: ${JSON.stringify({

@@ -112,7 +112,11 @@ async function waitPast(db: Pick<PrismaClient, '$queryRaw'>, x: string, deadline
 export async function checkedTeamEventRead<T>(
   db: Pick<PrismaClient, '$queryRaw'>,
   read: () => Promise<T>,
-  options: { budgetMs?: number } = {},
+  options: {
+    budgetMs?: number;
+    /** Called before each re-read with the recorded xids that ended during the read (the #8569 pins observe it). */
+    onReRead?: (ended: string[]) => void;
+  } = {},
 ): Promise<T> {
   const budgetMs = options.budgetMs ?? TEAM_EVENT_HORIZON_WAIT_MS;
   const x = await currentXid(db);
@@ -122,15 +126,16 @@ export async function checkedTeamEventRead<T>(
     const [{ open }] = await db.$queryRaw<Array<{ open: string[] }>>`
       SELECT coalesce(array_agg(t::text), '{}') AS open FROM pg_snapshot_xip(pg_current_snapshot()) t WHERE t < ${x}::xid8`;
     const result = await read();
-    const [{ ended }] = await db.$queryRaw<Array<{ ended: number }>>`
-      SELECT count(*)::int AS ended FROM unnest(${open}::text[]) r
+    const [{ ended }] = await db.$queryRaw<Array<{ ended: string[] }>>`
+      SELECT coalesce(array_agg(r), '{}') AS ended FROM unnest(${open}::text[]) r
        WHERE r::xid8 NOT IN (SELECT pg_snapshot_xip(pg_current_snapshot()))`;
-    if (ended === 0) return result;
+    if (ended.length === 0) return result;
     if (Date.now() >= deadline) {
       throw new Error(
         `team event horizon: other databases' transactions kept ending during the read for ${Math.round(budgetMs / 1000)} seconds; failing: ${await describeFailingSession(db)}`,
       );
     }
+    options.onReRead?.(ended);
   }
 }
 /** Preserve the real resolvers/gates; a forward read is a checked read (#8569), a newest-first read is direct. */

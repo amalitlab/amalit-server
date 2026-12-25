@@ -26,14 +26,14 @@ async function read(surface:typeof surfaces[number],after:string|undefined,limit
  if(surface==='legacy')return resolvers.Query.agentTeamEvents({}, {appRef:appId,after,limit},context());
  return (await resolvers.Query.agentTeamEventsPage({}, {appRef:appId,after,limit},context())).events;
 }
-const cread=(surface:typeof surfaces[number],after:string|undefined,limit=1)=>checked(()=>read(surface,after,limit));
+const checkedRead=(surface:typeof surfaces[number],after:string|undefined,limit=1)=>checked(()=>read(surface,after,limit));
 describe('#4098 committed-event completeness',()=>{
  it.each(surfaces.flatMap(surface=>[{surface,anchored:true},{surface,anchored:false}]))('$surface: an older open writer is delivered after commit (existing cursor=$anchored)',async({surface,anchored})=>{
   const anchor=anchored?await event(T):null;await settle();
   const pg=new Client({connectionString:process.env.DATABASE_URL});await pg.connect();let open=false;
   const olderId=generateId();let cursor=anchor?.id;const seen:string[]=[];
   // While the other connection is open the read is direct; after it committed, checked (#8569).
-  const poll=async(c=false)=>{const at=cursor;const rows=c?await cread(surface,at):await read(surface,at);seen.push(...rows.map(r=>r.id));if(rows.length)cursor=rows[rows.length-1].id;};
+  const poll=async(checkedAfterCommit=false)=>{const at=cursor;const rows=checkedAfterCommit?await checkedRead(surface,at):await read(surface,at);seen.push(...rows.map(r=>r.id));if(rows.length)cursor=rows[rows.length-1].id;};
   try{
    await pg.query('BEGIN');open=true;
    await pg.query(`INSERT INTO agent_team_events(id,app_id,type,created_at) VALUES($1,$2,'task.created',$3::timestamp)`,[olderId,appId,new Date(T+1000).toISOString()]);
@@ -42,13 +42,13 @@ describe('#4098 committed-event completeness',()=>{
    await pg.query('COMMIT');open=false;
    for(let i=0;i<3;i++)await poll(true);
    expect(seen,'every committed event must be delivered exactly once').toEqual([olderId,newer.id]);
-   expect(await cread(surface,cursor)).toEqual([]);
+   expect(await checkedRead(surface,cursor)).toEqual([]);
   }finally{if(open)await pg.query('ROLLBACK');await pg.end();}
  });
  it.each(surfaces)('%s: a later transaction with an older caller stamp cannot land behind a served cursor',async(surface)=>{
-  const anchor=await event(T);expect(await cread(surface,anchor.id)).toEqual([]);
+  const anchor=await event(T);expect(await checkedRead(surface,anchor.id)).toEqual([]);
   const later=await event(T-3600000);
-  expect((await cread(surface,anchor.id)).map(r=>r.id)).toEqual([later.id]);
+  expect((await checkedRead(surface,anchor.id)).map(r=>r.id)).toEqual([later.id]);
  });
  it.each(surfaces)('%s: a same-transaction sibling behind the cursor at finer stored precision is not re-served (#4372 fold)',async(surface)=>{
   // #4372 fold (Baylor P2: the key round-trip unpinned): the cursor key carries created_at as TEXT, and the
@@ -68,7 +68,7 @@ describe('#4098 committed-event completeness',()=>{
    await pg.query('COMMIT');open=false;
   }finally{if(open)await pg.query('ROLLBACK');await pg.end();}
   const after=await event(T+4000);
-  expect((await cread(surface,curId,10)).map(r=>r.id)).toEqual([after.id]);
+  expect((await checkedRead(surface,curId,10)).map(r=>r.id)).toEqual([after.id]);
  });
 });
 
@@ -155,8 +155,8 @@ describe('#4098 every filter selects the same events on the forward (SQL) and th
 describe('#4098 first forward page and continuation agree',()=>{
  it.each(surfaces)('%s: one-row pages keep every event when a later transaction has an older stamp',async(surface)=>{
   const first=await event(T+1000),second=await event(T);
-  const page=await cread(surface,undefined);expect(page.map(r=>r.id)).toEqual([first.id]);
-  expect((await cread(surface,page[0].id)).map(r=>r.id)).toEqual([second.id]);
-  expect(await cread(surface,second.id)).toEqual([]);
+  const page=await checkedRead(surface,undefined);expect(page.map(r=>r.id)).toEqual([first.id]);
+  expect((await checkedRead(surface,page[0].id)).map(r=>r.id)).toEqual([second.id]);
+  expect(await checkedRead(surface,second.id)).toEqual([]);
  });
 });

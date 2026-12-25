@@ -22,8 +22,9 @@ describe('#6101 every file that waits on the horizon sets the horizon timeout', 
   /**
    * A guard rail, not a proof: it reads source text, so it sees only the three helpers' names (a mention in a comment
    * would satisfy it). Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon.
+   * eventTaskAppMatch4202 bounds its own wait and gives each test that waits its own timeout (FEED_TIMEOUT_MS, #4315).
    */
-  const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts', 'shared/test/teamEventHorizonCapture6697.test.ts']);
+  const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts', 'shared/test/teamEventHorizonCapture6697.test.ts', 'modules/proj/lib/agentTasks/eventTaskAppMatch4202.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
   const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries|checkedTeamEventRead)\(/.test(text); // #8569: the checked read waits too
 

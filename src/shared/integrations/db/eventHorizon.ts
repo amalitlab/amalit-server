@@ -34,7 +34,10 @@ const CURRENT_SNAPSHOT = Prisma.sql`pg_current_snapshot()`;
 
 /** The horizon (xid8) of this database for the statement it is part of. See the module comment. */
 export function thisDatabaseEventHorizon(snap: Prisma.Sql = CURRENT_SNAPSHOT): Prisma.Sql {
-  return Prisma.sql`(CASE WHEN pg_is_in_recovery() THEN pg_snapshot_xmin(${snap}) ELSE least(
+  // A scalar subquery, not a bare CASE: pg_is_in_recovery() is VOLATILE, and a bare volatile expression is not a
+  // constant for the planner, so `tx_id < horizon` stops being an index condition (E001 BLIND P2 at f51837b5, EXPLAIN).
+  // As an uncorrelated subquery it is an InitPlan, run once per statement, and the comparison stays an Index Cond.
+  return Prisma.sql`(SELECT CASE WHEN pg_is_in_recovery() THEN pg_snapshot_xmin(${snap}) ELSE least(
     pg_snapshot_xmax(${snap}),
     pg_current_xact_id_if_assigned(),
     (SELECT min(x) FROM pg_snapshot_xip(${snap}) x

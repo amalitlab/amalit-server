@@ -146,8 +146,14 @@ describe('#8569 the reads', () => {
       await tx.$executeRawUnsafe(`SET LOCAL ROLE "${role}"`);
       // This transaction has an xid of its own (CREATE ROLE), newer than the holder's, and the holder is in this
       // statement's snapshot as running: the horizon passes it only if the role can see that it is in another database.
-      const [{ p }] = await tx.$queryRaw<Array<{ p: boolean }>>`SELECT ${thisDatabaseEventHorizon()} > ${other.xid}::xid8 AS p`;
-      past = p;
+      // Under other runs' churn one statement may see the horizon stepped back (a transaction that ends between its
+      // snapshot and its pg_stat_activity lookup holds it, E001 BLIND P2): ask again, each statement with a new snapshot.
+      // The holder stays open throughout, so a role that cannot prove it is elsewhere never sees `true`.
+      for (let i = 0; i < 100 && !past; i++) {
+        const [{ p }] = await tx.$queryRaw<Array<{ p: boolean }>>`SELECT ${thisDatabaseEventHorizon()} > ${other.xid}::xid8 AS p`;
+        past = p;
+        if (!past) await new Promise((res) => setTimeout(res, 20));
+      }
       throw undo;
     })).rejects.toBe(undo);
     expect(past).toBe(true);
@@ -158,18 +164,49 @@ describe('#8569 the checked read (Victor\'s contract, item 3)', () => {
   it('a transaction in another database that ends during the read makes it read again', async () => {
     const other = await hold(maintenanceUrl());
     let runs = 0;
-    const out = await checkedTeamEventRead(db, async () => {
+    const reReads: string[][] = [];
+    await checkedTeamEventRead(db, async () => {
       runs += 1;
       if (runs === 1) await other.end(); // ends after the helper recorded it open, before it checks again
       return runs;
-    });
-    expect(out).toBe(2);
+    }, { onReRead: (ended) => reReads.push(ended) });
+    // Other runs' transactions may end during a read too (E001 BLIND P2): the pin is that THIS one caused a re-read.
+    expect(reReads[0]).toContain(other.xid);
+    expect(runs).toBeGreaterThanOrEqual(2);
   });
 
   it('a long one there, which stays open through the read, does not', async () => {
-    await hold(maintenanceUrl());
-    let runs = 0;
-    expect(await checkedTeamEventRead(db, async () => (runs += 1))).toBe(1);
+    const long = await hold(maintenanceUrl());
+    const reReads: string[][] = [];
+    await checkedTeamEventRead(db, async () => undefined, { onReRead: (ended) => reReads.push(ended) });
+    // Other runs' transactions may end during a read and cause a re-read; the long one never does.
+    expect(reReads.flat()).not.toContain(long.xid);
+  });
+});
+
+describe('#8569 the checked read runs out as the settle does', () => {
+  it('re-reads past its budget fail with their own error, never a silent last read (E001 BLIND P3)', async () => {
+    const other = await hold(maintenanceUrl());
+    await expect(checkedTeamEventRead(db, async () => { await other.end(); }, { budgetMs: 1 }))
+      .rejects.toThrow(/kept ending during the read/);
+  });
+});
+
+describe('#8569 the horizon stays an index bound (E001 BLIND P2 at f51837b5)', () => {
+  it('`tx_id` compared with the horizon is an index condition, not a filter', async () => {
+    // A bare CASE around the VOLATILE pg_is_in_recovery() is no constant for the planner, so `tx_id` dropped out of the
+    // index condition; the scalar subquery is an InitPlan, a constant per statement. Sequential scans are off and the
+    // read is ordered as the lag probe's key, so the pin reads the plan's shape, not the planner's cost choice on a small
+    // table.
+    const plan = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+      await tx.$executeRawUnsafe('SET LOCAL enable_sort = off');
+      const rows = await tx.$queryRaw<Array<{ 'QUERY PLAN': unknown }>>`
+        EXPLAIN (FORMAT JSON) SELECT id FROM agent_team_events WHERE app_id = ${appId} AND tx_id >= ${thisDatabaseEventHorizon()}
+         ORDER BY tx_id, created_at, id LIMIT 50`;
+      return JSON.stringify(rows[0]['QUERY PLAN']);
+    });
+    expect(plan, plan).toMatch(/"Index Cond":"[^"]*tx_id >= \(InitPlan/);
   });
 });
 
@@ -212,7 +249,7 @@ describe('#8569 one expression', () => {
 
   it('falls back to the snapshot xmin on a standby, and reads the snapshot it is given (pg_current_snapshot by default)', () => {
     const sql = thisDatabaseEventHorizon().sql;
-    expect(sql).toMatch(/^\(CASE WHEN pg_is_in_recovery\(\) THEN pg_snapshot_xmin\(pg_current_snapshot\(\)\) ELSE least\(/);
+    expect(sql).toMatch(/^\(SELECT CASE WHEN pg_is_in_recovery\(\) THEN pg_snapshot_xmin\(pg_current_snapshot\(\)\) ELSE least\(/);
     expect(sql.match(/pg_current_snapshot\(\)/g)).toHaveLength(3);
     expect(sql).not.toMatch(/backend_xmin/);
   });
