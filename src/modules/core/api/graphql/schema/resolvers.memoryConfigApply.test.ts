@@ -13,6 +13,10 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { formatGraphQLError } from '../formatError.js';
 import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
+import { LONG_TRANSACTION_GATE_WAIT_MS, acquireTeamEventHorizonGate, withLongTransactionGate } from '../../../../../shared/test/teamEventHorizon.js';
+
+// #8569: a test that holds a transaction open waits first for the team-event horizon gate (up to LONG_TRANSACTION_GATE_WAIT_MS).
+vi.setConfig({ testTimeout: LONG_TRANSACTION_GATE_WAIT_MS + 30_000 });
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -251,16 +255,51 @@ describe('RULE_LOCKED: nobody edits a locked rule casually (Holger, 2026-09-27, 
 });
 
 describe('apply under concurrency (#1399 review)', () => {
+  // #8569: these tests hold a transaction open on purpose. xmin is cluster-wide, so each holds it under the team-event
+  // horizon gate held exclusive (no horizon file anywhere on the instance runs meanwhile); see the file's timeout.
+
+  /**
+   * A transaction held open under the gate. `holding` resolves once `body` calls `held`, and rejects, rather than
+   * hangs, if the transaction ends before that; `done` is the transaction.
+   */
+  function gatedHold(body: (tx: any, held: () => void) => Promise<void>) {
+    let held!: () => void;
+    let endedEarly!: (error: unknown) => void;
+    const holding = new Promise<void>((resolve, reject) => { held = resolve; endedEarly = reject; });
+    const done = withLongTransactionGate(() => db.$transaction((tx) => body(tx, held), { timeout: 15_000 }));
+    // Once `holding` has resolved, a later settlement of `done` is a no-op here; the test awaits `done` itself.
+    void done.then(() => endedEarly(new Error('the held transaction ended before it held its locks')), endedEarly);
+    return { holding, done };
+  }
+
   /** Run `hold` in its own transaction, resolve once it holds its locks, commit on release(). */
   function holder(hold: (tx: any) => Promise<void>) {
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let holderPid = 0;
-    const done = db.$transaction(async (tx) => { const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`; holderPid = pid; await hold(tx); held(); await gate; }, { timeout: 15_000 });
+    const { holding, done } = gatedHold(async (tx, held) => { const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`; holderPid = pid; await hold(tx); held(); await gate; });
     return { holding, pid: () => holderPid, release: () => { release(); return done; } };
   }
+
+  it('#8569: a held transaction waits for the team-event horizon gate, so no horizon file runs while it is open', async () => {
+    // Hold the gate SHARED, as a file that waits on the horizon does from its first test to its last.
+    const horizonFile = await acquireTeamEventHorizonGate('shared', LONG_TRANSACTION_GATE_WAIT_MS);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { holding, done } = gatedHold(async (tx, held) => { await tx.$queryRaw`SELECT 1`; held(); await gate; });
+    let isHeld = false;
+    void holding.then(() => { isHeld = true; });
+    try {
+      await new Promise((r) => setTimeout(r, 1_500));
+      expect(isHeld).toBe(false); // queued behind the horizon file: no transaction is open yet
+    } finally {
+      await horizonFile.release();
+    }
+    await holding;
+    expect(isHeld).toBe(true);
+    release();
+    await done;
+  });
 
   it('a rule created concurrently for one of the roles fails the apply with CONFLICT, and nothing is half-applied', async () => {
     const t = await tpl(as(orgAdmin), 'ORGANIZATION', org.id, { name: 'base', rules: [{ role: 'aaa' }, { role: 'spec' }] });
@@ -428,20 +467,15 @@ describe('apply under concurrency (#1399 review)', () => {
     // UPDATE first, then the hard delete of their memories (the cascade takes
     // the referenced node). Its LATER statement — the user-owned template
     // deleteMany — runs only once the apply is already queued.
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
-    const done = db.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
-        await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
-        held();
-        await gate;
-        await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: personalOwner } });
-      },
-      { timeout: 15_000 },
-    );
+    const { holding, done } = gatedHold(async (tx, held) => {
+      await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
+      await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
+      held();
+      await gate;
+      await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: personalOwner } });
+    });
     await holding;
     const pending = apply(as(personalOwner), t.id, mem.id);
     await waitForLockWaiters(db); // queued on the owner row; on an unfixed tree, on the deleted node with the template held
@@ -460,21 +494,16 @@ describe('apply under concurrency (#1399 review)', () => {
     // user row while the deletion queues on the target row — a cycle.
     const ptask = await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'tasks:sign2', name: 'Sign2', isRunnable: true } });
     const t = await tpl(as(personalOwner), 'USER', null, { name: 'mine2', rules: [{ role: 'spec', authorTaskRef: ptask.id }] });
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
-    const done = db.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
-        held();
-        await gate;
-        // Both later statements of the deletion, run once the apply is queued.
-        await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
-        await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: personalOwner } });
-      },
-      { timeout: 15_000 },
-    );
+    const { holding, done } = gatedHold(async (tx, held) => {
+      await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
+      held();
+      await gate;
+      // Both later statements of the deletion, run once the apply is queued.
+      await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
+      await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: personalOwner } });
+    });
     await holding;
     const pending = apply(as(personalOwner), t.id, personal.id);
     await waitForLockWaiters(db); // queued on the owner row; with a late barrier, on the user row HOLDING the target
