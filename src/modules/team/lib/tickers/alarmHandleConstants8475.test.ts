@@ -2,7 +2,7 @@
  * #8475: the saturation, stale-sweep and host-delivery alarm handles are named constants in `taskWakes.ts`, next to
  * `WAKE_BUDGET_ALARM_HANDLE` (#6571), with their values unchanged. A handle is what a woken worker's ALARM reason
  * carries, so a renamed value would change what clients read; these pins hold each value, and hold that the
- * subscribed-alarm path still emits it. The runtime SATURATION handle is pinned in
+ * subscribed-alarm path still emits it. The saturation chain wake's handle is pinned in
  * resolvers.saturationWakeRoles4777.test.ts.
  */
 
@@ -71,15 +71,20 @@ async function subscribe(eventType: string) {
 
 describe('#8475: a subscribed worker\'s ALARM reason carries the same handle', () => {
   it.each([
-    ['alarm.stale-sweep', 'SWEEP_ALARM_HANDLE', 'SWEEP'],
-    ['alarm.host-delivery', 'HOST_DELIVERY_ALARM_HANDLE', 'HOSTDELIVERY'],
-  ])('%s wakes the subscriber with handle %s (%s)', async (eventType, _name, value) => {
+    ['alarm.saturation', 'SATURATION'],
+    ['alarm.stale-sweep', 'SWEEP'],
+    ['alarm.host-delivery', 'HOSTDELIVERY'],
+  ])('%s wakes the subscriber with handle %s', async (eventType, value) => {
     await subscribe(eventType);
     const alarm = await db.agentTeamEvent.create({
       data: { appId: app.id, type: eventType, severity: 'alarm', chain: [], payload: { hostId: 'orca1' } },
       select: { id: true },
     });
-    // A host-delivery alarm wakes a subscriber only while its episode is open (taskWakes.ts, the subscribed scan).
+    // A saturation or host-delivery alarm wakes a subscriber only while its episode is open (taskWakes.ts, the
+    // subscribed scan). The saturation alarm's chain is empty, so its chain wake (pendingTaskWakes) wakes nobody here.
+    if (eventType === 'alarm.saturation') {
+      await db.saturationEpisode.create({ data: { appId: app.id, family: 'claude', tier: 'mid', role: 'server-engineer', eventId: alarm.id, openedAt: new Date() } });
+    }
     if (eventType === 'alarm.host-delivery') {
       await db.hostDeliveryEpisode.create({ data: { appId: app.id, hostId: 'orca1', eventId: alarm.id, openedAt: new Date() } });
     }
