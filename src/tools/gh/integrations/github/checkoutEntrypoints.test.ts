@@ -105,6 +105,7 @@ for(const source of ['legacy','frontmatter','sidecar','directory'] as const) {
    expect(result.error).toBeUndefined();expect(await db.node.count({where:{memoryId,loc:'healthy'}})).toBe(1);
    const report=JSON.parse((await memory()).lastSyncReport!);
    expect(report).toMatchObject({version:1,outcome:'unknown',entries:[]});
+   expect(report).not.toHaveProperty('invalidSources'); // a refused source is the flag, not a count
    expect(JSON.stringify(report)).not.toContain(victim);
    expect(JSON.stringify(report)).not.toContain('SYMLINK_REFUSED');
   }
@@ -234,6 +235,7 @@ it.each(['docs', '.hadron/docs'])('refused directory %s protects its normalized 
   expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
   expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
   expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+    expect(JSON.parse((await memory()).lastSyncReport!)).not.toHaveProperty('invalidSources'); // a refused source is the flag, not a count
 });
 
 it.each(['.hadron', 'docs'])('refused subtree %s does not complete a blank-read first-sync check', async linkName => {
@@ -405,6 +407,7 @@ it.each(['directory', 'parent-file'] as const)('accepted README provenance stays
     expect(await db.node.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ loc: 'p', content: 'NEW-PARENT' });
     expect(await db.node.findUniqueOrThrow({ where: { id: q.id } })).toMatchObject({ content: 'NEW-TARGET' });
     expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+    expect(JSON.parse((await memory()).lastSyncReport!)).not.toHaveProperty('invalidSources'); // a refused source is the flag, not a count
   } else {
     expect(result.error).toContain('"p"'); expect(result.error).not.toContain(env.root);
     expect(observed).toEqual({ sources: ['p/README.md', 'q.md'], edgeSources: ['p/README.md'] });
@@ -594,6 +597,7 @@ it('an ambiguous visible link preserves its possible imported subtree', async ()
   expect(await db.node.findUnique({ where: { id: row.id } })).not.toBeNull();
   expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
   expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+    expect(JSON.parse((await memory()).lastSyncReport!)).not.toHaveProperty('invalidSources'); // a refused source is the flag, not a count
   expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
 });
 

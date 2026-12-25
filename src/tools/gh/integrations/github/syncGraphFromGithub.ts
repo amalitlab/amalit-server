@@ -1914,7 +1914,7 @@ const syncGraphFromGithubAsSystem = async (
           where: { id: graph.id },
           data: {
             lastSyncedAt: recordedAt, syncStatus: 'OK', syncError: null,
-            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length, refusedSources),
+            lastSyncReport: committedSyncReport(reportEntries, { now: recordedAt, invalidSourceCount: skippedInvalidLoc.length, hasOtherUnsupportedSkips: refusedSources }),
             ...(correctionCheckCompleted ? { readBranchCorrected: true } : {}),
           },
         });
