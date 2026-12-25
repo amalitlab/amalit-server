@@ -10,7 +10,7 @@ import { getMemoryAccess } from '../../../core/mcp/access-control.js';
 
 let orgId: string, memoryId: string, agentId: string, appId: string;
 let readerId: string, participantId: string, managerId: string, foreignId: string, foreignOrgId: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const record = (userId: string) => resolvers.Query.memory({}, { ref: memoryId }, ctx(userId));
 const audit = (userId: string) => resolvers.Query.effectiveAccess({}, { user: userId, resource: 'hrn:mem:read1807.test:system' }, ctx(managerId));
 
@@ -45,7 +45,7 @@ describe('#1807 mapped read gates', () => {
   it('does not admit an invalid legacy system subscription on either shared surface', async () => {
     await db.memorySubscription.create({ data: { memoryId, organizationId: foreignOrgId, role: 'READER', activated: true } });
     expect(await getOrgReadableMemoryIds(db, foreignId)).not.toContain(memoryId);
-    expect((await getMemoryAccess(db, { userId: foreignId, roles: ['READER'] })).has(memoryId)).toBe(false);
+    expect((await getMemoryAccess(db, { workerCredential: null, userId: foreignId, roles: ['READER'] })).has(memoryId)).toBe(false);
     const ordinary = await db.memory.create({ data: { name: 'Ordinary', urn: 'read1807.test:ordinary', organizationId: orgId, class: 'knowledge', visibility: 'PUBLIC' } });
     await db.memorySubscription.create({ data: { memoryId: ordinary.id, organizationId: foreignOrgId, role: 'READER', activated: true } });
     expect(await getOrgReadableMemoryIds(db, foreignId)).toContain(ordinary.id);
@@ -150,7 +150,7 @@ describe('#1807 mapped read gates', () => {
     expect(result.canRead).toBe(true);
     expect(result.canWrite).toBe(false);
     expect(result.grants.some(g => g.source === 'APP_MEMBER')).toBe(true);
-    expect(await systemMemoryReadGrants(db, { userId: participantId, impersonation: { orgId: foreignOrgId } }, memoryId)).toEqual([]);
+    expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: participantId, impersonation: { orgId: foreignOrgId } }, memoryId)).toEqual([]);
   });
 
   it('rejects a mismatched Agent tenant pointer', async () => {
@@ -161,7 +161,7 @@ describe('#1807 mapped read gates', () => {
 
   it('rejects a deleted owning org even for a platform manager', async () => {
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
-    expect(await systemMemoryReadGrants(db, { userId: foreignId, roles: ['ADMIN'] }, memoryId)).toEqual([]);
+    expect(await systemMemoryReadGrants(db, { workerCredential: null, userId: foreignId, roles: ['ADMIN'] }, memoryId)).toEqual([]);
   });
 
 });

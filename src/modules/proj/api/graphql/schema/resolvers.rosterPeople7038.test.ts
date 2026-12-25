@@ -20,7 +20,7 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 const DAY = 86_400_000;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const QUERY = `query($app: ID!) { teamRoster(appRef: $app) { appId asOf peopleTotal peopleTruncated
   workers { worker { name } state currentTask { id title status } }

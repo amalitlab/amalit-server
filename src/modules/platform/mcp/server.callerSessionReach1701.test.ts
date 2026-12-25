@@ -50,7 +50,7 @@ async function appWithSession(slug: string) {
 }
 
 const appKey = (appId: string, sessionId?: string): AuthContext =>
-  ({ appId, organizationId: orgId, roles: [], clientId: `app:${appId}`, ...(sessionId ? { sessionId } : {}) }) as AuthContext;
+  ({ appId, organizationId: orgId, roles: [], clientId: `app:${appId}`, ...(sessionId ? { sessionId } : {}), workerCredential: null }) as AuthContext;
 
 const nodeIn = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc } });
 

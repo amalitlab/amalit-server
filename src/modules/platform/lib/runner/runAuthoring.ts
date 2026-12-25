@@ -33,6 +33,7 @@ export async function runReadsNode(
   const memory = await client.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: { isEncrypted: true, organizationId: true, ownerUserId: true } });
   if (!memory || memory.isEncrypted) return false;
   const auth: AuthContext = {
+    workerCredential: null,
     clientId: principal.clientId, userId: principal.userId, appId: principal.appId, organizationId: principal.organizationId,
   };
   // #5077: the run's own tenant by `isOwnedBy`; `===` would take this branch for another person's memory (two nulls).

@@ -142,7 +142,7 @@ let kit: { id: string };
 let orca1: { id: string };
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
   try { await p; } catch (e) { expect(e).toBeInstanceOf(GraphQLError); return e as GraphQLError; }
   throw new Error('expected a refusal');

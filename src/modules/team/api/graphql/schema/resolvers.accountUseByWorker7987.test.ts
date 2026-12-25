@@ -25,7 +25,7 @@ afterAll(async () => { await server.stop(); await cleanDb(db); });
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let app: { id: string; urn: string };

@@ -29,7 +29,7 @@ let memId: string; // schema-governed
 let memUrn: string;
 let freeMemId: string; // no schema
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: adminId } as Context);
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const createNode = (input: Record<string, unknown>) => (resolvers.Mutation as any).createNode(null, { input }, admin());
 const typedTaskSchema = {
   objectTypes: {

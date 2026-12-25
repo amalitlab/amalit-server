@@ -19,12 +19,12 @@
  *   9. The helper's child gate, pinned once for both tools: an unreadable child yields nothing.
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { inheritedNodeAtRef } from '../../modules/core/mcp/nodeReadTools.js';
+import { inheritedNodeAtRef, resolveInheritedChildMemory } from '../../modules/core/mcp/nodeReadTools.js';
 import { noteFragment } from '../../modules/core/mcp/readProjection.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
@@ -40,6 +40,8 @@ let child: { id: string; mem: string; memUrn: string };
 // The notice `noteFragment` prepends when a `#data` read resolved to the node itself, built by `noteFragment` itself (#8235
 // item 5), so a change of its wording cannot leave the "absent" pins green on a stale copy.
 const DATA_NOTICE = noteFragment('', 'data').trimEnd();
+// #8288 F7: a notice that came out empty would make every `not.toContain(DATA_NOTICE)` pin pass on anything.
+it('the fragment notice has text', () => { expect(DATA_NOTICE.length).toBeGreaterThan(0); });
 
 const urn = (loc: string, memUrn: string) => `hrn:node:${memUrn}:${loc}`;
 const childUrn = (loc: string) => urn(loc, child.memUrn);
@@ -58,7 +60,7 @@ async function agent(slug: string, extendsId?: string) {
 }
 
 // Typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
-const mcpAuth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcpAuth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const getNode = (ref: string, userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_node', { urn: ref });
 const getNodes = (refs: string[], userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_nodes', { refs });
 
@@ -179,7 +181,9 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
   it('a caller who reads the child but not the base reads the base\'s node through the child, on both tools', async () => {
     await node('processes:release', 'INHERITED-BODY', base.mem);
     // Control: the base itself is closed to this caller, on both tools.
-    expect(await getNode(urn('processes:release', base.memUrn), appOnly)).not.toContain('INHERITED-BODY');
+    const closed = await getNode(urn('processes:release', base.memUrn), appOnly);
+    expect(closed).not.toContain('INHERITED-BODY');
+    expect(closed).toContain('Memory not found.'); // #8288 F6a: the refusal itself, not only an absent body
     expect(await getNodes([urn('processes:release', base.memUrn)], appOnly)).toContain('1 unavailable');
     for (const ref of [childUrn('processes:release'), `${childUrn('processes:release')}#data`]) {
       expect(await getNode(ref, appOnly)).toContain('INHERITED-BODY');
@@ -195,16 +199,71 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
     const dataRef = { loc: 'processes:release', literalLoc: 'processes:release#data' };
     const literalRef = { loc: 'lit', literalLoc: 'lit#data' };
     for (const ref of [dataRef, literalRef, { loc: 'processes:release' }]) {
-      expect(await inheritedNodeAtRef({ memoryId: child.mem, readable: false }, ref)).toEqual({ effective: null, matchedLiteral: false });
+      expect(await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: false }, ref)).toEqual({ effective: null, matchedLiteral: false });
     }
-    expect(await inheritedNodeAtRef(null, dataRef)).toEqual({ effective: null, matchedLiteral: false });
-    const viaParent = await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, dataRef);
+    expect(await inheritedNodeAtRef(db, null, dataRef)).toEqual({ effective: null, matchedLiteral: false });
+    const viaParent = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, dataRef);
     expect(viaParent.effective?.id).toBe(parent.id);
+    expect(viaParent.effective?.inheritedFrom).toMatchObject({ via: child.mem }); // #8288 F7: the base it comes from, with the memory asked about
     expect(viaParent.matchedLiteral).toBe(false);
-    const viaLiteral = await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, literalRef);
+    const viaLiteral = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, literalRef);
     expect(viaLiteral.effective?.id).toBe(literal.id);
+    expect(viaLiteral.effective?.inheritedFrom).toMatchObject({ via: child.mem });
     expect(viaLiteral.matchedLiteral).toBe(true);
     // An unregistered fragment carries no literalLoc: a miss at the loc is a miss.
-    expect((await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, { loc: 'lit' })).effective).toBeNull();
+    expect((await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'lit' })).effective).toBeNull();
+  });
+
+  it('the child\'s own row at the literal loc is not inherited, so the read falls to the parent (#8288 F7)', async () => {
+    const own = await node('own#data', 'CHILD-LITERAL', child.mem);
+    const parent = await node('own', 'BASE-PARENT', base.mem);
+    const out = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'own', literalLoc: 'own#data' });
+    expect(own.id).not.toBe(parent.id);
+    expect(out.effective?.id).toBe(parent.id);
+    expect(out.matchedLiteral).toBe(false);
+  });
+
+  it('the helper takes the client it is given, so it runs inside a transaction (#8288 F2)', async () => {
+    const parent = await node('processes:release', 'INHERITED-BODY', base.mem);
+    await db.$transaction(async (tx) => {
+      const out = await inheritedNodeAtRef(tx, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'processes:release' });
+      expect(out.effective?.id).toBe(parent.id);
+    });
+  });
+});
+
+describe('#8288 F4: the batch\'s child-memory lookup catches only the URN parse errors', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const reads = async () => true;
+
+  it('a memory URN the parser refuses reads as no memory (the ref is then unavailable)', async () => {
+    expect(await resolveInheritedChildMemory('hrn:mem:', reads)).toBeNull();
+    expect(await resolveInheritedChildMemory('not-a-urn', reads)).toBeNull();
+  });
+
+  it('a database failure is an error, not "no such memory"', async () => {
+    vi.spyOn(db.memory, 'findFirst').mockRejectedValue(new Error('connection lost'));
+    await expect(resolveInheritedChildMemory(child.memUrn, reads)).rejects.toThrow('connection lost');
+  });
+
+  it('an existing memory still resolves, and a missing one is null', async () => {
+    expect((await resolveInheritedChildMemory(child.memUrn, reads))?.id).toBe(child.mem);
+    expect(await resolveInheritedChildMemory(`${org.urn}:nowhere`, reads)).toBeNull();
+  });
+
+  it('through the batch: a failing lookup for an inherited ref is an error, not an unavailable ref', async () => {
+    await node('processes:release', 'INHERITED-BODY', base.mem);
+    // The main path resolves the child once; only the inherited step's lookup (the second) fails.
+    const real = db.memory.findFirst.bind(db.memory);
+    let calls = 0;
+    vi.spyOn(db.memory, 'findFirst').mockImplementation(((args: any) => {
+      // `resolveMemoryByUrn`'s own direct lookup (an `OR` over the URN's two spellings) of the child.
+      const hit = Array.isArray(args?.where?.OR) && JSON.stringify(args.where.OR).includes(child.memUrn);
+      if (hit && ++calls > 1) return Promise.reject(new Error('connection lost'));
+      return real(args);
+    }) as any);
+    const text = await getNodes([`${childUrn('processes:release')}#data`]);
+    expect(text).toContain('INTERNAL_SERVER_ERROR');
+    expect(text).not.toContain('unavailable');
   });
 });

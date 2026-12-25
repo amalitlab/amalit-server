@@ -17,7 +17,7 @@ function counted(userId: string): { ctx: Context; count: () => number } {
   let n = 0;
   const bump = async ({ args, query }: any) => { n++; return query(args); };
   const spy = db.$extends({ query: { $allOperations: bump, $queryRaw: bump, $queryRawUnsafe: bump } as any });
-  return { ctx: { db: spy as any, userId, roles: ['READER'] }, count: () => n };
+  return { ctx: { workerCredential: null, db: spy as any, userId, roles: ['READER'] }, count: () => n };
 }
 
 async function seed() {

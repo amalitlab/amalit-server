@@ -19,7 +19,7 @@ const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>
 const H = 'c'.repeat(40), APP_CODE = 'app.team.frozen';
 let tickerId: string, tickCode: string;
 let author: any, other: any, app: any, build: any, teamAgent: any, roleAgent: any, roleMemory: any, worker: any;
-const ctx = (userId = author.id) => ({ db, userId, roles: ['READER' as const] });
+const ctx = (userId = author.id) => ({ workerCredential: null, db, userId, roles: ['READER' as const] });
 const bound = <T>(fn: () => Promise<T>) => runAsActor({ workerId: worker.id, agentId: roleAgent.id }, fn);
 const mapped = () => ({ state: 'MAPPED', taskLoc: 'tasks:review', taskUrn: `hrn:node:${roleMemory.urn}:tasks:review` });
 
@@ -138,7 +138,7 @@ describe('one disclosure threshold and fault state for every action answer', () 
     const broken = new Proxy(db, { get: (t, p, r) => p === '$transaction' ? () => Promise.reject(new Error('injected')) : Reflect.get(t, p, r) });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(await resolveActionAnswer({ ...ctx(), db: broken as any }, app.id, 'pr.frozen', roleAgent.id)).toEqual({ code: 'pr.frozen', state: 'WITHHELD', taskLoc: null, taskUrn: null });
+      expect(await resolveActionAnswer({ ...ctx(), db: broken as any, workerCredential: null }, app.id, 'pr.frozen', roleAgent.id)).toEqual({ code: 'pr.frozen', state: 'WITHHELD', taskLoc: null, taskUrn: null });
       // Fixed category only: never the error, the caller, the code or the task loc (§10 P3-1).
       expect(warn.mock.calls).toEqual([['action_register.answer_failed']]);
     } finally { warn.mockRestore(); }

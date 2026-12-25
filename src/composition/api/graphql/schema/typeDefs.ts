@@ -1519,7 +1519,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: hadron-grant-signature-v1."
+    "The payload version the signer signs: hadron-grant-signature-v1. It also verifies as amalit-grant-signature-v1; new requests still report hadron-grant-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -1557,7 +1557,7 @@ const restTypeDefs = `#graphql
     id: ID!
     "The items in ascending grant id order (the order the signed bytes list them)."
     items: [GrantSigningRequest!]!
-    "The payload version the signer signs: hadron-grant-selection-signature-v1."
+    "The payload version the signer signs: hadron-grant-selection-signature-v1. It also verifies as amalit-grant-selection-signature-v1; new requests still report hadron-grant-selection-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningSelectionState!
@@ -6162,7 +6162,7 @@ const restTypeDefs = `#graphql
     startsAt: DateTime
     "Not usable after this time; must follow startsAt when both are given."
     expiresAt: DateTime
-    "At most this many uses once signed; a positive integer."
+    "At most this many uses once signed; a positive integer, at most 2,147,483,647 (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE)."
     maxUses: Int
     "Why the grant is asked for: at most 2,000 Unicode characters (code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Shown to the signer as the requester's words, labelled as theirs."
     reason: String!

@@ -116,7 +116,7 @@ describe('#2044 install memory — read / write / delete audience (live App)', (
 
   it('an App key, a bound session, an impersonation and an AppRun principal never reach it', async () => {
     const f = await fixture();
-    const appKey = { appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
+    const appKey = { workerCredential: null, appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
     expect(await canReadMemory(db, appKey, f.install.id)).toBe(false);
     expect(await canWriteToMemory(db, appKey, f.install.id)).toBe(false);
     const run = auth(f.admin.id, { appId: f.app.id, clientId: 'run:abc' });
@@ -193,8 +193,8 @@ describe('#2044 install memory — after the App is soft-deleted (ruling A, R45)
   it('the audience is computed once: a deleted App yields record+delete for managers only', async () => {
     const f = await deleted();
     const row = await db.memory.findUniqueOrThrow({ where: { id: f.install.id } });
-    expect(await installMemoryAudience(db, { userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
-    expect(await installMemoryAudience(db, { userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.admin.id, roles: [] }, row)).toEqual({ read: false, record: true, write: false, delete: true });
+    expect(await installMemoryAudience(db, { workerCredential: null, userId: f.member.id, roles: [] }, row)).toEqual({ read: false, record: false, write: false, delete: false });
   });
 });
 

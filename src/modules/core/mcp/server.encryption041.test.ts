@@ -37,6 +37,7 @@ let memoryUrn: string;
 let memoryId: string;
 
 const ownerAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: owner.id,
   roles: ['ADMIN'],
   clientId: `user:${owner.id}`,
@@ -104,6 +105,7 @@ describe('amalit_unlock_memory', () => {
     });
     expect(wrong).toContain('Wrong passphrase');
     const foreign = await mcp({
+      workerCredential: null,
       userId: stranger.id,
       roles: ['ADMIN'],
       clientId: `user:${stranger.id}`,
@@ -528,6 +530,7 @@ describe('locked vs unlocked writes', () => {
 describe('amalit_lock_memory', () => {
   it('is no existence oracle: unowned refs get the same not-found as missing ones (PR-517 Codex P2)', async () => {
     const strangerServer = mcp({
+      workerCredential: null,
       userId: stranger.id,
       roles: ['ADMIN'],
       clientId: `user:${stranger.id}`,

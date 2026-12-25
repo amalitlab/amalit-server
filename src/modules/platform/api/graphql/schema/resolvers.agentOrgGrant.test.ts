@@ -32,7 +32,7 @@ let subscriberReader: { id: string };
 let unrelatedAdmin: { id: string };
 
 function ctx(userId?: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 beforeEach(async () => {

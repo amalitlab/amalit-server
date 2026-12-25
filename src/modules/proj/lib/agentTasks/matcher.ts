@@ -514,14 +514,18 @@ export const effectiveOpenTaskLimit = (agentLimit: number, workerLimit: number |
  * #6113 (cor:agt:050:04): which of these tasks are WAITING and on how many open children. A task waits when it is started
  * and has at least one pending or started child; a backlog, finished or cancelled child does not count. One grouped read
  * for all of them, never one per task. Any failed read answers "nobody waits", so every task weighs 1 (the safe side:
- * it can only make a worker look fuller).
+ * it can only make a worker look fuller). #6702: that answer is an empty `counts` and, in `unread`, the ids whose count the
+ * read was asked for and did not get, so a reader can tell "the read failed" from "a real zero" (and from a task whose count
+ * was never asked for); the weights and every decision read `counts` as before.
  */
-export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[], opts?: { allOpen?: boolean }): Promise<Map<string, number>> {
+export type OpenChildRead = { counts: ReadonlyMap<string, number>; unread: ReadonlySet<string> };
+const NOTHING_UNREAD: ReadonlySet<string> = new Set();
+export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[], opts?: { allOpen?: boolean }): Promise<OpenChildRead> {
   // Slice 1's waiting rule asks only for a STARTED task's count ({@link weighOpenTasks}). #6114: a weight expression that
   // reads `task.openChildren` needs every open task's count, a pending one's included (`allOpen`); without one the read stays
   // as narrow as slice 1's, so a roster of pending tasks makes no read here (#7101's budget).
   const counted = tasks.filter((t) => (opts?.allOpen ? OPEN_STATUSES.includes(t.status) : t.status === 'started')).map((t) => t.id);
-  if (counted.length === 0) return new Map();
+  if (counted.length === 0) return { counts: new Map(), unread: NOTHING_UNREAD };
   // A statement the database refuses aborts a whole transaction, so inside one the read sits behind a savepoint: without it
   // the fallback would only move the failure to the next query. A transaction client has no `$transaction` of its own.
   const tx = typeof (db as { $transaction?: unknown }).$transaction === 'function' ? null : (db as Prisma.TransactionClient);
@@ -531,12 +535,12 @@ export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: s
       by: ['parentTaskId'], where: { parentTaskId: { in: counted }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
     });
     if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
-    return new Map(rows.map((r) => [r.parentTaskId as string, r._count._all]));
+    return { counts: new Map(rows.map((r) => [r.parentTaskId as string, r._count._all])), unread: NOTHING_UNREAD };
   } catch (err) {
     console.warn(JSON.stringify({ event: 'matcher.waiting_weight_read_failed', error: err instanceof Error ? err.name : 'unknown' }));
     if (tx) await tx.$executeRaw`ROLLBACK TO SAVEPOINT waiting_weight`;
     if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
-    return new Map();
+    return { counts: new Map(), unread: new Set(counted) };
   }
 }
 
@@ -558,14 +562,17 @@ export function taskWeightFactsOf(t: WeighedTaskRow, openChildren: number): Task
 }
 
 /** #6113: one open task as the load counts it; #6114: with the rule that gave its weight and what that rule read. */
-export type OpenTaskWeight = { id: string; handle: string | null; status: string; openChildren: number; weightHundredths: number; taskWeightHundredths: number; weighing: TaskWeighing };
+export type OpenTaskWeight = { id: string; handle: string | null; status: string; openChildren: number;
+  /** #6702: set only on a task whose count the read was asked for and failed to get, so `openChildren: 0` is a fallback, not a count. The weight is as for a zero. */
+  openChildrenUnavailable?: true;
+  weightHundredths: number; taskWeightHundredths: number; weighing: TaskWeighing };
 
-/** #6113 / #6114: each open task's weight under the rule, from the tasks and the open-child counts of `loadOpenChildCounts`. Pure. */
-export function weighOpenTasks(held: WeighedTaskRow[], childCounts: ReadonlyMap<string, number>, rule: WeighingRule): OpenTaskWeight[] {
+/** #6113 / #6114: each open task's weight under the rule, from the tasks and the open-child read of `loadOpenChildCounts`. Pure. */
+export function weighOpenTasks(held: WeighedTaskRow[], childRead: OpenChildRead, rule: WeighingRule): OpenTaskWeight[] {
   return held.map((t) => {
-    const openChildren = childCounts.get(t.id) ?? 0;
+    const openChildren = childRead.counts.get(t.id) ?? 0;
     const weighing = weighTask(taskWeightFactsOf(t, openChildren), rule);
-    return { id: t.id, handle: t.handle ?? null, status: t.status, openChildren, weightHundredths: weighing.weightHundredths, taskWeightHundredths: t.weightHundredths ?? WEIGHT_SCALE, weighing };
+    return { id: t.id, handle: t.handle ?? null, status: t.status, openChildren, ...(childRead.unread.has(t.id) ? { openChildrenUnavailable: true as const } : {}), weightHundredths: weighing.weightHundredths, taskWeightHundredths: t.weightHundredths ?? WEIGHT_SCALE, weighing };
   });
 }
 

@@ -27,7 +27,7 @@ const DAY = '2026-10-09';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm.length === 5 ? `${hhmm}:00` : hhmm}Z`);
 const MINUTE = 60_000;
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const endedAlarmEpisodes = (...a: unknown[]): Promise<Set<string>> => (stall as any).endedAlarmEpisodes(...a);
 
 let app: { id: string };

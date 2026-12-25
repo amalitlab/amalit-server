@@ -43,10 +43,10 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 function user2Auth(): AuthContext {
-  return { userId: fx.user2.id, roles: ['READER'], clientId: `user:${fx.user2.id}` };
+  return { workerCredential: null, userId: fx.user2.id, roles: ['READER'], clientId: `user:${fx.user2.id}` };
 }
 
 beforeEach(async () => {

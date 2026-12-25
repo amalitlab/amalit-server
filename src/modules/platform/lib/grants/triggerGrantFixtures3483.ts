@@ -17,7 +17,7 @@ export interface TriggerWorld extends World {
   /** A person who manages the App (org ADMIN), acting as themselves. */
   person: { db: typeof db; userId: string; roles: never[] };
   /** The worker's own context: its session names the worker. */
-  workerCtx: { db: typeof db; userId: string; roles: never[]; sessionId: string };
+  workerCtx: { workerCredential: null; db: typeof db; userId: string; roles: never[]; sessionId: string };
 }
 
 let n = 0;
@@ -39,7 +39,7 @@ export async function seedTriggerWorld(): Promise<TriggerWorld> {
     entryNodeId: entry.id, entryNodeUrn: `${urnPrefix('node')}${org.urn}:flow:entry`,
     otherEntryNodeId: other.id, otherEntryNodeUrn: `${urnPrefix('node')}${org.urn}:flow:other`,
     person: { db, userId: w.userId, roles: [] },
-    workerCtx: { db, userId: w.userId, roles: [], sessionId: w.sessionId },
+    workerCtx: { workerCredential: null, db, userId: w.userId, roles: [], sessionId: w.sessionId },
   };
 }
 

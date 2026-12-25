@@ -75,7 +75,7 @@ async function mintKey(userId: string, overrides: Record<string, unknown> = {}) 
 
 describe('Query.authContext', () => {
   it('returns null for an unauthenticated request (no credential resolved)', async () => {
-    const result = await authContext(undefined, undefined, { db, roles: [] } as Context);
+    const result = await authContext(undefined, undefined, { workerCredential: null, db, roles: [] } as Context);
     expect(result).toBeNull();
   });
 
@@ -134,6 +134,7 @@ describe('Query.authContext', () => {
   it('reports an APP principal for an App key, with user null', async () => {
     // App-keyed caller: appId set, no userId (mirrors resolveAppKey).
     const src = await authContext(undefined, undefined, {
+      workerCredential: null,
       db,
       appId: 'app-123',
       roles: [],

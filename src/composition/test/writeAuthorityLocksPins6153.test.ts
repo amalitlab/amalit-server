@@ -231,7 +231,7 @@ describe('each door asks the fence inside its own transaction, for the memories 
 
 describe('core\'s MCP node writes ask the fence where the composition\'s tools took its locks (#7499 PR 3)', () => {
   const mcp = (tool: string, args: Record<string, unknown>) =>
-    createTestableMcpServer({ userId: w.writer!, roles: ['READER'], clientId: `user:${w.writer}` }).callToolText(tool, args);
+    createTestableMcpServer({ workerCredential: null, userId: w.writer!, roles: ['READER'], clientId: `user:${w.writer}` }).callToolText(tool, args);
   const urn = (loc: string) => `${tag}-o::k::${loc}`;
   /** The members asked, in order, with whether each ran in a transaction, for which memories and as whom. */
   const trail = () => calls.map((c) => `${c.member}${c.inTx ? '' : ':outside'}:${c.ids.join(',')}${c.actor !== undefined ? `:${c.actor}` : ''}`);

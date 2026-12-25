@@ -562,17 +562,30 @@ const NOT_ATOM = '[^A-Za-z0-9._-]';
 const RIGHT = `($|${NOT_ATOM}|\\.+($|${NOT_ATOM}))`;
 /**
  * Regular expressions that match a removed organization's URN, current or former, as a URN or an address names it
- * (#8342), in chunks of 300 like {@link handlePatterns}. A bare root, with neither `.` nor `:` (`company`), counts only
- * as a segment in a root's place: followed by `:` (`company:mem`, `hrn:node:company:x`), after `:`, `/` or `@`
- * (`hrn:org:company`, `https://company/`, `a@company`), or as the whole value (a text value or a list element, trailing
- * full stops aside) or a whole JSON string, also inside JSON kept as text (`{"org":"company"}`). In prose (`the company
- * is`), inside a longer atom (`accompany`, `company-x`) or next to an atom character (`company.example`) it is a word,
- * not a reference. A URN with a `.` (a dotted root such as `baragaun.com`) or a `:` (a former form) counts wherever it
- * stands as a segment, prose included: a domain written without a scheme is a reference a reader follows, and no
- * English word looks like one (Xan's gate amendment on #8342). The second list reads them in a JSON document, where a
- * whole string is quoted.
+ * (#8342), in chunks of 300 like {@link handlePatterns}. The second list reads them in a JSON document, where a whole
+ * string is quoted.
+ *
+ * A bare root, with neither `.` nor `:` (`company`), counts only as a segment in a root's place: followed by `:`
+ * (`company:mem`, `hrn:node:company:x`), after `:`, `/` or `@` (`hrn:org:company`, `https://company/`, `a@company`), or
+ * as the whole value (a text value or a list element, trailing full stops aside) or a whole JSON string, also inside
+ * JSON kept as text (`{"org":"company"}`). A whole JSON string is any `"company"`: a JSON key, and a bare root quoted
+ * in prose (`He said "company"`), count too (an over-hit, accepted so that JSON kept in text columns is read; #8359
+ * item 9). In prose (`the company is`), inside a longer atom (`accompany`, `company-x`) or next to an atom character
+ * (`company.example`) it is a word, not a reference.
+ *
+ * A URN with a `.` (a dotted root such as `baragaun.com`) or a `:` (a former form) counts wherever it stands as a
+ * segment, prose included: a domain written without a scheme is a reference a reader follows, and no English word
+ * looks like one (Xan's gate amendment on #8342). Its right bound is {@link RIGHT}. Its left bound is the start of
+ * the value or a {@link NOT_ATOM} character; for a URN that contains a `.` anywhere, a `.` on the left counts too,
+ * so a host under a removed domain (`srv.gone.test`) is a hit (Xan's second amendment on #8342). That test reads the
+ * whole URN, so a colon-form former URN with a dotted root (`hrn:org:acme.corp`) gets the `.` bound as well and
+ * `x.hrn:org:acme.corp` is a hit: the safe side, kept on purpose (#8359 item 12). A URN with colons and no `.` does
+ * not.
  */
 function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
+  // An empty URN would build `()` patterns that match every value (#8359 item 3).
+  if (urns.includes(''))
+    throw new KeepRefusal("the plan's removed URNs hold an empty URN, which would match every value");
   const esc = (h: string) => h.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
   const text: string[] = [];
   const json: string[] = [];
@@ -603,13 +616,13 @@ function orgUrnPatterns(urns: string[]): { text: string[]; json: string[] } {
 
 /**
  * A kept row that still holds a removed organization's id, URN or former URN (#7929). Every text, text[] and jsonb
- * column of
- * every table that is not emptied is read, whatever its name, so a URN column, a list, a document and a column the
- * reference rules call NOT_A_REFERENCE are all seen. One line per `table.column` with a count, never a value. A column
- * the
- * operator has read goes in `allowReferences` as `table.column:count`: up to that many rows pass, one more fails. A
- * URN is a hit where it stands as a URN segment ({@link orgUrnPatterns}, #8342), so a kept URN that extends a removed
- * one is a hit too: the operator reads the count and decides.
+ * column of every table that is not emptied is read, whatever its name, so a URN column, a list, a document and a
+ * column the reference rules call NOT_A_REFERENCE are all seen. One line per `table.column` with a count, never a
+ * value. A column the operator has read goes in `allowReferences` as `table.column:count`: up to that many rows pass,
+ * one more fails. A URN is a hit where it stands as a URN segment ({@link orgUrnPatterns}, #8342): a kept URN under a
+ * removed one (`company:mem`, `hrn:node:gone.test:docs`) and, for a dotted root, a host under it (`srv.gone.test`) are
+ * hits too, and the operator reads the count and decides. A longer atom that only begins with it (`company-x`,
+ * `gone.test.example`) is not.
  */
 export async function removedValues(
   c: Client,
@@ -669,18 +682,18 @@ export async function removedValues(
     // A URN is read as a URN segment in a root's place (#8342): a node URN of a removed memory starts with it, a word
     // that merely spells it does not.
     // A handle is the first part of a URN: in a list element or a text value, and inside a JSON string.
+    const isJson = r.ty.startsWith('json');
     const holds = r.ty.endsWith('[]')
       ? `EXISTS (SELECT 1 FROM unnest(${col}) e(v) WHERE e.v = ANY ($1::text[])
         OR e.v ~ ANY ($2::text[])
         OR e.v ~ ANY ($3::text[]))`
-      : r.ty.startsWith('json')
+      : isJson
         ? `EXISTS (SELECT 1 FROM unnest($1::text[]) w(id) WHERE strpos(${col}::text, '"' || w.id || '"') > 0)
           OR ${col}::text ~ ANY ($2::text[])
           OR ${col}::text ~ ANY ($3::text[])`
         : `${col}::text = ANY ($1::text[])
           OR ${col}::text ~ ANY ($2::text[]) OR ${col}::text ~ ANY ($3::text[])`;
-    const json = r.ty.startsWith('json');
-    const params = [removed.ids, json ? urns.json : urns.text, json ? handles.json : handles.text];
+    const params = [removed.ids, isJson ? urns.json : urns.text, isJson ? handles.json : handles.text];
     const n = Number(
       (await c.query(`SELECT count(*) AS n FROM ${quoteIdent(r.t)} t WHERE ${holds}`, params)).rows[0].n,
     );

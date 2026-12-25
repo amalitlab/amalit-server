@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const ctx = (over: Partial<Context> = {}): Context => ({ db, ...over });
+const ctx = (over: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...over });
 
 let userId: string;
 let orgId: string;

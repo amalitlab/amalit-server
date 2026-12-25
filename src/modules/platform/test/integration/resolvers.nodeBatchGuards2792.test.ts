@@ -24,7 +24,7 @@ async function fixture(direction: 'out' | 'in', count = 1) {
   const node = await createDbNode(db, { memoryId: base.memory.id, loc: 'inherited', content: 'BASE' });
   const endpoint = await createDbNode(db, { memoryId: external.id, loc: 'outside', content: 'EXTERNAL' });
   await db.edge.createMany({ data: Array.from({ length: count }, (_, i) => ({ id: generateId(), memoryId: base.memory.id, loc: `edge:${i}`, sourceId: direction === 'out' ? node.id : endpoint.id, targetId: direction === 'out' ? endpoint.id : node.id })) });
-  const ctx: Context = { db, userId: user.id, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
   const batch = await (resolvers.Query as any).nodeBatch({}, { refs: [`hrn:node:${child.memory.urn}:inherited`] }, ctx);
   expect(batch.nodes).toHaveLength(1);
   const parent = batch.nodes[0];

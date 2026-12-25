@@ -11,7 +11,7 @@ import { BROKEN_INCLUDE_NOTICE } from '../../../core/lib/includes/resolveNodeCon
 let memoryId: string;
 let memoryUrn: string;
 let admin: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const create = (loc: string, content: string) =>
   M.createNode(null, { input: { memoryRef: memoryId, loc, name: loc, abstract: loc, content } }, as());

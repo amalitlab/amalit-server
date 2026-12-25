@@ -61,7 +61,7 @@ async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: k.id, organizationId: w.orgId, roles: [] }) as Context;
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
 
 beforeEach(async () => {
@@ -81,7 +81,7 @@ beforeEach(async () => {
   nodeId = node.id;
   const otherMemory = await db.memory.create({ data: { id: generateId(), organizationId: w.orgId, urn: `${w.orgUrn}:sig-other`, name: 'sigother', class: 'app', appId: w.app2Id } });
   otherNodeId = (await db.node.create({ data: { id: generateId(), memoryId: otherMemory.id, loc: 'other', name: 'Other', content: 'Body' } })).id;
-  signingReqId = (await M.requestNodeSignature(null, { nodeRef: nodeId }, { db, userId: manager.id, roles: [] } as Context)).id;
+  signingReqId = (await M.requestNodeSignature(null, { nodeRef: nodeId }, { workerCredential: null, db, userId: manager.id, roles: [] } as Context)).id;
 
   // A pending grant of the App (production has no key-side writer of grants: S1a fixtures).
   grantId = await insertGrant(w, { user_id: null, worker_id: w.workerId });
@@ -208,7 +208,7 @@ describe('#5815 a whole operation leaves one row, not one per parent per field (
     expect(await rowsOf()).toEqual([['read', null]]);
   });
   it('a node with several signing requests selecting every field is ONE row', async () => {
-    await M.requestNodeSignature(null, { nodeRef: nodeId }, { db, userId: manager.id, roles: [] } as Context);
+    await M.requestNodeSignature(null, { nodeRef: nodeId }, { workerCredential: null, db, userId: manager.id, roles: [] } as Context);
     const r = await run('query($n:ID!){node(ref:$n){id signatureStatus{state} signingRequests{id nodeUrn signature{id}} signingRequestsPage{items{id nodeUrn}}}}', { n: nodeId });
     expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
     // The precondition: the node really has several parents for the nested fields to run under.

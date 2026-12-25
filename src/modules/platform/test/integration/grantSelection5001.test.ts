@@ -9,6 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { checkBlocks, pre8231SigningSql, tagTieBlock } from '../../../../shared/test/pre8231SigningSql.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';
 import { GRANT_SELECTION_CAP } from '../../lib/signing/grantSelectionPayload.js';
@@ -90,9 +91,17 @@ describe('parity', () => {
   it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the order the dependency needs', () => {
     const read = (p: string) => readFileSync(new URL(`../../../../../${p}`, import.meta.url), 'utf8');
     const migration = read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql');
-    const signing = read('prisma/grant-signing-invariants.sql');
+    const signing = pre8231SigningSql(read('prisma/grant-signing-invariants.sql'));
     const registration = read('prisma/passkey-registration-invariants.sql');
-    const selection = read('prisma/grant-selection-signing-invariants.sql');
+    const currentSelection = read('prisma/grant-selection-signing-invariants.sql');
+    const selection = pre8231SigningSql(currentSelection);
+    const m8231 = read('prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql');
+    const blocks = checkBlocks(currentSelection, ['chk_grant_signing_selection_shape', 'chk_grant_selection_signature_shape']);
+    expect(blocks).toHaveLength(2);
+    for (const b of blocks) expect(m8231.split(b).length - 1, 'exactly one copy').toBe(1);
+    const tie = tagTieBlock(currentSelection);
+    expect(tie).toContain('grant_signing_request_selection_tag');
+    expect(m8231.split(tie).length - 1, 'exactly one copy of the tag tie').toBe(1);
     expect(migration.endsWith(selection)).toBe(true);
     expect(migration.includes(signing)).toBe(true);
     expect(migration.includes(registration)).toBe(true);
@@ -123,6 +132,23 @@ describe('parity', () => {
     expect(ir('grant-selection-signing-invariants.sql')).toBeGreaterThan(ir('passkey-registration-invariants.sql'));
     expect(at(selection)).toBeGreaterThan(at(signing));
     expect(at(selection)).toBeGreaterThan(at(registration));
+  });
+});
+
+describe('#8231: the amalit form of the selection tag is admitted, and a selection, its items and its touch never mix tags', () => {
+  const SEL_AMALIT = 'amalit-grant-selection-signature-v1';
+  it('admits the amalit tag on a selection and on its item, refuses a third tag', async () => {
+    const g = await insertGrant(w);
+    await refused(insertSelection({ payload_version: 'amalit-grant-selection-signature-v2' }), /chk_grant_signing_selection_shape/);
+    const sel = await insertSelection({ payload_version: SEL_AMALIT });
+    expect(await insertItem(sel, g, 0, { payload_version: SEL_AMALIT })).toBeTruthy();
+  });
+  it('a hadron selection takes no amalit item, and an amalit selection takes no hadron item', async () => {
+    const g = await insertGrant(w);
+    const hadron = await insertSelection();
+    await refused(insertItem(hadron, g, 0, { payload_version: SEL_AMALIT }), /must carry its selection's payload version/);
+    const amalit = await insertSelection({ payload_version: SEL_AMALIT });
+    await refused(insertItem(amalit, g, 0, { payload_version: SEL }), /must carry its selection's payload version/);
   });
 });
 

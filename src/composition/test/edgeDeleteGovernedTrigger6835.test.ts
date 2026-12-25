@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 let admin: { id: string };
 let memory: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 const node = (loc: string) => db.node.create({

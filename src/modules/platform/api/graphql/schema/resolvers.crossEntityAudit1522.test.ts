@@ -29,7 +29,7 @@ describe('#1522 nested Agent read parity', () => {
     const query = '{ myApp { agent { id description } agents { id } appAgents { agent { id } } } }';
     const own = await server.executeOperation(
       { query },
-      { contextValue: { db, appId: app.id, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, appId: app.id, roles: [] } as Context },
     );
     expect(own.body.kind).toBe('single');
     if (own.body.kind !== 'single') return;
@@ -40,10 +40,10 @@ describe('#1522 nested Agent read parity', () => {
       appAgents: [{ agent: { id: agent.id } }],
     });
     expect(await resolvers.AppRun.agent(
-      { agentId: agent.id }, {}, { db, appId: app.id, roles: [] } as Context,
+      { agentId: agent.id }, {}, { workerCredential: null, db, appId: app.id, roles: [] } as Context,
     )).toMatchObject({ id: agent.id });
     expect(await resolvers.AppRun.agent(
-      { agentId: agent.id }, {}, { db, appId: otherApp.id, roles: [] } as Context,
+      { agentId: agent.id }, {}, { workerCredential: null, db, appId: otherApp.id, roles: [] } as Context,
     )).toBeNull();
   });
 
@@ -130,14 +130,14 @@ describe('#1522 nested Agent read parity', () => {
     expect(await resolvers.AppRun.agent(
       { agentId: agent.id },
       {},
-      { db, appId: app.id, roles: [] } as Context,
+      { workerCredential: null, db, appId: app.id, roles: [] } as Context,
     )).toMatchObject({ id: agent.id, description: 'synthetic-vendor-private-prompt' });
 
     // An App credential executes its installed Agent, including a licensed
     // vendor Agent. That authority does not extend to customer-org users.
     const appKey = await server.executeOperation(
       { query: '{ myApp { agent { id description } agents { id } appAgents { agent { id } } } }' },
-      { contextValue: { db, appId: app.id, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, appId: app.id, roles: [] } as Context },
     );
     expect(appKey.body.kind).toBe('single');
     if (appKey.body.kind !== 'single') return;
@@ -150,7 +150,7 @@ describe('#1522 nested Agent read parity', () => {
     const importQuery = 'query ($ref: ID!) { agent(ref: $ref) { importedBy { parentAgent { description } } } }';
     const licensedImport = await server.executeOperation(
       { query: importQuery, variables: { ref: publicChild.id } },
-      { contextValue: { db, appId: app.id, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, appId: app.id, roles: [] } as Context },
     );
     expect(licensedImport.body.kind).toBe('single');
     if (licensedImport.body.kind !== 'single') return;
@@ -166,7 +166,7 @@ describe('#1522 nested Agent read parity', () => {
     });
     const revokedKey = await server.executeOperation(
       { query: '{ myApp { agent { id description } agents { id } appAgents { agent { id } } } }' },
-      { contextValue: { db, appId: app.id, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, appId: app.id, roles: [] } as Context },
     );
     expect(revokedKey.body.kind).toBe('single');
     if (revokedKey.body.kind !== 'single') return;
@@ -179,11 +179,11 @@ describe('#1522 nested Agent read parity', () => {
       appAgents: [{ agent: null }, { agent: { id: publicChild.id } }],
     });
     expect(await resolvers.AppRun.agent(
-      { agentId: agent.id }, {}, { db, appId: app.id, roles: [] } as Context,
+      { agentId: agent.id }, {}, { workerCredential: null, db, appId: app.id, roles: [] } as Context,
     )).toBeNull();
     const revokedImport = await server.executeOperation(
       { query: importQuery, variables: { ref: publicChild.id } },
-      { contextValue: { db, appId: app.id, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, appId: app.id, roles: [] } as Context },
     );
     expect(revokedImport.body.kind).toBe('single');
     if (revokedImport.body.kind !== 'single') return;

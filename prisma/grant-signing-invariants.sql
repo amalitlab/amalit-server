@@ -18,9 +18,9 @@ ALTER TABLE grant_signing_requests ADD CONSTRAINT chk_grant_signing_request_shap
   id ~ '^[A-Za-z0-9_-]{22}$'
   AND state IS NOT NULL AND state IN ('open','completed','declined','expired','stale','withdrawn')
   AND terms_hash ~ '^[0-9a-f]{64}$'
-  AND payload_version IN ('hadron-grant-signature-v1','hadron-grant-selection-signature-v1')
+  AND payload_version IN ('hadron-grant-signature-v1','hadron-grant-selection-signature-v1','amalit-grant-signature-v1','amalit-grant-selection-signature-v1')
   -- #5001: the selection version belongs to a selection item and the one-grant version to a request with no selection.
-  AND ((selection_id IS NULL) = (payload_version = 'hadron-grant-signature-v1'))
+  AND ((selection_id IS NULL) = (payload_version IN ('hadron-grant-signature-v1','amalit-grant-signature-v1')))
   AND ((selection_id IS NULL) = (position_in_selection IS NULL))
   AND (position_in_selection IS NULL OR position_in_selection >= 0)
   AND version >= 1
@@ -35,9 +35,9 @@ ALTER TABLE grant_signing_requests ADD CONSTRAINT chk_grant_signing_request_shap
 ALTER TABLE grant_signatures DROP CONSTRAINT IF EXISTS chk_grant_signature_shape;
 ALTER TABLE grant_signatures ADD CONSTRAINT chk_grant_signature_shape CHECK (
   terms_hash ~ '^[0-9a-f]{64}$'
-  AND payload_version IN ('hadron-grant-signature-v1','hadron-grant-selection-signature-v1')
+  AND payload_version IN ('hadron-grant-signature-v1','hadron-grant-selection-signature-v1','amalit-grant-signature-v1','amalit-grant-selection-signature-v1')
   -- #5001: a selection-version record names its touch record; a one-grant record never does.
-  AND ((selection_signature_id IS NULL) = (payload_version = 'hadron-grant-signature-v1'))
+  AND ((selection_signature_id IS NULL) = (payload_version IN ('hadron-grant-signature-v1','amalit-grant-signature-v1')))
   AND version >= 1
   AND holder_kind IN ('user','agent','worker','app')
   AND holder_id <> ''

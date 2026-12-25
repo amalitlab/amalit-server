@@ -21,7 +21,7 @@ let draft: { id: string; urn: string };
 let foreign: { id: string; urn: string };
 const savedOrigin = process.env.FRONTEND_URL;
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<unknown>>;
 type Entry = {
   loc: string; urn: string; name: string; revision: number; content: string | null; isPlaceholder: boolean;

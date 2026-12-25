@@ -39,9 +39,9 @@ let foreignUrn: string;
 let foreignMemoryId: string;
 let sealedUrn: string;
 let writer: { id: string };
-const as = (): Context => ({ db, userId: writer.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: writer.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const mcp = () => createTestableMcpServer({ userId: writer.id, roles: [], clientId: `user:${writer.id}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: writer.id, roles: [], clientId: `user:${writer.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const create = (loc: string, content: string) =>
   M.createNode(null, { input: { memoryRef: memoryId, loc, name: loc, abstract: loc, content } }, as());

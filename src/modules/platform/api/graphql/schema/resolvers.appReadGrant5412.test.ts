@@ -32,8 +32,8 @@ let alice: string; // OWNER of her own organization's knowledge memory: its mana
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (appKeyId = keyId): AuthContext => ({ appId: app.id, appKeyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
-const runAuth = (runId: string): AuthContext => ({ appId: app.id, roles: [], clientId: `run:${runId}` } as AuthContext);
+const keyAuth = (appKeyId = keyId): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const runAuth = (runId: string): AuthContext => ({ workerCredential: null, appId: app.id, roles: [], clientId: `run:${runId}` } as AuthContext);
 
 async function reachFor(auth: AuthContext, memoryId: string) {
   const mcp = await canReadMemory(db as never, auth, memoryId);
@@ -231,9 +231,9 @@ describe('the differential, both ways: a key never widens', () => {
         activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: shape === 'org' ? admin : alice,
       } as never);
       const auths: AuthContext[] = [
-        { appId: a.id, appKeyId: k, roles: [], clientId: `app:${a.id}` } as AuthContext,
-        { appId: a.id, roles: [], clientId: `run:${await mkRun('SCHEDULE', sch.id)}` } as AuthContext,
-        { appId: a.id, roles: [], clientId: `run:${await mkRun('MANUAL', null)}` } as AuthContext,
+        { workerCredential: null, appId: a.id, appKeyId: k, roles: [], clientId: `app:${a.id}` } as AuthContext,
+        { workerCredential: null, appId: a.id, roles: [], clientId: `run:${await mkRun('SCHEDULE', sch.id)}` } as AuthContext,
+        { workerCredential: null, appId: a.id, roles: [], clientId: `run:${await mkRun('MANUAL', null)}` } as AuthContext,
       ];
       const out: number[] = [];
       for (const auth of auths) {

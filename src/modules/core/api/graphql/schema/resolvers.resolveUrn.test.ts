@@ -31,10 +31,10 @@ let member: { id: string }; // ADMIN of the org (so the app ADMIN gate passes)
 let outsider: { id: string }; // member of no org
 
 function memberCtx(): Context {
-  return { db, userId: member.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: member.id, roles: ['READER'] };
 }
 function outsiderCtx(): Context {
-  return { db, userId: outsider.id, roles: ['READER'] };
+  return { workerCredential: null, db, userId: outsider.id, roles: ['READER'] };
 }
 
 beforeEach(async () => {
@@ -138,7 +138,7 @@ describe('Query.resolveUrn — user (hrn:user:<handle>)', () => {
     const r = await resolvers.Query.resolveUrn(
       {},
       { urn: 'hrn:user:urnres-outsider-h' },
-      { db, userId: member.id, roles: ['ADMIN'] },
+      { workerCredential: null, db, userId: member.id, roles: ['ADMIN'] },
     );
     expect(r).toEqual({ kind: 'user', id: outsider.id });
   });
@@ -186,7 +186,7 @@ describe('Query.resolveUrn — access control collapses to null', () => {
     const asMember = await resolvers.Query.resolveUrn(
       {},
       { urn: `urn:app:${APP_URN}` },
-      { db, userId: contributor.id, roles: ['READER'] },
+      { workerCredential: null, db, userId: contributor.id, roles: ['READER'] },
     );
     expect(asMember).toMatchObject({ kind: 'app' });
 
@@ -196,7 +196,7 @@ describe('Query.resolveUrn — access control collapses to null', () => {
     const asOutsider = await resolvers.Query.resolveUrn(
       {},
       { urn: `urn:app:${APP_URN}` },
-      { db, userId: outsider.id, roles: ['READER'] },
+      { workerCredential: null, db, userId: outsider.id, roles: ['READER'] },
     );
     expect(asOutsider).toBeNull();
   });
@@ -226,7 +226,7 @@ describe('Query.resolveUrn — unresolvable inputs return null', () => {
     const r = await resolvers.Query.resolveUrn(
       {},
       { urn: `urn:memory:${MEM_URN}` },
-      { db, userId: outsider.id, roles: ['ADMIN'] },
+      { workerCredential: null, db, userId: outsider.id, roles: ['ADMIN'] },
     );
     expect(r).toEqual({ kind: 'memory', id: memory.id });
   });
@@ -345,7 +345,7 @@ describe('Query.resolveUrn — the memory gate matches Query.memory (#1104)', ()
   let userOwnedPersonal: { id: string; urn: string };
   let orgOwnedPersonal: { id: string; urn: string };
 
-  const ctxFor = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+  const ctxFor = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 
   beforeEach(async () => {
     secretOwner = await db.user.create({
@@ -493,7 +493,7 @@ describe('Query.resolveUrn — noderev of a retracted comment (#1663, #2330)', (
 
   it('resolves for a reader while the comment is unretracted', async () => {
     const { reader, urn } = await seedStubRevision();
-    const ctx: Context = { db, userId: reader.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: reader.id, roles: ['READER'] };
     expect(await resolvers.Query.resolveUrn({}, { urn }, ctx)).toMatchObject({ kind: 'noderev' });
   });
 
@@ -503,7 +503,7 @@ describe('Query.resolveUrn — noderev of a retracted comment (#1663, #2330)', (
     await M.replyToComment!(null, { commentRef: c.id, body: 'keeps the stub' }, memberCtx());
     await M.deleteComment!(null, { commentRef: c.id, expectedRevision: 2 }, memberCtx());
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).content).toBeNull();
-    const readerCtx: Context = { db, userId: reader.id, roles: ['READER'] };
+    const readerCtx: Context = { workerCredential: null, db, userId: reader.id, roles: ['READER'] };
     expect(await resolvers.Query.resolveUrn({}, { urn }, readerCtx)).toBeNull();
     expect(await resolvers.Query.resolveUrn({}, { urn }, memberCtx())).toMatchObject({ kind: 'noderev' });
   });
@@ -515,7 +515,7 @@ describe('Query.resolveUrn — noderev of a retracted comment (#1663, #2330)', (
     const stub = await db.node.findUniqueOrThrow({ where: { id: c.id } });
     const N = resolvers.Node as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
     const parent = { id: stub.id, memoryId: stub.memoryId };
-    const readerCtx: Context = { db, userId: reader.id, roles: ['READER'] };
+    const readerCtx: Context = { workerCredential: null, db, userId: reader.id, roles: ['READER'] };
     // Control: a manager reads the figure the triggers recorded; a reader of the same stub reads nothing.
     expect(await N.revisionBytes!(parent, {}, memberCtx())).toMatch(/^\d+$/);
     expect(await N.revisionBytes!(parent, {}, readerCtx)).toBeNull();

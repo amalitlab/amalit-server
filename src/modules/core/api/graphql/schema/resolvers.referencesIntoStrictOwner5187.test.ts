@@ -50,8 +50,8 @@ const SHAPES = ['user-owned', 'org-owned'] as const;
 type Shape = (typeof SHAPES)[number];
 let shape: Shape;
 
-const mcp = (u: U) => createTestableMcpServer({ userId: u.id, roles: u.roles, clientId: `user:${u.id}` });
-const gctx = (u: U): Context => ({ db, userId: u.id, roles: u.roles });
+const mcp = (u: U) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: u.roles, clientId: `user:${u.id}` });
+const gctx = (u: U): Context => ({ workerCredential: null, db, userId: u.id, roles: u.roles });
 const mkUser = (tag: string, roles: U['roles']) =>
   db.user.create({ data: { id: generateId(), handle: `${tag}5187-${generateId().slice(-6)}`, githubUsername: `${tag}5187-${generateId().slice(-6)}`, roles } })
     .then((u) => ({ id: u.id, roles }));

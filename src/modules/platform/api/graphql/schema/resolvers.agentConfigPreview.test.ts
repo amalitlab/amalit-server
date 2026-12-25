@@ -19,7 +19,7 @@ let customerAdmin: string;
 let agent: string;
 let app: string;
 
-const context = (userId?: string, roles: Context['roles'] = []): Context => ({ db, roles, ...(userId ? { userId } : {}) });
+const context = (userId?: string, roles: Context['roles'] = []): Context => ({ db, roles, ...(userId ? { userId } : {}), workerCredential: null });
 async function user(name: string) {
   return (await db.user.create({ data: { handle: `${name}-${generateId()}`, name, roles: ['READER'] } })).id;
 }

@@ -105,6 +105,7 @@ async function fixture() {
 /** The auth context of a plain App member — no ADMIN, no OWNER. */
 function memberAuth(memberId: string, appId: string): AuthContext {
   return {
+    workerCredential: null,
     userId: memberId,
     appId,
     organizationId: orgId,
@@ -229,6 +230,7 @@ describe('#1003 — App members can read the App team space', () => {
       data: { id: generateId(), appId: app.id, agentId: agent.id },
     });
     const appKeyInSession = {
+      workerCredential: null,
       appId: app.id,
       sessionId: session.id,
       organizationId: orgId,
@@ -250,6 +252,7 @@ describe('#1003 — App members can read the App team space', () => {
     // the App key's, so an unbound key keeps the reach this issue restores.
     const { app, shared } = await fixture();
     const appKey = {
+      workerCredential: null,
       appId: app.id,
       organizationId: orgId,
       roles: [],
@@ -306,9 +309,11 @@ describe('#1003 — App members can read the App team space', () => {
     });
 
     const ownerAuth = {
+      workerCredential: null,
       userId: owner.id, appId: app.id, roles: [], clientId: `user:${owner.id}`,
     } as AuthContext;
     const coMemberAuth = {
+      workerCredential: null,
       userId: coMember.id, appId: app.id, roles: [], clientId: `user:${coMember.id}`,
     } as AuthContext;
 
@@ -370,9 +375,9 @@ describe('#1003 — App members can read the App team space', () => {
       id: generateId(), memoryId: working.id, loc: 'note', name: 'Worker note',
     } });
     const workingRow = await db.memory.findUniqueOrThrow({ where: { id: working.id }, include: { workerOf: true } });
-    const holderAuth = { userId: holder.id, roles: [] } as AuthContext;
+    const holderAuth = { workerCredential: null, userId: holder.id, roles: [] } as AuthContext;
     const memberAuth = { userId: member.id, roles: ['ADMIN'] } as AuthContext;
-    const ownerAuth = { userId: owner.id, roles: [] } as AuthContext;
+    const ownerAuth = { workerCredential: null, userId: owner.id, roles: [] } as AuthContext;
 
     expect((await getMemoryAccess(db, holderAuth)).get(working.id)).toBe('READ_WRITE');
     expect(await canReadMemory(db, holderAuth, working.id)).toBe(true);
@@ -400,7 +405,7 @@ describe('#1003 — App members can read the App team space', () => {
       expect(await canWriteToMemory(db, holderAuth, memory.id)).toBe(false);
       expect(await getAccessibleMemoryIds({ db, ...holderAuth } as Context, memory.id)).not.toContain(memory.id);
     }
-    for (const principal of [memberAuth, { userId: generateId(), roles: [] } as AuthContext]) {
+    for (const principal of [memberAuth, { workerCredential: null, userId: generateId(), roles: [] } as AuthContext]) {
       expect(await canReadMemory(db, principal, working.id)).toBe(false);
       expect(await canWriteToMemory(db, principal, working.id)).toBe(false);
       expect(await getAccessibleMemoryIds({ db, ...principal } as Context, working.id)).not.toContain(working.id);
@@ -462,7 +467,7 @@ describe('#1003 — App members can read the App team space', () => {
     const member = await db.orgMember.create({
       data: { id: generateId(), organizationId: orgId, userId: contributor.id, role: 'CONTRIBUTOR' },
     });
-    const auth = { userId: contributor.id, roles: [] } as AuthContext;
+    const auth = { workerCredential: null, userId: contributor.id, roles: [] } as AuthContext;
     expect(await canWriteToMemory(db, auth, shared.id)).toBe(true);
     await expect(requireMemoryWriteAccess({ db, ...auth } as Context, shared.id)).resolves.toBeUndefined();
     const teamRow = await db.memory.findUniqueOrThrow({ where: { id: shared.id }, include: { workerOf: true } });
@@ -481,8 +486,8 @@ describe('#1003 — App members can read the App team space', () => {
     for (const [userId, role] of [[reader.id, 'READER'], [admin.id, 'ADMIN']] as const) {
       await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId, role } });
     }
-    expect(await canWriteToMemory(db, { userId: reader.id, roles: [] }, shared.id)).toBe(false);
-    expect(await canWriteToMemory(db, { userId: admin.id, roles: [] }, shared.id)).toBe(true);
+    expect(await canWriteToMemory(db, { workerCredential: null, userId: reader.id, roles: [] }, shared.id)).toBe(false);
+    expect(await canWriteToMemory(db, { workerCredential: null, userId: admin.id, roles: [] }, shared.id)).toBe(true);
   });
 
   it('an AppMember without org role writes the team row, not Worker or session rows', async () => {
@@ -502,7 +507,7 @@ describe('#1003 — App members can read the App team space', () => {
       id: generateId(), class: 'app', name: 'session', urn: `${orgId}:session`,
       organizationId: orgId, appId: app.id, userMemoryOfAgentId: agent.id,
     } });
-    const auth = { userId: member.id, roles: [] } as AuthContext;
+    const auth = { workerCredential: null, userId: member.id, roles: [] } as AuthContext;
     expect(await canWriteToMemory(db, auth, shared.id)).toBe(true);
     expect(await canWriteToMemory(db, auth, workerMemory.id)).toBe(false);
     expect(await canReadMemory(db, auth, workerMemory.id)).toBe(false);
@@ -511,7 +516,7 @@ describe('#1003 — App members can read the App team space', () => {
     const sessionRecord = await db.memory.findUniqueOrThrow({ where: { id: sessionMemory.id } });
     expect(await canReadMemoryRecord({ db, ...auth } as Context, workerRecord)).toBe(false);
     expect(await canReadMemoryRecord({ db, ...auth } as Context, sessionRecord)).toBe(false);
-    const platformAdmin = { userId: member.id, roles: ['ADMIN'] as const } as AuthContext;
+    const platformAdmin = { workerCredential: null, userId: member.id, roles: ['ADMIN'] as const } as AuthContext;
     expect(await canWriteToMemory(db, platformAdmin, workerMemory.id)).toBe(true);
     expect(await canWriteToMemory(db, platformAdmin, sessionMemory.id)).toBe(true);
     for (const [id, expected] of [[shared.id, true], [workerMemory.id, false], [sessionMemory.id, false]] as const) {
@@ -535,7 +540,7 @@ describe('#1003 — App members can read the App team space', () => {
     await db.orgMember.create({ data: {
       id: generateId(), organizationId: orgId, userId: contributor.id, role: 'CONTRIBUTOR',
     } });
-    const contributorAuth = { userId: contributor.id, roles: [] } as AuthContext;
+    const contributorAuth = { workerCredential: null, userId: contributor.id, roles: [] } as AuthContext;
     expect(await canReadMemory(db, contributorAuth, workerMemory.id)).toBe(false);
     expect(await canWriteToMemory(db, contributorAuth, workerMemory.id)).toBe(false);
     await expect(requireMemoryWriteAccess({ db, ...contributorAuth } as Context, workerMemory.id))
@@ -546,7 +551,7 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await computeEffectiveAccess(db, { id: contributor.id, roles: [] },
       { kind: 'memory', memory: contributorRow })).canWrite).toBe(false);
     for (const userId of [holder.id, manager.id]) {
-      const principal = { userId, roles: [] } as AuthContext;
+      const principal = { workerCredential: null, userId, roles: [] } as AuthContext;
       expect(await canReadMemory(db, principal, workerMemory.id)).toBe(true);
       expect(await canWriteToMemory(db, principal, workerMemory.id)).toBe(true);
       expect(await getAccessibleMemoryIds({ db, ...principal } as Context, workerMemory.id))
@@ -562,8 +567,8 @@ describe('#1003 — App members can read the App team space', () => {
     // Retirement ends the recorded holder's grant, but the App manager keeps
     // access to the casting's working memory.
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
-    const retiredHolder = { userId: holder.id, roles: [] } as AuthContext;
-    const managerAuth = { userId: manager.id, roles: [] } as AuthContext;
+    const retiredHolder = { workerCredential: null, userId: holder.id, roles: [] } as AuthContext;
+    const managerAuth = { workerCredential: null, userId: manager.id, roles: [] } as AuthContext;
     expect(await getWorkerMemoryAccess(db, retiredHolder)).not.toContain(workerMemory.id);
     expect(await canWriteToMemory(db, retiredHolder, workerMemory.id)).toBe(false);
     expect(await getWorkerMemoryAccess(db, managerAuth)).toContain(workerMemory.id);
@@ -577,12 +582,12 @@ describe('#1003 — App members can read the App team space', () => {
     expect((await computeEffectiveAccess(db, { id: manager.id, roles: [] },
       { kind: 'memory', memory: retiredWorkerRow })).canWrite).toBe(true);
     await db.orgMember.update({ where: { id: managerRole.id }, data: { deletedAt: new Date() } });
-    expect(await canWriteToMemory(db, { userId: manager.id, roles: [] }, workerMemory.id)).toBe(false);
+    expect(await canWriteToMemory(db, { workerCredential: null, userId: manager.id, roles: [] }, workerMemory.id)).toBe(false);
 
     const session = await db.session.create({ data: {
       id: generateId(), appId: app.id, agentId: agent.id, memoryId: sessionMemory.id,
     } });
-    const appKey = { appId: app.id, sessionId: session.id, roles: [] } as AuthContext;
+    const appKey = { workerCredential: null, appId: app.id, sessionId: session.id, roles: [] } as AuthContext;
     expect(await canReadMemory(db, appKey, sessionMemory.id)).toBe(true);
     expect(await canWriteToMemory(db, appKey, sessionMemory.id)).toBe(true);
     expect(await canReadMemory(db, appKey, shared.id)).toBe(false);
@@ -596,10 +601,11 @@ describe('#1003 — App members can read the App team space', () => {
     expect(await sessionScopedMemoryIds(db, app.id, misbound.id, {})).not.toContain(shared.id);
     expect(await getAccessibleMemoryIds({ db, appId: app.id, sessionId: misbound.id } as Context, shared.id))
       .not.toContain(shared.id);
-    expect(await canReadMemory(db, { appId: app.id, sessionId: misbound.id }, shared.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, sessionId: misbound.id }, shared.id)).toBe(false);
     expect(await canWriteToMemory(db,
-      { appId: app.id, sessionId: misbound.id, roles: [] }, shared.id)).toBe(false);
+      { workerCredential: null, appId: app.id, sessionId: misbound.id, roles: [] }, shared.id)).toBe(false);
     const elevatedBoundKey = {
+      workerCredential: null,
       appId: app.id, sessionId: misbound.id, roles: ['ADMIN'] as const,
     } as AuthContext;
     expect(await canReadMemory(db, elevatedBoundKey, shared.id)).toBe(false);
@@ -612,7 +618,7 @@ describe('#1003 — App members can read the App team space', () => {
       id: generateId(), appId: app.id, agentId: agent.id, memoryId: workerMemory.id,
     } });
     expect(await sessionScopedMemoryIds(db, app.id, workerMisbound.id, {})).not.toContain(workerMemory.id);
-    expect(await canReadMemory(db, { appId: app.id, sessionId: workerMisbound.id }, workerMemory.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, sessionId: workerMisbound.id }, workerMemory.id)).toBe(false);
   });
 
   it('a soft-deleted team space is not readable', async () => {

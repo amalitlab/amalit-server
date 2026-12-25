@@ -32,7 +32,7 @@ async function people(tag = 'm8296') {
 
 /** An ordinary person's unbound sign-in JWT context: no platform role. */
 const person = (userId: string, extra: Partial<AuthRequest> = {}): AuthRequest =>
-  ({ db, userId, roles: ['READER'], signInCredential: true, ...extra });
+  ({ workerCredential: null, db, userId, roles: ['READER'], signInCredential: true, ...extra });
 const begin = (ctx: AuthRequest, source: string, target: string) =>
   orgMutations.beginMergeUsersConsent({}, { source, target }, ctx);
 const credentialBuckets = () => db.rateLimitBucket.count({ where: { fieldClass: 'CREDENTIALS' } });
@@ -113,7 +113,7 @@ describe('#8296 a platform admin\'s missing-ref begin spends no CREDENTIALS budg
     const p = await people();
     await assertRateReadiness(db);
     await withinOneRateWindow(db, 'CREDENTIALS');
-    const admin = person(p.admin.id, { roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ userId: p.admin.id }, '203.0.113.96') });
+    const admin = person(p.admin.id, { roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ workerCredential: null, userId: p.admin.id }, '203.0.113.96') });
     await expect(begin(admin, p.source.id, 'hrn:user:no-such-person')).rejects.toBeInstanceOf(UserNotFoundError);
     expect(await credentialBuckets()).toBe(0);
     expect(await db.userMergeConsent.count()).toBe(0);
@@ -157,7 +157,7 @@ describe('#8296 every non-person shape is refused before the charge', () => {
   it.each(SHAPES)('a holder through %s is refused FORBIDDEN, writes no request and leaves no CREDENTIALS bucket', async (_label, shape) => {
     const p = await people();
     await withinOneRateWindow(db, 'CREDENTIALS');
-    const limiterIdentity = transportRateIdentity({ userId: p.source.id }, '203.0.113.97');
+    const limiterIdentity = transportRateIdentity({ workerCredential: null, userId: p.source.id }, '203.0.113.97');
     await expect(shape(p.source.id, ctx => begin({ ...ctx, limiterIdentity }, p.source.id, p.target.id))).rejects.toMatchObject(forbidden);
     expect(await db.userMergeConsent.count()).toBe(0);
     expect(await credentialBuckets()).toBe(0);
@@ -166,7 +166,7 @@ describe('#8296 every non-person shape is refused before the charge', () => {
   it('the same holder as a person is charged: the bucket assertion above can see a charge', async () => {
     const p = await people();
     await withinOneRateWindow(db, 'CREDENTIALS');
-    const limiterIdentity = transportRateIdentity({ userId: p.source.id }, '203.0.113.97');
+    const limiterIdentity = transportRateIdentity({ workerCredential: null, userId: p.source.id }, '203.0.113.97');
     await begin(person(p.source.id, { limiterIdentity }), p.source.id, p.target.id);
     expect(await credentialBuckets()).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);

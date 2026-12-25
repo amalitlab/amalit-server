@@ -49,7 +49,7 @@ let kit: { id: string };
 let channel: { id: string };
 let key: { id: string };
 let kitSession: { id: string };
-const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] }) as Context;
 
 /** Send one batch as the host at minute `min` of the test clock (the server's store time). */
 const send = async (min: number, reports: unknown[]) => {

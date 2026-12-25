@@ -29,7 +29,7 @@ const Q = resolvers.Query as any;
 const W = resolvers.Worker as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 let org: { id: string; urn: string };

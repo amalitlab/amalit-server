@@ -14,7 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
-const auth = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
 const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
 
 beforeEach(async () => {

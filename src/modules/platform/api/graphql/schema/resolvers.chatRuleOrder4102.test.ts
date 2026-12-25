@@ -22,7 +22,7 @@ let agent: { id: string };
 let systemMemory: { id: string };
 let ids: Record<string, string>;
 
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: adminUser.id });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminUser.id });
 
 const STAGE = 'conversations:main:check';
 

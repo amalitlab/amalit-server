@@ -13,7 +13,7 @@ const GAMMA='00000000000000000000000000000002';
 const HIDDEN='00000000000000000000000000000003';
 const DELTA='00000000000000000000000000000004';
 let appId:string,orgId:string,userId:string;
-const context=(full=false):Context=>({db,userId,roles:full?['ADMIN']:['READER']});
+const context=(full=false):Context=>({ workerCredential: null,db,userId,roles:full?['ADMIN']:['READER']});
 beforeEach(async()=>{
  await cleanDb(db);
  const org=await db.organization.create({data:{name:'Dates',urn:`dates-${generateId().toLowerCase()}.example`}});
