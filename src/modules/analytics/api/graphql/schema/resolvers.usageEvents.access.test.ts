@@ -171,9 +171,11 @@ describe('usageEvents access control — nodeId path is access-bounded', () => {
     expect(locsOf(r)).toEqual(new Set(['a-loc']));
   });
 
-  it('member querying a node in an inaccessible memory gets [] (not the event)', async () => {
-    const r = await resolvers.Query.usageEvents(null, { nodeRef: nodeB.id }, asMember());
-    expect(r).toEqual([]);
+  it('member querying a node in an inaccessible memory gets the missing-node answer (not the event)', async () => {
+    const missing = await resolvers.Query.usageEvents(null, { nodeRef: generateId() }, asMember()).then(() => 'resolved', (e: Error) => e.message.replace(/[0-9A-Za-z]{20,}/g, '<ref>'));
+    const hidden = await resolvers.Query.usageEvents(null, { nodeRef: nodeB.id }, asMember()).then(() => 'resolved', (e: Error) => e.message.replace(/[0-9A-Za-z]{20,}/g, '<ref>'));
+    expect(missing).not.toBe('resolved');
+    expect(hidden).toBe(missing);
   });
 
   it('bare-loc nodeId is bounded to readable memories', async () => {

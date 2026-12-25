@@ -141,7 +141,13 @@ describe('#8360 item 3: the two requireTransaction call sites refuse a full-clie
       const txCtx = { db: tx, userId: 'u', sessionId: null } as unknown as ContextBase;
       const expected = { kind: 'instructed-worker', userId: 'u', workerId: 'w' } as never;
       // It may refuse for another reason (no such app); only the client guard is under test here.
-      await finalAutomationGrantAdmission(txCtx, app, null, async () => true, expected).catch((e: Error) => expect(e.message).not.toMatch(refusal));
+      // Capture the outcome, so the assertion below runs whether the call throws or resolves.
+      const outcome = await finalAutomationGrantAdmission(txCtx, app, null, async () => true, expected).then(
+        () => ({ threw: false as const }),
+        (e: Error) => ({ threw: true as const, message: e.message }),
+      );
+      // One unconditional assertion: a resolved call carries no message, so only a throw can be the guard's refusal.
+      expect(outcome.threw ? outcome.message : '').not.toMatch(refusal);
     });
   });
 });
@@ -155,7 +161,7 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
   });
 }
 
-/** Files that still hold a rebuilt context, and how many (see the test below). Filled from the repository at the time of #8360. */
+/** Files that still hold a rebuilt context, and the most sites each may hold (see the test below). Filled from the repository at the time of #8360. Lower a number when a site goes; delete the entry when the last one goes. */
 const KNOWN_REBUILT: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 3,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
@@ -189,17 +195,15 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   it('a rebuilt transaction context `{ ...ctx, db: tx } as Context` may only fall: per file its count never rises, no new file holds one, and no entry is stale (#7856 item 2, #8360 item 2)', () => {
     // A best-effort regex (a nested paren or another variable name than tx/lockedTx escapes it); `no-restricted-syntax` would be firmer.
     const rebuilt = /db:\s*(?:tx|lockedTx)\s*(?:,[^}]*)?\}\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/g;
-    /** The most sites each file may hold. Lower a number when a site goes; delete the entry when the last one goes. */
-    const known: Record<string, number> = KNOWN_REBUILT;
     const found: Record<string, number> = {};
     for (const [p, text] of sources()) {
       if (/\/test\//.test(p)) continue;
       const n = text.match(rebuilt)?.length ?? 0;
       if (n > 0) found[p.replace(/^.*\/src\//, 'src/')] = n;
     }
-    expect(Object.keys(found).filter((f) => !(f in known)), 'a file with a rebuilt context that is not on the list').toEqual([]);
-    expect(Object.entries(found).filter(([f, n]) => n > known[f]!).map(([f, n]) => `${f}: ${n} > ${known[f]}`), 'a file holds more rebuilt contexts than before').toEqual([]);
-    expect(Object.keys(known).filter((f) => !(f in found)), 'a stale entry: the file no longer holds one, delete it from the list').toEqual([]);
+    expect(Object.keys(found).filter((f) => !(f in KNOWN_REBUILT)), 'a file with a rebuilt context that is not on the list').toEqual([]);
+    expect(Object.entries(found).filter(([f, n]) => n > (KNOWN_REBUILT[f] ?? 0)).map(([f, n]) => `${f}: ${n} > ${KNOWN_REBUILT[f] ?? 0}`), 'a file holds more rebuilt contexts than before').toEqual([]);
+    expect(Object.keys(KNOWN_REBUILT).filter((f) => !(f in found)), 'a stale entry: the file no longer holds one, delete it from the list').toEqual([]);
   });
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {
