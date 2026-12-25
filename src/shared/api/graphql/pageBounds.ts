@@ -33,7 +33,7 @@ export function compareCodeUnits(a: string, b: string): number {
 export const PAGE_ROW_KEY_INVALID = 'PAGE_ROW_KEY_INVALID';
 
 /**
- * The key of one row of a provider reply (#8567): a non-empty string, or an integer, which GraphQL serves as the string of the
+ * The key of one row of a provider reply (#8567): a non-empty string, or a safe integer (an integer past 2^53 is refused: two distinct ids parse to one number), which GraphQL serves as the string of the
  * same digits for an `ID!` field (so `7` and `'7'` are one id). A missing, null, empty or other-typed key is refused: several
  * such rows would otherwise collapse into one and `total` and `hasMore` would leave rows out unseen (cor:api:120:04). The error
  * carries no row content: the reply belongs to the provider.

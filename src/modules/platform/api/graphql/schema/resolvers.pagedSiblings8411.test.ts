@@ -245,6 +245,8 @@ describe('a row without a usable id refuses the whole reply, on every page of it
       const p = await call({});
       expect(p.total).toBe(3);
       expect(p.items.map((i: { id: unknown }) => i.id)).toEqual([10, 7, '9']); // code-unit order of the digits: '10' < '7' < '9'
+      arm([row(Number.MAX_SAFE_INTEGER), row('a')]); // the edge of the safe range is still an id; 2 ** 60 is refused above
+      expect((await call({})).total).toBe(2);
       arm([row(7), row('7'), row('8')]);
       const dup = await call({});
       expect(dup.total).toBe(2);
