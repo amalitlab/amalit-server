@@ -1,6 +1,6 @@
 // #5841: the active workload. Injected clock, sleep and fetchImpl; no server, stack or private anything is touched.
 import { test, expect, vi } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { abortableSleep, ACTIVE_MIX, activeToolCall, envNumber, loadRecordOk, parseWorkload, rpcEnvelope, run, workloadValid } from './load.mjs';
 import { assertSecretFree } from './sampler.mjs';
 
@@ -324,7 +324,7 @@ test('abortableSleep: abort or completion leaves no timer and no abort listener 
 // BLIND delta P2: the CLI path applies the same bounds; a supplied bad value never becomes a default.
 test('the CLI refuses a supplied bad rate or client count, and a non-fixture memory', () => {
   const here = new URL('./load.mjs', import.meta.url).pathname;
-  const run1 = (env) => spawnSync(process.execPath, [here, 'http://127.0.0.1:1', 'active', '1'], { env: { ...process.env, AMALIT_DIAG_KEY: 'synthetic-key', DIAG_ACTIVE_MEMORY: memory, ...env }, encoding: 'utf8' });
+  const run1 = (env) => boundedSpawnSync(process.execPath, [here, 'http://127.0.0.1:1', 'active', '1'], { env: { ...process.env, AMALIT_DIAG_KEY: 'synthetic-key', DIAG_ACTIVE_MEMORY: memory, ...env } });
   for (const [env, re] of [[{ DIAG_ACTIVE_RATE: '0' }, /ratePerMin/], [{ DIAG_ACTIVE_RATE: 'junk' }, /ratePerMin/], [{ DIAG_ACTIVE_RATE: '0.01' }, /ratePerMin/], [{ DIAG_ACTIVE_CLIENTS: '1000000000' }, /clients/], [{ DIAG_ACTIVE_CLIENTS: '0' }, /clients/], [{ DIAG_ACTIVE_MEMORY: 'acme:perf-2899-1000' }, /memory/]]) {
     const r = run1(env);
     expect(r.status, JSON.stringify(env)).not.toBe(0);

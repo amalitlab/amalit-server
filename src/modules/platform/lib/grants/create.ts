@@ -81,6 +81,14 @@ const MESSAGES: Record<GrantCreateCode, string> = {
 export const MAX_GRANT_USES = 2_147_483_647;
 
 /**
+ * #8416: the bound as an agent reads it before it asks, with no dependence on the runtime's ICU data (`toLocaleString` changes with it),
+ * and the figure of the refusal below. The two TypeScript descriptions of `maxUses` (the MCP `amalit_create_grant` shape, the run tool's
+ * schema) interpolate it; the SDL doc of `CreateGrantInput.maxUses` is a static string, so it is PINNED, not generated:
+ * `grantMaxUsesBound8416.test.ts` holds it, and the refusal's code, to what this file emits.
+ */
+export const MAX_GRANT_USES_TEXT = String(MAX_GRANT_USES).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/**
  * #8391 (QAAO, answered A by Holger 2026-12-24; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
  * per requester, and per App, before an ask is refused GRANT_LIMIT_REACHED. Install-written grants (`requested_by_agent_id`) are neither
  * counted nor refused. See {@link pendingCapReached}.
@@ -101,7 +109,7 @@ export class GrantCreateRefusal extends Error {
         : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_OUTSIDE_ACTION_LIMIT'
           ? 'This action limits its uses: the grant must state a count of uses no higher than the action allows.'
           : code === 'GRANT_TERMS_INVALID' && detail === 'MAX_USES_TOO_LARGE'
-            ? `A grant's number of uses must be at most ${MAX_GRANT_USES.toLocaleString('en-US')}.`
+            ? `A grant's number of uses must be at most ${MAX_GRANT_USES_TEXT}.`
             : code === 'GRANT_TERMS_INVALID' && detail === 'DESCRIBED_ACT_NEEDS_LIMIT'
               ? 'A grant for a described act must state an end date or a number of uses.'
               : code === 'GRANT_HOLDER_NOT_ALLOWED' && detail === 'DESCRIBED_ACT_ASKER'

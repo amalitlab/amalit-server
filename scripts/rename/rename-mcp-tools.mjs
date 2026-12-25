@@ -17,9 +17,10 @@
 // whether in a name or in a comment. A comment that means a FORMER name must not put `hadron_` in front of one of those
 // (write "a former `hadron_` name"), or the script rewrites it (#8160 F1). A line that names a former name on purpose
 // carries the marker `rename:keep` (in a comment, or an HTML comment in a doc) and is left as written: the WHOLE line is
-// exempt, so any other former name on it stays unrewritten too (keep the marker on a line that names only what it must). `hadron_*` is also the prefix of database
-// functions, triggers and test databases; those are not touched. A name an MCP tool and a run tool share is renamed everywhere: there is no run-tool
-// context to keep a former name in (pull request 1 had one, as a hand-made list; BLIND F2 on #7715).
+// exempt, so any other former name on it stays unrewritten too (keep the marker on a line that names only what it
+// must). `hadron_*` is also the prefix of database functions, triggers and test databases; those are not touched. A name
+// an MCP tool and a run tool share is renamed everywhere: there is no run-tool context to keep a former name in (pull
+// request 1 had one, as a hand-made list; BLIND F2 on #7715).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';

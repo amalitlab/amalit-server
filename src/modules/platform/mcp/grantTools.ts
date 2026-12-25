@@ -24,6 +24,7 @@ import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 import { ACT_TEXT_REFUSED_WORDS } from '../lib/grants/actText.js';
+import { MAX_GRANT_USES_TEXT } from '../lib/grants/create.js';
 
 export const SHAPE_CREATE_GRANT = {
   app: z.string().min(1).describe('The App the grant is for: its id or fully-qualified URN. You must manage it.'),
@@ -33,7 +34,7 @@ export const SHAPE_CREATE_GRANT = {
   holderRef: z.string().min(1).describe('The holder\'s id (not a URN); for an APP holder, the App\'s own id.'),
   startsAt: z.string().optional().describe('ISO time before which the signed grant is not usable.'),
   expiresAt: z.string().optional().describe('ISO time after which it is not usable; must follow startsAt.'),
-  maxUses: z.number().int().optional().describe('At most this many uses once signed; a positive integer.'),
+  maxUses: z.number().int().optional().describe(`At most this many uses once signed; a positive integer, at most ${MAX_GRANT_USES_TEXT} (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE).`),
   reason: z.string().min(1).describe('Why the grant is asked for; shown to the signer as the requester\'s words.'),
 };
 
