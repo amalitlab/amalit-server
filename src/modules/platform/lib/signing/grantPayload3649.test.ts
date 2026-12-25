@@ -251,7 +251,7 @@ describe('G3: a grant payload and a node payload are separate bytes and separate
   });
 
   it('the v3 node fixture still builds byte for byte', () => {
-    const v3 = JSON.parse(readFileSync(new URL('../signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as {
+    const v3 = JSON.parse(readFileSync(new URL('../signaturePayload.v3.fixture.json', import.meta.url), 'utf8')) as {
       cases: Array<{ nodeId: string; approvalHash: string; requestId: string; payloadUtf8: string }>;
     };
     for (const c of v3.cases) {
