@@ -743,8 +743,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.131.0 — ANSWER CHANGE (GraphQL) (hadron-internal#29, cor:aut:020:03, QXD = A): `deleteUser`, on the self path and the admin-names-another
 // path, is called only by a person on a fresh portal sign-in (the portal's sign-in JWT on /graphql, signed in by an identity provider or an
 // email link no more than ten minutes ago, cor:aut:040:09's window). Every other caller with a user gets the new code FRESH_SIGN_IN_REQUIRED
-// and nothing changes: an hdr_user key (OAuth-issued and key-minted included), a session-bound or worker credential, an App, a run, an
-// impersonation, a sign-in JWT outside the portal or with no sign-in time, and an older sign-in. It is judged first, before the userRef, the
+// and nothing changes: an hdr_user key (OAuth-issued and key-minted included), a session-bound or worker credential, an App, a run,
+// a sign-in JWT outside the portal or with no sign-in time, and an older sign-in (an impersonated session keeps IMPERSONATION_READ_ONLY,
+// answered before any mutation runs). It is judged first, before the userRef, the
 // target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
 // PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
 // person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.

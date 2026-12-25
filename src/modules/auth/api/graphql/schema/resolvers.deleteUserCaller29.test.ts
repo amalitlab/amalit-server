@@ -50,6 +50,8 @@ const REFUSED: Array<[string, (id: string) => Promise<Partial<AuthRequest>>]> = 
   ['a sign-in JWT with no login evidence', async (id) => portalPersonCtx(db, id, { login: false })],
   ['a sign-in eleven minutes old', async (id) => portalPersonCtx(db, id, { ageMs: 11 * MINUTE })],
   ['a sign-in dated in the future', async (id) => portalPersonCtx(db, id, { ageMs: -5 * MINUTE })],
+  ['a sign-in whose time is not a number', async (id) => ({ userId: id, roles: [], signInCredential: true, portalHumanUserId: id, login: { at: 'now', method: 'github' } } as never)],
+  ['a sign-in by a method no login callback writes', async (id) => ({ userId: id, roles: [], signInCredential: true, portalHumanUserId: id, login: { at: Date.now() - MINUTE, method: 'dev' } } as never)],
   ['a fresh sign-in bound to a session', async (id) => ({ ...(await portalPersonCtx(db, id)), sessionId: 'i29-session' })],
   ['a worker session credential', async (id) => ({ userId: id, roles: [], sessionId: 'i29-wsc', workerCredential: { id: 'c', sessionId: 'i29-wsc', workerId: 'w' } } as never)],
   ['an impersonation', async (id) => ({ ...(await portalPersonCtx(db, id)), impersonation: { sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 3600_000) } } as never)],
