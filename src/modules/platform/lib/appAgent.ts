@@ -11,8 +11,6 @@ import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { isLifecycleActive, type LifecycleLike } from '@hadron-memory/access-control';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
-import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
-
 /** Legacy null uses the read default; unknown persisted strings grant nothing. */
 export function isGrantedAgentMemoryRole(role: string | null | undefined): boolean {
   const value = role ?? 'read';
@@ -24,7 +22,7 @@ type LicenceAgent = { id: string; organizationId: string | null; ownerUserId: st
 
 /** Resolve install licenses in bounded queries for a multi-Agent App fold. */
 export async function activeAgentInstallLicenseIds(
-  db: Db,
+  db: DbClient,
   app: LicenceApp,
   agents: LicenceAgent[],
 ): Promise<Set<string>> {
@@ -37,7 +35,7 @@ export async function activeAgentInstallLicenseIds(
  * once per App; each group's decision is the single-App rule unchanged.
  */
 export async function activeAgentInstallLicenseIdsAcross(
-  db: Db,
+  db: DbClient,
   groups: Array<{ app: LicenceApp; agents: LicenceAgent[] }>,
 ): Promise<Array<Set<string>>> {
   const out = groups.map(() => new Set<string>());
@@ -112,7 +110,7 @@ export async function activeAgentInstallLicenseIdsAcross(
 
 /** The same cross-org install license used by the App access fold. */
 export async function hasActiveAgentInstallLicense(
-  db: Db,
+  db: DbClient,
   app: { organizationId: string | null; ownerUserId: string | null },
   agent: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
@@ -263,13 +261,13 @@ export async function countUsableAppInstallations(
 /** Preserve these readers' physical-row membership contract. New DERIVED
  * entries additionally require the App holder's license, never the importer's.
  * Readers that already required licenses for ROW must retain that stricter gate. */
-export async function listAppInstallationsWithDerivedLicense(db: Db, appId: string) {
+export async function listAppInstallationsWithDerivedLicense(db: DbClient, appId: string) {
   return listAppInstallations(db, appId);
 }
 
 /** A retained AppAgent pointer is authority only while its install is live. */
 export async function isAgentInstalledAndLicensed(
-  db: Db,
+  db: DbClient,
   appId: string,
   agentId: string,
 ): Promise<boolean> {
@@ -288,7 +286,7 @@ export async function isAgentInstalledAndLicensed(
 /** Existing operation doors used ROW membership. Keep that contract; only
  * newly derived entries add the App-holder license check. Existing licensed
  * memory readers continue using isAgentInstalledAndLicensed directly. */
-export async function isAgentInstalledForAppOperation(db:Db,appId:string,agentId:string):Promise<boolean> {
+export async function isAgentInstalledForAppOperation(db: DbClient, appId: string, agentId: string): Promise<boolean> {
   const install=await resolveAppInstallation(db,appId,agentId);
   if(!install)return false;
   return install.installationKind==='ROW' || isAgentInstalledAndLicensed(db,appId,agentId);
