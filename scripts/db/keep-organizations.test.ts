@@ -25,6 +25,7 @@ import {
   apply,
   beginLocked,
   check,
+  clearEveryStamp,
   connected,
   failures,
   type Finding,
@@ -36,15 +37,17 @@ import {
   type ScanTiming,
 } from './keep-organizations/apply.js';
 import {
-  afterClearing,
   buildKeepSets,
   inputDigest,
   type KeepInput,
-  losable,
   movedDigest,
+  moveToServer,
+  quoteIdent,
   readCatalog,
   type Removed,
   removedDigest,
+  removeTheRest,
+  type Rules,
   STAMP_GROUP,
 } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
@@ -395,6 +398,31 @@ describe('keep-organizations: the wipe', () => {
       UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
       COMMIT`;
     const KEYS_KEPT = { ...RULES, stamp_signing_keys: 'all' } as const;
+    // Key 2 is kept, key 1 goes: a stamp key rule that keeps some keys, which RULES never is (#8606 items 1-2).
+    const SOME_KEYS_KEPT = { ...RULES, stamp_signing_keys: 'sql t.id = 2' } as const;
+    // ns-plain stamped with key 1 (it goes) and a kept memory. Signatures are append-only: triggers off, as the seed writes.
+    const PLAIN_STAMPED = `BEGIN; SET LOCAL session_replication_role = replica;
+      UPDATE node_signatures SET ceremony_stamp = decode(repeat('cd', 32), 'hex'), stamp_key_id = 1,
+        stamp_memory_id = 'k-client', stamp_owner_kind = 'AGENT', stamp_owner_id = 'child' WHERE id = 'ns-plain';
+      COMMIT`;
+    /** The clean-up as `apply` runs it, rolled back (#8606 item 6): the plan's lost links under `rules`, the user triggers
+     * off, `moveToServer`, then `removeTheRest`. Returns how many stamp columns each signature has set after it. */
+    const afterCleanUp = async (rules: Rules) => {
+      const p = await plan(url, INPUT, SAFE, rules);
+      return connected(url, async (c) => {
+        await c.query('BEGIN');
+        try {
+          const cat = await readCatalog(c, rules);
+          await buildKeepSets(c, cat, INPUT);
+          for (const t of cat.tables) await c.query(`ALTER TABLE ${quoteIdent(t)} DISABLE TRIGGER USER`);
+          await moveToServer(c, INPUT);
+          await removeTheRest(c, cat, p);
+          return (await c.query(stampColumnsSet)).rows;
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      });
+    };
 
     it('plan passes, and apply clears all five stamp columns and keeps the signature; an unstamped one is untouched', async () => {
       await sql(url, STAMPED);
@@ -438,27 +466,90 @@ describe('keep-organizations: the wipe', () => {
     it("the clean-up clears all five stamp columns, not only the lost one, when only the stamp's memory goes (#8268 item 1)", async () => {
       await sql(url, STAMPED);
       await sql(url, MEMORY_GONE);
-      // afterClearing's own SQL over the real row, as removeTheRest runs it: plan alone sees only whether the CHECK
-      // breaks, not whether the stamp is cleared.
-      const isNull = await connected(url, async (c) => {
+      // Through removeTheRest itself (#8606 item 6): plan alone sees only whether the CHECK breaks, not what is cleared.
+      expect(await afterCleanUp(KEYS_KEPT)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+    });
+
+    it('with some stamp keys kept, each stamp is cleared whole by whichever of its columns is lost (#8606 items 1-2)', async () => {
+      // ns-stamped keeps its key (2) and loses its memory; ns-plain loses its key (1) and keeps its memory. One condition
+      // for the whole group must be the OR of both: the key's condition alone, or the first lost column's alone, leaves
+      // one of the two stamps whole while a column of it goes, and the CHECK breaks.
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      await sql(url, PLAIN_STAMPED);
+      const planning = plan(url, INPUT, SAFE, SOME_KEYS_KEPT);
+      await expect(planning).resolves.toBeDefined();
+      const p = await planning;
+      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBe(1);
+      expect(p.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
+      expect(await afterCleanUp(SOME_KEYS_KEPT)).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+    });
+
+    it("apply's own stamp clear empties all five columns of every stamp with a key, and no unstamped signature (#8606 item 3)", async () => {
+      await sql(url, STAMPED);
+      const plainBefore = await column(plainRow);
+      // Called alone: in apply, removeTheRest has already cleared every stamp under RULES, so no apply test reaches it.
+      const after = await connected(url, async (c) => {
         await c.query('BEGIN');
         try {
-          const cat = await readCatalog(c, KEYS_KEPT);
-          await buildKeepSets(c, cat, INPUT);
-          const value = afterClearing(cat, losable(cat).filter((r) => r.table === STAMP_GROUP.table));
-          const select = STAMP_GROUP.columns.map((col) => `(${value.get(col) ?? `t.${col}`}) IS NULL AS ${col}`);
-          return (await c.query(`SELECT ${select.join(', ')} FROM node_signatures t WHERE id = 'ns-stamped'`)).rows[0];
+          await c.query(`ALTER TABLE ${quoteIdent(STAMP_GROUP.table)} DISABLE TRIGGER USER`);
+          await clearEveryStamp(c);
+          return {
+            set: (await c.query(stampColumnsSet)).rows,
+            plain: (await c.query(plainRow)).rows.map((r) => r.v),
+          };
         } finally {
           await c.query('ROLLBACK');
         }
       });
-      expect(isNull).toEqual(Object.fromEntries(STAMP_GROUP.columns.map((col) => [col, true])));
+      expect(after.set).toEqual([
+        { id: 'ns-plain', set: '0' },
+        { id: 'ns-stamped', set: '0' },
+      ]);
+      expect(after.plain).toEqual(plainBefore);
     });
+
+    it('the plan hash changes with the rules, even where the plan reads the same (#8606 items 4 and 7)', async () => {
+      // No stamp in the database: under RULES and under KEYS_KEPT the plan says the same, and only its rules differ.
+      // A plan made under test rules must never be one that apply (which reads RULES) accepts.
+      const [mine, other] = [await plan(url, INPUT, SAFE), await plan(url, INPUT, SAFE, KEYS_KEPT)];
+      expect({ ...other, hash: '' }).toEqual({ ...mine, hash: '' });
+      expect(other.hash).not.toBe(mine.hash);
+    });
+
+    it('the command names the whole-stamp clear on each lost stamp link, counted per link (#8606 item 5)', async () => {
+      // ns-stamped loses its key (RULES keeps none) and its memory: one signature, on two lines.
+      await sql(url, STAMPED);
+      await sql(url, MEMORY_GONE);
+      const { command, good, safe, done } = cli();
+      try {
+        const run = command(url, 'plan', good, safe);
+        expect(run.stderr).toBe('');
+        expect(run.status).toBe(0);
+        const whole =
+          ' (each of these signatures loses its whole stamp, all 5 columns, and stays;' +
+          ' one that loses more than one stamp column is counted on each of their lines)';
+        const lines = run.stdout.split('\n').filter((l) => l.startsWith('lost link: node_signatures.'));
+        expect(lines.sort()).toEqual([
+          `lost link: node_signatures.stamp_key_id > stamp_signing_keys: 1${whole}`,
+          `lost link: node_signatures.stamp_memory_id > memories: 1${whole}`,
+        ]);
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
 
     it("stamp keys are never kept, so apply's clear of every stamp with a key stays right (#8268 item 2)", () => {
       expect(
         RULES.stamp_signing_keys,
-        "switchOffKeptRows in apply.ts clears every stamp WHERE stamp_key_id IS NOT NULL: before keeping any stamp key, make that clear spare the stamps of kept keys",
+        'clearEveryStamp in apply.ts clears every stamp WHERE stamp_key_id IS NOT NULL: before keeping any stamp key, make ' +
+          'that clear spare the stamps of kept keys (afterClearing already clears a stamp whole on any lost column)',
       ).toBe('none');
       expect(STAMP_GROUP.columns).toContain(STAMP_GROUP.key);
       expect(STAMP_GROUP.link).toBe(`${STAMP_GROUP.table}.${STAMP_GROUP.key}`);

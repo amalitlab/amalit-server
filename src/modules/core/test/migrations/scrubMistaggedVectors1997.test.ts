@@ -16,7 +16,7 @@ import { resolve } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { upsertAbstractVector } from '../../services/embedding/vectors.js';
 import { restampFailedEmbeddings } from '../../services/embedding/enqueue.js';
 import { endApprovalsOnEncryptedEntry } from '../../lib/nodeApproval.js';
@@ -71,12 +71,13 @@ function sqlstate(e: unknown): string | undefined {
 }
 
 /** Run the steps in one transaction, calling `after[name]` once that step has run. */
-async function runSteps(after: Partial<Record<string, () => Promise<void>>> = {}): Promise<void> {
+async function runSteps(after: Partial<Record<string, (holderPid: number) => Promise<void>>> = {}): Promise<void> {
   await db.$transaction(async (tx) => {
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
     for (const s of steps()) {
       if (/^SELECT/i.test(s.sql)) await tx.$queryRawUnsafe(s.sql);
       else await tx.$executeRawUnsafe(s.sql);
-      await after[s.name]?.();
+      await after[s.name]?.(pid);
     }
   }, { timeout: 30_000, maxWait: 10_000 });
 }
@@ -347,9 +348,9 @@ describe('#1997 scrub: concurrency (both orders, no deadlock)', { timeout: 30_00
     const start = new Date();
     let move!: Promise<void>;
     await runSteps({
-      'lock-memories': async () => {
+      'lock-memories': async (holderPid) => {
         move = relocate([id], idx, unidx);
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
       },
     });
     await move;
@@ -378,9 +379,9 @@ describe('#1997 scrub: concurrency (both orders, no deadlock)', { timeout: 30_00
     const start = new Date();
     let flip!: Promise<unknown>;
     await runSteps({
-      'lock-memories': async () => {
+      'lock-memories': async (holderPid) => {
         flip = db.memory.update({ where: { id: idx.id }, data: { vectorIndexEnabled: false } }).then((m) => m); // a PrismaPromise runs only once observed
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
       },
     });
     await flip;
@@ -393,12 +394,12 @@ describe('#1997 scrub: concurrency (both orders, no deadlock)', { timeout: 30_00
     const id = await node(idx, { tagged: src, markers: true });
     let conversion!: Promise<void>;
     await runSteps({
-      'lock-nodes': async () => {
+      'lock-nodes': async (holderPid) => {
         conversion = db.$transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${idx.id} FOR SHARE`;
           await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
         }, { timeout: 30_000, maxWait: 10_000 });
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
       },
     });
     await conversion;
@@ -411,11 +412,11 @@ describe('#1997 scrub: concurrency (both orders, no deadlock)', { timeout: 30_00
     const id = await node(idx, { tagged: src, markers: true });
     let write!: Promise<boolean>;
     await runSteps({
-      'lock-memories': async () => {
+      'lock-memories': async (holderPid) => {
         write = upsertAbstractVector(db, {
           nodeId: id, memoryId: idx.id, provider: 'synthetic', model: 'synthetic', dim: 768, embedding: Array(768).fill(0.01),
         }, OLD_TOKEN);
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
       },
     });
     expect(await write).toBe(false);
@@ -463,9 +464,9 @@ describe('#1997 scrub: concurrency (both orders, no deadlock)', { timeout: 30_00
     await approve(id);
     let flipping!: Promise<void>;
     const attempt = runSteps({
-      'lock-nodes': async () => {
+      'lock-nodes': async (holderPid) => {
         flipping = flip(idx);
-        await waitForLockWaiters(db, 1); // the flip holds the Memory and waits on our Node
+        await waitForLockWaitersBlockedBy(db, holderPid); // the flip holds the Memory and waits on our Node
       },
     }).then(() => undefined, (e: unknown) => e);
     const err = await attempt;
