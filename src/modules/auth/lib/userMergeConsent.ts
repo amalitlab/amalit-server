@@ -8,6 +8,7 @@ import type { AuthRequest } from './auth/authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
 import { ROLE_ORDER, orgRoleAtLeast } from './auth/orgRole.js';
 import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
+import { isLoginMethod } from '../auth/jwt.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
@@ -174,7 +175,7 @@ export async function requireMergePerson(ctx: AuthRequest): Promise<string> {
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
   const userId = await requireMergePerson(ctx);
   const login = ctx.login;
-  if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
+  if (!login || !Number.isSafeInteger(login.at) || !isLoginMethod(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
   if (!hint || (userId !== hint.sourceUserId && userId !== hint.targetUserId)) throw denied();
