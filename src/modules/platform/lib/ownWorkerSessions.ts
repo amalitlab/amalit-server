@@ -466,7 +466,7 @@ async function ownLiveSessionWorker(
  * - DEFERRED: the caller asked to acknowledge later (`advanceReadState: false`).
  * - NOT_ATTENDING: the session's worker has no readable, non-POST attendance of the channel.
  * - CHANNEL_CHANGED: the channel was recreated or removed while the read ran; no position is reported.
- * - NOT_APPLICABLE: no own live Worker session drove this read (none presented, not the caller's, refused revive, lost authority or a failed fence check).
+ * - NOT_APPLICABLE: no own live Worker session drove this read (none presented, not the caller's, a refused revive, a session that ended while the read ran, or lost authority).
  * - FAILED: the cursor write failed; the page stands and nothing is known about the mark.
  */
 export type ReadMarkReason =
@@ -491,14 +491,20 @@ const READ_MARK_ADVICE: Record<ReadMarkReason, string> = {
   DEFERRED: 'not moved: you deferred the acknowledgement (advanceReadState false)',
   NOT_ATTENDING: 'not moved: your worker has no readable attendance of this channel',
   CHANNEL_CHANGED: 'not moved: the channel was recreated or removed during the read',
-  NOT_APPLICABLE: 'not applicable: no live session of yours drove this read, or the session was refused (revive refused, authority lost), so no mark is reported',
+  NOT_APPLICABLE: 'not applicable: no live session of yours drove this read, or the session was refused (revive refused, ended during the read, authority lost), so no mark is reported',
   FAILED: 'unknown: the mark write failed (the page is unaffected)',
 };
 
 /** One text line stating a read's mark verdict, with where the mark stands (#1616). */
 export function describeReadMark(m: ReadMarkReport): string {
-  const at = [m.readPosition != null ? `read position #${m.readPosition}` : null, m.deliveredThrough != null ? `delivered-through #${m.deliveredThrough}` : null].filter(Boolean).join(', ');
-  return `read mark ${m.reason}: ${READ_MARK_ADVICE[m.reason]}${at ? ` (${at})` : ''}`;
+  // #8520: a reason that reports standing but has no read position means a position is stored under another or unknown
+  // incarnation of the channel: say so, and (for a gap) point at sinceSeq 0, which is never a gap.
+  const unknown = m.readPosition == null && !READ_MARK_NO_STANDING.has(m.reason);
+  const advice = m.reason === 'GAP' && unknown
+    ? 'not moved: this read began past the mark (a gap), so skipped messages are not counted as read; your read position is unknown (stored under another incarnation of the channel), so read again with sinceSeq 0, which is never a gap, or mark it explicitly'
+    : READ_MARK_ADVICE[m.reason];
+  const at = [m.readPosition != null ? `read position #${m.readPosition}` : unknown ? 'read position unknown' : null, m.deliveredThrough != null ? `delivered-through #${m.deliveredThrough}` : null].filter(Boolean).join(', ');
+  return `read mark ${m.reason}: ${advice}${at ? ` (${at})` : ''}`;
 }
 
 /** The report for a read that no own live Worker session drove. */
@@ -532,9 +538,10 @@ async function standingMarks(db: Context['db'], workerId: string, channelId: str
   // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
   // A cursor label (#2181) is current when it equals the channel's incarnation; an unlabelled (NULL) legacy cursor is
   // current only while the channel was never recreated (incarnation 1). Under another label no position is claimed.
-  const [row] = await db.$queryRaw<Array<{ has_row: boolean; read_position: number | null; delivered_through: number | null }>>`
+  const [row] = await db.$queryRaw<Array<{ has_row: boolean; stored_zero: boolean; read_position: number | null; delivered_through: number | null }>>`
     SELECT
       EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
+      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.last_seen_seq = 0) AS stored_zero,
       (SELECT rs.last_seen_seq FROM channel_read_states rs
          WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id
            AND (rs.channel_incarnation = c.incarnation OR (rs.channel_incarnation IS NULL AND c.incarnation = 1)) LIMIT 1) AS read_position,
@@ -543,8 +550,10 @@ async function standingMarks(db: Context['db'], workerId: string, channelId: str
     FROM channels c WHERE c.id = ${channelId} AND c.deleted_at IS NULL`;
   // No channel row: no position is known, and none is invented.
   if (!row) return { readPosition: null, deliveredThrough: null };
-  // No row at all is a mark at 0; a row under another or unknown label is a mark of unknown standing: null.
-  const readPosition = row.read_position ?? (row.has_row ? null : 0);
+  // No row at all is a mark at 0, and so is a stored 0 under any label or none (#8520, cor:dmo:090:06, cor:agt:100:01): 0 is
+  // the lowest position, so it holds whichever incarnation it came from (the row `stampChannelCheck` makes records a check,
+  // not a position). A stored position above 0 under another or unknown label is of unknown standing: null.
+  const readPosition = row.read_position ?? (!row.has_row || row.stored_zero ? 0 : null);
   return { readPosition, deliveredThrough: row.delivered_through ?? 0 };
 }
 
