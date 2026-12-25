@@ -167,12 +167,12 @@ describe('item 2: the hour is the action\'s lifetime, read by the shared definit
   });
   it('the boundary is exclusive and uses the database clock: the verdict flips exactly at activation + lifetime', () => {
     const at = new Date('2026-11-14T12:00:00.000Z');
-    const f = { activatedAt: at, revokedAt: null, holderDepartedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 0, actionMaxUses: null, actionLifetimeSeconds: 3600 };
+    const f = { activatedAt: at, revokedAt: null, holderDepartedAt: null, secretDeletedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 0, actionMaxUses: null, actionLifetimeSeconds: 3600 };
     expect(isGrantLive(f, new Date(at.getTime() + 3599_999))).toBe(true);
     expect(isGrantLive(f, new Date(at.getTime() + 3600_000))).toBe(false);
   });
   it('the in-memory verdict reads the action\'s count even when the grant states none', () => {
-    const f = { activatedAt: new Date(0), revokedAt: null, holderDepartedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 1, actionMaxUses: 1, actionLifetimeSeconds: null };
+    const f = { activatedAt: new Date(0), revokedAt: null, holderDepartedAt: null, secretDeletedAt: null, appDeletedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 1, actionMaxUses: 1, actionLifetimeSeconds: null };
     expect(isGrantLive(f, new Date())).toBe(false);
     expect(isGrantLive({ ...f, useCount: 0 }, new Date())).toBe(true);
   });
