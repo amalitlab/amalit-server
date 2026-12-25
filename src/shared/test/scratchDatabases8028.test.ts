@@ -99,6 +99,11 @@ function skipSites(text: string): { sites: string[]; other: string[] } {
   return { sites, other };
 }
 
+/** Whether a source spells its own test-database name pattern (#8028 8.F2: the one place is `isTestDatabaseName`). */
+function spellsOwnTestDbPattern(text: string): boolean {
+  return /\/\^hadron_(?:train_)?test/.test(text);
+}
+
 describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.17444.1.2)', () => {
   const ok = "const n = scratchDbName('a');\nawait c.query(`CREATE DATABASE ${quoteDbIdent(n)}`);\n";
   it.each([
@@ -110,8 +115,42 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     ['a name declared after the site', "await c.query(`CREATE DATABASE \"${n}\"`);\nconst n = scratchDbName('a');"],
     ['a hand name through the harness create', "const name = `em6720_${generateId()}`;\nawait createDatabaseFromTemplate(admin, name, template);"],
     ['an expression through the harness create', "await createDatabaseFromTemplate(admin!, `x_${id}`, template);"],
+    // #8238 item 1: a block comment that ends before the code on the same line is not a comment line.
+    ['code after a block comment', "/* c */ await q(\"create database hand\");"],
+    ['a harness create after a block comment', "/* c */ await createDatabaseFromTemplate(admin, 'hand', template);"],
+    // item 2: the name is bound by scope, once.
+    ['a parameter that shadows a helper name', "const n = scratchDbName('a');\nasync function f(n) { await q(`CREATE DATABASE ${quoteDbIdent(n)}`); }"],
+    ['a reassigned helper name', "let n = scratchDbName('a');\nn = 'hand';\nawait q(`CREATE DATABASE ${quoteDbIdent(n)}`);"],
+    ['a helper name reassigned after the site', "let n = scratchDbName('a');\nawait q(`CREATE DATABASE ${quoteDbIdent(n)}`);\nn = 'hand';"],
+    ['a name declared in another block', "{ const n = scratchDbName('a'); }\nawait q(`CREATE DATABASE ${quoteDbIdent(n)}`);"],
+    // item 3: creates that do not spell CREATE DATABASE in one piece.
+    ['createdb through execFileSync', "execFileSync('createdb', [name]);"],
+    ['createdb in a shell line', "createdb hand_named"],
+    ['a split string', "await q('CREATE ' + 'DATABASE hand_named');"],
+    ['a split template', "await q(`CREATE ` + `DATABASE ${hand}`);"],
+    // item 7 F1: the first argument of the harness create is any expression.
+    ['a call as the first argument', "const n = 'hand';\nawait createDatabaseFromTemplate(pool.admin(), n, template);"],
+    ['a cast as the first argument', "await createDatabaseFromTemplate(admin as Client, `x_${id}`, template);"],
+    // item 7 F2: a function line is not a skipped line.
+    ['a one-line function body', "function make() { return createDatabaseFromTemplate(admin, 'hand', template); }"],
+    // item 7 F3: an alias, and a parameter that shadows a helper name.
+    ['an import alias', "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nawait mk(admin, 'hand', template);"],
+    ['a const alias', "const mk = createDatabaseFromTemplate;\nawait mk(admin, 'hand', template);"],
+    ['a parameter that shadows a helper name in a harness create', "const name = scratchDbName('a');\nasync function make(name) { await createDatabaseFromTemplate(admin, name, template); }"],
   ])('refuses %s', (_what, text) => {
     expect(unnamedCreates(text)).not.toEqual([]);
+  });
+
+  it('admits what is not a create: comments, the definition of the harness create, shared names and inner uses', () => {
+    for (const text of [
+      '/* CREATE DATABASE hand */ const x = 1;',
+      '/*\n * createdb hand\n */\nconst x = 1;',
+      "export async function createDatabaseFromTemplate(admin: Client, name: string, template: string) { await admin.query('x'); }",
+      "const a = scratchDbName('a');\nit('1', async () => { const n = scratchDbName('b'); await q(`CREATE DATABASE ${n}`); });\nit('2', async () => { const n = scratchDbName('c'); await q(`CREATE DATABASE ${n}`); });",
+      "const n = scratchDbName('a');\nfunction f() { return q(`CREATE DATABASE ${quoteDbIdent(n)}`); }",
+      "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nconst name = scratchDbName('a');\nawait mk(pool.admin(), name, template);",
+      "# createdb is a comment in a shell file\necho ok",
+    ]) expect(unnamedCreates(text), text).toEqual([]);
   });
 
   it('admits a helper name through the harness create', () => {
@@ -126,14 +165,53 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     ['describe.skipIf', "it.skipIf(!caps.createRole)('a', f);\ndescribe.skipIf(!caps.createRole)('b', f);", 2],
     ['an alias', "const cr = caps.createRole;\nit.skipIf(!cr)('a', f);", 0],
     ['runIf and ctx.skip together', "it.runIf(caps.superuser)('a', f);\nbeforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });", 2],
+    // #8238 item 1: a block comment that ends before the code is not a comment line.
+    ['a skip after a block comment', "/* c */ it.skipIf(!caps.createRole)('a', f);", 1],
   ])('counts every skip site and refuses other uses of caps: %s', (_what, text, n) => {
     const { sites, other } = skipSites(text);
     expect(sites).toHaveLength(n);
     if (n === 0) expect(other).not.toEqual([]);
   });
 
+  // #8238 item 4: `if (!caps.X) return;` in a test body is a skip that reports a pass.
+  it.each([
+    ['a test body', "it('a', async () => {\n  if (!caps.createRole) return;\n  await f();\n});"],
+    ['a test body, braced', "test('a', async () => { if (!caps.createRole) { return; } await f(); });"],
+    ['a helper', "async function arrange() { if (!caps.createRole) return; }"],
+    ['an alias after a block comment', "/* c */ const cr = caps.createRole;"],
+    ['a destructuring', "const { createRole } = caps;"],
+  ])('refuses a silent skip in %s', (_what, text) => {
+    expect(skipSites(text).other).not.toEqual([]);
+  });
+
+  it.each(['beforeAll', 'afterAll', 'beforeEach', 'afterEach'])('admits the guard in %s', (hook) => {
+    expect(skipSites(`${hook}(async () => { if (!caps.createRole) return; await f(); });`)).toEqual({ sites: [], other: [] });
+  });
+
   it('a whole-file skip is one site with guarded hooks', () => {
     expect(skipSites("const caps = await suiteRoleCapabilities();\nbeforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });\nbeforeAll(async () => { if (!caps.createRole) return; });")).toEqual({ sites: ['caps.createRole'], other: [] });
+  });
+});
+
+describe('#8238 item 8.F2: a source that spells its own test-database name pattern is found in any spelling', () => {
+  it.each([
+    ['a regex literal', "const r = /^hadron_(?:train_)?test/;"],
+    ['a group without the non-capturing mark', "const r = /^hadron_(train_)?test/;"],
+    ['a wildcard in the middle', "const r = /^hadron_\\w*test/;"],
+    ['startsWith', "if (name.startsWith('hadron_test')) return true;"],
+    ['startsWith of the train base', "name.startsWith(\"hadron_train_test\")"],
+    ['a RegExp built from a string', "new RegExp('^hadron_test(?:_|$)').test(name)"],
+    ['a template RegExp', "new RegExp(`^hadron_(?:train_)?test`)"],
+  ])('finds %s', (_what, text) => {
+    expect(spellsOwnTestDbPattern(text)).toBe(true);
+  });
+
+  it.each([
+    ['a database URL', "const url = 'postgresql://holger@localhost:5432/hadron_test';"],
+    ['a name with the base in it', "const base = 'hadron_train_test';"],
+    ['the helper itself', "if (isTestDatabaseName(name)) return;"],
+  ])('does not mistake %s for a pattern', (_what, text) => {
+    expect(spellsOwnTestDbPattern(text)).toBe(false);
   });
 });
 
@@ -198,7 +276,7 @@ describe('#8028: a guard knows the train\'s test databases as test databases', (
   it('no source spells its own test-database name pattern', () => {
     const own = [...sources('src'), ...sources('scripts')]
       .filter((f) => !['src/shared/test/dbWorkers.ts', SELF].includes(f))
-      .filter((f) => /\/\^hadron_(?:train_)?test/.test(readFileSync(join(ROOT, f), 'utf8')));
+      .filter((f) => spellsOwnTestDbPattern(readFileSync(join(ROOT, f), 'utf8')));
     expect(own).toEqual([]);
   });
 });
