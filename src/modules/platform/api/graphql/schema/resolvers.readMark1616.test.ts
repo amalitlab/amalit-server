@@ -442,7 +442,8 @@ describe('#1616 a chat read reports its own read mark', () => {
     it.each([['teamHeadRef', { teamHeadRef: 'x' }], ['teamHeadRefs', { teamHeadRefs: ['x'] }]])('a %s window on the pinned path is FILTERED and moves nothing', async (_n, extra) => {
       const s = await ownSession();
       await seed(3);
-      const m = await reportOwnChannelRead(selfCtx(s), { channelId: channel.id, capturedHead: 3, sinceSeq: 0, expectedIncarnation: 1, page: { items: [{ seq: 1 }], total: 1 }, ...extra } as never);
+      const args: Parameters<typeof reportOwnChannelRead>[1] = { channelId: channel.id, capturedHead: 3, sinceSeq: 0, expectedIncarnation: 1, page: { items: [{ seq: 1 }], total: 1 }, ...extra };
+      const m = await reportOwnChannelRead(selfCtx(s), args);
       expect(m).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0 });
       expect(await stored()).toBe(0);
     });
@@ -455,19 +456,56 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(await stored()).toBe(0);
     });
 
-    it('a filtered pinned read still counts as a check: the check stamp is made', async () => {
+    it('a filtered pinned read still counts as a check: the check stamp is made and no position moves', async () => {
       const s = await ownSession();
       await seed(3);
+      const rowOf = () => db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } });
+      expect(await rowOf()).toBeNull(); // nothing before the read, so a row below is the read's own stamp
       await pinned(s, { sinceSeq: 0, limit: 20, untagged: true });
-      const row = await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } });
+      const row = await rowOf();
       expect(row).not.toBeNull();
-      expect(row?.lastSeenSeq ?? 0).toBe(0);
+      expect(row!.lastCheckedAt).not.toBeNull();
+      expect(row!.lastSeenSeq).toBe(0);
+    });
+
+    it('a filtered own-mentions pinned read also counts as a check, and moves no position', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, untagged: true });
+      const row = await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } });
+      expect(row?.lastCheckedAt).not.toBeNull();
+      expect(row!.lastSeenSeq).toBe(0);
+    });
+
+    it('the fence still decides first: a filtered pinned read under a stale incarnation is refused, on the channel and the mentions branch, and moves nothing', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await db.channel.update({ where: { id: channel.id }, data: { incarnation: { increment: 1 } } });
+      await expect(pinned(s, { sinceSeq: 0, limit: 20, untagged: true })).rejects.toMatchObject({ extensions: { code: 'CHANNEL_INCARNATION_CHANGED' } });
+      await expect(mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, untagged: true })).rejects.toMatchObject({ extensions: { code: 'CHANNEL_INCARNATION_CHANGED' } });
+      expect(await stored()).toBe(0);
+    });
+
+    it('a reply window on the own-mentions pinned branch is FILTERED and moves nothing (the old replyToSeq test is covered by isFilteredWindow)', async () => {
+      const s = await ownSession();
+      await seed(3);
+      expect(mark(await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, replyToSeq: 1 }))).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0, deliveredThrough: 0 });
+      expect(await stored()).toBe(0);
+    });
+
+    it('a filtered window that a window rule would also refuse reports FILTERED, as on the unpinned path', async () => {
+      const s = await ownSession();
+      await seed(3);
+      const unpinned = mark(await full(s, { sinceSeq: 0, limit: 0, untagged: true }));
+      expect(unpinned).toMatchObject({ moved: false, reason: 'FILTERED' });
+      expect(mark(await pinned(s, { sinceSeq: 0, limit: 0, untagged: true }))).toMatchObject({ moved: false, reason: 'FILTERED' });
     });
 
     it('a plain own-mentions pinned read still advances, with delivered-through', async () => {
       const s = await ownSession();
       await seed(3);
-      expect(mark(await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20 }))).toMatchObject({ moved: true, reason: 'ADVANCED', deliveredThrough: 3 });
+      expect(mark(await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20 }))).toMatchObject({ moved: true, reason: 'ADVANCED', readPosition: 0, deliveredThrough: 3 });
+      expect(await stored()).toBe(0); // an own-mentions read moves delivered-through only; the read cursor is the unfiltered read's
     });
   });
 
