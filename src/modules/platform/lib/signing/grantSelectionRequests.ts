@@ -40,12 +40,12 @@ export function normalizeSelectionRefs(refs: readonly string[]): string[] {
   return [...refs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** `FOR UPDATE` each grant of `appId`, ascending, one statement each (so a race pin can pause between them). */
 /** Null only for a tag no terms tag follows; the current tag is in the closed list, so this is a code fault, never a request's. */
 function failNoTermsTag(): never {
   throw new Error('the current selection payload version implies no terms tag');
 }
 
+/** `FOR UPDATE` each grant of `appId`, ascending, one statement each (so a race pin can pause between them). */
 async function lockGrantsAscending(tx: Prisma.TransactionClient, ids: readonly string[], appId: string): Promise<void> {
   for (const id of ids) await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} AND app_id = ${appId} FOR UPDATE`;
 }

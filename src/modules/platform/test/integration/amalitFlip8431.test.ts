@@ -57,7 +57,7 @@ describe('a new selection and every item pin amalit-grant-selection-signature-v1
     }
   });
 
-  it('a selection whose items pin terms under different tags is REFUSED by the database (an item takes its selection\'s tag)', async () => {
+  it('an item whose payload tag differs from its selection\'s is REFUSED by the database (the terms hash against its tag is judged by the ceremony: grantEnded, below)', async () => {
     const a = await insertGrant(w);
     const sel = await db.$transaction((tx) => createGrantSelectionInTransaction(tx, [a], { appId: w.appId, requester: requester() }));
     const b = await insertGrant(w);

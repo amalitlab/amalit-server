@@ -19,6 +19,9 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSelectionInTransaction } from '../lib/signing/grantSelectionRequests.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1 } from '../lib/grants/terms.js';
+import { readGrant } from '../lib/signing/grantCeremony.js';
+import { newSigningRequestId } from '../../core/lib/signing/requests.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import { selectionProofChallenge } from '../lib/signing/grantSelectionCeremony.js';
 import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing/grantSelectionPayload.js';
@@ -268,6 +271,38 @@ describe('P4: one touch activates every offered grant, each with its own record'
     expect((await post(sel.id, 'complete', body, p.cookie)).status).toBeGreaterThanOrEqual(400);
     expect(await db.grantSelectionSignature.count()).toBe(1);
     expect(await activateEvents(gs[0]!)).toBe(1);
+  });
+
+  // #8431 (BLIND F1): a selection opened before the flip keeps its hadron-* pins and completes over the hadron bytes.
+  it('a selection opened before the flip (hadron tag, hadron terms hashes) is still current and completes under its own tag', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()].sort();
+    const selId = newSigningRequestId();
+    const tag = 'hadron-grant-selection-signature-v1';
+    await db.$executeRaw`WITH n AS (SELECT hadron_signing_now() AS t)
+      INSERT INTO grant_signing_selections (id, app_id, payload_version, requester_user_id, created_at, expires_at)
+      SELECT ${selId}, ${appId}, ${tag}, ${requester.id}, n.t, n.t + interval '1 hour' FROM n`;
+    let position = 0;
+    for (const g of gs) {
+      const row = (await readGrant(db as never, g, appId))!;
+      const termsHash = grantTermsHash(grantTermsFromRow({
+        appId: row.app_id, userId: row.user_id, agentId: row.agent_id, workerId: row.worker_id, granteeAppId: row.grantee_app_id,
+        action: row.action, values: row.action_values, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, reason: row.reason,
+      }), GRANT_TERMS_V1);
+      await db.$executeRaw`WITH n AS (SELECT hadron_signing_now() AS t)
+        INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at, selection_id, position_in_selection)
+        SELECT ${newSigningRequestId()}, ${g}, ${row.version}, ${termsHash}, ${tag}, ${requester.id}, n.t, n.t + interval '1 hour', ${selId}, ${position} FROM n`;
+      position += 1;
+    }
+    const p = await prove(selId, admin);
+    expect(p.status).toBe(200);
+    expect(p.json.canSign).toBe(true);
+    expect(p.json.offered).toEqual(gs);
+    const r = await post(selId, 'complete', await signingBody(p, admin), p.cookie);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual(gs.map((grantId) => ({ grantId, outcome: 'ACTIVATED' })));
+    const recs = await db.grantSignature.findMany({ where: { grantId: { in: gs } } });
+    expect(recs).toHaveLength(2);
+    expect(recs.every((x) => x.payloadVersion === tag)).toBe(true);
   });
 });
 
