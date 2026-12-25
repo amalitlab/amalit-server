@@ -28,6 +28,17 @@ describe('reading a version', () => {
     expect(claimFromPatch('')).toBeNull();
     expect(claimFromPatch(undefined)).toBeNull();
   });
+  it('an added comment that quotes the declaration is not a claim', () => {
+    expect(claimFromPatch(`@@ -1,1 +1,2 @@\n context\n+// was: ${line('0.131.0')}`)).toBeNull();
+    expect(claimFromPatch(`@@ -1,1 +1,2 @@\n context\n+ * ${line('0.131.0')}`)).toBeNull();
+    expect(claimFromPatch(`@@ -1,1 +1,2 @@\n context\n+const doc = "${line('0.131.0')}";`)).toBeNull();
+  });
+  it('a comment that quotes the declaration does not hide the real one, in a patch or in a file', () => {
+    expect(claimFromPatch(`@@ -1,1 +1,3 @@\n+// was: ${line('0.999.0')}\n+${line('0.131.0')}`)).toBe('0.131.0');
+    expect(versionFromSource(`// was: ${line('0.999.0')}\n${line('0.130.0')}`)).toBe('0.130.0');
+    expect(versionFromSource(`/*\n * ${line('0.999.0')}\n */\n${line('0.130.0')}`)).toBe('0.130.0');
+    expect(versionFromSource(`// only a comment: ${line('0.999.0')}`)).toBeNull();
+  });
   it('orders versions numerically, not as text', () => {
     expect(compareVersions('0.131.0', '0.130.0')).toBeGreaterThan(0);
     expect(compareVersions('0.9.0', '0.10.0')).toBeLessThan(0);

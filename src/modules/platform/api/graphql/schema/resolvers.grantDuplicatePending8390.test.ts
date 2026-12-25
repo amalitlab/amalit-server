@@ -41,6 +41,7 @@ let sessionId: string;
 let managerKey: string;
 let managerId: string;
 let otherWorkerId: string;
+let kbId: string | undefined;
 
 async function keyFor(userId: string): Promise<string> {
   const k = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
@@ -62,6 +63,11 @@ const input = (over: Record<string, unknown> = {}) => ({
 const asWorker = (over: Record<string, unknown> = {}) => post(workerKey, sessionId, CREATE, { i: input(over) });
 const asManager = (over: Record<string, unknown> = {}) => post(managerKey, null, CREATE, { i: { ...input(over), appRef: w.appId } });
 const rows = () => db.$queryRawUnsafe<any[]>('SELECT * FROM grants ORDER BY created_at');
+/** An App holder takes memory.read (the one shipped action only the App itself holds, #5321): ask for it over a knowledge memory of the org. */
+async function appAsk(): Promise<any> {
+  kbId ??= (await db.memory.create({ data: { id: generateId(), name: 'kb', urn: `${(await db.organization.findUniqueOrThrow({ where: { id: w.orgId } })).urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: w.orgId } as never })).id;
+  return asManager({ holderKind: 'APP', holderRef: w.appId, action: 'memory.read', values: { memory: [kbId] } });
+}
 const mcp = async (over: Record<string, unknown> = {}) => {
   const auth = { userId: managerId, roles: ['READER'], clientId: `user:${managerId}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
   const s = createTestableMcpServer(auth, { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
@@ -70,6 +76,7 @@ const mcp = async (over: Record<string, unknown> = {}) => {
 
 beforeEach(async () => {
   await cleanDb(db);
+  kbId = undefined;
   w = await seedWorld();
   [pubNode, pubNode2] = await seedReadableNodes(w.orgId, 2);
   await upsertPlatformActions(db);
@@ -160,36 +167,61 @@ describe('a second identical ask answers with the existing pending grant and wri
     const withTwin = await asWorker({ values: { entryNode: pubNode }, maxUses: 0 });
     expect(withTwin.errors?.[0]?.extensions?.code).toBe('GRANT_TERMS_INVALID');
     expect(withTwin.errors?.[0]?.message).toBe(noTwin.errors?.[0]?.message);
+    // The whole `extensions` object, not only the code: a refusal that added a field only for a twin (an id, a flag) would be an oracle
+    // too. Only a per-request field (`requestId`, which the formatter adds to internal errors) is left out (#8518 item 4).
+    const stable = (r: any) => { const { requestId: _requestId, ...rest } = r.errors?.[0]?.extensions ?? {}; return rest; };
+    expect(stable(withTwin)).toEqual(stable(noTwin));
     expect(await rows()).toHaveLength(1);
   });
 
-  it('an ask for a non-agent holder takes the grant-ask key: it waits behind a holder of it, then answers', async () => {
-    // The key a worker (or user, or App) holder is serialized on, `grant-ask:<app>:<kind>:<id>`, has no other door, so a pair of asks that
-    // never interleaves would pass without it. Hold the key from another transaction, start the ask, and see it wait on that backend.
-    let release!: () => void;
-    const held = new Promise<void>((r) => { release = r; });
-    let holding!: (pid: number) => void;
-    const holdingP = new Promise<number>((r) => { holding = r; });
-    const blocker = db.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`grant-ask:${w.appId}:worker:${otherWorkerId}`}))`;
-      holding((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
-      await held;
-    }, { timeout: 30_000 });
-    try {
-      const pid = await holdingP;
-      const asked = asManager({ holderRef: otherWorkerId });
-      let waited = false;
-      for (let i = 0; i < 400 && !waited; i++) {
-        await new Promise((r) => setTimeout(r, 25));
-        waited = (await lockWaitersBehind(db, pid)).size > 0;
+  // The key a non-agent holder (a worker or an App; no action this door offers admits a person holder here) is serialized on, `grant-ask:<app>:<kind>:<id>`, has no other door, so a pair of asks
+  // that never interleaves would pass without it. Hold the key from another transaction, start the ask, and see it wait on that backend.
+  // The key literal is copied from create.ts on purpose: renaming it must fail here, not silently split the ask path from the lock (#8518 item 6).
+  for (const kind of ['worker', 'app'] as const) {
+    it(`an ask for a ${kind} holder takes the grant-ask key: it waits behind a holder of it, then answers`, async () => {
+      const holderId = kind === 'worker' ? otherWorkerId : w.appId;
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      let holding!: (pid: number) => void;
+      const holdingP = new Promise<number>((r) => { holding = r; });
+      const blocker = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`grant-ask:${w.appId}:${kind}:${holderId}`}))`;
+        holding((await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid);
+        await held;
+      }, { timeout: 30_000 });
+      let asked: Promise<any> | undefined;
+      try {
+        const pid = await holdingP;
+        asked = kind === 'worker' ? asManager({ holderRef: otherWorkerId }) : appAsk();
+        let waited = false;
+        for (let i = 0; i < 400 && !waited; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+          waited = (await lockWaitersBehind(db, pid)).size > 0;
+        }
+        expect(waited, `the ask waited on the grant-ask key for a ${kind} holder`).toBe(true);
+        expect(await rows()).toHaveLength(0);
+        release();
+        await blocker;
+        const a = await asked;
+        expect(a.errors, JSON.stringify(a)).toBeUndefined();
+      } finally {
+        // A failed waiter check must not leave the ask running behind the next test (#8518 item 3).
+        release();
+        await blocker.catch(() => undefined);
+        if (asked) await Promise.allSettled([asked]);
       }
-      expect(waited, 'the ask waited on the grant-ask key').toBe(true);
-      expect(await rows()).toHaveLength(0);
-      release();
-      await blocker;
-      const a = await asked;
-      expect(a.errors, JSON.stringify(a)).toBeUndefined();
-    } finally { release(); await blocker.catch(() => undefined); }
+      expect(await rows()).toHaveLength(1);
+    });
+  }
+
+  it('an App holder: the repeat answers the first grant, one row (the `app` arm of holderColumn)', async () => {
+    // holderColumn maps each holder kind to its grants column; the twin read uses it. Mapping `app` to another column (user_id) finds no
+    // twin, so the repeat would write a second row: this pins the app arm (#8518 item 8).
+    const a = await appAsk();
+    expect(a.errors, JSON.stringify(a)).toBeUndefined();
+    const b = await appAsk();
+    expect(b.errors, JSON.stringify(b)).toBeUndefined();
+    expect(b.data.createGrant.id).toBe(a.data.createGrant.id);
     expect(await rows()).toHaveLength(1);
   });
 });
@@ -229,6 +261,22 @@ describe('what is not a duplicate', () => {
     expect(b.errors, JSON.stringify(b)).toBeUndefined();
     expect(b.data.createGrant.id).not.toBe(expired);
     expect(await rows()).toHaveLength(3);
+  });
+
+  it('an expired pending row beside a live twin for the SAME holder: the ask answers the live twin (expiry is judged before LIMIT 1)', async () => {
+    // Both rows on ONE holder, the expired one OLDER. Expiry judged after `LIMIT 1` would pick the expired row (the oldest), find it expired,
+    // and answer no twin: the ask would then write a third row instead of returning the live one (#8518 item 9).
+    const expired = await insertGrantUnguarded(w, {
+      user_id: null, worker_id: otherWorkerId, action: 'schedule.create', action_values: { entryNode: pubNode }, requested_by_user_id: managerId,
+      expires_at: raw(`${DB_NOW} - interval '1 hour'`),
+    });
+    const live = await asManager({ holderRef: otherWorkerId });
+    expect(live.errors, JSON.stringify(live)).toBeUndefined();
+    expect(live.data.createGrant.id).not.toBe(expired);
+    const again = await asManager({ holderRef: otherWorkerId });
+    expect(again.errors, JSON.stringify(again)).toBeUndefined();
+    expect(again.data.createGrant.id).toBe(live.data.createGrant.id);
+    expect(await rows()).toHaveLength(2);
   });
 
   it('a SIGNED (active) grant is not pending, so the ask writes a new pending one', async () => {

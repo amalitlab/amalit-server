@@ -116,7 +116,6 @@ table-read-up	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	1
 table-read-up	src/modules/core/api/graphql/schema/resolvers.query.node.ts	1
 table-read-up	src/modules/core/api/graphql/schema/signingKeyUse5815.ts	1
 table-read-up	src/modules/core/controller/operations/cloneMemory.ts	2
-table-read-up	src/modules/core/lib/asset/memoryResolution.ts	1
 table-read-up	src/modules/core/lib/asset/publicLink.ts	2
 table-read-up	src/modules/core/lib/comments/hitLabel.ts	3
 table-read-up	src/modules/core/lib/contentValidationReport.ts	1

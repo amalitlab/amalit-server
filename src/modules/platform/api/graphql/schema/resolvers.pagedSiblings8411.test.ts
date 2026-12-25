@@ -1,0 +1,198 @@
+/**
+ * amalit-server#8411 (follow-ups of #8378 / #8386, #2213 S5, cor:api:120:04): the gaps the S5 seats found in the pages of a
+ * provider tool's rows (`exchangeFoldersPage`, `calendarsPage`, `mcpServerToolsPage`).
+ *
+ * `limit: 0`, a negative limit or offset and the exact-multiple boundary are pinned AS BUILT: they are what the code does,
+ * not a rule the corpus states (cor:api:120:04 names none of them). A repeated key keeps the first and is dropped before
+ * `total` counts, so `total` and the pages agree. The run-tool-name length arm decides `total`, so it is pinned at its edge.
+ * An impersonated caller is refused on the connection surface. A provider that fails, or answers in a shape the tool does
+ * not have, is an error, never an empty page.
+ */
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { MAX_RUN_TOOL_NAME_LENGTH } from '../../../lib/mcpServers.js';
+
+vi.mock('../../../lib/emailClient.js', () => ({
+  runEmailOperation: vi.fn(async () => ({})),
+  deleteToolConnection: vi.fn(async () => {}),
+  createToolConnection: vi.fn(async () => ({})),
+  subscribeToolFolder: vi.fn(async () => ({})),
+}));
+vi.mock('../../../lib/mcpToolClient.js', () => ({
+  listMcpTools: vi.fn(),
+  callMcpTool: vi.fn(),
+}));
+
+import { runEmailOperation } from '../../../lib/emailClient.js';
+import { listMcpTools } from '../../../lib/mcpToolClient.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const Q = resolvers.Query as any;
+
+let owner: { id: string };
+let member: { id: string };
+let orgId: string;
+let mailId: string;
+let calId: string;
+let server: { id: string };
+
+const ctxFor = (userId: string, extra: Partial<Context> = {}) => ({ db, roles: ['READER'], userId, ...extra }) as Context;
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+const folder = (id: string, name = `Folder ${id}`) => ({ id, name, totalCount: 1, unreadCount: 0 });
+const calendar = (id: string, name = `Cal ${id}`) => ({ id, name, description: null, timeZone: 'UTC', isPrimary: false, canEdit: true });
+const tool = (name: string, description = `d ${name}`) => ({ name, description, inputSchema: { type: 'object' } });
+const idOf = (n: number) => `r-${String(n).padStart(3, '0')}`;
+const ids = (page: { items: { id: string }[] }) => page.items.map((i) => i.id);
+
+beforeEach(async () => {
+  vi.mocked(runEmailOperation).mockReset();
+  vi.mocked(runEmailOperation).mockResolvedValue({});
+  vi.mocked(listMcpTools).mockReset();
+  await cleanDb(db);
+  owner = await db.user.create({ data: { id: generateId(), handle: 'pg8own', githubId: 9811, githubUsername: 'pg8own', name: 'Owner' } });
+  member = await db.user.create({ data: { id: generateId(), handle: 'pg8mem', githubId: 9812, githubUsername: 'pg8mem', name: 'Member' } });
+  const org = await db.organization.create({ data: { id: generateId(), name: 'Pg8 Org', urn: 'pg8org.test', createdBy: owner.id } });
+  orgId = org.id;
+  await db.orgMember.createMany({
+    data: [
+      { organizationId: orgId, userId: owner.id, role: 'CONTRIBUTOR' },
+      { organizationId: orgId, userId: member.id, role: 'READER' },
+    ],
+  });
+  const mk = (provider: string, toolId: string, email: string) => db.exchangeConnection.create({
+    data: { organizationId: orgId, userId: owner.id, mailboxEmail: email, provider, toolConnectionId: toolId, createdBy: owner.id },
+  });
+  mailId = (await mk('ms-exchange', 'tool-mail-8', 'o@mail8.example')).id;
+  calId = (await mk('google-cal', 'tool-cal-8', 'o@gcal8.example')).id;
+  server = await db.mcpServer.create({
+    data: { id: generateId(), organizationId: orgId, slug: 'pgsrv', name: 'Pg Srv', url: 'https://mcp.pg8.example/mcp', enabled: true },
+  });
+});
+
+/** The three pages, each set to answer `n` distinct rows in a fixed order. */
+const pages = {
+  folders: {
+    arm: (n: number) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: range(n).map((i) => folder(idOf(i))) }),
+    call: (args: object, ctx = ctxFor(owner.id)) => Q.exchangeFoldersPage({}, { connectionId: mailId, ...args }, ctx),
+  },
+  calendars: {
+    arm: (n: number) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: range(n).map((i) => calendar(idOf(i))) }),
+    call: (args: object, ctx = ctxFor(owner.id)) => Q.calendarsPage({}, { connectionRef: calId, ...args }, ctx),
+  },
+  tools: {
+    arm: (n: number) => vi.mocked(listMcpTools).mockResolvedValue(range(n).map((i) => tool(`t_${String(i).padStart(3, '0')}`))),
+    call: (args: object, ctx = ctxFor(member.id)) => Q.mcpServerToolsPage({}, { ref: server.id, ...args }, ctx),
+  },
+};
+
+describe.each(Object.entries(pages))('%s page: the size arguments, as built', (_name, p) => {
+  it('limit 0 counts only: no items, the total, hasMore true while rows exist', async () => {
+    p.arm(25);
+    expect(await p.call({ limit: 0 })).toEqual({ items: [], total: 25, hasMore: true });
+  });
+
+  it('a negative limit is 0 and a negative offset is 0', async () => {
+    p.arm(25);
+    expect(await p.call({ limit: -5 })).toEqual({ items: [], total: 25, hasMore: true });
+    const first = await p.call({ limit: 5, offset: -3 });
+    expect(first.items).toHaveLength(5);
+    expect(first.hasMore).toBe(true);
+  });
+
+  it('the exact multiple: total 20, limit 10, offset 10 is the last page and hasMore is false', async () => {
+    p.arm(20);
+    const second = await p.call({ limit: 10, offset: 10 });
+    expect(second.items).toHaveLength(10);
+    expect(second.total).toBe(20);
+    expect(second.hasMore).toBe(false);
+    expect((await p.call({ limit: 10, offset: 0 })).hasMore).toBe(true);
+  });
+});
+
+describe.each([
+  ['exchangeFoldersPage', (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ folders: rows }), (a: object) => pages.folders.call(a)],
+  ['calendarsPage', (rows: unknown[]) => vi.mocked(runEmailOperation).mockResolvedValue({ calendars: rows }), (a: object) => pages.calendars.call(a)],
+] as const)('%s: a repeated id', (_name, arm, call) => {
+  it('keeps the first and is dropped before total counts, so the pages and the total agree', async () => {
+    const isCal = _name === 'calendarsPage';
+    const row = (id: string, name: string) => (isCal ? calendar(id, name) : folder(id, name));
+    arm([row('b', 'first b'), row('a', 'only a'), row('b', 'second b'), row('c', 'only c'), row('c', 'second c')]);
+    const all = await call({ limit: 10 });
+    expect(all.total).toBe(3);
+    expect(ids(all)).toEqual(['a', 'b', 'c']);
+    expect(all.hasMore).toBe(false);
+    const kept = all.items[1];
+    expect(isCal ? kept.name : kept.displayName).toBe('first b');
+    const tail = await call({ limit: 2, offset: 2 });
+    expect(ids(tail)).toEqual(['c']);
+    expect(tail.hasMore).toBe(false);
+  });
+});
+
+describe('the order is code-unit order, not a locale collation (one shared comparator)', () => {
+  it('folders by id and tools by name: an upper-case key sorts before a lower-case one', async () => {
+    vi.mocked(runEmailOperation).mockResolvedValue({ folders: [folder('a'), folder('B'), folder('b'), folder('A')] });
+    expect(ids(await pages.folders.call({}))).toEqual(['A', 'B', 'a', 'b']);
+    vi.mocked(listMcpTools).mockResolvedValue([tool('a_x'), tool('B_x'), tool('A_x'), tool('b_x')]);
+    const got = await pages.tools.call({});
+    expect(got.items.map((i: { name: string }) => i.name)).toEqual(['A_x', 'B_x', 'a_x', 'b_x']);
+  });
+});
+
+describe('mcpServerToolsPage: the run-tool-name length arm decides what total counts', () => {
+  it('a name whose slugged run-tool name is exactly the maximum is listed, one more is absent from items and total', async () => {
+    const prefix = `mcp__pgsrv__`;
+    const fits = 'x'.repeat(MAX_RUN_TOOL_NAME_LENGTH - prefix.length);
+    const over = `${fits}y`;
+    expect(`${prefix}${fits}`).toHaveLength(MAX_RUN_TOOL_NAME_LENGTH);
+    vi.mocked(listMcpTools).mockResolvedValue([tool(over), tool('short'), tool(fits)]);
+    const page = await pages.tools.call({});
+    expect(page.total).toBe(2);
+    expect(page.items.map((i: { name: string }) => i.name)).toEqual(['short', fits]);
+    expect(page.items.every((i: { name: string }) => i.name !== over)).toBe(true);
+  });
+});
+
+describe('a provider that fails or answers in a shape the tool does not have is an error, never an empty page', () => {
+  it('folders and calendars: the provider rejects', async () => {
+    vi.mocked(runEmailOperation).mockRejectedValue(new Error('provider down'));
+    await expect(pages.folders.call({})).rejects.toThrow('provider down');
+    await expect(pages.calendars.call({})).rejects.toThrow('provider down');
+  });
+
+  it('folders and calendars: a reply without the list', async () => {
+    vi.mocked(runEmailOperation).mockResolvedValue({});
+    await expect(pages.folders.call({})).rejects.toThrow();
+    await expect(pages.calendars.call({})).rejects.toThrow();
+  });
+
+  it('tools: the upstream list call rejects', async () => {
+    vi.mocked(listMcpTools).mockRejectedValue(new Error('upstream down'));
+    await expect(pages.tools.call({})).rejects.toThrow('upstream down');
+  });
+});
+
+describe('an impersonated caller is refused on the connection surface, as on the old fields', () => {
+  const impersonating = () => ctxFor(owner.id, { impersonation: { sessionId: 's', actorUserId: 'a', orgId, expiresAt: new Date(Date.now() + 3_600_000) } } as Partial<Context>);
+  async function refusal(call: () => Promise<unknown>) {
+    try { await call(); } catch (e) { return (e as Error).message; }
+    return null;
+  }
+
+  it('exchangeFoldersPage answers as exchangeFolders and never reaches the tool', async () => {
+    const old = await refusal(() => Q.exchangeFolders({}, { connectionId: mailId }, impersonating()));
+    expect(old).not.toBeNull();
+    expect(await refusal(() => pages.folders.call({}, impersonating()))).toBe(old);
+    expect(runEmailOperation).not.toHaveBeenCalled();
+  });
+
+  it('calendarsPage answers as calendars and never reaches the tool', async () => {
+    const old = await refusal(() => Q.calendars({}, { connectionRef: calId }, impersonating()));
+    expect(old).not.toBeNull();
+    expect(await refusal(() => pages.calendars.call({}, impersonating()))).toBe(old);
+    expect(runEmailOperation).not.toHaveBeenCalled();
+  });
+});

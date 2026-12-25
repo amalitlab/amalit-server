@@ -16,6 +16,7 @@ import { AmbiguousLegacyUrnError, EncryptedVectorIndexNotAcknowledgedError, Inva
 import { EntityNotFoundError } from '../../../shared/lib/entityRef/entityNotFound.js';
 import { AssetUploadError } from '../../../modules/core/controller/operations/assetUploadError.js';
 import { QueryTooComplexError } from './queryTooComplexError.js';
+import { UrnTextBudgetError } from '../../../shared/lib/urnTextBudget.js';
 import { OwnerLimitReachedError } from '../../../modules/auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../../../modules/core/lib/nodeContentLimit.js';
 import { AuthStoreBusyError, authStoreBusyMessage, normalizeAuthStoreBusyReason } from '../../../modules/auth/lib/authStoreBusy.js';
@@ -73,9 +74,10 @@ export const encryptedVectorIndexNotAcknowledged: ClientErrorMapping = mapping(
 );
 
 // hadron-internal#3 L4: an over-limit operation is the caller's, not a fault. The refusal already carries its fixed
-// text and `extensions` (code, limit, max, http status), so nothing is added.
+// text and `extensions` (code, limit, max, http status), so nothing is added. hadron-internal#115 (QGK = A): a request
+// that makes the server read more URN text than its budget is refused with the same code, `limit: 'urn-text'`.
 export const queryTooComplex: ClientErrorMapping = mapping(
-  (err): err is QueryTooComplexError => err instanceof QueryTooComplexError,
+  (err): err is QueryTooComplexError | UrnTextBudgetError => err instanceof QueryTooComplexError || err instanceof UrnTextBudgetError,
   () => ({}),
   { silenceInSentry: true },
 );

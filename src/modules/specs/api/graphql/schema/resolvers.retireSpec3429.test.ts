@@ -8,7 +8,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
 import { generateDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
@@ -348,15 +348,23 @@ describe('#3429 authoring (acceptance 4)', () => {
   });
 });
 
-/** A transaction held open by test code, standing in for a writer that has taken its locks but not committed. */
+/**
+ * A transaction held open by test code, standing in for a writer that has taken its locks but not committed.
+ * #8535: `blocks()` resolves once a backend waits behind THIS transaction. A count of any lock wait in the database let
+ * an unrelated waiter release a test before the door had reached its lock.
+ */
 async function holding(work: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   let ready!: () => void;
   const readyP = new Promise<void>((r) => { ready = r; });
-  const tx = db.$transaction(async (t) => { await work(t); ready(); await gate; }, { timeout: 30_000 });
+  let pid = 0;
+  const tx = db.$transaction(async (t) => {
+    [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    await work(t); ready(); await gate;
+  }, { timeout: 30_000 });
   await readyP;
-  return { release, done: tx };
+  return { release, done: tx, blocks: () => waitForLockWaitersBlockedBy(db, pid) };
 }
 const stillPending = async (p: Promise<unknown>, ms = 400) => {
   let settled = false;
@@ -374,7 +382,7 @@ describe('#3429 the door waits for a writer that holds its locks (acceptance 3, 
     });
     const door = rescind(x.id);
     const outcome = codeOf(door);
-    try { await waitForLockWaiters(db, 1); } finally { writer.release(); }
+    try { await writer.blocks(); } finally { writer.release(); }
     await writer.done;
     expect(await outcome).toBe('NODE_WRITE_CONFLICT');
   });
@@ -388,7 +396,7 @@ describe('#3429 the door waits for a writer that holds its locks (acceptance 3, 
     });
     const door = rescind(x.id);
     const outcome = codeOf(door);
-    try { await waitForLockWaiters(db, 1); } finally { restore.release(); }
+    try { await restore.blocks(); } finally { restore.release(); }
     await restore.done;
     expect(await outcome).toBe('NODE_WRITE_CONFLICT');
   });
@@ -398,7 +406,7 @@ describe('#3429 the door waits for a writer that holds its locks (acceptance 3, 
     const promo = await holding(async (t) => { await acquireLockSet(t, [{ memoryId: mem.id, loc: 'h:loc:x' }]); });
     const door = rescind(x.id);
     try {
-      await waitForLockWaiters(db, 1);
+      await promo.blocks();
       // The loc key comes BEFORE the row lock (writeNodeCore's order): while the door waits on it, it holds no row lock yet.
       // (writeNodeCore re-takes the key later, so only this probe tells the early key from the late one.)
       await expect(db.$transaction(async (t) => { await t.$queryRaw`SELECT id FROM nodes WHERE id = ${x.id} FOR UPDATE NOWAIT`; })).resolves.toBeUndefined();
@@ -411,7 +419,7 @@ describe('#3429 the door waits for a writer that holds its locks (acceptance 3, 
     // FOR NO KEY UPDATE does not conflict with the insert's own FK key-share, only with assertEdgeSourceWritersById's FOR SHARE.
     const holder = await holding(async (t) => { await t.$queryRaw`SELECT id FROM nodes WHERE id = ${x.id} FOR NO KEY UPDATE`; });
     const writer = resolvers.Mutation.createEdge(null, { sourceRef: x.id, targetRef: y.id, name: 'superseded-by-after' } as never, as(admin.id));
-    try { await waitForLockWaiters(db, 1); } finally { holder.release(); }
+    try { await holder.blocks(); } finally { holder.release(); }
     await holder.done;
     expect(await codeOf(writer)).toBe('NO_ERROR');
   });
@@ -584,7 +592,7 @@ describe('#3429 access lost while the door waits for its locks (blind, unresolve
     const door = retire({ ref: x.id, form: 'RESCIND', expectedRevision: await rev(x.id), reason: 'r', summary: 's' });
     const outcome = codeOf(door);
     try {
-      await waitForLockWaiters(db, 1);
+      await holder.blocks(); // the door itself, past its first access judgement
       await db.orgMember.deleteMany({ where: { userId: admin.id } });
     } finally { holder.release(); }
     await holder.done;

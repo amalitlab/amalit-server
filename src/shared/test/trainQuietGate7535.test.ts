@@ -83,6 +83,9 @@ function registersGlobalSetup(config: string): boolean {
   return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(live);
 }
 
+/** #8524: a whole config around a `test:` body, so the literal fixtures parse as an object literal, not as labels. */
+const vitestConfig = (testBody: string) => `export default defineConfig({\n  test: {\n${testBody}\n  },\n});\n`;
+
 describe('#7535 globalSetup calls the gate', () => {
   const source = readFileSync(new URL('./globalSetup.ts', import.meta.url), 'utf8');
   const at = (needle: RegExp) => {
@@ -103,6 +106,11 @@ describe('#7535 globalSetup calls the gate', () => {
     ['an entry commented out with // inside a multi-line array', false, `  globalSetup: [\n    // './src/shared/test/globalSetup.ts',\n  ],`],
     ['an entry commented out with /* */ inside the array', false, `  globalSetup: [/* './src/shared/test/globalSetup.ts' */],`],
     ['the whole line commented out', false, `  // globalSetup: ['./src/shared/test/globalSetup.ts'],`],
+    // #8524: a comment marker inside a literal, on the line before the live entry, is not a comment. A regex strip would
+    // drop the text from the marker on, and with it the `globalSetup: [` that follows, so these three need the parser.
+    ['a // inside a URL string before the live entry', true, vitestConfig(`    env: { API_URL: 'http://localhost:4000/graphql' }, globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],`)],
+    ['a // inside a regex literal before the live entry', true, vitestConfig(`    server: { deps: { inline: [/^https?:\\/\\//] } }, globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],`)],
+    ['a /* inside a string before the live entry', true, vitestConfig(`    exclude: ['dist/*'], globalSetup: [\n      './src/shared/test/globalSetup.ts',\n    ],\n    include: ['src/**/*.test.ts'],`)],
   ])('a config with %s registers it: %s', (_what, registered, config) => {
     expect(registersGlobalSetup(config)).toBe(registered);
   });

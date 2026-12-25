@@ -7,6 +7,7 @@ import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
@@ -450,7 +451,7 @@ describe('transferMemoryOwnership', () => {
     const preview = await transfer({ ...input, dryRun: true });
     expect(preview).toMatchObject({ canApply: true, applied: false, oldUrn: memory.urn });
     await transfer({ ...input, expectedNewUrn: preview.newUrn });
-    await resolvers.Mutation.deleteUser(null, {}, ctx(owner.id));
+    await resolvers.Mutation.deleteUser(null, {}, { ...ctx(owner.id), ...portalPersonFields(owner.id) });
     expect(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).toMatchObject({
       organizationId: org.id, ownerUserId: null,
       urn: preview.newUrn, legacyUrn: memory.urn,

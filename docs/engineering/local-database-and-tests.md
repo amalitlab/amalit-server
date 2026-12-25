@@ -151,8 +151,8 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # before. Hand check: scripts/test-harness/keep-failed-clone-check.sh. Train runs: merge-train.mjs test --keep-failed-clone.
 #
 # A WHOLE-SUITE `pnpm test` LEAVES OUT THE SLOW TESTS listed in
-# src/shared/test/slowTestList.ts (70 tests of 5-120 s each: rate windows, statement
-# timeouts, large fixtures, migration replays; rules in src/shared/test/slowTests.ts).
+# src/shared/test/slowTestList.ts (74 tests of 3.6-120 s each: rate windows, statement
+# timeouts, large fixtures, migration replays, inner vitest runs; rules in src/shared/test/slowTests.ts).
 # They are reported as skipped, so a green whole-suite run on your machine does
 # not cover them. They run:
 # - when the command names files or directories AS ARGUMENTS (`pnpm test

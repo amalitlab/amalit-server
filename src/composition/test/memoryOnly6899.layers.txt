@@ -73,10 +73,12 @@ use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 GET /core/v1/graphql/schema x1
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use bindRequestId /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use enterRequestWork /^\/core\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i

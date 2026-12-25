@@ -12,6 +12,7 @@ import { attestationRefusalResult } from '../lib/attestationRefusal.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
+import { UrnTextBudgetError } from '../../../shared/lib/urnTextBudget.js';
 import { concealRefEcho, refusalText } from '../../../shared/lib/refEcho.js';
 import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import { EVENT_CODE_REF_RE } from './eventCodeRef.js';
@@ -185,6 +186,16 @@ export function fieldNotDeclaredResult(error: FieldNotDeclaredError) {
 }
 
 /**
+ * hadron-internal#115: the request's URN-text budget, answered with the code every client of the too-complex refusal reads,
+ * its limit and the budget, in the `[code] message` form of the other coded refusals. The HTTP status of the GraphQL form is
+ * left out: an MCP caller has no use for it. Never quotes a URN.
+ */
+function urnTextBudgetResult(error: UrnTextBudgetError) {
+  const { code, limit, max } = error.extensions;
+  return refusalResult(`[${String(code).toLowerCase()}] ${error.message}\nlimit: ${String(limit)}\nmax: ${String(max)}`);
+}
+
+/**
  * The MCP fallback boundary (#1695, #1789). Classify before reading a message/code: a Prisma error may contain
  * arguments, paths and internal ids. A typed domain refusal keeps its wording (and is flagged isError); everything else,
  * including a plain Error however familiar its text, is a fault and returns only the generic envelope.
@@ -203,6 +214,8 @@ export function toolErrorResult(
   if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
   if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
   if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
+  // hadron-internal#115: the request's URN-text budget, answered with its code like the other coded refusals.
+  if (error instanceof UrnTextBudgetError) return urnTextBudgetResult(error);
   if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
   const reservedKey = delegatedJsonKeyReservedResult(error);
   if (reservedKey) return reservedKey;
@@ -245,6 +258,7 @@ export function withToolErrorBoundary(
       if (isContentResolutionLimitError(error)) return resolutionLimitResult(error);
       if (error instanceof OwnerLimitReachedError) return ownerLimitResult(error);
       if (error instanceof NodeContentTooLargeError) return nodeContentLimitResult(error);
+      if (error instanceof UrnTextBudgetError) return urnTextBudgetResult(error); // hadron-internal#115
       if (error instanceof FieldNotDeclaredError) return fieldNotDeclaredResult(error);
       const attestation = attestationRefusalResult(error);
       if (attestation) return attestation;

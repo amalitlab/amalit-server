@@ -25,7 +25,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const VERSION_FILE = 'src/composition/mcp/deploymentInfo.ts';
-const CONST = /export const HADRON_SERVER_VERSION = '(\d+\.\d+\.\d+)'/;
+// Anchored to the start of a line (the `m` flag, for a whole file): a comment or string that quotes the declaration is not it.
+const CONST = /^export const HADRON_SERVER_VERSION = '(\d+\.\d+\.\d+)'/m;
 const PAGE = 100;
 const MAX_PAGES = 30;
 

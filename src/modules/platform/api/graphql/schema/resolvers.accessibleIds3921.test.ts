@@ -154,7 +154,7 @@ describe('#3921 the narrowToAccessible sentinel is gone (cor:acl:120:01)', () =>
 // #6715 (QMT A, QMX A): the MCP function of the same name was left with its null "all" contract here; it is a list now,
 // for the same reason as this one (a null read as "no filter" handed a platform admin every Agent's instructions).
 describe('#3921 + #6715 the MCP function of the same name answers a list too', () => {
-  it.each([['ADMIN'], ['OWNER']] as const)('a live %s gets a materialised list, never null: an organization\'s knowledge memory and an unattached system row, never an Agent\'s instructions; an org ADMIN membership admits them', async role => {
+  it.each([['ADMIN'], ['OWNER']] as const)('a live %s gets a materialised list, never null: an organization\'s knowledge memory, never an Agent\'s instructions or a system row no Agent names; an org ADMIN membership admits the instructions', async role => {
     const caller = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
     const org = await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: `acme-${generateId().toLowerCase()}.example` } });
     const mem = (cls: string, slug: string) => db.memory.create({ data: { id: generateId(), class: cls as never, name: slug, urn: `${org.urn}:${slug}`, organizationId: org.id } });
@@ -163,9 +163,13 @@ describe('#3921 + #6715 the MCP function of the same name answers a list too', (
     const auth = { userId: caller.id, roles: [role] } as unknown as AuthContext;
     const ids = await mcpAccessibleMemoryIds(db, auth);
     expect(Array.isArray(ids)).toBe(true);
-    expect(ids).toEqual(expect.arrayContaining([knowledge.id, unattached.id]));
+    expect(ids).toContain(knowledge.id);
+    // hadron-internal#32: a system row no live Agent names is not in the admin's list, as the record gate has it.
+    expect(ids).not.toContain(unattached.id);
     expect(ids).not.toContain(definition.id);
     await db.orgMember.create({ data: { organizationId: org.id, userId: caller.id, role: 'ADMIN' } });
-    expect(await mcpAccessibleMemoryIds(db, auth)).toContain(definition.id);
+    const withMembership = await mcpAccessibleMemoryIds(db, auth);
+    expect(withMembership).toContain(definition.id);
+    expect(withMembership).not.toContain(unattached.id);
   });
 });

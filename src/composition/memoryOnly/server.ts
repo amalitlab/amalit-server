@@ -58,6 +58,7 @@ import { nodeContentMaxBytes } from '../../modules/core/lib/nodeContentLimit.js'
 import { stopEmbeddingWorkerOutcome } from '../../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../../modules/core/services/embedding/enqueue.js';
 import { readGraphqlAdmissionConfig } from '../api/graphql/admission.js';
+import { readUrnTextBudget } from '../../shared/lib/urnTextBudget.js';
 import { admissionTables, complexityAdmissionPlugin } from '../api/graphql/admissionComplexity.js';
 import { memoryPressurePlugin } from '../api/graphql/memoryPressurePlugin.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
@@ -120,6 +121,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
 
   // The same bounds and boot refusals as the full server: hadron-internal#3 L1-L4, #5009, #5019, #7097, #7098.
   const admission = readGraphqlAdmissionConfig();
+  const urnTextBudget = readUrnTextBudget(); // hadron-internal#115
   loadOwnerDefaultLimits();
   nodeContentMaxBytes();
   slowRequestMs();
@@ -133,6 +135,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // The full server's plugins of `shared`, `auth`, `core` and the composition, in the full server's order.
   const graphqlFrame: GraphqlFrame = {
     admission,
+    urnTextBudget,
     plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, tables), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: memoryOnlySessionStep,
   };

@@ -173,11 +173,6 @@ except('KNOWN-4: an impersonation reaches requireMemoryWriteAccess\'s user path,
   'impersonation at init', 'gql-write=mcp-write', ['imp:padmin>o1-reader'], ['g:o1']);
 except('effectiveAccess does not model the creator-scoped holding read and under-reports it on purpose ("under-reporting ' +
   'a holding owner is the safe direction", memoryGrants)', 'audit-read=gql-read', ['o1-contrib'], ['k:o1:holding']);
-except('#6153 S6: the record of a soft-deleted Agent\'s own system memory is opened by nobody (systemMemoryReadGrants finds no ' +
-  'live Agent, and nothing after that answer runs: no platform-administrator shortcut), so the audit, which asks the same ' +
-  'judge, finds no record (NOT_FOUND); the platform administrator still reads its nodes (gN): #6715 refuses the platform role ' +
-  'only an Agent\'s instructions, a system row a live Agent points at, and this row is nobody\'s',
-  'audit-read=gql-read', ['padmin'], ['sys:agentDel']);
 except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in the group, not in the organization',
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
 except('the record only, through the AppMember fast path of canReadMemoryRecord (#982): an App\'s own member opens an ' +

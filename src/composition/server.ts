@@ -36,6 +36,7 @@ import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
 import { readGraphqlAdmissionConfig } from './api/graphql/admission.js';
+import { readUrnTextBudget, withUrnTextBudget } from '../shared/lib/urnTextBudget.js';
 import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults.js';
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
@@ -222,6 +223,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // hadron-internal#3 L1-L3: fleet-wide bounds on every client-supplied document,
   // read here so a malformed value refuses boot.
   const admission = readGraphqlAdmissionConfig();
+  // hadron-internal#115: the URN text one request may make the server read; a malformed value refuses boot.
+  const urnTextBudget = readUrnTextBudget();
   // #5009: the deployment's default owner limits; a malformed value refuses boot.
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
@@ -243,6 +246,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // is bound, or refused (#3818).
   const graphqlFrame: GraphqlFrame = {
     admission,
+    urnTextBudget,
     plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: { bind: bindPresentedSession, isRefusal: isSessionSupersededError },
   };
@@ -768,7 +772,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // sessionless path; anything else is today's sessionful serving.
   // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
   // call) are written when the response closes. GET opens none (see where the scopes open).
-  app.post('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
+  app.post('/mcp', bindRequestId, enterRequestWork, (_req, _res, next) => withUrnTextBudget(urnTextBudget, next), async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });

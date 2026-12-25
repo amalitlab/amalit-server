@@ -14,9 +14,9 @@
  * ONLY A NEW INSTALLATION WRITES. Each door passes only the agents its act newly installs (judged before its write): an agent that was
  * installed already (by row or by derivation) writes nothing, so an active grant never gets a pending twin from a re-install.
  *
- * DUPLICATES (Q4). On the install path (the one this module writes; Belinda P3-4: the person, worker and run doors don't apply it yet),
- * at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
+ * DUPLICATES (Q4). On the install path (the one this module writes), at most one PENDING grant per (App, holder, action, values): a request that finds one writes nothing and is reported
  * as already pending. An active, ended or withdrawn grant is not a duplicate, so a reinstall writes new pending grants and revives none.
+ * The person, worker, MCP and run doors apply the same rule since amalit-server#8430 (they return the existing pending grant instead of reporting it).
  *
  * NO VALID ACTION (Q5). A free-text request (no action), an action no longer registered, values the action does not accept, or a
  * missing reason gets NO grant and is REPORTED in the result; the node stays as it was. A request with blank values is, today, a

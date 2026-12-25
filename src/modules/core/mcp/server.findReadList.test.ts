@@ -928,6 +928,12 @@ describe('#498 — amalit_find_nodes multi-memory scope', () => {
     await db.node.create({
       data: { id: generateId(), memoryId: sysMem.id, loc: 'sys:z', name: 'Zebraxyz system node', tags: [] },
     });
+    // hadron-internal#32: a system memory is read through its Agent, so the viewer manages one that points at it.
+    await db.orgMember.upsert({
+      where: { organizationId_userId: { organizationId: org.id, userId: fx.admin.id } },
+      create: { organizationId: org.id, userId: fx.admin.id, role: 'ADMIN' }, update: { role: 'ADMIN' },
+    });
+    await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'sys-agent', urn: 'truth-org:sys-agent', visibility: 'ORGANIZATION', systemMemoryId: sysMem.id } });
     const srv = createTestableMcpServer(adminAuth());
     const withAll = await srv.callToolText('amalit_find_nodes', { query: 'zebraxyz', allMemories: true });
     expect(withAll).toContain('sys:z');

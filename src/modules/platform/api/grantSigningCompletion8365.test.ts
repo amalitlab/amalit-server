@@ -2,18 +2,23 @@
  * #8365 item 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:07, :04): the one-grant signing completion, over the real
  * HTTP transport against a real database and a software passkey. (Items 1 and 2 are not cleared; not here.)
  *
+ *  #8417 (QAAV = A, QAAX = all) extends this file: the decline pins and the other rows the issuer rule reads (the last blocks).
+ *
  *  Item 3. The issuer rule is judged under locks at completion, and an owner-role App member is a manager
  *  (cor:acl:140:04), so completion holds the signer's `app_members` row as well as the `org_members` one
  *  (`lockAppManagerMemberships`, as the GraphQL manage doors do): a removal that commits first is seen, and one that
  *  comes later waits for the activation to commit.
  */
 import { createServer as httpServer, type Server } from 'node:http';
+import { ApolloServer } from '@apollo/server';
 import type { AddressInfo } from 'node:net';
 import { Client } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../../../composition/server.js';
+import { resolvers, type Context as GqlContext } from '../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
@@ -22,6 +27,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import { lockAppManagerMemberships } from '../lib/auth/appManagement.js';
+import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { leaveApp } from '../controller/operations/leaveApp.js';
 
 const ORIGIN = 'https://sign.example.test';
@@ -298,6 +304,339 @@ describe('#8365 item 3: lockAppManagerMemberships on an App with no organization
       release();
       await tx;
       await removed;
+    } finally { release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+  });
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// #8417 item 1 (QAAV = A): a decline is exempt from the membership locks. The one-grant decline holds neither row; the selection
+// decline holds them only through the `lockPrefix` it shares with completion (pinned in grantSelectionSigning5001.test.ts).
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('#8417 item 1: the one-grant decline holds neither membership row (exempt, QAAV = A)', () => {
+  it('paused after the grant lock, a removal of the owner-member row and an org demotion do not wait', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    const pause = pauseAfterGrantLock();
+    const done = post(req.id, 'decline', { ceremonyId: p.json.signing.ceremonyId }, p.cookie);
+    const b = await blocker();
+    try {
+      await heldOrEnded(pause, done);
+      // A lock the decline held would make these wait; the timeout turns a wait into a failure, not a hang.
+      await b.c.query(`SET LOCAL lock_timeout = '1500ms'`);
+      await b.c.query(REMOVE_OWNER, [appId, owner.id]);
+      await b.c.query(`UPDATE org_members SET role = 'READER' WHERE organization_id = $1 AND user_id = $2`, [orgId, owner.id]);
+      pause.release();
+      expect((await done).status).toBe(200);
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect(await activatedAt(g)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// #8417 item 2 (QAAX = all): every row the issuer rule reads is held at completion. The table of rows is in issuerRuleRows.ts.
+// Each pin pauses a real completion right after its locks and shows a writer of that row waiting behind it, then that the
+// writer's change lands after the activation; one pin shows the same row changed first refusing the completion.
+// ---------------------------------------------------------------------------------------------------------------------------
+describe('#8417 item 2: completion holds the other rows the issuer rule reads', () => {
+  let orgB: { id: string; urn: string };
+  let memoryB: string;
+  let agentBId: string;
+  let sysMemoryId: string;
+  let sysNodeId: string;
+  let secretId: string;
+
+  beforeEach(async () => {
+    // A second organization the signer ADMINs: its rows decide the issuer rule for memories and Agents the App's own org does not own.
+    const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'gc-orgb', graphName: 'gcb' });
+    orgB = org;
+    memoryB = graph.id;
+    await db.orgMember.create({ data: { organizationId: orgB.id, userId: owner.id, role: 'ADMIN' } });
+    sysMemoryId = (await db.memory.create({ data: { class: 'system', organizationId: orgB.id, name: 'gcb-sys', urn: `${orgB.urn}:gcb-sys` } })).id;
+    agentBId = (await db.agent.create({ data: { organizationId: orgB.id, name: 'gcb-agent', urn: `${orgB.urn}:gcb-agent`, systemMemoryId: sysMemoryId } })).id;
+    sysNodeId = (await createDbNode(db, { loc: 'boot:source', memoryId: sysMemoryId, name: 'source', content: 'x' })).id;
+    secretId = (await db.secret.create({ data: { ownerType: 'app', ownerId: appId, name: 'gc-token', kind: 'revealable' } as never })).id;
+  });
+
+  const NOW = `(clock_timestamp() AT TIME ZONE 'UTC')`;
+  /** A grant of `action` held by the App itself (a NO_WORKER action) or by the worker. */
+  async function insertOf(action: string, values: Record<string, unknown>, holder: 'app' | 'worker'): Promise<string> {
+    const id = generateId();
+    await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, ${holder === 'app' ? 'grantee_app_id' : 'worker_id'}, action, action_values, reason, max_uses, created_at, updated_at)
+      VALUES ($1, $2, ${holder === 'app' ? '$2' : '$3'}, $4, $5::jsonb, 'hold the rows', 3, ${NOW}, ${NOW})`,
+    id, appId, workerId, action, JSON.stringify(values));
+    return id;
+  }
+  const memoryRead = () => insertOf('memory.read', { memory: memoryB }, 'app');
+  const sourceEdit = () => insertOf('bootprompt.source.edit', { sourceNode: sysNodeId }, 'worker');
+  const secretUse = () => insertOf('secret.use', { secret: secretId, 'auto-delete': 'keep', 'binding-prefix': 'https://api.example.test/', 'binding-header': 'Authorization' }, 'app');
+
+  /** Complete `g` paused after its locks; while paused run `statement` from another connection, which must wait on `table`. */
+  async function writerWaitsThenLands(g: string, statement: string, params: unknown[], table: RegExp): Promise<void> {
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    expect(p.json.canSign, `the signer must be able to sign ${JSON.stringify(p.json).slice(0, 600)}`).toBe(true);
+    const pause = pauseAfterGrantLock();
+    const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    const b = await blocker();
+    try {
+      const completionPid = await heldOrEnded(pause, done);
+      const writer = b.c.query(statement, params);
+      writer.catch(() => undefined);
+      expect(await waitingBehind(completionPid, table), `the writer must wait on ${table} while the completion holds the row`).toBe(true);
+      pause.release();
+      expect((await done).status).toBe(200);
+      await writer;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect(await activatedAt(g)).not.toBeNull();
+  }
+
+  describe('memory.read naming a memory of another organization (MEMORY_READ_APPROVER, form b)', () => {
+    it('sanity: the signer completes it', async () => {
+      const g = await memoryRead();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      expect((await post(req.id, 'complete', signingBody(p, owner), p.cookie)).status).toBe(200);
+      expect(await activatedAt(g)).not.toBeNull();
+    });
+    it('completion first: a demotion of the signer in the memory\'s organization waits', async () => {
+      await writerWaitsThenLands(await memoryRead(), `UPDATE org_members SET role = 'READER' WHERE organization_id = $1 AND user_id = $2`, [orgB.id, owner.id], /org_members/);
+    });
+    it('completion first: a change of the named memory\'s row waits', async () => {
+      await writerWaitsThenLands(await memoryRead(), `UPDATE memories SET name = 'renamed' WHERE id = $1`, [memoryB], /memories/);
+    });
+    it('removed first: the completion is refused SIGNER_NOT_ELIGIBLE', async () => {
+      const g = await memoryRead();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      const b = await blocker();
+      try {
+        await b.c.query('DELETE FROM org_members WHERE organization_id = $1 AND user_id = $2', [orgB.id, owner.id]);
+        const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+        expect(await waitingBehind(b.pid, /org_members/), 'the completion must wait on the signer\'s row in the memory\'s organization').toBe(true);
+        await b.c.query('COMMIT');
+        const r = await done;
+        expect([r.status, await r.json()]).toEqual([403, { error: 'SIGNER_NOT_ELIGIBLE' }]);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      expect(await activatedAt(g)).toBeNull();
+    });
+  });
+
+  describe('bootprompt.source.edit naming a node of an Agent\'s system memory in another organization (APP_MANAGER sourceNode)', () => {
+    it('sanity: the signer completes it', async () => {
+      const g = await sourceEdit();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      expect((await post(req.id, 'complete', signingBody(p, owner), p.cookie)).status).toBe(200);
+    });
+    it('completion first: a demotion of the signer in the Agent\'s organization waits', async () => {
+      await writerWaitsThenLands(await sourceEdit(), `UPDATE org_members SET role = 'READER' WHERE organization_id = $1 AND user_id = $2`, [orgB.id, owner.id], /org_members/);
+    });
+    it('completion first: a change of the Agent\'s row waits', async () => {
+      await writerWaitsThenLands(await sourceEdit(), `UPDATE agents SET name = 'renamed' WHERE id = $1`, [agentBId], /agents/);
+    });
+    it('completion first: a change of the system memory\'s row waits', async () => {
+      await writerWaitsThenLands(await sourceEdit(), `UPDATE memories SET name = 'renamed' WHERE id = $1`, [sysMemoryId], /memories/);
+    });
+    it('completion first: a change of the named node\'s row waits', async () => {
+      await writerWaitsThenLands(await sourceEdit(), `UPDATE nodes SET name = 'renamed' WHERE id = $1`, [sysNodeId], /nodes/);
+    });
+  });
+
+  // QA at c4b22668 (Chip): the memory row comes before the node row in every node writer (A -> C -> P -> M -> N, nodeSubtreeMove.ts), so
+  // the completion takes the named node's memory first. A writer holding the memory row and then asking for the node row used to
+  // deadlock with a completion holding the node row and asking for the memory row; the completion now waits, then completes.
+  describe('the node-move door\'s order (memory row, then node row) against a completion', () => {
+    it('the move holding the memory row first: the completion waits behind it, the move takes the node row, and the completion then activates (no 40P01)', async () => {
+      const g = await sourceEdit();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      expect(p.json.canSign).toBe(true);
+      const body = signingBody(p, owner);
+      const [{ deadlocks: before }] = await db.$queryRaw<Array<{ deadlocks: bigint }>>`SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`;
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR NO KEY UPDATE', [sysMemoryId]);
+        const done = post(req.id, 'complete', body, p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the memory row first').toBe(true);
+        // The move's second statement: if the completion already held the node row this would close the cycle.
+        await b.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [sysNodeId]);
+        await b.c.query('COMMIT');
+        expect((await done).status).toBe(200);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      const [{ deadlocks: after }] = await db.$queryRaw<Array<{ deadlocks: bigint }>>`SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`;
+      expect(after - before).toBe(0n);
+      expect(await activatedAt(g)).not.toBeNull();
+    });
+  });
+
+  // BLIND at c4b22668 (Beckett): the one-grant decline shares `locate` with completion, so it must not anchor the other organizations
+  // either (a decline holds none of this, QAAV = A). Another door holding the memory's organization anchor EXCLUSIVE does not make it wait.
+  it('the one-grant decline takes no anchor in the other organization: it does not wait behind an exclusive holder of it', async () => {
+    const g = await sourceEdit();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let held!: () => void;
+    const heldP = new Promise<void>((r) => { held = r; });
+    const holder = db.$transaction(async (t) => { await lockAuthorityAnchors(t, [{ kind: 'org', id: orgB.id }], 'exclusive'); held(); await gate; });
+    holder.catch(() => undefined);
+    try {
+      await heldP;
+      const r = await Promise.race([post(req.id, 'decline', { ceremonyId: p.json.signing.ceremonyId }, p.cookie), new Promise<'waited'>((res) => setTimeout(() => res('waited'), 4000))]);
+      expect(r === 'waited' ? 'waited' : r.status).toBe(200);
+    } finally { release(); await holder; }
+  });
+
+  // #8562 (folded into #8556): the two refusals of `lockIssuerRuleRows`, each reached by a real change between the unlocked naming read
+  // and the locks. The writer holds the row the completion takes FIRST, changes the other, and commits: the completion then reads the
+  // rows as they are under its locks and refuses the ceremony (the uniform 403), the grant stays pending.
+  describe('rows that changed after they were named (the unlocked read) refuse the ceremony', () => {
+    it('a named memory moved to an organization nobody anchored: refused, nothing activated', async () => {
+      const g = await memoryRead();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      const orgC = await db.organization.create({ data: { name: 'gc-orgc', urn: 'gc-orgc.example' } });
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR UPDATE', [memoryB]);
+        const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the named memory\'s row').toBe(true);
+        await b.c.query('UPDATE memories SET organization_id = $2 WHERE id = $1', [memoryB, orgC.id]);
+        await b.c.query('COMMIT');
+        const r = await done;
+        expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      expect(await activatedAt(g)).toBeNull();
+    });
+
+    it('a named node moved to another memory: refused, nothing activated', async () => {
+      const g = await sourceEdit();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR NO KEY UPDATE', [sysMemoryId]);
+        const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the node\'s memory row first').toBe(true);
+        await b.c.query('UPDATE nodes SET memory_id = $2 WHERE id = $1', [sysNodeId, memoryB]);
+        await b.c.query('COMMIT');
+        const r = await done;
+        expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      expect(await activatedAt(g)).toBeNull();
+    });
+  });
+
+  describe('secret.use (SECRET_READ_CLIENT)', () => {
+    it('completion first: a write to the secret\'s row waits', async () => {
+      await writerWaitsThenLands(await secretUse(), `UPDATE secrets SET name = 'renamed' WHERE id = $1`, [secretId], /secrets/);
+    });
+    // #8562 item 3 (BLIND F2): as `secret.reveal` always did, a deleted secret refuses the whole completion of a `secret.use` grant.
+    it('a deleted secret refuses the completion, nothing activated', async () => {
+      const g = await secretUse();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      await db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', secretId);
+      const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+      // The uniform ceremony refusal, not the typed SIGNER_NOT_ELIGIBLE the issuer judgement would give for a missing secret.
+      expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      expect(await activatedAt(g)).toBeNull();
+    });
+  });
+});
+
+// The pure naming the locks follow: what a grant's stored values name for its issuer rule, and when two reads of a grant name the same.
+describe('#8417 item 2: what the issuer rule reads is named from the stored values', () => {
+  it('names the node, the memories and the secret each rule reads, and nothing for a rule that reads only the App', async () => {
+    const { issuerRuleNames } = await import('../lib/signing/issuerRuleRows.js');
+    expect(issuerRuleNames([{ action: 'bootprompt.source.edit', action_values: { sourceNode: 'n1' } }])).toEqual({ nodeIds: ['n1'], memoryIds: [], secretIds: [] });
+    expect(issuerRuleNames([{ action: 'bootprompt.source.edit', action_values: { sourceNode: ['n2', 'n1'] } }]).nodeIds).toEqual(['n1', 'n2']);
+    expect(issuerRuleNames([{ action: 'memory.write', action_values: { memory: ['m2', 'm1'], prefix: '*' } }]).memoryIds).toEqual(['m1', 'm2']);
+    expect(issuerRuleNames([{ action: 'memory.read', action_values: { memory: '*' } }]).memoryIds).toEqual([]);
+    expect(issuerRuleNames([{ action: 'secret.use', action_values: { secret: 's1' } }]).secretIds).toEqual(['s1']);
+    expect(issuerRuleNames([{ action: 'schedule.create', action_values: { entryNode: 'n0', sourceNode: 'n1', memory: 'm1' } }])).toEqual({ nodeIds: [], memoryIds: [], secretIds: [] });
+    expect(issuerRuleNames([{ action: 'no.such.action', action_values: { sourceNode: 'n1' } }])).toEqual({ nodeIds: [], memoryIds: [], secretIds: [] });
+  });
+  it('two reads of a grant name the same inputs only when the action and every named id are equal', async () => {
+    const { sameIssuerInputs } = await import('../lib/signing/issuerRuleRows.js');
+    const a = { action: 'memory.read', action_values: { memory: 'm1' } };
+    expect(sameIssuerInputs(a, { action: 'memory.read', action_values: { memory: 'm1', branch: 'x' } })).toBe(true);
+    expect(sameIssuerInputs(a, { action: 'memory.read', action_values: { memory: 'm2' } })).toBe(false);
+    expect(sameIssuerInputs(a, { action: 'memory.write', action_values: { memory: 'm1' } })).toBe(false);
+  });
+});
+
+// #8417 (George, #8404 BLIND delta): the role change goes through the real GraphQL door, not a raw UPDATE. `ensureAppMember` takes the
+// App anchor SHARED, as the completion does, so the two do not serialize on the anchor: the door's upsert reaches the signer's
+// app_members row, which the paused completion holds FOR SHARE, and waits there.
+describe('#8417: the real ensureAppMember door against a paused completion', () => {
+  it('completion first: the demotion waits on the owner-member row, the grant activates, then the role changes', async () => {
+    const agent = await db.agent.findFirstOrThrow({ where: { name: 'gc-agent' } });
+    await db.agent.update({ where: { id: agent.id }, data: { installationPolicy: { maxMembers: 'unlimited', memberRoles: ['owner', 'guide'] } } });
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const actor = await db.user.create({ data: { handle: 'gc-actor', roles: [] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: actor.id, role: 'ADMIN' } });
+    const gql = new ApolloServer({ typeDefs, resolvers });
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    const pause = pauseAfterGrantLock();
+    const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    try {
+      const completionPid = await heldOrEnded(pause, done);
+      const contextValue = { db, roles: ['READER'], userId: actor.id } as unknown as GqlContext;
+      const demote = gql.executeOperation({
+        query: 'mutation($appRef: ID!, $userRef: ID!, $role: String!) { ensureAppMember(appRef: $appRef, userRef: $userRef, role: $role) { role } }',
+        variables: { appRef: appId, userRef: owner.id, role: 'guide' },
+      }, { contextValue });
+      demote.catch(() => undefined);
+      expect(await waitingOnAppMembers(completionPid), 'the door\'s role change must wait for the completion holding the row').toBe(true);
+      expect(await db.appMember.findFirstOrThrow({ where: { appId, userId: owner.id } })).toMatchObject({ role: 'owner' });
+      pause.release();
+      expect((await done).status).toBe(200);
+      const res = (await demote).body as { kind: 'single'; singleResult: { errors?: unknown[]; data?: { ensureAppMember: { role: string } } } };
+      expect(res.singleResult.errors).toBeUndefined();
+      expect(res.singleResult.data?.ensureAppMember.role).toBe('guide');
+    } finally { pause.release(); await gql.stop(); }
+    expect(await activatedAt(g)).not.toBeNull();
+    expect(await db.appMember.findFirstOrThrow({ where: { appId, userId: owner.id } })).toMatchObject({ role: 'guide' });
+  });
+});
+
+// The null-org helper (George, #8404 BLIND delta): an App with no organization whose owner is the signer. The holder's backend pid is
+// read inside the transaction and RACED against the transaction itself, so a transaction that fails before it reports its pid fails
+// here with its own error instead of hanging the pin.
+describe('#8417: lockAppManagerMemberships on an organization-less App owned by the signer', () => {
+  it('holds the signer\'s app_members row and reads no org_members row', async () => {
+    const userApp = await db.app.create({ data: { ownerUserId: owner.id, name: 'gc-user-app', urn: `user:${owner.id}:gc-user-app` } });
+    await db.appMember.create({ data: { appId: userApp.id, userId: owner.id, role: 'owner' } });
+    const b = await blocker();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let pid!: (n: number) => void;
+    const pidP = new Promise<number>((r) => { pid = r; });
+    const tx = db.$transaction(async (t) => {
+      await lockAppManagerMemberships(t, owner.id, { id: userApp.id, organizationId: null, ownerUserId: owner.id });
+      pid((await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
+      await gate;
+    });
+    tx.catch(() => undefined);
+    try {
+      const holder = await Promise.race([pidP, tx.then((): never => { throw new Error('the transaction ended before it reported its pid'); })]);
+      await b.c.query(`SET LOCAL lock_timeout = '1500ms'`);
+      // The signer's org row (in the other organization) is free: no org lock was taken for an App with none.
+      await b.c.query(`UPDATE org_members SET role = 'CONTRIBUTOR' WHERE organization_id = $1 AND user_id = $2`, [orgId, owner.id]);
+      const removed = b.c.query(REMOVE_OWNER, [userApp.id, owner.id]);
+      removed.catch(() => undefined);
+      expect(await waitingOnAppMembers(holder), 'the app_members row must be held').toBe(true);
+      release();
+      await tx;
+      await removed.catch(() => undefined);
     } finally { release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
   });
 });

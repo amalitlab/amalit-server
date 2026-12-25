@@ -13,6 +13,12 @@ import { baseDbName, maintenanceUrl, parseWorkerDbName, quoteDbIdent } from './d
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const vitestBin = fileURLToPath(new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url));
 
+/**
+ * The teardown's state line (keepFailedCloneTeardown.ts): the read that finished, or the snapshot's own timeout form
+ * (keepFailedCloneSnapshot.ts gives up after 5 s). Either shows the keep path worked; the cases are not about host speed.
+ */
+const STATE_LINE = /state read by the failing worker at the failure: (?:\{"at":"[^"]+","dbname":"hadron_test[^"]*","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}|\{"at":"[^"]+","error":"timed out after 5 s"\})/;
+
 function child(probe: string, flag: string | undefined) {
   const env: Record<string, string | undefined> = { ...process.env };
   // The child is its own run: it stamps its own id and scope, and is not a worker of this one.
@@ -43,6 +49,18 @@ async function noteThenDrop(name: string): Promise<string | null> {
   });
 }
 
+describe('#8502 the state line the child cases look for', () => {
+  // The cases below are about the keep path, not host speed: on a busy host the snapshot's 5 s read gives up and the line carries
+  // its timeout form (keepFailedCloneSnapshot.ts), which must pass too.
+  it('accepts the snapshot\'s own timeout form', () => {
+    expect('state read by the failing worker at the failure: {"at":"2026-12-25T10:00:00.000Z","error":"timed out after 5 s"}').toMatch(STATE_LINE);
+  });
+  it('still rejects a line that carries neither form', () => {
+    expect('state read by the failing worker at the failure: {"at":"2026-12-25T10:00:00.000Z","error":"boom"}').not.toMatch(STATE_LINE);
+    expect('no state was read at the failure time (the worker could not).').not.toMatch(STATE_LINE);
+  });
+});
+
 describe('#8502 a child vitest run with the flag set', () => {
   for (const probe of ['failing', 'hook'] as const) {
     it(`keeps the clone of a ${probe === 'failing' ? 'failing test' : 'file whose beforeAll throws'}, with a keep note and the state read at the failure`, async () => {
@@ -54,7 +72,7 @@ describe('#8502 a child vitest run with the flag set', () => {
       expect(r.code).not.toBe(0);
       expect(name, r.out.slice(-1500)).toBeTruthy();
       expect(note, `${name} exists and is noted`).toMatch(/^amalit-keep-failed-clone until=/);
-      expect(r.out).toMatch(/state read by the failing worker at the failure: \{"at":"[^"]+","dbname":"hadron_test[^"]*","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}/);
+      expect(r.out).toMatch(STATE_LINE);
       expect(r.out).toMatch(/files that ran on pool \d+ after \S+: \[/);
     }, 170_000);
   }

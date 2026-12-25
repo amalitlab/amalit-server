@@ -1,7 +1,7 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -215,7 +215,10 @@ describe('#1162 never-referenced repair', () => {
     let locked!: () => void;
     const lockedPromise = new Promise<void>((resolve) => { locked = resolve; });
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
+    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
       locked();
       await releasePromise;
@@ -223,7 +226,7 @@ describe('#1162 never-referenced repair', () => {
     await lockedPromise;
     const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
     try {
-      await waitForLockWaiters(db as any);
+      await waitForLockWaitersBlockedBy(db as any, holderPid);
       await db.node.create({ data: {
         id: generateId(), memoryId: otherMemoryId, loc: 'first-reference', name: 'First work',
         createdByWorkerId: worker.id,
@@ -297,14 +300,17 @@ describe('#1162 never-referenced repair', () => {
       let locked!: () => void;
       const ready = new Promise<void>((resolve) => { locked = resolve; });
       const done = new Promise<void>((resolve) => { release = resolve; });
+      let holderPid = 0;
       const holder = db.$transaction(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        holderPid = pid;
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
         locked(); await done;
       }, { timeout: 20_000 });
       await ready;
       const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
       try {
-        await waitForLockWaiters(db as any);
+        await waitForLockWaitersBlockedBy(db as any, holderPid);
         if (kind === 'bind') {
           await db.session.create({ data: { id: generateId(), appId, workerId: worker.id } });
         } else {

@@ -23,6 +23,7 @@ import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readGraphqlAdmissionConfig } from '../api/graphql/admission.js';
+import { DEFAULT_URN_TEXT_BUDGET } from '../../shared/lib/urnTextBudget.js';
 import { mountRequestFrame } from '../frame/requestFrame.js';
 import { mountGraphqlEndpoint, type SessionStep } from '../frame/graphqlEndpoint.js';
 import { mountFaultTail } from '../frame/faultTail.js';
@@ -130,7 +131,7 @@ async function frameServer(sessionStep: SessionStep, plugins: () => ApolloServer
   await mountGraphqlEndpoint(app, '/graphql', {
     typeDefs: 'type Query { refused: Boolean }',
     resolvers: { Query: { refused: (_: unknown, __: unknown, ctx: { sessionBindingRefused?: boolean }) => ctx.sessionBindingRefused === true } },
-  }, { admission: readGraphqlAdmissionConfig({}), plugins, sessionStep });
+  }, { admission: readGraphqlAdmissionConfig({}), urnTextBudget: DEFAULT_URN_TEXT_BUDGET, plugins, sessionStep });
   app.get('/fails', () => { throw new Error('teapot'); });
   mountFaultTail(app, { responders: [(res, error) => (error as Error).message === 'teapot' && (res.status(418).json({ code: 'TEAPOT' }), true)] });
   const server: Server = await new Promise((done) => { const s = app.listen(0, () => done(s)); });
@@ -154,7 +155,7 @@ describe('#6899 PR 2: the frame runs the plugins and the session step it is give
       return [plugin];
     };
     const step: SessionStep = { bind: async () => {}, isRefusal: (_error): _error is GraphQLError => false };
-    const frame = { admission: readGraphqlAdmissionConfig({}), plugins, sessionStep: step };
+    const frame = { admission: readGraphqlAdmissionConfig({}), urnTextBudget: DEFAULT_URN_TEXT_BUDGET, plugins, sessionStep: step };
     const schema = { typeDefs: 'type Query { ok: Boolean }', resolvers: { Query: { ok: () => true } } };
     const app = express();
     mountRequestFrame(app, { modules: [] });

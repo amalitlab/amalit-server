@@ -61,11 +61,15 @@ const reasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) =
   (page.wakes.find((w) => w.workerId === workerId)?.wake.reasons ?? []) as Array<{ kind: string; eventId?: string; event?: string; taskId?: string; chainIndex?: number }>;
 const alarmReasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) => reasonsOf(page, workerId).filter((r) => r.kind === 'TASK' && r.event === 'ALARM');
 
+/** #6576: a ticker's name and slug are unique within its App; the last four hex characters of a UUIDv7 are random, so two tickers of one test collided about 1 time in 65536, so they count instead. The App is recreated in `beforeEach` (cleanDb), and the counter only rises in the process, so a name never repeats within an App. */
+let fixtureSeq = 0;
+
 /** A ticker whose only reasons are the given ones, past its first tick, with Liam subscribed from `since`. */
 async function subscribed(reasons: string[], opts: { worker?: { id: string }; since?: Date; enabled?: boolean; anchorAt?: Date } = {}) {
+  fixtureSeq += 1;
   const ticker = await db.ticker.create({
     data: {
-      id: generateId(), tickCode: 'tick.fixture', appId: app.id, ownerUserId: manager.id, name: `Alarms ${generateId().slice(-4)}`, slug: `alarms-${generateId().slice(-5)}`,
+      id: generateId(), tickCode: 'tick.fixture', appId: app.id, ownerUserId: manager.id, name: `Alarms ${fixtureSeq}`, slug: `alarms-${fixtureSeq}`,
       cadenceSeconds: 600, anchorAt: opts.anchorAt ?? new Date(Date.now() - 3600_000), reasons, enabled: opts.enabled ?? true,
     },
   });

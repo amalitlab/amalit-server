@@ -66,8 +66,10 @@ beforeEach(async () => {
 });
 afterEach(() => post.mockRestore());
 
+/** #6576: a short random slice of an id can repeat within a test (names are unique per App, ignoring case), so a counter names them. */
+let nameSeq = 0;
 const createTicker = (input: Record<string, unknown> = {}) =>
-  M.createTicker({}, { appRef: app.id, input: { name: `T ${generateId().slice(-5)}`, cadenceSeconds: 600, ...input } }, ctx(admin.id));
+  M.createTicker({}, { appRef: app.id, input: { name: `T ${++nameSeq}`, cadenceSeconds: 600, ...input } }, ctx(admin.id));
 const updateTicker = (ref: string, input: Record<string, unknown>) => M.updateTicker({}, { ref, input }, ctx(admin.id));
 const stored = async (id: string) => (await db.ticker.findUniqueOrThrow({ where: { id } })).reasons;
 const KINDS = ALARM_EVENT_TYPES.filter((t) => t !== 'team.dark');
@@ -186,7 +188,7 @@ describe('adding an alarm reason is a wider edit (cor:agt:080:20; Rook SEC10 P3-
 
 describe('Agent ticker templates', () => {
   const createT = (input: Record<string, unknown>) =>
-    M.createAgentTickerTemplate({}, { agentRef: teamAgent.id, input: { name: `Tpl ${generateId().slice(-5)}`, cadenceSeconds: 600, ...input } }, ctx(admin.id));
+    M.createAgentTickerTemplate({}, { agentRef: teamAgent.id, input: { name: `Tpl ${++nameSeq}`, cadenceSeconds: 600, ...input } }, ctx(admin.id));
   const updateT = (t: { id: string; revision: number }, input: Record<string, unknown>) =>
     M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision: t.revision, input }, ctx(admin.id));
 

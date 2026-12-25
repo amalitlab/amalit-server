@@ -82,10 +82,10 @@ test('up with an open stdin pipe gets past incus launch instead of hanging', { t
 test('no incus call on the up path inherits the caller\'s stdin', { timeout: HANG_MS + 10_000 }, async t => {
   const s = setup(t);
   await upWithOpenStdin(s);
-  const consuming = s.calls().filter(c => / incus (launch|exec|file push) /.test(c));
+  const consuming = s.calls().filter(c => / incus (info|launch|exec|file push) /.test(c));
   // The calls this run must make, private env file included, so a skipped one
   // cannot pass by absence.
-  for (const re of [/ incus launch /, / incus file push \S+ hadron-e2e-stdin6069\/opt\/hadron-source\.tar/,
+  for (const re of [/ incus info hadron-e2e-stdin6069$/, / incus launch /, / incus file push \S+ hadron-e2e-stdin6069\/opt\/hadron-source\.tar/,
     / incus exec \S+ -- sh -c mkdir -p \/opt\/hadron/, / incus exec \S+ -- docker info/, / incus exec \S+ -- getent hosts /, / incus exec \S+ -- sh -c grep -q "\^nameserver /,
     / incus exec \S+ -- install -d -m 700 /, / incus file push --mode 600 /, / docker compose .* config --quiet/,
     / docker compose .* up --build /, / incus exec \S+ -- ip -4 /]) {

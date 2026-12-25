@@ -1682,7 +1682,9 @@ describe('#1357 round 6 (@copilot, PR #1357)', () => {
     });
     const r = await gql(adminKey, SET_ROLE, { g: agentId, m: sys.id, r: 'read-write' });
     expect(r.errors).toHaveLength(1);
-    expect(r.errors![0]!.message).toContain('system memories can only be attached');
+    // hadron-internal#32: the platform role does not read a system memory no live Agent names, so the shared memory gate
+    // answers first, as for a memory that does not exist.
+    expect(r.errors![0]!.message).toContain('MEMORY_NOT_FOUND');
     expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: item.id } })).role).toBe('read');
   });
 

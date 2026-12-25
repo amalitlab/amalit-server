@@ -21,3 +21,26 @@ export function pageArgs(args: { limit?: number | null; offset?: number | null }
 export function pageEnvelope<T>(items: T[], total: number, skip: number) {
   return { items, total, hasMore: skip + items.length < total };
 }
+
+/** Code-unit order, never a locale collation: the same order in every process and every locale. */
+export function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * A page of rows a provider tool or an upstream server returned (#8411, #8378): the rows keyed by a string that is meant to be
+ * unique, a duplicate key dropped BEFORE anything is counted so `total` and the pages agree, then ordered by that key in
+ * code-unit order, then sliced. The tool's own order can differ between two calls and each page request makes a fresh call,
+ * so the kept row of a duplicate is the first in THIS request's order: when the tool repeats a key with different content, which
+ * copy is served can differ between two requests. A tool that keeps its keys unique is unaffected.
+ */
+export function pageOfKeyedRows<T>(rows: readonly T[], keyOf: (row: T) => string, args: { limit?: number | null; offset?: number | null }) {
+  const byKey = new Map<string, T>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (!byKey.has(key)) byKey.set(key, row);
+  }
+  const ordered = [...byKey.entries()].sort(([a], [b]) => compareCodeUnits(a, b)).map(([, row]) => row);
+  const { take, skip } = pageArgs(args);
+  return pageEnvelope(ordered.slice(skip, skip + take), ordered.length, skip);
+}

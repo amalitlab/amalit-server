@@ -14,7 +14,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { assertRoleWritersForNodes, RoleWriterLevelError } from '../../../lib/nodeRoleWriters.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 // Pass-through spy on the bulk writer-level check, so a test can tell that a door CALLED it (blind review, #4613): with the
 // OWNER level built, no supported level separates a managing caller from the extraction gate, so the call itself is the pin.
@@ -352,14 +352,17 @@ describe('races (acceptance 3): the write is judged on the committed rulebook an
     const holding = new Promise<void>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
+    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await lockMemoryConfigExclusive(tx, memoryId);
       held();
       await gate;
     }, { timeout: 15_000 });
     await holding;
     const pending = code(update(admin, 'p1', { content: 'by a revoked admin' }));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: orgId, userId: admin.id } },
       data: { role: 'CONTRIBUTOR' },

@@ -65,9 +65,10 @@ export async function requireEmailConnection(
   // below authorizes on `ctx.userId === connection.userId`, and its own
   // comment records the intended boundary: "org admins included → denied".
   // Under impersonation ctx.userId IS the owner, which would inverted that
-  // denial into permission across nine read surfaces (exchangeMessages,
+  // denial into permission across eleven read surfaces (exchangeMessages,
   // exchangeFolders, calendars, calendarEvents, calendarEvent,
-  // calendarSchedule, driveFiles, driveFile, driveFileExport) — an org admin
+  // calendarSchedule, driveFiles, driveFile, driveFileExport, and the two Page siblings that read through the same gate,
+  // exchangeFoldersPage and calendarsPage; #8411) — an org admin
   // reading an employee's private mail, calendar, and Drive exports. A
   // blanket deny is correct: no impersonated operation on this surface is
   // in-scope, so there is no per-operation carve-out to make.

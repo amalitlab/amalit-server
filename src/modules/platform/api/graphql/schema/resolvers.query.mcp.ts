@@ -7,7 +7,8 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isOrgMemberOrAdmin, pageArgs, pageEnvelope, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isOrgMemberOrAdmin, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageOfKeyedRows } from '../../../../../shared/api/graphql/pageBounds.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { listMcpTools } from '../../../lib/mcpToolClient.js';
 import {
@@ -108,8 +109,8 @@ export const mcpQueries = {
    * the tool is called and before anything is counted: null for a missing server and for a non-member alike, then the
    * typed MCP_SERVER_DISABLED for a member of a disabled server (so a non-member learns nothing about `enabled`).
    * `total` counts the ADMISSIBLE tools only (allowlist, name grammar, length: what a run can call), so it discloses
-   * nothing about upstream tools a run cannot see. A duplicate upstream name keeps the first and drops the rest before
-   * counting; the page is ordered by `name`, because the upstream order can differ between two calls and each page request
+   * nothing about upstream tools a run cannot see. A duplicate upstream name keeps the first in this request's upstream order and drops the rest before
+   * counting (a server that repeats a name with different content can serve either copy on two requests); the page is ordered by `name`, because the upstream order can differ between two calls and each page request
    * makes a fresh one. A page past the end is an empty page, not null.
    */
   mcpServerToolsPage: async (
@@ -119,10 +120,6 @@ export const mcpQueries = {
   ) => {
     const tools = await readAdmissibleMcpTools(ctx, args.ref);
     if (!tools) return null;
-    const seen = new Set<string>();
-    const unique = tools.filter((t) => (seen.has(t.name) ? false : (seen.add(t.name), true)));
-    unique.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const { take, skip } = pageArgs(args);
-    return pageEnvelope(unique.slice(skip, skip + take), unique.length, skip);
+    return pageOfKeyedRows(tools, (t) => t.name, args);
   },
 };

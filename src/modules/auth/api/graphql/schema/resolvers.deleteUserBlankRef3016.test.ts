@@ -15,6 +15,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { portalPersonFields } from '../../../test/portalPerson.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const BLANK_REFS: Array<[string, string]> = [
@@ -40,8 +41,9 @@ async function makeUser(roles: ('ADMIN' | 'OWNER' | 'READER')[] = ['READER']) {
   });
 }
 
+/** A person on a fresh portal sign-in, the caller deleteUser accepts (hadron-internal#29), so the blank-ref check is reached. */
 function userCtx(user: { id: string; roles: string[] }): Context {
-  return { workerCredential: null, db, userId: user.id, roles: user.roles as Context['roles'] };
+  return { workerCredential: null, db, userId: user.id, roles: user.roles as Context['roles'], ...portalPersonFields(user.id) };
 }
 
 type DeleteArgs = { userRef?: string | null; reason?: string | null };

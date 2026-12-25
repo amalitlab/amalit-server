@@ -63,12 +63,18 @@ describe('#8502 test --keep-failed-clone', () => {
   // The hops between the two ends (LOCAL review of #8503): each one, removed, makes `merge-train test --keep-failed-clone` do nothing.
   // Kills: merge-train.mjs `main` not forwarding the option to merge-train-test.mjs.
   it('main forwards it to the test script, and only when given', () => {
+    // The call to the test script, found by its argument, never by position: a call made before it (a probe) must not stand in for it.
+    const testScriptArgs = (run: ReturnType<typeof vi.fn>): string[] => {
+      const call = (run.mock.calls as unknown as [string, string[]][]).find(([, args]) => args.some((a) => a.endsWith('merge-train-test.mjs')));
+      expect(call, 'main made no call to merge-train-test.mjs').toBeDefined();
+      return call![1];
+    };
     const run = vi.fn(() => ({ code: 0, stdout: '', stderr: '' }));
     main(['test', '--worktree', '/w', '--operator', 'x', '--keep-failed-clone'], { run, out: vi.fn(), err: vi.fn() });
-    expect((run.mock.calls[0] as unknown as [string, string[]])[1]).toContain('--keep-failed-clone');
+    expect(testScriptArgs(run)).toContain('--keep-failed-clone');
     const without = vi.fn(() => ({ code: 0, stdout: '', stderr: '' }));
     main(['test', '--worktree', '/w', '--operator', 'x'], { run: without, out: vi.fn(), err: vi.fn() });
-    expect((without.mock.calls[0] as unknown as [string, string[]])[1]).not.toContain('--keep-failed-clone');
+    expect(testScriptArgs(without)).not.toContain('--keep-failed-clone');
   });
   // Kills: merge-train-test.mjs's own command line not accepting the option (it would answer "unknown or incomplete argument").
   it('the test script accepts it on its own command line', () => {

@@ -37,6 +37,7 @@ import { enterRequestWork, stableCode } from '../../shared/lib/telemetry/request
 import { noteCaller, noteSessionRefused, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { querySourceCap, type GraphqlAdmissionConfig } from '../api/graphql/admission.js';
+import { withUrnTextBudget } from '../../shared/lib/urnTextBudget.js';
 
 /** What Apollo takes as a resolver map for a schema given as text. */
 export type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Context>['resolvers']>;
@@ -58,6 +59,8 @@ export interface SessionStep {
 export interface GraphqlFrame {
   /** hadron-internal#3 L1-L3: the bounds on every client-supplied document. */
   readonly admission: GraphqlAdmissionConfig;
+  /** hadron-internal#115 (QGK = A): the URN text one request may make the server read, in UTF-16 code units. */
+  readonly urnTextBudget: number;
   /**
    * Apollo's plugins, in the order they run, built afresh for each endpoint: the frame calls this once per Apollo
    * instance, because a plugin may keep the state of the one instance it serves (memoryPressurePlugin's sampling timer,
@@ -135,7 +138,7 @@ export async function mountGraphqlEndpoint(
   app: Express,
   path: string,
   { typeDefs, resolvers: deploymentResolvers }: { typeDefs: string; resolvers: GraphqlResolvers },
-  { admission, plugins, sessionStep }: GraphqlFrame,
+  { admission, urnTextBudget, plugins, sessionStep }: GraphqlFrame,
 ): Promise<void> {
   const apollo = new ApolloServer({
     // #3021: shutdown belongs to src/index.ts. Apollo's default handler runs stop() and then re-raises the
@@ -223,6 +226,8 @@ export async function mountGraphqlEndpoint(
     // #7097: back into the request's work scope (opened before the body parser), so the context builder's own reads
     // count; one line per request is written when the response closes.
     enterRequestWork,
+    // hadron-internal#115: the request's budget for URN text, opened here, after the body parser, like the stores below it.
+    (_req, _res, next) => withUrnTextBudget(urnTextBudget, next),
     (_req, _res, next) => requestKeyStorage.run(new Map(), next),
     (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
     (_req, _res, next) => requestOperationKeyStorage.run({}, next),

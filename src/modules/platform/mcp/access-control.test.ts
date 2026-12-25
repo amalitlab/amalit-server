@@ -598,7 +598,7 @@ describe('getAccessibleMemoryIds', () => {
 
   // #6715 (QMT A, QMX A): the null "all" marker handed a platform admin every Agent's instructions on each surface that
   // read it as "no filter". The admin's set is now a list, each row judged by the row gate.
-  it.each([['ADMIN'], ['OWNER']] as const)('returns a list, not null, for a platform %s: the organization\'s rows and an unattached system row, never an Agent\'s instructions or another person\'s memory; an org ADMIN membership admits the instructions', async (role) => {
+  it.each([['ADMIN'], ['OWNER']] as const)('returns a list, not null, for a platform %s: the organization\'s rows, never an Agent\'s instructions, a system row no Agent names or another person\'s memory; an org ADMIN membership admits the instructions', async (role) => {
     const caller = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
     const other = await db.user.create({ data: { id: generateId(), name: 'someone-else' } });
     const definition = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'def', urn: `${orgId}:def-6715`, organizationId: orgId } });
@@ -609,14 +609,18 @@ describe('getAccessibleMemoryIds', () => {
 
     const ids = await getAccessibleMemoryIds(db, auth);
     expect(Array.isArray(ids)).toBe(true);
-    expect(ids).toEqual(expect.arrayContaining([knowledgeMemoryId, systemMemoryId, unattached.id]));
+    expect(ids).toEqual(expect.arrayContaining([knowledgeMemoryId, systemMemoryId]));
+    // hadron-internal#32: a system row no live Agent names is not in the admin's list, as the record gate has it.
+    expect(ids).not.toContain(unattached.id);
     expect(ids).not.toContain(definition.id);
     expect(ids).not.toContain(personal.id);
     const readable = await filterReadableMemoryIds(db, auth, ids);
     expect(ids.every((id) => readable.has(id))).toBe(true);
 
     await db.orgMember.create({ data: { organizationId: orgId, userId: caller.id, role: 'ADMIN' } });
-    expect(await getAccessibleMemoryIds(db, auth)).toContain(definition.id);
+    const withMembership = await getAccessibleMemoryIds(db, auth);
+    expect(withMembership).toContain(definition.id);
+    expect(withMembership).not.toContain(unattached.id);
   });
 
   it('returns an empty array when no principal is set', async () => {
