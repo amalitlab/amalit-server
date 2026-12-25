@@ -10922,7 +10922,7 @@ const restTypeDefs = `#graphql
 
     This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
     the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to
-    hrn:node:hadronmemory.com:specs:cor:agt:020's "No engagement lease or lock" (QABL, Holger 2026-12-24): derived from activity, no stored lease, always
+    hrn:node:hadronmemory.com:specs:cor:agt:020's "No engagement lease or lock" (an exception the owner decided): derived from activity, no stored lease, always
     overridable. Four failure modes: (a) a crashed driver host holds other hosts out for up to one live window, and force
     is the way through; (b) the host is self-reported: copied state that copies the host value looks like the same host,
     and this is not a security boundary; (c) not closed here: copied state with the same credentials, or two operators
