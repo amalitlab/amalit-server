@@ -35,6 +35,16 @@ export function assertUserRefShape(ref: string): void {
   if (!isIdFunc(ref)) assertFullyQualifiedUrn(ref, 'user');
 }
 
+/**
+ * {@link assertUserRefShape} for a reference that may also be an EMAIL (see `resolveUserRefOrEmail`): an email names a
+ * person and has no URN shape to check, but the characters no stored value can contain are refused for it too, before
+ * any lookup, or the database would answer with a driver fault.
+ */
+export function assertUserRefOrEmailShape(ref: string): void {
+  if (refHasUnstorableChars(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
+  if (!isEmailUserRef(ref)) assertUserRefShape(ref);
+}
+
 export async function resolveUserRef(
   db: Pick<PrismaClient, 'user'>,
   ref: string,
