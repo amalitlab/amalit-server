@@ -5,7 +5,7 @@
  * Pins, per the gate (Xan) and the spec FIT (Vera, AT0.17875.1):
  *   - a set larger than the page returns `limit` rows, the real `total` and `hasMore`; the rest follows at the next offset;
  *   - the rows page AFTER the name dedup (innermost owner wins), in `name` order, with no name repeated or lost;
- *   - one test per refusal path, each answering as the old field does (code AND message) before anything is counted:
+ *   - one test per refusal path, each answering as the old field does (code AND message):
  *     unreadable App (also before an unknown agentRef is resolved), uninstalled Agent (answers as no such Agent, #1946), no caller;
  *   - a non-manager row is masked INSIDE a page (`params`, `apiKeyPreview` null) and still counted in `total`;
  *   - the default size is `PAGE_ARGS_DEFAULT`, a limit over `PAGE_ARGS_MAX` is clamped, no `after` argument exists;
@@ -49,8 +49,11 @@ async function refusal(field: 'resolveAiServiceConfigs' | 'resolveAiServiceConfi
     { contextValue: c },
   );
   if (res.body.kind !== 'single') throw new Error('unexpected');
-  const error = res.body.singleResult.errors?.[0];
-  if (!error) return null;
+  const errors = res.body.singleResult.errors;
+  if (!errors) return null;
+  // Exactly one error: a second one would be hidden by reading only the first.
+  if (errors.length !== 1) throw new Error(`expected exactly one error, got ${errors.length}: ${JSON.stringify(errors.map((e) => e.message))}`);
+  const error = errors[0];
   const { requestId: _request, stacktrace: _stack, ...extensions } = error.extensions ?? {};
   return { message: error.message, ...extensions } as { message: string; code?: unknown } & Record<string, unknown>;
 }
@@ -167,9 +170,9 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
     const ref = agentUrn('other'), nobody = agentUrn('nobody');
     const [old, page] = await both({ appRef: app.id, agentRef: ref }, ctx(member.id));
     const unknown = await refusal('resolveAiServiceConfigsPage', { appRef: app.id, agentRef: nobody }, ctx(member.id));
-    const masked = (a: typeof page, r: string) => a && { ...a, message: a.message.split(r).join('<ref>') };
+    const scrubbed = (a: typeof page, r: string) => a && { ...a, message: a.message.split(r).join('<ref>') };
     expect(unknown?.code).toBe('AGENT_NOT_FOUND');
-    expect(masked(page, ref)).toEqual(masked(unknown, nobody));
+    expect(scrubbed(page, ref)).toEqual(scrubbed(unknown, nobody));
     expect(page).toEqual(old);
     expect(JSON.stringify(page)).not.toContain(otherAgent.id);
   });
@@ -188,16 +191,16 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
 
   it('the membership check and the installed/licence check run once per request, not once per row', async () => {
     await seedAgentConfigs(30);
+    // Counted per model, over every operation: a per-row check through any other operation on these models fails too.
     const reads: Record<string, number> = {};
-    const counting = db.$extends({ query: { $allModels: { $allOperations({ model, operation, args, query }) {
-      const key = `${model}.${operation}`;
-      reads[key] = (reads[key] ?? 0) + 1;
+    const counting = db.$extends({ query: { $allModels: { $allOperations({ model, args, query }) {
+      reads[model] = (reads[model] ?? 0) + 1;
       return query(args);
     } } } });
     const page = await Q.resolveAiServiceConfigsPage({}, { appRef: app.id, agentRef: agent.id, limit: 30 }, { ...ctx(member.id), db: counting as unknown as Context['db'] });
     expect(page.items).toHaveLength(30);
     // `AppMember` is the membership check; `AppAgent` (the installation) and `AgentOrgGrant` (the licence) are the installed check.
-    expect([reads['AppMember.findUnique'], reads['AppAgent.findUnique'], reads['AgentOrgGrant.findMany']]).toEqual([1, 1, 1]);
+    expect([reads['AppMember'], reads['AppAgent'], reads['AgentOrgGrant']]).toEqual([1, 1, 1]);
   });
 });
 
