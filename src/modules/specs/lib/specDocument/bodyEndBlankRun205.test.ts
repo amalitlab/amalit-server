@@ -4,7 +4,7 @@
  * and bounds the whole call by the clock, with a margin of several times what the call takes.
  */
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { neutraliseBodyEnd, trimBlankEndForTests, trimBlanksBeforeCrEndForTests } from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
 const msOf = (body: string): number => {
@@ -38,3 +38,33 @@ describe('hadron-internal#205: the body-end pass on a long run of blanks', () =>
     expect(at(131_072) / at(32_768)).toBeLessThan(10);
   }, 120_000);
 });
+
+describe('hadron-internal#205: what the pass writes is unchanged', () => {
+  // Outputs of the pass before the change (a closer and a short run: the same shapes as the timing cases above, small enough to read).
+  it.each([
+    ['</textarea>   y\na\n  ~~~', '</textarea>   y\na\n  ~~~\n~~~'],
+    ['</pre>\t\t\ty\na\n  ~~~', '</pre>\t\t\ty\na\n  ~~~\n~~~'],
+    ['</textarea> \t\r y\na\n  ~~~', '</textarea> \t\r y\na\n  ~~~\n~~~'],
+    ['a   y\n- a\n  ```', 'a   y\n- a\n  ```'],
+    ['</textarea>  \r\n  y\r\n~~~\r\n', '</textarea>  \r\n  y\r\n&#126;&#126;&#126;\r\n'],
+  ])('%j gives %j', (body, written) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(written);
+  });
+
+  // The two trims are compared with the patterns they replace over every string of up to seven characters from the alphabet that decides
+  // them (blanks of each kind, a letter, a line feed): the empty string and 5 + 25 + ... + 5^7 more: 97,656 strings, each by both patterns.
+  it('both trims equal the patterns they replace on every short string', () => {
+    const alphabet = [' ', '\t', '\r', 'x', '\n'];
+    let seen = 0;
+    const walk = (prefix: string, left: number): void => {
+      expect(trimBlankEndForTests(prefix)).toBe(prefix.replace(/[ \t\r]+$/, ''));
+      expect(trimBlanksBeforeCrEndForTests(prefix)).toBe(prefix.replace(/[ \t]*\r?$/, ''));
+      seen += 1;
+      if (left === 0) return;
+      for (const c of alphabet) walk(prefix + c, left - 1);
+    };
+    walk('', 7);
+    expect(seen).toBe(97_656);
+  }, 120_000);
+});
+

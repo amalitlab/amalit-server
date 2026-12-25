@@ -2462,11 +2462,45 @@ const fenceHides = (text: string, model: ReaderModel): boolean => firstUntermina
 const isAtxHeading = (line: string): boolean => /^#{1,6}(?:[ \t\r]|$)/.test(line);
 
 /**
+ * hadron-internal#205 — `line` without the blanks (spaces, tabs, carriage returns) at its end, read once from the end: what
+ * `line.replace(/[ \t\r]+$/, '')` gives. The pattern is not used because it restarts at every blank of a long run inside the line (one try
+ * per blank, each reading to the run's end), so a line of n blanks and a letter takes n squared steps.
+ */
+function trimBlankEnd(line: string): string {
+  let end = line.length;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9 && c !== 13) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/**
+ * hadron-internal#205 — `line` without the blanks a final carriage return closes, read once from the end: what
+ * `line.replace(/[ \t]*\r?$/, '')` gives (spaces and tabs, then an optional CR at the very end; a CR with blanks after it is left in place).
+ */
+function trimBlanksBeforeCrEnd(line: string): string {
+  let end = line.length;
+  if (end > 0 && line.charCodeAt(end - 1) === 13) end -= 1;
+  while (end > 0) {
+    const c = line.charCodeAt(end - 1);
+    if (c !== 32 && c !== 9) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+}
+
+/** Test seams for the two trims above, compared with the patterns they replace (bodyEndBlankRun205.test.ts). */
+export const trimBlankEndForTests = trimBlankEnd;
+export const trimBlanksBeforeCrEndForTests = trimBlanksBeforeCrEnd;
+
+/**
  * #6427 — a complete tag alone on its line, as CommonMark's type 7 HTML block starts (it cannot interrupt a paragraph): a start tag of types 1 to
  * 5 is not one (those blocks end elsewhere), and an end tag is. A type 6 name never reaches here: the block walk has opened it. Trailing blanks are allowed.
  */
 function isType7Line(line: string): boolean {
-  const l = line.replace(/[ \t\r]+$/, '');
+  const l = trimBlankEnd(line);
   const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(l)?.[1]?.toLowerCase();
   if (name === undefined) return false;
   if (l.startsWith('</')) return CM_CLOSE_TAG.test(l);
@@ -2995,7 +3029,7 @@ function lastBlockMayHoldHtml(text: string): boolean {
     const start = text.lastIndexOf('\n', end - 1) + 1;
     const line = text.slice(start, end);
     if (/^[ \t]*\r?$/.test(line)) return false;
-    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(line.replace(/^ {0,3}/, '').replace(/[ \t]*\r?$/, ''))) return true;
+    if (HTML_BLOCK_START_LINE.test(line.replace(/\r$/, '')) || HTML_ONE_TAG_LINE.test(trimBlanksBeforeCrEnd(line.replace(/^ {0,3}/, '')))) return true;
     if (start === 0) return false;
     end = start - 1;
   }
