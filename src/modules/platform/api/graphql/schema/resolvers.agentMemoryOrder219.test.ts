@@ -71,9 +71,8 @@ async function whileHeld(memoryId: string, call: () => Promise<unknown>, table: 
   } finally {
     answered = true;
     release();
-    await holder;
-    await pending;
-    await queued;
+    // Settle all three: a rejected call, or a failed poll, must not leave the others running past the test.
+    await Promise.allSettled([holder, pending, queued]);
   }
 }
 
@@ -137,15 +136,18 @@ describe.each(['addMemoryToAgent', 'updateAgentMemoryRole'] as const)('#219 %s, 
     let strangerDone: Promise<unknown> = Promise.resolve();
     if (unrelated) {
       const gate = new Promise<void>((r) => { releaseOther = r; });
-      let held!: () => void;
-      const heldP = new Promise<void>((r) => { held = r; });
+      let held!: (pid: number) => void;
+      const heldP = new Promise<number>((r) => { held = r; });
       otherDone = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`;
-        held();
+        held(pid);
         await gate;
       }, { timeout: 30_000 });
-      await heldP;
+      const otherPid = await heldP;
       strangerDone = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`; }, { timeout: 30_000 });
+      // The stranger is a lock waiter before the door starts, or this case would be the plain one.
+      await waitForLockWaitersBlockedBy(db, otherPid);
     }
     let pending!: ReturnType<typeof ask>;
     try {
