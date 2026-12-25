@@ -48,11 +48,24 @@ export function assertMirrorLockHeld(): void {
 /** Whether a child started now is made its own process-group leader: only under a lock scope, so a server interrupted outside one is unchanged. */
 export function leadsOwnGroup(): boolean { return scopes.getStore() !== undefined; }
 
+/** Group leaders still running: git started in its own group no longer receives a signal sent to the server's group, so the server's exit stops them. */
+const liveGroups = new Set<number>();
+let exitHandlerInstalled = false;
+function trackGroup(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  const pid = child.pid;
+  liveGroups.add(pid);
+  child.once('exit', () => liveGroups.delete(pid));
+  if (exitHandlerInstalled) return;
+  exitHandlerInstalled = true;
+  process.on('exit', () => { for (const group of liveGroups) { try { process.kill(-group, 'SIGKILL'); } catch { /* already gone */ } } });
+}
+
 /** Track a child under the current scope until it has closed. */
 export function registerLockScopeChild(child: ChildProcess): void {
   const scope = scopes.getStore();
   if (!scope) return;
-  if (leadsOwnGroup()) scope.groupLeaders.add(child);
+  if (leadsOwnGroup()) { scope.groupLeaders.add(child); trackGroup(child); }
   const entry = {
     child,
     closed: new Promise<void>((resolve) => {

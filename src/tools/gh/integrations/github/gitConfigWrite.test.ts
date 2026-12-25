@@ -348,6 +348,24 @@ describe('a lost checkout-lock connection', () => {
     expect(readFileSync(recordPath(), 'utf8')).toBe(before);
   });
 
+  it('a writer killed by its deadline with no config.lock left keeps no record', async () => {
+    await inLock(() => execGitConfigWrite(['-c', 'alias.hang=!exec sleep 5', 'hang'], { cwd: repo, timeout: 600 })
+      .then(() => { throw new Error('expected the deadline'); }, () => {}));
+    expect(existsSync(recordPath())).toBe(false);
+  });
+
+  it('a kept record refuses a config.lock that is not the one its writer left', async () => {
+    await inLock(() => execGitConfigWrite(['-c', 'alias.hang=!touch .git/config.lock; exec sleep 5', 'hang'], { cwd: repo, recover: true, timeout: 800 })
+      .then(() => { throw new Error('expected the deadline'); }, () => {}));
+    const kept = JSON.parse(readFileSync(recordPath(), 'utf8'));
+    expect(kept.lockIno).toBeGreaterThan(0);
+    writeFileSync(recordPath(), JSON.stringify({ ...kept, serverPid: await deadProcess() }));
+    rmSync(lockPath());
+    writeFileSync(lockPath(), 'someone else');
+    await expect(inLock(() => write())).rejects.toBeDefined();
+    expect(existsSync(lockPath())).toBe(true);
+  });
+
   it('a writer killed by its own deadline leaves its record, and the next holder recovers the lock it left', async () => {
     await inLock(() => execGitConfigWrite(['-c', 'alias.hang=!touch .git/config.lock; exec sleep 5', 'hang'], { cwd: repo, recover: true, timeout: 800 })
       .then(() => { throw new Error('expected the deadline'); }, () => {}));

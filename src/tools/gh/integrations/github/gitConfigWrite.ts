@@ -38,6 +38,9 @@ interface WriterRecord {
   gitChildPid: number | null;
   gitChildStartTime: string | null;
   startedAt: number;
+  /** Set when a killed writer's record was kept: the config.lock it left (device and inode); a different lock is not its own. */
+  lockDev?: number;
+  lockIno?: number;
 }
 
 export type ConfigLockOutcome = 'recovered' | 'refused_live' | 'refused_foreign';
@@ -128,6 +131,7 @@ function judge(cwd: string, prior: WriterRecord | null): { outcome: ConfigLockOu
   const host = currentHostId();
   if (!scope || scope.aborted || !lock || !lock.isFile() || !prior || host === null
     || prior.hostId !== host || lock.mtimeMs < prior.startedAt - MTIME_TICK_MS) return { outcome: 'refused_foreign' };
+  if (prior.lockIno !== undefined && (Number(lock.dev) !== prior.lockDev || Number(lock.ino) !== prior.lockIno)) return { outcome: 'refused_foreign' };
   if (!provenGone(prior.serverPid, prior.serverStartTime)) return { outcome: 'refused_live' };
   if (prior.gitChildPid === null || !provenGone(prior.gitChildPid, prior.gitChildStartTime)) return { outcome: 'refused_live' };
   return { outcome: 'recovered', dev: lock.dev, ino: lock.ino };
@@ -151,8 +155,11 @@ export async function execGitConfigWrite(args: string[], options: ConfigWriteOpt
       return result;
     } catch (error) {
       // A child that was killed (the fence, a deadline) may have left its config lock behind: its record stays, naming
-      // the now-dead writer, so the next holder can judge it. Any other failure is git's own clean exit.
-      if ((error as { signal?: unknown }).signal === undefined) dropRecord(cwd);
+      // the now-dead writer and that lock's identity, so the next holder can judge it. Any other failure, or a kill that
+      // left no lock, is git's own end: no record. (GitCommandError carries a signal only for a real signal.)
+      const lock = typeof (error as { signal?: unknown }).signal === 'string' ? lockStat(cwd) : null;
+      if (lock && lock.isFile()) writeRecord(cwd, { ...readRecord(cwd) ?? record, lockDev: Number(lock.dev), lockIno: Number(lock.ino) });
+      else dropRecord(cwd);
       throw error;
     }
   };
