@@ -182,16 +182,26 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
     }
   }, 120_000);
 
-  it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async () => {
-    // The four tables with their real foreign keys (as before #5404): dropping one removes its FK triggers on `apps` and
-    // `memories`, which takes ACCESS EXCLUSIVE on those PARENTS, not only on the dropped tables.
+  /**
+   * The cycle of SECOND P2-1: the migration holds `apps` and waits for `memories`; a serving reader holds `memories` and asks for
+   * `apps`. Postgres aborts the backend whose own deadlock check runs first, and a backend checks once, `deadlock_timeout` after its
+   * wait began. The migration waited first, so with the default 1 s on both it is the one aborted, unless it is descheduled for longer
+   * than the reader began waiting after it (hosted CI, 2026-12-25, #8478: the reader was aborted with 40P01, the migration then
+   * applied and its refusal was null). So the order is staged, not hoped for: `readerChecksAfter` is the reader's own
+   * `deadlock_timeout`, long to make the migration the victim whatever the load, 1 ms to make the reader the victim.
+   */
+  const crossedLocks = async (readerChecksAfter: string, then: (r: { err: { code?: string } | null; readerErr: { code?: string } | null; b: PgClient }) => Promise<void>) => {
     const a = await connect();
     const b = await connect();
     try {
+      // The four tables with their real foreign keys (as before #5404): dropping one removes its FK triggers on `apps` and
+      // `memories`, which takes ACCESS EXCLUSIVE on those PARENTS, not only on the dropped tables.
       await b.query(`CREATE TABLE app_automation_read_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_automation_read_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_memory_write_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_memory_write_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
+      await a.query(`SET deadlock_timeout = '${readerChecksAfter}'`); // a role that may not set it throws here, so the order is never left to chance
+      expect((await a.query<{ v: string }>(`SELECT current_setting('deadlock_timeout') AS v`)).rows[0].v).toBe(readerChecksAfter); // CONTROL: it took
 
       // The serving reader: holds memories, and will ask for apps once the migration holds apps and waits for memories.
       const bPid = (await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
@@ -208,21 +218,36 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       const held = await a.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'AccessExclusiveLock' AND relation = 'apps'::regclass AND pid = $1`, [bPid]);
       expect(held.rows[0].n).toBe(1); // CONTROL: the cycle is really set up
-      // The reader now asks for apps: a cycle. The migration waited first, so its deadlock check fires first (deadlock_timeout).
-      const reader = a.query('SELECT 1 FROM apps LIMIT 0');
+      // The reader now asks for apps: a cycle.
+      const readerErr = await a.query('SELECT 1 FROM apps LIMIT 0').then(() => null, (e: { code?: string }) => e);
       const err = await migration;
-      expect(err).toMatchObject({ code: 'HDPRF' }); // never 40P01, which stops boot and crash-loops on P3009
-      await reader; // the serving reader completes
-      await a.query('COMMIT');
-      expect(await present(b)).toBe(4); // all or nothing: the refusal dropped no table
-
-      await b.query(sql); // free, it applies
-      expect(await present(b)).toBe(0);
+      await a.query('COMMIT').catch(() => undefined);
+      await then({ err, readerErr, b });
     } finally {
       await a.query('ROLLBACK').catch(() => undefined);
       for (const t of TABLES) await b.query(`DROP TABLE IF EXISTS ${t}`).catch(() => undefined);
       await a.end();
       await b.end();
     }
+  };
+
+  it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async () => {
+    // The reader checks for a cycle 30 s after it waits, so the migration (1 s) is the victim however slow the runner is.
+    await crossedLocks('30s', async ({ err, readerErr, b }) => {
+      expect(err).toMatchObject({ code: 'HDPRF' }); // never 40P01, which stops boot and crash-loops on P3009
+      expect(readerErr).toBeNull(); // the serving reader completes
+      expect(await present(b)).toBe(4); // all or nothing: the refusal dropped no table
+      await b.query(sql); // free, it applies
+      expect(await present(b)).toBe(0);
+    });
+  }, 120_000);
+
+  it('when the serving reader is the one Postgres aborts, the migration is not refused: it applies and the reader sees 40P01 (#8478)', async () => {
+    // The order a loaded runner produced by accident, staged: the reader's check (1 ms) runs before the migration's (1 s).
+    await crossedLocks('1ms', async ({ err, readerErr, b }) => {
+      expect(readerErr).toMatchObject({ code: '40P01' }); // the reader is the victim: a retry for the serving app, not a boot failure
+      expect(err).toBeNull(); // the cycle is gone, so the drop completes: nothing was refused
+      expect(await present(b)).toBe(0);
+    });
   }, 120_000);
 });
