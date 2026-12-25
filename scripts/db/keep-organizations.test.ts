@@ -40,6 +40,7 @@ import {
   type KeepInput,
   movedDigest,
   readCatalog,
+  type Removed,
   removedDigest,
   STAMP_GROUP,
 } from './keep-organizations/engine.js';
@@ -2495,7 +2496,6 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
         .map((m) => `${m![1]}:${m![2]}`).sort();
     // The scan of a cut copy for these removed values, by name rather than as `checked`'s seven arguments (#8359
     // item 5).
-    type Removed = NonNullable<Parameters<typeof check>[5]>;
     const scan = async (removed: Removed) =>
       hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
     /** Each value seeded on its own: 1 is a hit in all three columns, 0 in none. */
@@ -2555,6 +2555,11 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       // One removed list with a dotted root and a colon-only former URN: each keeps its own left bound.
       await expectHits({ ids: [], urns: ['gone.test', 'hrn:org:company'], handles: [] }, [
         ['srv.gone.test', 1], ['see hrn:org:company now', 1], ['x.hrn:org:company', 0], ['notgone.test', 0],
+      ]);
+      // Every regex metacharacter of a removed URN is escaped, not only `.` (#8459 item 2): unescaped, `a+b.test` would
+      // match `aab.test` and `a(b).test` would match `ab.test`.
+      await expectHits({ ids: [], urns: ['a+b.test', 'a(b).test'], handles: [] }, [
+        ['a+b.test', 1], ['see a(b).test now', 1], ['aab.test', 0], ['ab.test', 0],
       ]);
     });
 
