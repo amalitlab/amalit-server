@@ -40,6 +40,7 @@ import {
   type KeepInput,
   movedDigest,
   readCatalog,
+  type Removed,
   removedDigest,
   STAMP_GROUP,
 } from './keep-organizations/engine.js';
@@ -2495,7 +2496,6 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
         .map((m) => `${m![1]}:${m![2]}`).sort();
     // The scan of a cut copy for these removed values, by name rather than as `checked`'s seven arguments (#8359
     // item 5).
-    type Removed = NonNullable<Parameters<typeof check>[5]>;
     const scan = async (removed: Removed) =>
       hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
     /** Each value seeded on its own: 1 is a hit in all three columns, 0 in none. */
@@ -2556,6 +2556,11 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       await expectHits({ ids: [], urns: ['gone.test', 'hrn:org:company'], handles: [] }, [
         ['srv.gone.test', 1], ['see hrn:org:company now', 1], ['x.hrn:org:company', 0], ['notgone.test', 0],
       ]);
+      // Every regex metacharacter of a removed URN is escaped, not only `.` (#8459 item 2): unescaped, `a+b.test` would
+      // match `aab.test` and `a(b).test` would match `ab.test`.
+      await expectHits({ ids: [], urns: ['a+b.test', 'a(b).test'], handles: [] }, [
+        ['a+b.test', 1], ['see a(b).test now', 1], ['aab.test', 0], ['ab.test', 0],
+      ]);
     });
 
     it('a removed list longer than one chunk of 300 is read in full, in each list (#8359 items 5, 8, 11)', async () => {
@@ -2581,6 +2586,19 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
       await expect(
         checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
       ).rejects.toThrow('an empty URN');
+    });
+
+    // #8459 item 3 (Xan's gate): an empty handle builds `^(hrn:[a-z]+:)?():`, which every value starting with `:`
+    // matches, and an empty id matches every empty value or empty JSON string. Neither comes from the engine today; both
+    // are refused loudly, like the empty URN. A whitespace-only value is not guarded: that would change what hits.
+    it('an empty removed handle or id is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['eve', ''] }, []),
+      ).rejects.toThrow('an empty handle');
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: ['org-gone', ''], urns: [], handles: [] }, []),
+      ).rejects.toThrow('an empty id');
     });
   });
 });

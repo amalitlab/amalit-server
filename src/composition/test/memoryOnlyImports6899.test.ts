@@ -29,6 +29,12 @@ const { MEMORY_ONLY_CLIENT_ERROR_MAPPINGS } = memoryOnlyMappings;
 const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(COMPOSITION, '../..');
 const ENTRY = join(COMPOSITION, 'memoryOnly/index.ts');
+/**
+ * #8481: the walks below read and parse every file their entry point loads, synchronously (about 1.2 s from the memory-only
+ * entry and 2.9 s from the full one on a quiet host). A loaded full test:all timed the full walk out at the 5 s default, so
+ * each walk gets explicit headroom.
+ */
+const WALK_TIMEOUT = 30_000;
 
 /** A file the memory-only server may load. */
 function allowed(file: string): boolean {
@@ -49,13 +55,13 @@ describe('#6899 PR 4: the memory-only server loads nothing of a module above cor
     }
     expect(files.some((f) => f.startsWith('src/modules/core/'))).toBe(true);
     expect(files.some((f) => f.startsWith('src/modules/auth/'))).toBe(true);
-  });
+  }, WALK_TIMEOUT);
 
   it('a planted import of a module above core is found (the walk from the full entry point reaches platform)', () => {
     const files = [...reach([join(COMPOSITION, 'index.ts')]).keys()].map((f) => relative(REPO, f));
     expect(files).toContain('src/composition/hooks.ts');
     expect(files.some((f) => f.startsWith('src/modules/platform/'))).toBe(true);
-  });
+  }, WALK_TIMEOUT);
 
   it('fills the registers before it loads the server', () => {
     const entry = readFileSync(ENTRY, 'utf8');

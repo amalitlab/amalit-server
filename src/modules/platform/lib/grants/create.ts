@@ -49,6 +49,7 @@ import { isModelReadableKind } from '../secrets.js';
 import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION, isActText } from './actText.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
 import { grantTermsBytes, GrantTermsError, type GrantHolderKind } from './terms.js';
+import { grantStateSql } from './state.js';
 import { MEMORY_READ_ACTION, READ_GRANT_TARGET_SELECT, isWellFormedLoc, memoryReadGrantOptionsEnabled, memoryReadTargetRefusal } from './readGrant.js';
 import { MEMORY_WRITE_ACTION, WHOLE_MEMORY, WRITE_GRANT_TARGET_SELECT, memoryWriteTargetRefusal } from './writeGrant.js';
 
@@ -58,6 +59,7 @@ export type GrantCreateCode =
   | 'GRANT_ACTION_UNKNOWN'
   | 'GRANT_VALUES_INVALID'
   | 'GRANT_TERMS_INVALID'
+  | 'GRANT_LIMIT_REACHED'
   | 'SECRET_AUTO_DELETE_NEEDS_LIMIT';
 
 const MESSAGES: Record<GrantCreateCode, string> = {
@@ -67,6 +69,8 @@ const MESSAGES: Record<GrantCreateCode, string> = {
   GRANT_ACTION_UNKNOWN: 'That action is not registered.',
   GRANT_VALUES_INVALID: 'The values do not match the action\'s declared parameters.',
   GRANT_TERMS_INVALID: 'The grant\'s terms cannot be recorded.',
+  // #8391: one text for both caps, naming no count and no other requester, so it never says whose queue is full.
+  GRANT_LIMIT_REACHED: 'Too many grants are waiting to be signed. Withdraw one you no longer need, or wait for one to be signed, before asking again.',
 };
 
 /**
@@ -83,6 +87,16 @@ export const MAX_GRANT_USES = 2_147_483_647;
  * `grantMaxUsesBound8416.test.ts` holds it, and the refusal's code, to what this file emits.
  */
 export const MAX_GRANT_USES_TEXT = String(MAX_GRANT_USES).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/**
+ * #8391 (QAAO, answered A by Holger 2026-12-24; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
+ * per requester, and per App, before an ask is refused GRANT_LIMIT_REACHED. Install-written grants (`requested_by_agent_id`) are neither
+ * counted nor refused. See {@link pendingCapReached}.
+ */
+export const MAX_PENDING_GRANTS_PER_REQUESTER = 50;
+export const MAX_PENDING_GRANTS_PER_APP = 500;
+/** The advisory-lock domain of the cap: `pg_advisory_xact_lock(hashtext(PENDING_GRANT_CAP_LOCK), hashtext(appId))`, exclusive. */
+export const PENDING_GRANT_CAP_LOCK = 'grant-pending-cap';
 
 /** A refusal of a create. The text is fixed for each refusal case: it never carries a submitted value or an id. */
 export class GrantCreateRefusal extends Error {
@@ -500,10 +514,16 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     throw new GrantCreateRefusal('GRANT_TERMS_INVALID', 'MAX_USES_OUTSIDE_ACTION_LIMIT');
   }
 
+  // #8390: a pending twin is returned FIRST and nothing is written, so a repeated ask at the cap gets its existing grant back and never
+  // GRANT_LIMIT_REACHED (merge order agreed with #8390, team chat #204324).
   if (reuse) {
     const twin = await findPendingTwin(tx, appId, holder, action.name, values);
     if (twin) return { id: twin, existing: true };
   }
+  // #8391: the cap, judged LAST, after every other refusal and the twin lookup, immediately before the insert (the first write), so a
+  // refused ask writes nothing. An install's ask (an agent requester) is neither counted nor refused.
+  if (!agentAsker && (await pendingCapReached(tx, appId, person ?? run!, holder))) throw new GrantCreateRefusal('GRANT_LIMIT_REACHED');
+
   const id = generateId();
   // (kind app is refused above; kind user only for secret.reveal)
   const userId = holder.kind === 'user' ? holder.id : null;
@@ -520,4 +540,38 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
             ${action.name}, ${JSON.stringify(values)}::jsonb, ${startsAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${expiresAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${maxUses}, ${args.reason},
             (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`;
   return { id, existing: false };
+}
+
+/**
+ * #8391 (QAAO A; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): whether this App already holds {@link MAX_PENDING_GRANTS_PER_APP} live
+ * pending grants, or this requester {@link MAX_PENDING_GRANTS_PER_REQUESTER} of them in this App.
+ *
+ * PENDING is the one derivation's (`grantStateSql`, cor:acl:140:03): never activated, not withdrawn, revoked or holder-gone, and not past
+ * its expiry. So a withdrawal, revocation, signature, expiry or departure frees a slot. Install-written grants (`requested_by_agent_id`)
+ * are counted toward neither cap (QAAO: an install is not a requester's ask).
+ *
+ * THE REQUESTER is the one the withdraw door matches (resolvers.grantManage.ts, `withdrawGrant`; Xabat confirmed in team chat #204317): a
+ * worker by its worker id; a person by their user id on a request no worker made; a run-made grant by its HOLDER AGENT, so every run of
+ * the agent is one requester and a fresh run per ask cannot start a new count. Counted within this App only.
+ *
+ * LOCK. The App's cap lock (exclusive advisory, {@link PENDING_GRANT_CAP_LOCK}) is taken here, the LAST lock the create takes, and held
+ * to commit; the count then runs in a fresh READ COMMITTED snapshot, so it sees every ask that held the lock before. Two asks at the
+ * boundary are serialized and cannot both write. Only counted creates take it: a withdrawal or signature only frees a slot, and an
+ * install writes past it.
+ *
+ * The answer is a yes or no: the counts never leave this function, so no refusal names a number or another requester's grants.
+ */
+async function pendingCapReached(tx: Prisma.TransactionClient, appId: string, requester: GrantRequester | RunRequester, holder: { kind: GrantHolderKind; id: string }): Promise<boolean> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${PENDING_GRANT_CAP_LOCK}), hashtext(${appId}))`;
+  const mine = 'runId' in requester
+    // A run asks only for its own agent (judged above), so the holder is the agent whose run-made grants these are.
+    ? Prisma.sql`g.requested_by_run_id IS NOT NULL AND g.agent_id = ${holder.id}`
+    : requester.workerId !== null
+      ? Prisma.sql`g.requested_by_worker_id = ${requester.workerId}`
+      : Prisma.sql`g.requested_by_worker_id IS NULL AND g.requested_by_user_id = ${requester.userId}`;
+  const [row] = await tx.$queryRaw<Array<{ mine: number; app: number }>>`
+    SELECT count(*) FILTER (WHERE ${mine})::int AS mine, count(*)::int AS app
+      FROM grants g
+     WHERE g.app_id = ${appId} AND g.requested_by_agent_id IS NULL AND g.activated_at IS NULL AND ${grantStateSql('g')} = 'PENDING'`;
+  return (row?.mine ?? 0) >= MAX_PENDING_GRANTS_PER_REQUESTER || (row?.app ?? 0) >= MAX_PENDING_GRANTS_PER_APP;
 }

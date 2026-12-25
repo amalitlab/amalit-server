@@ -535,6 +535,9 @@ export async function findings(
 /** Regular expressions that match a handle as the first part of a URN, in chunks so none grows too large. The second
  * list reads them inside a JSON string. */
 function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
+  // An empty handle would build `^(hrn:[a-z]+:)?():`, which every value starting with `:` matches (#8459 item 3).
+  if (handles.includes(''))
+    throw new KeepRefusal("the plan's removed handles hold an empty handle, which would match every value");
   const esc = (h: string) => h.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
   const text: string[] = [];
   const json: string[] = [];
@@ -632,6 +635,10 @@ export async function removedValues(
   scan?: ScanTiming,
 ): Promise<Finding[]> {
   if (!removed.ids.length && !removed.urns.length && !removed.handles.length) return [];
+  // An empty id would match every empty value and every empty JSON string (#8459 item 3). A blank one is not refused:
+  // that would change what hits.
+  if (removed.ids.includes(''))
+    throw new KeepRefusal("the plan's removed ids hold an empty id, which would match every empty value");
   // The clock starts before the catalog is read, so the time is the whole scan, not only the counting loop.
   const started = performance.now();
   const allowed = new Map<string, number>();
@@ -678,10 +685,9 @@ export async function removedValues(
   for (const r of read) {
     const col = `t.${quoteIdent(r.col)}`;
     // An id is a whole value (a list element, or a JSON string): a short id inside a longer value is not the
-    // organization's.
-    // A URN is read as a URN segment in a root's place (#8342): a node URN of a removed memory starts with it, a word
-    // that merely spells it does not.
-    // A handle is the first part of a URN: in a list element or a text value, and inside a JSON string.
+    // organization's. A URN is read as a URN segment in a root's place (#8342): a node URN of a removed memory starts
+    // with it, a word that merely spells it does not. A handle is the first part of a URN: in a list element or a text
+    // value, and inside a JSON string.
     const isJson = r.ty.startsWith('json');
     const holds = r.ty.endsWith('[]')
       ? `EXISTS (SELECT 1 FROM unnest(${col}) e(v) WHERE e.v = ANY ($1::text[])
