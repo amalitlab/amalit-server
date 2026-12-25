@@ -25,7 +25,7 @@ import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing
 import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
-import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
 
@@ -760,7 +760,7 @@ function pauseEachAfterFirstGrantLock(only?: string) {
   const real = grantLocks.lockGrantForSigning;
   vi.spyOn(grantLocks, 'lockGrantForSigning').mockImplementation(async (tx, id, appIdArg) => {
     const out = await real(tx, id, appIdArg);
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const pid = await backendPid(tx);
     order.push({ pid, id });
     if (!seen.has(pid) && (only === undefined || id === only)) {
       seen.add(pid);
@@ -775,7 +775,7 @@ async function blockerConn(): Promise<{ c: Client; pid: number }> {
   const c = new Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   await c.query('BEGIN');
-  return { c, pid: (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number };
+  return { c, pid: await backendPid(c) };
 }
 const outcomesOf = async (r: Response) => Object.fromEntries(((await r.json()) as { outcomes: Array<{ grantId: string; outcome: string }> }).outcomes.map((o) => [o.grantId, o.outcome]));
 const sortedGrants = async (n: number) => (await Promise.all(Array.from({ length: n }, () => scheduleGrant()))).sort();

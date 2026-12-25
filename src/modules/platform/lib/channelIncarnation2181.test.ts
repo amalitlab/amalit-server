@@ -9,7 +9,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { Client } from 'pg';
 import { advanceReadState } from './channelReadState.js';
-import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
@@ -164,17 +164,15 @@ const changed = (current: number) => ({ extensions: { code: 'CHANNEL_INCARNATION
 async function holdRecreation() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let locked!: () => void;
-  const ready = new Promise<void>((r) => { locked = r; });
-  let holderPid = 0;
+  let locked!: (pid: number) => void;
+  const ready = new Promise<number>((r) => { locked = r; });
   const tx = db.$transaction(async (t) => {
-    const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-    holderPid = pid;
+    const pid = await backendPid(t);
     await t.channel.update({ where: { id: channel.id }, data: recreateData });
-    locked();
+    locked(pid);
     await gate;
   }, { timeout: 30_000 });
-  await ready;
+  const holderPid = await Promise.race([ready, tx.then(() => { throw new Error('the holding transaction ended before it held its lock'); })]);
   return { release, done: tx, pid: holderPid };
 }
 
@@ -182,17 +180,15 @@ async function holdRecreation() {
 async function holdChannelRowForUpdate() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let locked!: () => void;
-  const ready = new Promise<void>((r) => { locked = r; });
-  let holderPid = 0;
+  let locked!: (pid: number) => void;
+  const ready = new Promise<number>((r) => { locked = r; });
   const tx = db.$transaction(async (t) => {
-    const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-    holderPid = pid;
+    const pid = await backendPid(t);
     await t.$queryRaw`SELECT id FROM channels WHERE id = ${channel.id} FOR UPDATE`;
-    locked();
+    locked(pid);
     await gate;
   }, { timeout: 30_000 });
-  await ready;
+  const holderPid = await Promise.race([ready, tx.then(() => { throw new Error('the holding transaction ended before it held its lock'); })]);
   return { release, done: tx, pid: holderPid };
 }
 
@@ -200,17 +196,15 @@ async function holdChannelRowForUpdate() {
 async function holdReadStateRow() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let locked!: () => void;
-  const ready = new Promise<void>((r) => { locked = r; });
-  let holderPid = 0;
+  let locked!: (pid: number) => void;
+  const ready = new Promise<number>((r) => { locked = r; });
   const tx = db.$transaction(async (t) => {
-    const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-    holderPid = pid;
+    const pid = await backendPid(t);
     await t.$queryRaw`SELECT id FROM channel_read_states WHERE worker_id = ${worker.id} AND channel_id = ${channel.id} FOR UPDATE`;
-    locked();
+    locked(pid);
     await gate;
   }, { timeout: 30_000 });
-  await ready;
+  const holderPid = await Promise.race([ready, tx.then(() => { throw new Error('the holding transaction ended before it held its lock'); })]);
   return { release, done: tx, pid: holderPid };
 }
 
@@ -364,7 +358,7 @@ describe('#2181 the mark fence', () => {
       const marking = mark(2, 1);
       await waitForLockWaitersBlockedBy(db, held.pid); // the mark holds the Channel row FOR SHARE and waits on the cursor row
       const recreating = recreateOnOwnConnection();
-      await waitForLockWaitersBlockedBy(db, held.pid, 2); // the recreation waits on the mark's Channel row lock
+      await waitForLockWaitersBlockedBy(db, held.pid, 2); // the recreation waits on the mark's Channel row lock; the helper follows the waits-for chain, so a waiter queued behind the mark counts
       held.release();
       await held.done;
       expect(await marking).toMatchObject({ lastSeenSeq: 2, channelIncarnation: 1, cursorIncarnation: 1 });
@@ -407,7 +401,7 @@ describe('#2181 the pinned read', () => {
     const reading = readPinned(1);
     await waitForLockWaitersBlockedBy(db, held.pid);
     const recreating = recreateOnOwnConnection();
-    await waitForLockWaitersBlockedBy(db, held.pid, 2);
+    await waitForLockWaitersBlockedBy(db, held.pid, 2); // the read, and the recreation queued behind it: the helper follows the waits-for chain
     held.release();
     await held.done;
     expect(await reading).toMatchObject({ total: 1, channelIncarnation: 1 });
@@ -498,17 +492,15 @@ describe('#2181 the pinned read', () => {
     // Another transaction holds the worker's wake lock (as acknowledgeDeliveryBatches does before it raises read state).
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const ready = new Promise<void>((r) => { locked = r; });
-    let wakePid = 0;
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((r) => { locked = r; });
     const wake = db.$transaction(async (t) => {
-      const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      wakePid = pid;
+      const pid = await backendPid(t);
       await t.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wake:' + worker.id}, 0))`;
-      locked();
+      locked(pid);
       await gate;
     }, { timeout: 30_000 });
-    await ready;
+    const wakePid = await ready;
     const reading = readPinned(1, { mentionsRef: worker.id });
     await waitForLockWaitersBlockedBy(db, wakePid); // the read is blocked on the wake lock
     const probe = new Client({ connectionString: process.env.DATABASE_URL });

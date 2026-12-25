@@ -7,17 +7,22 @@
  *   warning; pinned on /proof.
  * - Item 5 (gate decision): /complete and /decline are left as they are, deliberately: they write no failure line and keep
  *   their answers.
+ * - #8474 (hardening of the above): every silence test also shows the injected failure was REACHED (a failing database call
+ *   ran); each route has a positive control; the line is in the logger, never the console; its requestId is server-minted;
+ *   an error whose `constructor` is overwritten still gets the uniform 403; and a malformed assertion that reaches the
+ *   verifier (a real credential, so the route gets past the credential lookup) is a refusal that logs nothing.
  *
  * A line is read from both the server logger and the console, so these pins hold whichever sink the line uses.
  */
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { log, redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { CeremonyRefused } from '../lib/signing/grantCeremony.js';
+import { SignatureVerificationError, verifyAssertionOverChallenge } from '../../auth/lib/signing/verify.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
 import { CEREMONY_ROUTE_FAILED } from './grantSigningCeremonyRoutes.js';
 
@@ -77,24 +82,32 @@ function post(route: string, body: unknown, cookie?: string) {
   });
 }
 
-/** Every database entry point the routes use now throws `error`. */
-function failDatabaseWith(error: () => unknown) {
+/** Every database entry point the routes use now throws `error`. Returns the spies, so a test can show the failure was reached. */
+function failDatabaseWith(error: () => unknown): MockInstance[] {
   const boom = () => Promise.reject(error());
-  vi.spyOn(db, '$transaction').mockImplementation(boom as never);
-  vi.spyOn(db, '$executeRaw').mockImplementation(boom as never);
-  vi.spyOn(db, '$queryRaw').mockImplementation(boom as never);
-  vi.spyOn(db.grantSigningRequest, 'findUnique').mockImplementation(boom as never);
+  return [
+    vi.spyOn(db, '$transaction').mockImplementation(boom as never),
+    vi.spyOn(db, '$executeRaw').mockImplementation(boom as never),
+    vi.spyOn(db, '$queryRaw').mockImplementation(boom as never),
+    vi.spyOn(db.grantSigningRequest, 'findUnique').mockImplementation(boom as never),
+  ];
 }
+/** #8474: the injected failure reached the route's catch: at least one failing database call ran. */
+const reached = (spies: MockInstance[]) => spies.reduce((n, s) => n + s.mock.calls.length, 0);
 
-/** The failure lines written, from either sink, as { route, errorClass }. */
-function failureLines(): Array<{ route: unknown; errorClass: unknown }> {
-  const fromLog = logged.filter((l) => l.event === LINE).map((l) => ({ route: l.route, errorClass: l.errorClass }));
-  const fromConsole = consoleCalls.filter((c) => c[0] === LINE).map((c) => {
+/** The failure lines the server logger wrote, as { route, errorClass }. */
+function loggerLines(): Array<{ route: unknown; errorClass: unknown }> {
+  return logged.filter((l) => l.event === LINE).map((l) => ({ route: l.route, errorClass: l.errorClass }));
+}
+/** The failure lines the console got, as { route, errorClass }. #8474: there are none; the line goes through the logger. */
+function consoleLines(): Array<{ route: unknown; errorClass: unknown }> {
+  return consoleCalls.filter((c) => c[0] === LINE).map((c) => {
     const f = c[1] as { route?: unknown; errorClass?: unknown };
     return { route: f.route, errorClass: f.errorClass };
   });
-  return [...fromLog, ...fromConsole];
 }
+/** The failure lines written, from either sink, so the silence pins hold whichever sink a line would use. */
+const failureLines = () => [...loggerLines(), ...consoleLines()];
 
 describe('#8406 item 1: a typed refusal is routine on every logging route', () => {
   for (const { route, body, cookie } of LOGGING_ROUTES) {
@@ -103,10 +116,11 @@ describe('#8406 item 1: a typed refusal is routine on every logging route', () =
       ['GrantSigningRefusal', () => new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'not eligible')],
     ] as const) {
       it(`${route}: a ${kind} is answered with the uniform 403 and logs nothing`, async () => {
-        failDatabaseWith(make);
+        const spies = failDatabaseWith(make);
         const res = await post(route, body, cookie);
         expect(res.status).toBe(403);
         expect(await res.text()).toBe(FORBIDDEN);
+        expect(reached(spies), 'the injected failure reached the route').toBeGreaterThan(0);
         expect(failureLines()).toEqual([]);
       });
     }
@@ -119,10 +133,11 @@ describe('#8406 item 3: malformed caller input on /proof is a refusal, not an ou
     ['SyntaxError', () => new SyntaxError('Unexpected token o in JSON at position 1')],
   ] as const) {
     it(`a ${kind} reaching the route is answered with the uniform 403 and logs nothing`, async () => {
-      failDatabaseWith(make);
+      const spies = failDatabaseWith(make);
       const res = await post('proof', assertion, COOKIE);
       expect(res.status).toBe(403);
       expect(await res.text()).toBe(FORBIDDEN);
+      expect(reached(spies), 'the injected failure reached the route').toBeGreaterThan(0);
       expect(failureLines()).toEqual([]);
     });
   }
@@ -149,15 +164,117 @@ describe('#8406 item 2: a logger that throws never changes the uniform 403', () 
   for (const { route, body, cookie } of LOGGING_ROUTES) {
     it(`${route}: the answer is the uniform 403 even when writing the line throws`, async () => {
       class DriverDown extends Error {}
-      failDatabaseWith(() => new DriverDown('connection refused'));
+      const spies = failDatabaseWith(() => new DriverDown('connection refused'));
       const down = () => { throw new Error('log sink down'); };
-      vi.spyOn(log, 'warn').mockImplementation(down as never);
+      const warn = vi.spyOn(log, 'warn').mockImplementation(down as never);
       vi.spyOn(console, 'warn').mockImplementation(down);
       const res = await post(route, body, cookie);
       expect(res.status).toBe(403);
       expect(await res.text()).toBe(FORBIDDEN);
+      // The throwing logger was reached: the failure got to the catch and the line was attempted.
+      expect(reached(spies)).toBeGreaterThan(0);
+      expect(warn).toHaveBeenCalledTimes(1);
     });
   }
+});
+
+describe('#8474: each logging route writes its line for an outage-class failure, through the logger only', () => {
+  class DriverDown extends Error {}
+  for (const { route, body, cookie } of LOGGING_ROUTES) {
+    it(`${route}: one line { route, errorClass } in the server logger, none on the console, same 403`, async () => {
+      const spies = failDatabaseWith(() => new DriverDown('connection refused'));
+      const res = await post(route, body, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe(FORBIDDEN);
+      expect(reached(spies)).toBeGreaterThan(0);
+      expect(loggerLines()).toEqual([{ route, errorClass: 'error:DriverDown' }]);
+      expect(consoleLines()).toEqual([]);
+    });
+  }
+
+  for (const { route, body, cookie } of LOGGING_ROUTES) {
+    it(`${route}: the line's requestId, if it has one, is the one the server minted, never a caller's header or the :id param`, async () => {
+      failDatabaseWith(() => new DriverDown('connection refused'));
+      const callerId = 'CALLER_REQUEST_ID_8474';
+      const res = await fetch(`${base}/grant-signing/${REQUEST_ID}/${route}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-request-id': callerId, ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+      expect(res.status).toBe(403);
+      await res.arrayBuffer();
+      const line = logged.find((l) => l.event === LINE);
+      expect(line, 'the failure line was written').toBeDefined();
+      // A leak guard only: it passes with no requestId (today's behaviour) and with the minted one, never with a caller's.
+      // The server mints one UUID per request and returns it as X-Request-Id. Today these routes do not enter the request
+      // context (bindRequestId is mounted on /mcp only), so the line carries no requestId; if a later change binds it, the line
+      // may carry exactly the minted one and nothing a caller sent.
+      expect([undefined, res.headers.get('x-request-id')]).toContain(line!.requestId);
+      expect(res.headers.get('x-request-id')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(res.headers.get('x-request-id')).not.toBe(callerId);
+      expect(JSON.stringify([logged, consoleCalls])).not.toContain(callerId);
+      expect(JSON.stringify([logged, consoleCalls])).not.toContain(REQUEST_ID);
+    });
+  }
+});
+
+describe('#8474 item 3 (won\'t-fix, pinned): a failure whose constructor is overwritten still gets the uniform 403', () => {
+  // ceremonyFailureClass reads `e.constructor.name`; with `constructor` overwritten that throws inside refuseAndLog's own try,
+  // so the line is lost and the answer is untouched. Making the line survive would change production behaviour: not in this PR.
+  // This pins today's defective behaviour on purpose: it turning red when `e.constructor?.name` lands is the intended signal.
+  for (const { route, body, cookie } of LOGGING_ROUTES) {
+    it(`${route}: the uniform 403, and the failed classification writes nothing`, async () => {
+      const spies = failDatabaseWith(() => Object.defineProperty(new Error('x'), 'constructor', { value: undefined }));
+      const res = await post(route, body, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe(FORBIDDEN);
+      expect(reached(spies)).toBeGreaterThan(0);
+      expect(failureLines()).toEqual([]);
+    });
+  }
+});
+
+describe('#8474 item 2: a malformed assertion that reaches the verifier is a refusal, never a failure line', () => {
+  // The verifier's own throws (a library Error, a RangeError from a buffer read, anything) are caught in proveForGrantSigning
+  // and become CeremonyRefused, so no caller-chosen bytes can write the line through /proof. A real credential row makes the
+  // route get past the credential lookup to the verifier; the transaction is never reached.
+  const credentialId = Buffer.from('cred-8474-credential-id');
+  beforeEach(async () => {
+    const owner = await db.user.create({ data: { handle: 'ceremony-8474', roles: ['READER'] } });
+    await db.passkeyCredential.create({
+      data: { ownerId: owner.id, credentialId, publicKey: Buffer.from('pk'), algorithm: -7, userHandle: Buffer.alloc(32, 1), enrollmentRpId: 'example.test', label: 'Synthetic' },
+    });
+  });
+
+  // Valid client data (type, challenge, origin), so the verifier gets past it and reads the authenticator data.
+  const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: 'AA', origin: ORIGIN })).toString('base64url');
+  const b64 = (n: number) => Buffer.alloc(n, 1).toString('base64url');
+
+  it.each([1, 3, 36, 37, 60])('authenticatorData of %i bytes: the verifier itself refuses it (SignatureVerificationError, past the client data)', async (bytes) => {
+    const err = await verifyAssertionOverChallenge({
+      assertion: { authenticatorData: Buffer.alloc(bytes, 1), clientDataJson: Buffer.from(clientData, 'base64url'), signature: Buffer.alloc(8, 1) },
+      credential: { credentialId, publicKey: Buffer.alloc(77), counter: 0n },
+      challenge: Buffer.from([0]), rpId: 'example.test', origins: [ORIGIN],
+    }).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SignatureVerificationError);
+    // It got past the client data: the reason is about the authenticator data (or what follows it), never the client JSON.
+    expect((err as SignatureVerificationError).reason).not.toMatch(/client ?data|JSON|origin|challenge/i);
+    if (bytes < 37) expect((err as SignatureVerificationError).reason).toMatch(/Authenticator data was \d+ bytes/);
+  });
+
+  it.each([1, 3, 36, 37, 60])('authenticatorData of %i bytes through /proof: the uniform 403, the verifier stage was reached, nothing logged', async (bytes) => {
+    const txn = vi.spyOn(db, '$transaction');
+    const credentialLookup = vi.spyOn(db, '$queryRaw');
+    const res = await post('proof', {
+      ...assertion, credentialId: credentialId.toString('base64url'), authenticatorData: b64(bytes), clientDataJson: clientData, signature: b64(8),
+    }, COOKIE);
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe(FORBIDDEN);
+    expect(credentialLookup, 'the credential was looked up').toHaveBeenCalledTimes(1);
+    expect(txn, 'the route stopped at the verifier, before the transaction').not.toHaveBeenCalled();
+    expect(failureLines()).toEqual([]);
+  });
 });
 
 describe('#8406 item 5: /complete and /decline are deliberately unchanged', () => {
