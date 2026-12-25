@@ -17,6 +17,8 @@
  *   7. The child's own live `<loc>` beats a base row whose loc is literally `<loc>#data`, on both tools.
  *   8. A caller who reads the child but not the base still reads the base's node through the child, on both tools.
  *   9. The helper's child gate, pinned once for both tools: an unreadable child yields nothing.
+ * #8469 (test polish after #8455): the helper runs through the client it is given (rows created in the transaction), and an
+ *   ambiguous address no claimant of which the caller reads is concealed on the batch's inherited step.
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -204,30 +206,46 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
     expect(await inheritedNodeAtRef(db, null, dataRef)).toEqual({ effective: null, matchedLiteral: false });
     const viaParent = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, dataRef);
     expect(viaParent.effective?.id).toBe(parent.id);
-    expect(viaParent.effective?.inheritedFrom).toMatchObject({ via: child.mem }); // #8288 F7: the base it comes from, with the memory asked about
+    expect(viaParent.effective?.inheritedFrom).toMatchObject({ agentId: base.id, agentUrn: `${org.urn}:engineer`, via: child.mem }); // #8288 F7, #8469 item 3: the base it comes from, and the memory asked about
     expect(viaParent.matchedLiteral).toBe(false);
     const viaLiteral = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, literalRef);
     expect(viaLiteral.effective?.id).toBe(literal.id);
-    expect(viaLiteral.effective?.inheritedFrom).toMatchObject({ via: child.mem });
+    expect(viaLiteral.effective?.inheritedFrom).toMatchObject({ agentId: base.id, agentUrn: `${org.urn}:engineer`, via: child.mem });
     expect(viaLiteral.matchedLiteral).toBe(true);
     // An unregistered fragment carries no literalLoc: a miss at the loc is a miss.
     expect((await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'lit' })).effective).toBeNull();
   });
 
   it('the child\'s own row at the literal loc is not inherited, so the read falls to the parent (#8288 F7)', async () => {
-    const own = await node('own#data', 'CHILD-LITERAL', child.mem);
+    await node('own#data', 'CHILD-LITERAL', child.mem);
     const parent = await node('own', 'BASE-PARENT', base.mem);
     const out = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'own', literalLoc: 'own#data' });
-    expect(own.id).not.toBe(parent.id);
     expect(out.effective?.id).toBe(parent.id);
     expect(out.matchedLiteral).toBe(false);
   });
 
-  it('the helper takes the client it is given, so it runs inside a transaction (#8288 F2)', async () => {
-    const parent = await node('processes:release', 'INHERITED-BODY', base.mem);
+  it('the helper takes the client it is given, so it runs inside a transaction (#8288 F2; #8469 item 1)', async () => {
+    // Both base nodes are created THROUGH the transaction: uncommitted, so invisible to the global `db`. A helper that
+    // ignored `client` and read through `db` would find neither, on the literal loc or on the parent-loc fallback.
     await db.$transaction(async (tx) => {
-      const out = await inheritedNodeAtRef(tx, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'processes:release' });
-      expect(out.effective?.id).toBe(parent.id);
+      const mk = (loc: string, content: string) => tx.node.create({ data: { id: generateId(), memoryId: base.mem, loc, name: loc, nodeType: 'info', content } });
+      const plain = await mk('tx:plain', 'TX-PLAIN');
+      const literal = await mk('tx:lit#data', 'TX-LITERAL');
+      const parent = await mk('tx:lit', 'TX-PARENT');
+      expect(await db.node.findFirst({ where: { id: plain.id } })).toBeNull(); // the control: `db` cannot see them
+      const gate = { memoryId: child.mem, callerReadsWhole: true };
+      const byLoc = await inheritedNodeAtRef(tx, gate, { loc: 'tx:plain' });
+      expect(byLoc.effective?.id).toBe(plain.id);
+      const byLiteral = await inheritedNodeAtRef(tx, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#data' });
+      expect(byLiteral.effective?.id).toBe(literal.id);
+      expect(byLiteral.matchedLiteral).toBe(true);
+      // The parent-loc fallback: the literal row is absent for this ref, so the parent is read, through `tx` as well.
+      const viaParent = await inheritedNodeAtRef(tx, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#absent' });
+      expect(viaParent.effective?.id).toBe(parent.id);
+      expect(viaParent.matchedLiteral).toBe(false);
+      // And the same calls through the global client see nothing: the rows are not committed.
+      expect((await inheritedNodeAtRef(db, gate, { loc: 'tx:plain' })).effective).toBeNull();
+      expect((await inheritedNodeAtRef(db, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#absent' })).effective).toBeNull();
     });
   });
 });
@@ -249,6 +267,37 @@ describe('#8288 F4: the batch\'s child-memory lookup catches only the URN parse 
   it('an existing memory still resolves, and a missing one is null', async () => {
     expect((await resolveInheritedChildMemory(child.memUrn, reads))?.id).toBe(child.mem);
     expect(await resolveInheritedChildMemory(`${org.urn}:nowhere`, reads)).toBeNull();
+  });
+
+  // #8469 item 2: an address held by several live memories (a legacy URN), none of which the caller reads. The main path of
+  // `amalit_get_nodes` conceals it (null) and hands the ref to the inherited step, whose lookup must conceal it too: the
+  // plain resolver would throw the ambiguity there, and the ref would answer unlike a never-existing address.
+  describe('an ambiguous address no claimant of which the caller reads', () => {
+    const ADDRESS = 'amb8469:shared';
+    async function claimants() {
+      const other = await db.organization.create({ data: { name: 'Elsewhere', urn: `elsewhere8469-${seq}.example` }, select: { id: true } });
+      const make = (name: string) => db.memory.create({ data: { class: 'system', organizationId: other.id, name, urn: `elsewhere8469-${seq}.example:${name}`, legacyUrn: ADDRESS } });
+      return [await make('claim-a'), await make('claim-b')];
+    }
+
+    it('the lookup answers null, as for a missing address, when the caller reads no claimant', async () => {
+      await claimants();
+      expect(await resolveInheritedChildMemory(ADDRESS, async () => false)).toBeNull();
+      expect(await resolveInheritedChildMemory('amb8469:never', async () => false)).toBeNull();
+    });
+
+    it('the lookup refuses with the ambiguity when the caller reads a claimant (the main path would have refused the batch)', async () => {
+      const [first] = await claimants();
+      await expect(resolveInheritedChildMemory(ADDRESS, async (id) => id === first.id)).rejects.toThrow(/AMBIGUOUS_LEGACY_URN/);
+    });
+
+    it('through the batch: the ref reads as unavailable, exactly as a never-existing address', async () => {
+      await claimants();
+      const ambiguous = await getNodes([`hrn:node:${ADDRESS}:processes:release#data`]);
+      const missing = await getNodes(['hrn:node:amb8469:never:processes:release#data']);
+      expect(ambiguous).toContain('1 unavailable');
+      expect(ambiguous.replace(ADDRESS, '<address>')).toBe(missing.replace('amb8469:never', '<address>'));
+    });
   });
 
   it('through the batch: a failing lookup for an inherited ref is an error, not an unavailable ref', async () => {
