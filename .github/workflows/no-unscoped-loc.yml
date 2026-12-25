@@ -20,12 +20,17 @@ on:
       - 'src/**'
       - 'scripts/check-loc-scope.mjs'
       - '.github/workflows/no-unscoped-loc.yml'
+  merge_group:
   push:
     branches: [main]
     paths:
       - 'src/**'
       - 'scripts/check-loc-scope.mjs'
       - '.github/workflows/no-unscoped-loc.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   no-unscoped-loc:

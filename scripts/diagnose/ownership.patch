@@ -1,0 +1,19 @@
+--- a/scripts/e2e/stack.sh
++++ b/scripts/e2e/stack.sh
+@@ -101,6 +101,7 @@ case "$action" in
+     fi
+     mkdir -p "$state_root"; chmod 700 "$state_root"
+     mkdir -m 700 "$state_dir"
++    printf '%s\n' "${DIAG_RUN_TOKEN:?diagnosis ownership token required}" > "$state_dir/diagnose-owner"
+     printf '%s\n' "$backend" > "$state_dir/backend"
+     printf '%s\n' "$E2E_PORT" > "$state_dir/api-port"
+     printf '%s\n' "$E2E_PORTAL_PORT" > "$state_dir/portal-port"
+@@ -110,7 +111,7 @@ case "$action" in
+       # instance YAML from a non-terminal stdin and waits for EOF, so an agent or CI
+       # shell whose stdin is an open pipe hung here forever; `incus exec` would
+       # forward (and consume) the caller's stdin. None of these calls needs it.
+-      incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project" </dev/null
++      incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project" -c "user.hadron-diagnose=$DIAG_RUN_TOKEN" </dev/null
+       # DNS guard (#12129/#12157; boot race, hadron-server#2051): see dns-guard.sh.
+       e2e_dns_guard "$project" || exit 1
+       archive=$(mktemp)

@@ -1,0 +1,12 @@
+{
+  "source": "amalit 2.0.1 (897b04cf6, 2026-12-20T05:44:43Z): the top-level commands of `amalit --help`, copied by hand; no network read. Refresh it when the CLI gains a command (a stale list only misses a new verb).",
+  "commands": [
+    "access", "admin", "agent", "agentic-usage", "ai-config", "api", "app", "asset", "auth", "automation", "billing",
+    "calendar", "channel", "chat", "coding", "comment", "completion", "config", "connection", "conversation", "decision",
+    "drive", "edge", "email", "find", "grant", "ha", "help", "marketplace", "mcp-server", "memory", "node", "object",
+    "orca", "org", "policy", "profile", "question", "quota", "replace", "run", "schedule", "scope", "search", "secret",
+    "server-info", "skill", "slack", "spec", "task", "team", "telegram", "ticker", "ticket", "upgrade", "usage", "user",
+    "version", "web-poll", "webhook"
+  ],
+  "legacyCommands": ["session", "login", "init", "mcp"]
+}

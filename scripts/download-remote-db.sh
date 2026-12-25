@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dump the Hadron DB from a remote host and restore it into a local DB.
+# Dump the Amalit DB from a remote host and restore it into a local DB.
 #
 # Usage:
 #   scripts/restore-db-from-remote.sh                          # alpha → hadron

@@ -1,15 +1,19 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../src/lib/workerSignature.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { computeApprovalHash } from '../../src/lib/approvalHash.js';
-import { ensureCurrentNodeRevisionInTransaction } from '../../src/lib/nodeRevisionSnapshot.js';
+import { grantLiveSql } from '../../src/modules/platform/lib/grants/live.js';
+import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/modules/platform/lib/grants/writeGrant.js';
+import { computeApprovalHash } from '../../src/modules/core/lib/approvalHash.js';
+import { ensureCurrentNodeRevisionInTransaction } from '../../src/modules/core/lib/nodeRevisionSnapshot.js';
+import { resolveServedBootPrompt } from '../../src/modules/platform/lib/bootPrompt/serve.js';
+import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/modules/platform/test/e2eScriptFlow.js';
+import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/modules/platform/test/e2eBootPrompt.js';
 
 // Separate from the narrative dev seed: every principal has global READER
 // except the org-less platform-admin fixture, so org-role journeys exercise
 // tenant gates rather than platform ADMIN.
-import { users, orgs, workerNames, checkDocumentInventory } from './catalog.js';
+import { users, orgs, checkDocumentInventory } from './catalog.js';
 import { provisionSignIns, disconnectSignInDb } from './provision-signins.js';
 const classes = ['knowledge', 'group', 'personal', 'private', 'app', 'system'] as const;
 const id = (name: string) => createHash('sha256').update(`hadron-e2e:${name}`).digest('hex').slice(0, 32);
@@ -84,26 +88,18 @@ async function seed() {
       if (cls === 'group') await db.memoryMember.create({ data: {
         memoryId, userId: owner, role: 'owner' } });
     }
-    for (const role of ['coordinator', 'qa-engineer'] as const) {
-      const agentId = id(`${org}:${role}`);
-      await db.agent.create({ data: { id: agentId, organizationId,
-        urn: `${org}:${role}`, name: role, personaRole: role,
-        systemPrompt: 'You are {{name}}, the synthetic {{role}} fixture.',
-        systemMemoryId: memoryIds.system, visibility: 'ORGANIZATION' } });
-      await db.appAgent.create({ data: { appId, agentId } });
-      await db.agentMemoryItem.create({ data: { id: id(`${org}:${role}:item`),
-        agentId, memoryId: memoryIds.app, role: 'read' } });
-      const workerMemoryId = id(`${org}:${role}:worker-memory`);
-      await db.memory.create({ data: { id: workerMemoryId, organizationId, appId,
-        urn: `${org}:${role}-working`, name: `${role} working`, class: 'app', tags: ['e2e'] } });
-      await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: id(`${org}:${role}:worker`), appId, agentId,
-        name: workerNames[role],
-        slug: role === 'coordinator' ? 'test-coordinator' : 'test-reviewer', role, memoryId: workerMemoryId } });
-    }
+    // The stock Agents, their workers and their served boot prompts (#2712: no literal prompt and no serving switch any
+    // more, so a stock Agent binds only with an approved compiled prompt). Shared with src/test/e2eBootPrompt.test.ts.
+    await seedE2eStockAgents(db, { org, organizationId, appId, systemMemoryId: memoryIds.system, appMemoryId: memoryIds.app, id, approvedAt: date });
+    // #4624: the script-node fixture flows, run only when the stack was started with E2E_RUN_WORKER=true (README).
+    // #4753: seeded only then, so the default stack's memory inventory matches the catalog.
+    await seedE2eScriptFlowIfEnabled(db, { org, organizationId, appId, agentId: id(`${org}:coordinator`), grantedBy: owner, id });
     const root = await node(memoryIds.app, 'chats:team', { nodeType: 'chat', data: { lastSeq: 0 } });
     const channel = await db.channel.create({ data: { id: id(`${org}:channel`), memoryId: memoryIds.app,
       loc: 'chats:team', name: 'Team', chatRootNodeId: root.id } });
     await db.app.update({ where: { id: appId }, data: { defaultChannelId: channel.id } });
+    // #4506: the install-default register rows a real install writes, so register-gated paths (chat mark-read) work.
+    await seedE2eInstallRegister(db, appId);
     await node(memoryIds.app, 'tasks:check-stack', { nodeType: 'task', isRunnable: true,
       content: 'Read the welcome fixture and report which disposable organization it belongs to.' });
     const specsId = id(`${org}:specs`);
@@ -114,11 +110,10 @@ async function seed() {
       role: 'spec.rule', writers: 'ADMIN', locked: true } });
     for (const loc of ['rule:001', 'rule:002']) {
       const name = `Rule: Synthetic fixture [${loc}]`;
-      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved and minted knowledge.`;
+      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved knowledge.`;
       const approvalHash = computeApprovalHash({ title: name, abstract: null, content });
       const n = await node(specsId, loc, { name, content, role: 'spec.rule', revSeq: 1,
-        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash,
-        mintedAt: date, mintedBy: owner, mintedRevNo: 1, mintedHash: approvalHash });
+        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash });
       await db.$transaction(tx => ensureCurrentNodeRevisionInTransaction(tx, n.id, { expectedMemoryId: specsId }));
     }
   }
@@ -168,16 +163,43 @@ async function check() {
       assert(await db.node.count({ where: { memoryId: memory.id } }) > 0);
     }
     assert.equal(await db.worker.count({ where: { appId: id(`${org}:team`) } }), 2);
+    // Every seeded worker's bind is serveable: the same resolution startSession runs (#2725 local review P2).
+    for (const w of await db.worker.findMany({ where: { appId: id(`${org}:team`) }, include: { agent: true } })) {
+      const served = await resolveServedBootPrompt(db, { surface: 'bind', appId: w.appId, agent: w.agent, workerId: w.id });
+      assert.equal(served.content, E2E_BOOT_PROMPT);
+      assert.equal(served.pointerLevel, 'AGENT');
+    }
+    // #4506: one live App-owned register row per installed Agent, not merely a non-empty register.
+    assert.deepEqual(await e2eRegisterGaps(db, id(`${org}:team`)), []);
+    assert.equal(await db.registerEntry.count({ where: { appId: id(`${org}:team`), deletedAt: null, installDefault: true } }), E2E_STOCK_ROLES.length);
     assert.equal(await db.appKey.count({ where: { appId: id(`${org}:team`) } }), 1);
     const specs = await db.node.findMany({ where: { memoryId: id(`${org}:specs`) } });
     assert.equal(specs.length, 2);
     for (const n of specs) {
       assert.equal(n.approvedRevNo, n.revSeq);
-      assert(n.mintedAt);
-      assert.equal(n.mintedHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
-      assert.equal(n.approvalHash, n.mintedHash);
+      assert.equal(n.approvalHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
     }
     assert.equal(await db.nodeRoleRule.count({ where: { configId: id(`${org}:config`), writers: 'ADMIN', locked: true } }), 1);
+    // #4624: on a worker stack both script entry flows exist and the App holds exactly one live write grant, on the one
+    // prefix the write flow targets. #4753: on the default stack there is no flows memory and no write grant at all.
+    // #5404: the write grant is a signed `memory.write` grant held by the App (ruling 0083's unsigned rows are retired).
+    // #5455: judged by the gate's own liveness (grantLiveSql: activated, unrevoked, unexpired, holder and App alive), not by
+    // `revokedAt` alone, and read through the write grant's own parser so the prefix is typed, not cast.
+    const grants = (await db.$queryRaw<Array<{ action_values: unknown }>>`
+      SELECT g.action_values FROM grants g
+      WHERE g.grantee_app_id = ${id(`${org}:team`)} AND g.action = ${MEMORY_WRITE_ACTION} AND ${grantLiveSql('g')}`)
+      .map((g) => ({ prefix: parseWriteGrantValues(g.action_values)?.prefix }));
+    if (e2eFlowFixturesEnabled()) {
+      for (const entry of [E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY]) {
+        const flow = await db.node.findFirstOrThrow({ where: { memoryId: id(`${org}:flows`), loc: entry } });
+        assert.equal((flow.data as { script: { call: { tool: string } } }).script.call.tool, 'amalit_create_node');
+        assert(e2eFlowNodeUrn(org, entry).endsWith(`:${entry}`));
+      }
+      assert.deepEqual(grants.map(g => g.prefix).sort(), [E2E_SCRIPT_GRANT_PREFIX]);
+    } else {
+      assert.equal(await db.memory.count({ where: { id: id(`${org}:flows`) } }), 0, `${org}: the flows memory exists on a stack without the run worker`);
+      assert.deepEqual(grants, []);
+    }
   }
   for (const cls of ['personal', 'private']) {
     const memory = await db.memory.findUniqueOrThrow({ where: { id: id(`personal-owner:${cls}`) } });

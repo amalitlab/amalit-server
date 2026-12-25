@@ -3,6 +3,8 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
+!vendor/
+!vendor/**
 !prisma.config.ts
 !tsconfig.json
 !prisma/
@@ -12,6 +14,8 @@
 !scripts/
 !scripts/e2e/
 !scripts/e2e/**
+!scripts/db/
+!scripts/db/upsert-actions.ts
 src/generated/
 **/node_modules/
 **/.env*

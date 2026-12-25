@@ -1,0 +1,447 @@
+{
+  "create: a manager, a customised App": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "c0g",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "c0m",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-row:c0m (id: <id>)"
+    }
+  },
+  "create: a manager, the first customisation creates the memory": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 1,
+        "memory": {
+          "urn": "ita-holder.example:ita-fresh-install",
+          "name": "ita fresh — Target — install",
+          "class": "system",
+          "visibility": null,
+          "isInstallMemory": true,
+          "organizationId": "<org holder>",
+          "ownerUserId": null,
+          "userId": null,
+          "createdBy": "<manager>"
+        },
+        "node": {
+          "name": "c1g",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 1,
+        "memory": {
+          "urn": "ita-holder.example:ita-fresh-install",
+          "name": "ita fresh — Target — install",
+          "class": "system",
+          "visibility": null,
+          "isInstallMemory": true,
+          "organizationId": "<org holder>",
+          "ownerUserId": null,
+          "userId": null,
+          "createdBy": "<manager>"
+        },
+        "node": {
+          "name": "c1m",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:ita-fresh-install:c1m (id: <id>)"
+    }
+  },
+  "create: a manager, the first customisation refused by the writer leaves no memory": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "loc is not a valid loc: each \":\"-separated segment must use letters, digits, dots, underscores or hyphens, and start and end with a letter or digit."
+      }
+    },
+    "mcp": {
+      "refused": "Error: loc is not a valid loc: each \":\"-separated segment must use letters, digits, dots, underscores or hyphens, and start and end with a letter or digit."
+    }
+  },
+  "create: a manager, an Agent held through a licensed import": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory derived>",
+        "node": {
+          "name": "c3g",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory derived>",
+        "node": {
+          "name": "c3m",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-derived:c3m (id: <id>)"
+    }
+  },
+  "create: a manager, the App and the Agent by URN": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "c4g",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "c4m",
+          "content": "body",
+          "createdBy": "<manager>",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node created in the App's install memory: hrn:node:ita-holder.example:install-row:c4m (id: <id>)"
+    }
+  },
+  "create: a live node at the loc": {
+    "graphql": {
+      "refused": {
+        "code": "NodeLocConflictError",
+        "message": "A node already exists at loc \"c5g\" in this memory."
+      }
+    },
+    "mcp": {
+      "refused": "Error: A node already exists at loc \"c5m\" in this memory."
+    }
+  },
+  "create: an App member who does not manage it": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": {
+      "refused": "Error: Forbidden: no write access to this memory"
+    }
+  },
+  "create: a caller who is not in the App": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "create: an Agent the App does not hold": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_NOT_INSTALLED",
+        "message": "That Agent is not installed in this App, so there is nothing to customise."
+      }
+    },
+    "mcp": {
+      "refused": "Error: That Agent is not installed in this App, so there is nothing to customise."
+    }
+  },
+  "create: an Agent held through an import with no licence": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_ORG_GRANT_REQUIRED",
+        "message": "This organisation needs an active grant to customise that Agent."
+      }
+    },
+    "mcp": {
+      "refused": "Error: This organisation needs an active grant to customise that Agent."
+    }
+  },
+  "create: an App that does not exist": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "create: an App named by a malformed ref": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "create: an Agent that does not exist": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_NOT_FOUND",
+        "message": "AGENT_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: AGENT_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "create: an Agent named by a malformed ref": {
+    "graphql": {
+      "refused": {
+        "code": "URN_NOT_QUALIFIED",
+        "message": "URN \"no such agent!\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+      }
+    },
+    "mcp": {
+      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+    }
+  },
+  "create: a caller who is not in the App, naming an unknown Agent": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "create: a run": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": "not sent"
+  },
+  "create: an App key": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": "not sent"
+  },
+  "create: install and memoryRef both": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "createNode: supply `memoryRef` OR `install`, not both."
+      }
+    },
+    "mcp": "not sent"
+  },
+  "update: a manager, a customised App": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "before",
+          "content": "after",
+          "createdBy": "null",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory row>",
+        "node": {
+          "name": "before",
+          "content": "after",
+          "createdBy": "null",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node updated in the App's install memory: hrn:node:ita-holder.example:install-row:c18m (id: <id>)"
+    }
+  },
+  "update: a manager, an Agent held through a licensed import": {
+    "graphql": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory derived>",
+        "node": {
+          "name": "before",
+          "content": "after",
+          "createdBy": "null",
+          "updatedBy": "null"
+        }
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "memoryCreated": 0,
+        "memory": "<memory derived>",
+        "node": {
+          "name": "before",
+          "content": "after",
+          "createdBy": "null",
+          "updatedBy": "null"
+        }
+      },
+      "text": "Node updated in the App's install memory: hrn:node:ita-holder.example:install-derived:c19m (id: <id>)"
+    }
+  },
+  "update: a manager, an App not yet customised": {
+    "graphql": {
+      "refused": {
+        "code": "INSTALL_MEMORY_NOT_FOUND",
+        "message": "This App has not customised that Agent yet."
+      }
+    },
+    "mcp": {
+      "refused": "Error: This App has not customised that Agent yet."
+    }
+  },
+  "update: no node at the loc": {
+    "graphql": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"c21g\" in memory \"<memory row>\"."
+      }
+    },
+    "mcp": {
+      "refused": "Error: Node not found at loc \"c21m\" in memory \"<memory row>\"."
+    }
+  },
+  "update: an App member who does not manage it": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": {
+      "refused": "Error: Forbidden: no write access to this memory"
+    }
+  },
+  "update: a caller who is not in the App": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "update: an Agent the App does not hold": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_NOT_INSTALLED",
+        "message": "That Agent is not installed in this App, so there is nothing to customise."
+      }
+    },
+    "mcp": {
+      "refused": "Error: That Agent is not installed in this App, so there is nothing to customise."
+    }
+  },
+  "update: an Agent held through an import with no licence": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_ORG_GRANT_REQUIRED",
+        "message": "This organisation needs an active grant to customise that Agent."
+      }
+    },
+    "mcp": {
+      "refused": "Error: This organisation needs an active grant to customise that Agent."
+    }
+  },
+  "update: an App that does not exist": {
+    "graphql": {
+      "refused": {
+        "code": "APP_NOT_FOUND",
+        "message": "APP_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: APP_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "update: an Agent that does not exist": {
+    "graphql": {
+      "refused": {
+        "code": "AGENT_NOT_FOUND",
+        "message": "AGENT_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Error: AGENT_NOT_FOUND: nothing found for the given ref."
+    }
+  },
+  "update: a run": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": "not sent"
+  },
+  "update: install and memoryRef both": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "updateNode: identify the node by `install` + `loc`, not also by `ref` or `memoryRef`."
+      }
+    },
+    "mcp": "not sent"
+  },
+  "update: install and ref both": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "updateNode: identify the node by `install` + `loc`, not also by `ref` or `memoryRef`."
+      }
+    },
+    "mcp": "not sent"
+  }
+}

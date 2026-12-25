@@ -1,11 +1,11 @@
-/** #1630 synthetic experiment. No Hadron auth, DB, routes or durable credentials. */
+/** #1630 synthetic experiment. No Amalit auth, DB, routes or durable credentials. */
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 
-const fixture = JSON.parse(readFileSync(new URL('../../src/lib/signaturePayload.fixture.json', import.meta.url)));
+const fixture = JSON.parse(readFileSync(new URL('../../src/shared/lib/signaturePayload.fixture.json', import.meta.url)));
 const example = fixture.cases.find(c => c.name === 'spec-retention-example');
 const bytes = Buffer.from(example.canonical, 'base64');
 if (createHash('sha256').update(bytes).digest('hex') !== example.challengeHex || bytes.toString('utf8') !== example.payloadUtf8) throw new Error('S0 fixture mismatch');
@@ -95,7 +95,7 @@ export async function startSpike({ port = 0, expectedOrigin, rpID = 'localhost',
         if (registration && (session.credential || session.registering)) return json(res,400,{code:'ALREADY_REGISTERED'});
         if (!registration && !session.credential) return json(res, 400, { code: 'REGISTER_FIRST' });
         const options = registration
-          ? await generateRegistrationOptions({ rpName: 'Hadron synthetic AL spike', rpID, userName: `synthetic-retention-user-${session.pickerTag}`, userDisplayName: `AL ${session.pickerTag}`,
+          ? await generateRegistrationOptions({ rpName: 'Amalit synthetic AL spike', rpID, userName: `synthetic-retention-user-${session.pickerTag}`, userDisplayName: `AL ${session.pickerTag}`,
             userID: session.userHandle, attestationType: 'none', timeout: browserTimeoutMs,
             authenticatorSelection: { residentKey: 'required', userVerification: 'required' } })
           : await generateAuthenticationOptions({ rpID, challenge: Buffer.from(example.challengeHex, 'hex'), timeout: browserTimeoutMs,

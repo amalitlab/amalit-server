@@ -19,7 +19,7 @@
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
 import { randomBytes, createHash } from 'crypto';
-import { generateId } from '../src/lib/id.js';
+import { generateId } from '../src/shared/lib/id.js';
 
 const APP_KEY_PREFIX = 'hdr_app_';
 
@@ -174,7 +174,6 @@ async function main() {
       description: 'Family meal planner agent (fixture)',
       systemMemoryId: mealplanSystemMemory.id,
       visibility: 'PUBLIC',
-      memoryProvisioning: { appMemory: 'shared' },
       installationPolicy: {
         maxMembers: 'unlimited',
         memberRoles: ['owner', 'cook', 'eater'],
@@ -212,15 +211,13 @@ async function main() {
       description: 'Mentee mentor-chat agent (fixture)',
       systemMemoryId: junoSystemMemory.id,
       visibility: 'PUBLIC',
-      // Per-user app memory — each mentee has private chat history per install.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: {
         maxMembers: 2,
         memberRoles: ['principal', 'guide'],
       },
     },
   });
-  console.log(`  Created Juno agent (maxMembers=2, appMemory=user)`);
+  console.log(`  Created Juno agent (maxMembers=2)`);
 
   // ── AI service configs (spec 036) ─────────────────────────────────────
   // Demo the resolution walk without further setup: an org-level 'default'
@@ -374,13 +371,14 @@ async function main() {
 
   // ── Personal-class memories for Mike (one per Juno install) ────────────
   // The (app_id, user_id) pivot is what gives multi-install isolation.
+  // #1587 / cor:urn:010:01: one memory slug atom; App/user scope belongs in columns, not a compound slug.
   // These are seeded so a portal session can immediately demonstrate that
   // the two installs of the same Juno agent have separate user data.
   await db.memory.create({
     data: {
       id: generateId(),
       organizationId: mentorOrg.id,
-      urn: `${junoMentorApp.urn}:mike-personal`,
+      urn: `${mentorOrg.urn}:juno-mike-personal`,
       name: 'Mike\'s personal memory @ Mentor Co',
       class: 'personal',
       // 035-visibility-enum-cleanup: personal privacy is class-driven; NULL.
@@ -394,7 +392,7 @@ async function main() {
     data: {
       id: generateId(),
       organizationId: clientOrg.id,
-      urn: `${junoClientApp.urn}:mike-personal`,
+      urn: `${clientOrg.urn}:juno-mike-personal`,
       name: 'Mike\'s personal memory @ Client Co',
       class: 'personal',
       // 035-visibility-enum-cleanup: personal privacy is class-driven; NULL.
@@ -427,8 +425,8 @@ async function main() {
   // **TEST_PORT** is a fixture-time port for integration tests'
   // mock callback servers (NOT the dev server's PORT, which is a
   // separate concept — the dev server doesn't host this callback;
-  // Phase 2 tests spin up their own). Documented in CLAUDE.md
-  // under "Common environment variables".
+  // Phase 2 tests spin up their own). Documented in
+  // docs/engineering/environment-variables.md.
   //
   // Upsert is keyed on clientId so re-running the seed is idempotent.
   // The `update` block mirrors `create`'s values + clears any soft-

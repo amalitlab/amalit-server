@@ -1,0 +1,498 @@
+{
+  "plain word": {
+    "createMemoryConfigTemplate": {
+      "stored": "default"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "default"
+    },
+    "validateAiConfigName": "default",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "default-merged",
+    "mergeRenameSecond": "default-merged-2"
+  },
+  "one letter": {
+    "createMemoryConfigTemplate": {
+      "stored": "a"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "a"
+    },
+    "validateAiConfigName": "a",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "a-merged",
+    "mergeRenameSecond": "a-merged-2"
+  },
+  "one digit": {
+    "createMemoryConfigTemplate": {
+      "stored": "0"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "0"
+    },
+    "validateAiConfigName": "0",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "0-merged",
+    "mergeRenameSecond": "0-merged-2"
+  },
+  "digit first": {
+    "createMemoryConfigTemplate": {
+      "stored": "9lives"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "9lives"
+    },
+    "validateAiConfigName": "9lives",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "9lives-merged",
+    "mergeRenameSecond": "9lives-merged-2"
+  },
+  "dash and underscore inside": {
+    "createMemoryConfigTemplate": {
+      "stored": "claude-3_5"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "claude-3_5"
+    },
+    "validateAiConfigName": "claude-3_5",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "claude-3_5-merged",
+    "mergeRenameSecond": "claude-3_5-merged-2"
+  },
+  "doubled dash and underscore": {
+    "createMemoryConfigTemplate": {
+      "stored": "a--b__c"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "a--b__c"
+    },
+    "validateAiConfigName": "a--b__c",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "a--b__c-merged",
+    "mergeRenameSecond": "a--b__c-merged-2"
+  },
+  "trailing dash": {
+    "createMemoryConfigTemplate": {
+      "stored": "trailing-"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "trailing-"
+    },
+    "validateAiConfigName": "trailing-",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "trailing--merged",
+    "mergeRenameSecond": "trailing--merged-2"
+  },
+  "trailing underscore": {
+    "createMemoryConfigTemplate": {
+      "stored": "trailing_"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "trailing_"
+    },
+    "validateAiConfigName": "trailing_",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "trailing_-merged",
+    "mergeRenameSecond": "trailing_-merged-2"
+  },
+  "spaces around": {
+    "createMemoryConfigTemplate": {
+      "stored": "frontier"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "frontier"
+    },
+    "validateAiConfigName": "frontier",
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": " frontier -merged",
+    "mergeRenameSecond": " frontier -merged-2"
+  },
+  "tab and newline around": {
+    "createMemoryConfigTemplate": {
+      "stored": "fast"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "fast"
+    },
+    "validateAiConfigName": "fast",
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "\tfast\n-merged",
+    "mergeRenameSecond": "\tfast\n-merged-2"
+  },
+  "64 characters": {
+    "createMemoryConfigTemplate": {
+      "stored": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "validateAiConfigName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "scopeNamePattern": true,
+    "assertScopeName": "ADMITTED",
+    "mergeRename": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-merged",
+    "mergeRenameSecond": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-merged-2"
+  },
+  "64 characters with spaces around": {
+    "createMemoryConfigTemplate": {
+      "stored": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "validateAiConfigName": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": " bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-merged",
+    "mergeRenameSecond": " bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-merged-2"
+  },
+  "65 characters": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-merged",
+    "mergeRenameSecond": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-merged-2"
+  },
+  "empty": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name '': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "-merged",
+    "mergeRenameSecond": "-merged-2"
+  },
+  "spaces only": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name '   ': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "   -merged",
+    "mergeRenameSecond": "   -merged-2"
+  },
+  "upper-case first": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'Fast': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "Fast-merged",
+    "mergeRenameSecond": "Fast-merged-2"
+  },
+  "upper-case inside": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'fAst': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "fAst-merged",
+    "mergeRenameSecond": "fAst-merged-2"
+  },
+  "dash first": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name '-leading-dash': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "-leading-dash-merged",
+    "mergeRenameSecond": "-leading-dash-merged-2"
+  },
+  "underscore first": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name '_leading': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "_leading-merged",
+    "mergeRenameSecond": "_leading-merged-2"
+  },
+  "space inside": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'has space': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "has space-merged",
+    "mergeRenameSecond": "has space-merged-2"
+  },
+  "colon": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'colon:name': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "colon:name-merged",
+    "mergeRenameSecond": "colon:name-merged-2"
+  },
+  "dot": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'dot.name': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "dot.name-merged",
+    "mergeRenameSecond": "dot.name-merged-2"
+  },
+  "slash": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'a/b': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "a/b-merged",
+    "mergeRenameSecond": "a/b-merged-2"
+  },
+  "not ASCII": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'naïve': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "naïve-merged",
+    "mergeRenameSecond": "naïve-merged-2"
+  },
+  "newline inside": {
+    "createMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "updateMemoryConfigTemplate": {
+      "code": "BAD_USER_INPUT",
+      "message": "A template name is 1-64 lower-case letters, digits, \"-\" or \"_\", starting with a letter or digit.",
+      "field": "name"
+    },
+    "validateAiConfigName": {
+      "code": "THROWN AiConfigValidationError",
+      "message": "Invalid AI config name 'a\nb': use 1-64 lower-case letters, digits, '-' or '_', starting with a letter or digit."
+    },
+    "scopeNamePattern": false,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "Scope name must be 1–64 characters of lower-case a-z, 0-9, \"_\" or \"-\", starting with a letter or digit."
+    },
+    "mergeRename": "a\nb-merged",
+    "mergeRenameSecond": "a\nb-merged-2"
+  },
+  "the reserved scope word global": {
+    "createMemoryConfigTemplate": {
+      "stored": "global"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "global"
+    },
+    "validateAiConfigName": "global",
+    "scopeNamePattern": true,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "\"global\" is a reserved scope name (the ladder's active-organization view) and cannot be created."
+    },
+    "mergeRename": "global-merged",
+    "mergeRenameSecond": "global-merged-2"
+  },
+  "the reserved scope word app": {
+    "createMemoryConfigTemplate": {
+      "stored": "app"
+    },
+    "updateMemoryConfigTemplate": {
+      "stored": "app"
+    },
+    "validateAiConfigName": "app",
+    "scopeNamePattern": true,
+    "assertScopeName": {
+      "code": "BAD_USER_INPUT",
+      "message": "\"app\" is a reserved scope name (the ladder's active-App view) and cannot be created."
+    },
+    "mergeRename": "app-merged",
+    "mergeRenameSecond": "app-merged-2"
+  }
+}

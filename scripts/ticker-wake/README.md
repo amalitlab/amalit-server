@@ -23,7 +23,7 @@ tsx scripts/ticker-wake/ticker-wake.ts loop [--interval <seconds>=120] [--budget
 
 Config: the router's `~/.config/hadron-orca-attention-router/config.json`
 (app, `hadronCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
-in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`).
+in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `needs-person-evicted.log`, `holds.log`).
 
 **Receivers (#2138, Hugo #26221).** The roster is not hand-kept. A hand-kept
 file missed 17 subscribed workers, whose wakes stayed due while every pass
@@ -31,7 +31,7 @@ logged them as not on the roster. Each pass now reads every live ticker of the
 App and its live subscribers (`tickers { subscribers }`, paged), and lists
 Orca's terminals. A worker is reachable on this host when exactly one worktree
 among those terminals carries its CLI binding
-(`<git-dir>/hadron-team-session.json`, written by `hadron team session start`),
+(`<git-dir>/hadron-team-session.json`, written by `amalit team session start`),
 and that binding names the worker's CURRENT session (George's #2161 P2, Ada
 #26314). The script reads the worker's newest session from the server
 (`sessions(workerRef, limit: 1)`, newest first). It must be open, be that
@@ -56,13 +56,29 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
 
 ## Contract
 
+- **The server's tick line (#2754, cor:agt:080:23, :26).** `dueWakes` selects
+  `tickText` on each wake. When it is a non-empty string the script can type as
+  one line (1 to 4,000 characters, no control character, tab, line break, U+2028
+  or U+2029), the typed text starts with it, byte for byte, then one space, then
+  the rest (the displaced "Fresh tick request" prefix, the nudge, the open-task
+  line). It is the server's whole line, even when it re-names a task an earlier
+  send named, and the script never trims, parses or re-renders it. A null or
+  absent `tickText` adds nothing. One the script can't type as a line is
+  dropped: today's nudge goes out and the pass logs the worker's name and
+  `tick line not typeable`, never the text. The line changes nothing else:
+  which wakes are delivered, coverage keys, receipts, the ack and its proof,
+  the gates and their order. **Deploy order:** the server with
+  `DueWake.tickText` and `WakeReason.action` (#2733) must be live before this
+  script runs anywhere, since a server without them rejects the whole read and
+  the pass stops; updating the checkout on orca1 is a separate host grant, and
+  `once --dry` comes first.
 - **Nudge (#2138 §5.2).** One line that names the exact commands, checked
-  against the released CLI v0.26.0: run `hadron team chat read --mentions-me
-  --limit 1` (it prints `cursor #C; channel head #H`), then `hadron team chat
+  against the released CLI v0.26.0 (from before the rename to `amalit`): run `amalit team chat read --mentions-me
+  --limit 1` (it prints `cursor #C; channel head #H`), then `amalit team chat
   read --mentions-me --since C --all` and act on the tagged messages it
   returns; only if that read succeeded and you saw all of its output (if your
   tool truncated or saved it, read the rest first; if you can't, don't mark),
-  `hadron team chat mark-read --through H` with the H that read printed; then
+  `amalit team chat mark-read --through H` with the H that read printed; then
   continue your in-progress work; end your turn only if you have none (a tick
   lands mid-build too, so it never tells a worker to stop; Diego, #28498).
   Never an unfiltered
@@ -70,7 +86,13 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   asks for the coordinator's base tick instead: "run your base tick
   (coordinator-system:tasks:on-base-tick): first the tagged check: …; then the
   sweep of your owned tasks, alarms and ready heads", so the nudge never tells
-  a coordinator to skip its sweep (#2138, Marco #26709). Why two reads: a read without `--since` returns only the newest
+  a coordinator to skip its sweep (#2138, Marco #26709), unless that
+  `coordinator-tick` reason's own `action.state` is `MAPPED` and the server's
+  tick line is typed with it (#2754): then that line already names the task and the nudge carries the ordinary
+  tagged check. Under UNMAPPED, UNRESOLVED, WITHHELD or no action (an App-key
+  credential usually sees WITHHELD) the base-tick sentence stays, so a
+  coordinator is never told less than before; another ticker's state never
+  counts. Why two reads: a read without `--since` returns only the newest
   page (George, #2156 P2), so marking through its head could bury older
   tagged messages; `--since C --all` walks every page forward from the read
   mark and fails as a whole if a page fails. Each read samples its head before
@@ -78,7 +100,7 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   moves the read cursor and stamps the channel check that #2154's evidence
   resolver reads (Codex turns that obeyed the older text read with their own
   `--since` and never marked read, Yuri #26114). A task
-  assignment also names the task (`hadron team task get <id>`, or `task list`
+  assignment also names the task (`amalit team task get <id>`, or `task list`
   for several). A `live-check` ticker fires an ordinary TICK reason, so it is
   delivered exactly like any tick.
 - **Reasons.** TICK, or TICK joined with MENTION: nudge once, then ack. Since
@@ -94,13 +116,13 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   so a re-offer never names the same task twice to the same receiver. A stall
   `ALARM` or a `CHILD_FINISHED` (#1704) is delivered the same way. An alarm
   names its task and its stall rule, which the script reads from the alarm
-  itself with `agentTeamEvents(taskId, alarmsOnly)`, paging by the last event
+  itself with `agentTeamEvents(taskRef, alarmsOnly)`, paging by the last event
   read until the exact id turns up or the history ends (the history is oldest
   first and keeps acknowledged alarms, George's #2160 P2). If a page fails, the
   cursor stalls or 50 pages pass, the wake is held. If that read fails, the
   alarm is not found, its rule is not a plain rule, or someone already
   acknowledged it, the wake is held for the next pass. The nudge tells the
-  receiver to act and then run `hadron team alarm ack <eventId>`: delivery is
+  receiver to act and then run `amalit team alarm ack <eventId>`: delivery is
   never an acknowledgement (cor:agt:050:20), so only the receiver can stop the
   climb. A finished child names the child task. `END_SESSION` stays left alone,
   because it needs the host poller, which isn't running. Any other task event,
@@ -199,7 +221,8 @@ only when ALL of these hold:
 
 A timeout alone never resolves an entry. After 2 team-tick cadences (20 min),
 Ada's #26811 ruling allows **one fresh request for strictly newer tick work**
-when the old input was accepted, the composer is provably empty, and the same
+when the old send is still unresolved (including a failed send carrying a request
+identity that Orca never reported accepted), the composer is provably empty, and the same
 terminal handle/incarnation still receives it. Busy/deadline, draft, identity,
 server-timing and pre-send server-check guards still apply. The incarnation is
 checked again after reconciliation/evidence reads. No new tick means no new
@@ -253,7 +276,38 @@ into) between the script's read and the keystroke would get it (George's
 #2157 P2). Automatic submission waits for an Orca conditional submit bound to
 both: `hrn:node:hadronmemory.com:hadron-server:findings:orca-conditional-submit-for-stranded-drafts`.
 
+## Needs-person escalation post (#5579, #5626, #5754)
+
+When a needs-person entry is first retained, its pending page is recorded in the same durable `needs-person.json` write. The tail attempts at most one pending page per pass, in queue order, after deliveries settle. A lookup error, timeout, or interrupted lookup keeps the page pending and rotates it to the back so other entries can proceed. A definitive answer with no usable reporting line may resolve the configured fallback or an App manager. An eligible App owner is selected before the lower-priority organization lookup, so an unavailable organization read cannot change that answer. Failures are logged with a closed diagnostic. A legacy entry without queue state is treated as already attempted and is never backfilled. The body contains exactly one mention and safe identity fields, never the wake text or detail; the post does not acknowledge the wake. It uses only the worker session bound in the configured absolute `tickerEscalation.postingDir`, resolving the first live reporting-line head, otherwise the configured fallback, otherwise an App manager.
+
+The shared escalation deadline is `T = min(90 seconds, floor(pass budget / 2))`; a page starts only when at least T remains. Destination reads and the post share that monotonic deadline. On timeout the script kills the child process group and waits for it to be reaped before releasing the pass. It also kills any remaining group members when the CLI parent exits; if termination cannot be confirmed it holds the lock. The tail adds at most T plus scheduling and process-reaping overhead; delivery or synchronous disk I/O can overrun a slot independently. The single-instance lock refuses overlap and loop mode skips overrun slots, delaying later wakes without duplicating them.
+
+Two limits of this script's process control (#5863). Process-group containment reaches only the members of the child's own group: a descendant that starts a new session (`setsid`) leaves the group and is neither killed nor waited for. Signals address a PID or process-group number, and the operating system can reuse that number after a process ends, so a signal or an `ESRCH` answer is not proof of which process it reached; this is a residual of OS signaling. The #5754 rule is unchanged: when termination cannot be confirmed, the script holds the lock rather than release it.
+
+A limit of this script, not a platform rule: while `tickerEscalation.postingDir` is unset, each pass logs `posting directory unset` for the page at the head of the queue and leaves it pending, so new cases can remain pending, subject to the queue cap and the retention rules below: at capacity, when no safe slot is freed, a new case is retained as terminal `capacity-skipped` instead and is never posted. Setting the posting directory later lets the tail send only the pending pages still retained, in queue order and one per pass. The script adds no age expiry for them.
+
+Lookups happen while a page is pending. Immediately before a post starts, the script durably marks the entry attempted. A crash or timeout before the marker leaves it pending; from the marker onward it is never retried, even if the child did not start or its outcome is unknown, so a page can be lost. A missing posting directory, no destination, or a failed lookup is logged and left pending for a later pass. A missing filesystem directory is a spawn failure (exit 1). A failed post is classified from the CLI JSON error envelope first: a string `serverCode` is logged as a refusal (unknown codes become `other`). Without a string code, exit 4 falls back to `posting directory unbound` as a classification, not proof of cause; another nonzero exit logs `post failed: exit N`. A refused page is permanently lost to this sent-once path.
+
+At most 1,000 pending and attempted queue-bearing entries are kept. Pending entries and retention-protected entries are not evicted. An attempted tombstone is retired only when it is not the newest or current-receiver entry, no active receipt can reconstruct it, and its archive record is durable. At capacity, eligible attempted rows for the worker being retained can be retired in enqueue-sequence order even below the per-worker retention cap (ordinary per-worker overflow retirement still sorts by retention time); other workers remain protected when their current receiver cannot be proven. At capacity when no safe slot is freed, the new case is retained as terminal `capacity-skipped`, the usual displacement and wake proceed, and a closed-code capacity line is logged; it will never be posted later. Skipped cases are outside the queue cap and follow retention protections, so the cap is not a bound on the entire state file. An uncertain retention write instead stops that displacement and leaves the original receipt.
+
+One page per pass does not itself enforce the team-chat rate limits: the posting worker can send other messages, and slots may be short. Under `hrn:node:hadronmemory.com:specs:cor:agt:020:14`, a worker may post 10 messages in a rolling minute and 60 in a rolling hour across Channels. A typed `TEAM_CHAT_POST_RATE_LIMITED` refusal names the limit and reset, stores nothing, and is not retried in a loop; the first refusal in an hour raises one alarm up the dark-worker chain.
+
+The post is not the alarm. The server independently raises and escalates its own wake and task alarms (`hrn:node:hadronmemory.com:specs:cor:agt:080:28` and `hrn:node:hadronmemory.com:specs:cor:agt:050`); the rate-limit alarm is a second, independent alarm.
+
 ## Recovering an ambiguous entry (a human decision)
+
+### Retention of `needs-person.json` (#2363)
+
+The file is bounded per worker: at most `max(NEEDS_PERSON_CAP_PER_WORKER, protected)` entries for one worker (the cap
+is 20). Protected, never evicted: the worker's newest entry by `at`, and every entry whose receiver is the worker's
+current receiver (the entries `unresolved` reads, so evicting one could let an old prompt be typed again). Other
+entries go oldest first. Before an entry leaves the file, one JSON line (worker id, receiver, `at`, request id; never the
+wake text or detail) is appended to `needs-person-evicted.log`; that log is the only record that an earlier prompt may
+have executed, so it is append-only and no age trims it. A failed log write keeps the entry (the worker stays over the
+cap until the next retention) and the pass logs it with the error code; a crash between the two writes leaves a duplicate line, never a lost
+record. An entry already in the file (same worker, receiver, `at` and request id) is skipped and never overwritten; each skip is counted, the first skip of an entry logs one line, and the run ends with one
+line giving the total skipped and the number of entries (never a repeated line per pass).
+Eviction never acknowledges a wake or task, marks chat read, or certifies non-execution.
 
 The script never certifies or discards an unresolved request automatically.
 The newer-tick path above moves a copy into `needs-person.json` before replacing
@@ -305,6 +359,16 @@ A reused handle needs a known different incarnation. Failed or partial lists,
 unknown identities, and a still-present
 old incarnation (even disconnected or unwritable) remain held.
 
+**Identity across handles (#2362).** Nothing in Orca's `terminal list` contract or its
+source is available here to show that an incarnation keeps one handle for life (a live
+sample of 116 rows on 2026-11-21 had unique handles and unique incarnations, which shows
+no aliasing today and proves nothing about the contract). So absence is judged against
+the whole listing, not the prior handle: a row under ANY handle that names the old
+incarnation, or any row whose incarnation is empty or unknown, keeps the receipt held.
+Only a complete census in which every row has a known, different incarnation proves the
+old one gone. This is conservative: it can hold a worker longer, never replace early.
+The at-least-once notification limitation and the no-retirement-ack rule are unchanged.
+
 Before replacement, the script checks the inventory and current incarnation
 again and applies the normal composer, draft, timing and idle rules. It keeps
 the old request in `needs-person.json`, then atomically saves normal unresolved
@@ -323,3 +387,31 @@ This slice does not change family derivation, relaunch scripts, existing host
 receipt files, same-receiver never-accepted recovery, or escalation. Tests use
 synthetic mocked hosts; deployment and any existing-state remediation remain
 separate host-manager actions.
+
+### Failed request identities can yield to newer ticks (#2275 slice A)
+
+After the same 20-minute window, a failed request with an identity, including
+a `; same-id retry:` failure, can yield to a strictly newer tick under the
+same receiver/incarnation, empty-composer and idle/send guards above. The log
+still says `Orca never reported the input accepted` and `needs a person`;
+the old request is not retyped as a fresh prompt. Its coverage is archived
+before the replacement intent is atomically persisted, preserving other receipts.
+Displacement itself never acknowledges a wake, completes a task or marks chat read.
+A failed same-id retry cannot prove the old prompt never ran: this is
+**at-least-once notification recovery**, relying on the server cursor/task protocol,
+not exactly-once delivery. Families derivation, relaunch changes, escalation and
+existing receipt remediation remain separate; rollout requires Hugo's actual grant.
+
+## Open-task line (#2613)
+
+Every wake this script types ends with ` You have N open task(s) (as read when this was sent); run `amalit team task mine`.` when the delivered worker holds assigned PENDING or STARTED tasks in the wake App (the same set as `amalit team task mine`). The count comes from the existing `agentTasks` read under this script's credential, shared in `scripts/lib/openTaskLine.ts`. Zero adds nothing; a refused, malformed or over-budget read also adds nothing and never says "none", and logs ONE diagnostic per delivery attempt naming only the worker and a closed reason (`refused`, `malformed`, `timeout` or `page_cap`), never anything the read returned (#2630). The count is the read as of send: it is read before the final gates and is never revalidated after them. Existing wake text is unchanged ahead of the added line. Merging deploys nothing. Fresh/recovery briefs and the future in-poller delivery (hadron-cli#907) are out of scope; that delivery needs the same line.
+
+## Hold reasons (`holds.log`, #2746)
+
+A worker's hold reason otherwise goes only to stdout, which on a host that runs the loop as a system-journal user is
+unreadable to the operator. Each non-dry pass therefore appends one line per worker whose wake was held, left alone or
+not confirmed: `<iso time> <worker name> <worker id> <code>`. The code is one of a closed list (`HOLD_CODES` in
+`ticker-wake.ts`, e.g. `no-receiver-on-host`, `unreconciled-earlier-send`, `send-unconfirmed`, `pass-budget-spent`);
+nothing else is written, so no wake text, tick line, proof, request detail or server message reaches the file. A name or
+id outside its plain shape is written as `-`. A delivered wake writes nothing. The file keeps the newest 200 lines, is
+replaced atomically with mode 0644, and a failure to write it is logged and never fails the pass. `--dry` writes nothing.

@@ -1,0 +1,4 @@
+Memory.findFirst {"select":{"id":true},"where":{"deletedAt":null,"id":"<MEMORY>"}}
+Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+OrgMember.findFirst {"where":{"deletedAt":null,"organization":{"deletedAt":null},"organizationId":"<ORG>","userId":"<OWNER>"}}
+Agent.findFirst {"select":{"name":true},"where":{"OR":[{"organizationId":"<ORG>"}],"deletedAt":null,"memoryItems":{"some":{"deletedAt":null,"memoryId":"<MEMORY>","role":{"in":["read","read-write"]}}},"visibility":"PUBLIC"}}

@@ -1,0 +1,381 @@
+/**
+ * "Whoever manages the App" for agent tasks (cor:agt:050:09) and their alarms
+ * and availability (cor:agt:060:08, :09), as cor:acl:010:01 defines it since
+ * Holger's ruling of 2026-10-10 (team chat #7790, re-routed in #7821; #1731):
+ *
+ *   - the App's user-owner;
+ *   - any `owner`-role AppMember (#5978: of a user-owned App, or an org-owned App
+ *     whose organization is live), with the same rights as `App.ownerUserId`
+ *     ("a company may have turn-over and needs to maintain multiple owners");
+ *   - a live ADMIN / OWNER of an org-owned App's org;
+ *   - a platform ADMIN / OWNER: for an org-owned App except the acts that let them in
+ *     ({@link PLATFORM_ADMIN_NOT_ON_ORG_APP}, #7044), for a USER-owned App only for the acts
+ *     {@link PLATFORM_ADMIN_ACTS} admits (#1734).
+ *
+ * This replaces the strict reading (#1713, Rook's P1-1) that excluded the last
+ * two arms. Its first reason is gone: `joinApp` never hands out `owner` since
+ * #1714/#1718 (self-join is opt-in, and its role is never `owner`), so an
+ * owner-role row is always granted by a manager, never self-granted. Its second
+ * is overruled: platform admins may do everything except read personal and
+ * private memories they don't own or hold a share for.
+ *
+ * Kept from the strict predicate: it is identity-scoped, so never under
+ * impersonation, and a principal with no user (an App key) never manages.
+ *
+ * `ctx.roles` is read as given. The task writes pass the transaction context,
+ * whose platform roles `withAuthorizedTx` re-reads from the user row, so a
+ * stale token's role grants nothing.
+ */
+
+import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { cachedManagerOrgRole } from '../../../auth/lib/auth/managerOrgRoles.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { sessionCredentialAppsReached } from './sessionCredentialReach.js';
+
+/**
+ * #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:acl:010:01): which acts of
+ * managing an App a platform ADMIN / OWNER has through that role alone. On a USER-owned App this table is the whole answer
+ * (the name was `PLATFORM_ADMIN_ON_PERSONAL_APP` until #7242); on an organization's App the role gives every act but those
+ * of {@link PLATFORM_ADMIN_NOT_ON_ORG_APP}, so `AppManagerAct` is defined here for both. On a user-owned App they have no
+ * membership: they administer the App, they do not read what is in it, run its machines, or let themselves in. Every other arm of {@link managesApp} ignores the act. A
+ * door that names no act gives them nothing on a user-owned App, so a new door is closed until someone decides.
+ */
+const PLATFORM_ADMIN_ACTS = {
+  /**
+   * Members, listing and revoking App keys, settings, uninstalling an Agent, directing tasks (an assignment commands no
+   * host); nothing that returns content.
+   */
+  manage: true,
+  /**
+   * Deleting, uninstalling or reinstalling the App itself (#6717, QMN = A, hrn:node:hadronmemory.com:specs:cor:dmo:050:21).
+   * An act of its own because an owner-role AppMember, who manages the App, may not: ask it through
+   * `requireAppLifecycleAccess`, never through {@link managesApp}, whose member arm would admit them.
+   */
+  'app-lifecycle': true,
+  /** Taking a host out of the App: it revokes that host's keys, which `manage` may do one by one. */
+  'host-remove': true,
+  /** Minting or rotating an App key: the key is handed to the caller and reads what the App's owner may read. */
+  'key-issue': false,
+  /** Who reports to whom: the worker reported to may command its reports' host, so a line could hand the caller that. */
+  'reporting-line': false,
+  /** Commanding a host, or a door that causes a host command: those run on the owner's machine (#1734, QHX = B). */
+  'host-command': false,
+  /** Reading a run, or launching one, which acts with the owner's data and provider keys. */
+  'run-read': false,
+  'run-launch': false,
+  /** A right that rests on reading the App's content: prompts, install-memory text, team notes, attaching a memory. */
+  content: false,
+  /**
+   * Becoming a member of the App, or changing one's own role in it. `false` here and in {@link PLATFORM_ADMIN_NOT_ON_ORG_APP}
+   * means "managed in one's own right": {@link appsManagedOnlyByPlatformRole} asks `managesAppBatch` for this act, and an App
+   * the caller manages only by the platform role is one where the answer is `false`. Change what this act means and that
+   * function changes with it (pinned in `platformAdminOrgApp7044.test.ts`).
+   */
+  'self-admission': false,
+  /** Taking a worker's name, which opens its working memory. */
+  'hold-worker': false,
+  /** Giving or issuing a grant, or a key scope, which could admit the giver. */
+  'grant-give': false,
+  /** The App's secrets. */
+  secret: false,
+} as const satisfies Record<string, boolean>;
+
+export type AppManagerAct = keyof typeof PLATFORM_ADMIN_ACTS;
+
+/**
+ * #7044 (QLY = A, hrn:node:hadronmemory.com:specs:cor:acl:010:01, "An admin never lets themselves in"): the acts the
+ * platform role does NOT give on an ORGANIZATION's App, because each hands the caller access they did not have. Every
+ * other act, and one left unnamed, it gives there. Taking a worker's name is refused too, but not here: an ordinary
+ * participant of an organization's App may take one, so that asks participation, not management (`mayTakeWorkerOfApp`).
+ */
+const PLATFORM_ADMIN_NOT_ON_ORG_APP: ReadonlySet<AppManagerAct> = new Set<AppManagerAct>(['key-issue', 'self-admission']);
+
+/**
+ * The caller fields this predicate reads — a structural slice of the GraphQL Context. `workerCredential` is a worker
+ * session's credential (#1880): with it, the caller manages only Apps of the owner of the credential's own App
+ * ({@link credentialAppsReached}). The field is REQUIRED (#8140): a context built by hand from the caller's keeps it (a spread
+ * does), and one that judges another person (a grant's issuer) sets it to `null` and says so where it is built, so a
+ * context that silently drops the credential no longer compiles.
+ */
+export type AppManagerCaller = {
+  db: Pick<PrismaClient, 'orgMember' | 'appMember' | 'workerSessionCredential' | 'app'>;
+  userId?: string;
+  impersonation?: unknown;
+  roles?: readonly string[];
+  clientId?: string | null;
+  workerCredential: Readonly<{ id: string }> | null;
+};
+
+/** The caller fields the identity-only part of the predicate reads. */
+type ManagerIdentity = Pick<AppManagerCaller, 'userId' | 'impersonation' | 'roles' | 'clientId'>;
+/** A platform ADMIN / OWNER by the roles the caller carries. */
+const holdsPlatformRole = (caller: Pick<AppManagerCaller, 'roles'>): boolean =>
+  caller.roles?.includes('ADMIN') === true || caller.roles?.includes('OWNER') === true;
+
+type ManagedApp = { id: string; organizationId: string | null; ownerUserId: string | null };
+
+/**
+ * #5978 — the owner-role AppMember arm counts only while the App's owner is live: a USER-owned App has no organization
+ * to delete, and an ORGANIZATION-owned App needs its organization not soft-deleted, the condition the org-admin arm
+ * already carries through `LIVE_ORG_MEMBERSHIP`. Read from the App row in the same query, never from the caller's
+ * projection. Without it, a deleted organization's own admins lost management of its App while an owner-role member
+ * outside the organization kept it (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; neighbours cor:api:290:01,
+ * cor:dmo:010:04). Reversible: restoring the organization restores the member's management. Spread into the `where`
+ * of both member-arm reads so {@link managesApp} and {@link managesAppBatch} cannot drift.
+ */
+export const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
+  role: 'owner',
+  app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
+};
+
+/**
+ * #1734: does the platform role alone give this caller this act on a USER-owned App? Acting as themselves only: never
+ * under impersonation, as an App key (no user) or as a run. The one place that arm is decided: {@link managesApp} asks
+ * it, and so does the App gate of the doors on the tenant gate (`requireAppManageAccess`, `requireAppLifecycleAccess`).
+ */
+export function platformAdminManagesPersonalApp(
+  caller: ManagerIdentity, app: Pick<ManagedApp, 'ownerUserId'>, act: AppManagerAct | undefined,
+): boolean {
+  if (app.ownerUserId === null || act === undefined || !PLATFORM_ADMIN_ACTS[act]) return false;
+  if (!caller.userId || caller.impersonation || isRunPrincipal(caller)) return false;
+  return holdsPlatformRole(caller);
+}
+
+/**
+ * #1734, #7044: the Apps among `apps` that the platform role is this caller's ONLY claim to manage. There they may not
+ * make themselves a member, by any door: `ensureAppMember` (their own role included), `joinApp` (`App.selfJoin` reads this
+ * too, but from the roles the request carries where `joinApp` reads the live ones, so a token older than a role change can make
+ * the two disagree: `joinApp`'s answer decides), and the owner row `createApp` gives its creator. They choose which Agents stay
+ * installed, and the oldest one left decides whether an App is open, so joining an open App admits themselves as well.
+ * Empty for anyone without the platform role. Pass a transaction context to decide on live roles and memberships.
+ */
+export async function appsManagedOnlyByPlatformRole(ctx: AppManagerCaller, apps: readonly ManagedApp[]): Promise<ReadonlySet<string>> {
+  if (!ctx.userId || ctx.impersonation || !holdsPlatformRole(ctx)) return new Set();
+  const ownRight = await managesAppBatch(ctx, apps, 'self-admission');
+  return new Set(apps.filter((app) => !ownRight.get(app.id)).map((app) => app.id));
+}
+
+/** {@link appsManagedOnlyByPlatformRole} for one App. */
+export async function managesOnlyByPlatformRole(ctx: AppManagerCaller, app: ManagedApp): Promise<boolean> {
+  return (await appsManagedOnlyByPlatformRole(ctx, [app])).has(app.id);
+}
+
+/**
+ * The decision a caller's identity and the App's ownership class settle without
+ * a query: a boolean, or the lookups still needed (`orgId` is the org whose
+ * ADMIN/OWNER arm to ask, null when the App has none; the owner-role arm is
+ * always asked). One fold shared by {@link managesApp} and
+ * {@link managesAppBatch}, so the two cannot drift.
+ */
+function planManagesApp(caller: ManagerIdentity, app: ManagedApp, act: AppManagerAct | undefined): boolean | { orgId: string | null } {
+  if (!caller.userId || caller.impersonation) return false;
+  // Branch on the ownership CLASS first (findings:org-xor-owner-null-comparison-bypass).
+  if (app.ownerUserId !== null && caller.userId === app.ownerUserId) return true;
+  if (app.ownerUserId === null && app.organizationId !== null) {
+    if (holdsPlatformRole(caller) && !(act !== undefined && PLATFORM_ADMIN_NOT_ON_ORG_APP.has(act))) return true;
+    return { orgId: app.organizationId };
+  }
+  if (platformAdminManagesPersonalApp(caller, app, act)) return true;
+  return { orgId: null };
+}
+
+/**
+ * hadron-internal#190 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QWK A): the Apps of `apps` a caller with a worker
+ * session's credential may manage at all: those of the organization (or person) that owns the credential's own App,
+ * whatever its holder manages. Every App for any other caller. Asked by {@link managesApp} and {@link managesAppBatch}
+ * after the identity fold and before any membership read, so every door that asks them, and every door added later,
+ * is bounded without a check of its own. It only takes away: an App it keeps is still judged by the arms below.
+ * The credential's row is read on every call (`sessionCredentialAppsReached`), never memoized on the caller, so a
+ * credential caller costs one more read per {@link managesApp} call: judge many Apps with {@link managesAppBatch}, which
+ * reads it once. A row that is gone reaches no App, its own included.
+ */
+async function credentialAppsReached<A extends ManagedApp>(ctx: AppManagerCaller, apps: readonly A[]): Promise<readonly A[]> {
+  if (!ctx.workerCredential || apps.length === 0) return apps;
+  return sessionCredentialAppsReached(ctx.db, ctx.workerCredential.id, apps);
+}
+
+/**
+ * Does the caller manage this App (cor:acl:010:01, #7790)? Pass a transaction
+ * client in `ctx.db` to evaluate under the caller's transaction (#1713 review,
+ * Diego P2-A); the task writes also hold the caller's AppMember row FOR SHARE
+ * there, so a demotion can't commit between this check and the write.
+ * `act` names what the caller is about to do; it decides only how far a platform admin's role reaches (#1734, #7044).
+ * A worker session's credential manages only Apps of its own App's owner ({@link credentialAppsReached}).
+ */
+export async function managesApp(ctx: AppManagerCaller, app: ManagedApp, act?: AppManagerAct): Promise<boolean> {
+  const plan = planManagesApp(ctx, app, act);
+  if (plan === false) return false;
+  if ((await credentialAppsReached(ctx, [app])).length === 0) return false;
+  if (plan === true) return true;
+  if (plan.orgId !== null) {
+    const admin = await ctx.db.orgMember.findFirst({
+      where: {
+        organizationId: plan.orgId,
+        userId: ctx.userId!,
+        ...LIVE_ORG_MEMBERSHIP,
+        role: { in: ['ADMIN', 'OWNER'] },
+      },
+      select: { userId: true },
+    });
+    if (admin) return true;
+  }
+  const owner = await ctx.db.appMember.findFirst({
+    where: { appId: app.id, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+    select: { userId: true },
+  });
+  return owner !== null;
+}
+
+/**
+ * {@link managesApp} for many Apps at once (#2109, `App.viewerManages`): the
+ * same {@link planManagesApp} fold, with the two membership lookups batched into
+ * one query each instead of one pair per App. Read-only, for a read-time fact;
+ * the write paths keep {@link managesApp} and their held anchors.
+ */
+export async function managesAppBatch(ctx: AppManagerCaller, apps: readonly ManagedApp[], act?: AppManagerAct): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>();
+  const pending: Array<{ app: ManagedApp; orgId: string | null }> = [];
+  // The credential's bound, as in managesApp: one read of its row for the whole batch.
+  const reached = new Set((await credentialAppsReached(ctx, apps)).map((app) => app.id));
+  for (const app of apps) {
+    if (!reached.has(app.id)) {
+      result.set(app.id, false);
+      continue;
+    }
+    const plan = planManagesApp(ctx, app, act);
+    if (typeof plan === 'boolean') result.set(app.id, plan);
+    else pending.push({ app, orgId: plan.orgId });
+  }
+  if (pending.length === 0) return result;
+  const orgIds = [...new Set(pending.flatMap((p) => (p.orgId !== null ? [p.orgId] : [])))];
+  const [admins, owners] = await Promise.all([
+    orgIds.length === 0
+      ? Promise.resolve([] as Array<{ organizationId: string }>)
+      : ctx.db.orgMember.findMany({
+          where: { organizationId: { in: orgIds }, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
+          select: { organizationId: true },
+        }),
+    ctx.db.appMember.findMany({
+      where: { appId: { in: pending.map((p) => p.app.id) }, userId: ctx.userId!, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+      select: { appId: true },
+    }),
+  ]);
+  const adminOrgs = new Set(admins.map((a) => a.organizationId));
+  const ownedApps = new Set(owners.map((o) => o.appId));
+  for (const { app, orgId } of pending) {
+    result.set(app.id, (orgId !== null && adminOrgs.has(orgId)) || ownedApps.has(app.id));
+  }
+  return result;
+}
+
+/**
+ * #2045 (R23, cor:agt:040:11, :12) — does the caller manage this AGENT? The
+ * Agent-side twin of {@link managesApp}, shared by the boot-prompt pointer
+ * writer and S9's Agent compile so the two cannot drift:
+ *
+ *   - a user-owned Agent: its owner, or a platform ADMIN / OWNER (cor:dmo:050:13,
+ *     "for any Agent, platform admins", #2206 / #1787; unlike an App, a rogue
+ *     personal Agent must be reachable to shut down);
+ *   - an org-owned Agent: a live ADMIN / OWNER of its org, or a platform
+ *     ADMIN / OWNER (#7790, managesApp's org branch).
+ *
+ * The arms are getManagedSystemMemoryIds' manager arm plus managesApp's
+ * platform arm. There is no member arm: an Agent has no members. Identity-scoped,
+ * so never under impersonation, and a principal with no user never manages.
+ * Pass a transaction client in `ctx.db` to decide under held anchors.
+ */
+export async function managesAgent(
+  ctx: Pick<AppManagerCaller, 'userId' | 'impersonation' | 'roles'> & { db: Pick<PrismaClient, 'orgMember'> },
+  agent: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (!ctx.userId || ctx.impersonation) return false;
+  // Branch on the ownership CLASS first (findings:org-xor-owner-null-comparison-bypass).
+  if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
+    if (agent.ownerUserId !== null || agent.organizationId !== null) return true;
+  }
+  return managesAgentDefinition(ctx, agent);
+}
+
+/**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13): does the caller manage this Agent's INSTRUCTIONS (its system memory, and the
+ * boot prompt set or approved there)? {@link managesAgent} without its platform arm: the owner of a user-owned Agent,
+ * a live ADMIN / OWNER of an org-owned Agent's organization. A platform ADMIN / OWNER, by that role, neither reads nor
+ * writes an Agent's instructions, whoever owns it; {@link managesAgent} keeps the arm for the doors that shut an Agent
+ * down. The same arms as `getManagedSystemMemoryIds`, so the boot-prompt doors and the memory write gate agree.
+ * Identity-scoped: never under impersonation, never a principal with no user.
+ */
+export async function managesAgentDefinition(
+  ctx: Pick<AppManagerCaller, 'userId' | 'impersonation' | 'roles'> & { db: Pick<PrismaClient, 'orgMember'> },
+  agent: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (!ctx.userId || ctx.impersonation) return false;
+  if (agent.ownerUserId !== null) return ctx.userId === agent.ownerUserId;
+  if (agent.organizationId === null) return false;
+  const cached = cachedManagerOrgRole(ctx, agent.organizationId);
+  if (cached !== undefined) return cached === 'ADMIN' || cached === 'OWNER';
+  const admin = await ctx.db.orgMember.findFirst({
+    where: {
+      organizationId: agent.organizationId,
+      userId: ctx.userId,
+      ...LIVE_ORG_MEMBERSHIP,
+      role: { in: ['ADMIN', 'OWNER'] },
+    },
+    select: { userId: true },
+  });
+  return admin !== null;
+}
+
+/**
+ * The people who manage this App, as a LIST, nearest first (#1761, cor:agt:050:25;
+ * cor:dmo:050:12). The same arms as {@link managesApp}, so a root task's alarm
+ * chain and the acknowledgement gate cannot drift apart:
+ *
+ *   1. the App's user-owner;
+ *   2. every `owner`-role AppMember, by user id, while the App's owner is live (#6007, OWNER_MEMBER_OF_LIVE_APP_OWNER);
+ *   3. for an org-owned App, every live ADMIN / OWNER of its org, by user id.
+ *
+ * Deliberately NOT the platform-admin arm: `managesApp` admits a platform ADMIN
+ * as a caller, but enumerating every platform admin into every App's alarm
+ * chain would wake people who have no part in the App. Deleted users are left
+ * out; each person appears once, at their nearest position. Pass a transaction
+ * client to read under the caller's transaction.
+ */
+export async function appManagerUserIds(
+  db: Pick<PrismaClient, 'orgMember' | 'appMember'>,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<string[]> {
+  const out: string[] = [];
+  if (app.ownerUserId) out.push(app.ownerUserId);
+  const owners = await db.appMember.findMany({
+    // #6007: the same live-owner condition as managesApp, so the alarm chain and the acknowledgement gate cannot drift.
+    where: { appId: app.id, ...OWNER_MEMBER_OF_LIVE_APP_OWNER, user: { deletedAt: null } },
+    select: { userId: true },
+    orderBy: { userId: 'asc' },
+  });
+  out.push(...owners.map((o) => o.userId));
+  if (app.ownerUserId === null && app.organizationId !== null) {
+    const admins = await db.orgMember.findMany({
+      where: {
+        organizationId: app.organizationId,
+        ...LIVE_ORG_MEMBERSHIP,
+        role: { in: ['ADMIN', 'OWNER'] },
+        user: { deletedAt: null },
+      },
+      select: { userId: true },
+      orderBy: { userId: 'asc' },
+    });
+    out.push(...admins.map((a) => a.userId));
+  }
+  return [...new Set(out)];
+}
+
+/** Hold deciding manager memberships (#3307); worker writes call after assignment locks, before worker rows. A role change
+ * (ensureAppMember's GraphQL door) holds the authority anchors shared, so this row lock is what orders it against the caller's
+ * decision; the doors that delete the row (leaveApp, removeAppMember, an org departure, a merge, an erasure) take an exclusive
+ * anchor first (#8365). Guards a null `userId` and a null organization itself. */
+export async function lockAppManagerMemberships(tx: Prisma.TransactionClient, userId: string | undefined, app: ManagedApp): Promise<void> {
+  if (!userId) return;
+  await tx.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${userId} FOR SHARE`;
+  if (app.organizationId) await tx.$queryRaw`SELECT user_id FROM org_members WHERE organization_id = ${app.organizationId} AND user_id = ${userId} FOR SHARE`;
+}

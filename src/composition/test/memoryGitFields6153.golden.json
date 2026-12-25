@@ -1,0 +1,140 @@
+{
+  "createMemory": {
+    "nothing sent": "ADMITTED",
+    "source null": "ADMITTED",
+    "source https": "ADMITTED",
+    "source https .git": "ADMITTED",
+    "source ssh": "ADMITTED",
+    "source ext transport": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"ext::sh -c 'touch /tmp/x'\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source option": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"--upload-pack=sh -c id\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source other host": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"https://github.com.evil.example/o/r\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source local path": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"/tmp/evil-repo\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source file url": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"file:///etc\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source dot segment": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"https://github.com/../r\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source empty": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "readBranch plain": "ADMITTED",
+    "writeBranch nested": "ADMITTED",
+    "readBranch option": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"--upload-pack=x\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "writeBranch dash": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"-b\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "readBranch empty": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"\": a git branch name must not be empty."
+    },
+    "writeBranch with space": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"a b\": a git branch name must not contain whitespace, control characters, or any of ~ ^ : ? * [ \\."
+    },
+    "writeBranch dotdot": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"a..b\": a git branch name must not contain \"..\"."
+    },
+    "both branches bad": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"-r\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "bad source and bad branch": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"file:///etc\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "good source and bad writeBranch": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"-w\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    }
+  },
+  "updateMemory": {
+    "nothing sent": "ADMITTED",
+    "source null": "ADMITTED",
+    "source https": "ADMITTED",
+    "source https .git": "ADMITTED",
+    "source ssh": "ADMITTED",
+    "source ext transport": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"ext::sh -c 'touch /tmp/x'\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source option": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"--upload-pack=sh -c id\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source other host": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"https://github.com.evil.example/o/r\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source local path": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"/tmp/evil-repo\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source file url": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"file:///etc\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source dot segment": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"https://github.com/../r\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "source empty": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "readBranch plain": "ADMITTED",
+    "writeBranch nested": "ADMITTED",
+    "readBranch option": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"--upload-pack=x\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "writeBranch dash": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"-b\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "readBranch empty": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"\": a git branch name must not be empty."
+    },
+    "writeBranch with space": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"a b\": a git branch name must not contain whitespace, control characters, or any of ~ ^ : ? * [ \\."
+    },
+    "writeBranch dotdot": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"a..b\": a git branch name must not contain \"..\"."
+    },
+    "both branches bad": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid readBranch \"-r\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    },
+    "bad source and bad branch": {
+      "code": "INVALID_MEMORY_SOURCE",
+      "message": "Invalid memory source \"file:///etc\": expected a GitHub repository URL — \"https://github.com/<owner>/<repo>\" or \"git@github.com:<owner>/<repo>\" (a \".git\" suffix is optional). Pass null for a memory with no git repository."
+    },
+    "good source and bad writeBranch": {
+      "code": "INVALID_GIT_BRANCH",
+      "message": "Invalid writeBranch \"-w\": a git branch name must not begin with \"-\" (git would read it as an option)."
+    }
+  }
+}

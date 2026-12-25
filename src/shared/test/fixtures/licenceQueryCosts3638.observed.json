@@ -1,0 +1,3389 @@
+{
+  "productionSource": "f2ce9a07a1cc916a231567cfaf9e78db22e9727a",
+  "harnessRevision": "0732f2876a9202c3c132682cdd7a9156daab5449",
+  "trackedDirty": false,
+  "harnessSha256": "5a4f39fdc8d16c01729bd63d5852c8a96faa2f70d78e0a706e64eb52bd9f77d6",
+  "harnessHashScope": [
+    "campaign",
+    "../../../../../shared/test/diagnostics/queryCount3638.ts",
+    "../../../../../shared/test/diagnostics/fixtureGuard3638.ts",
+    "../../../test/servedBootPrompt.ts",
+    "../../../../../shared/test/helpers.ts",
+    "../../../../../shared/test/dbWorkers.ts"
+  ],
+  "postgresVersion": "PostgreSQL 17.12 (Debian 17.12-0+deb13u1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "prismaVersion": "6.19.2",
+  "nodeVersion": "v22.23.3",
+  "complete": true,
+  "status": "complete",
+  "expectedObservationCount": 217,
+  "matrix": {
+    "states": [
+      "active",
+      "owner-revoked",
+      "outsider",
+      "userless",
+      "public",
+      "org-app"
+    ],
+    "counts": [
+      1,
+      3
+    ],
+    "repeats": [
+      "first",
+      "same-context-repeat"
+    ],
+    "paths": [
+      "licence-helper",
+      "text-helper",
+      "installed-licence",
+      "app-memory-candidates",
+      "readable-install-memories",
+      "participant-system-folds",
+      "chat-carrier-apps",
+      "serve-chat-prompt",
+      "boot-serve-preview"
+    ]
+  },
+  "fixedWorkload": "synthetic physical installs, one App; matrix fields define the full roster",
+  "definitions": {
+    "sqlCount": "dedicated Prisma query events inside span; setup and named drain barrier excluded; includes transaction statements",
+    "tables": "statements mentioning a quoted table after simple FROM/JOIN/UPDATE/INTO; limited regex, not SQL parser; overlapping categories not additive",
+    "repeat": "same explicit Context/client, not HTTP request or pooled-session/cache benchmark"
+  },
+  "observations": [
+    {
+      "shape": "observer",
+      "path": "positive-control",
+      "repeat": "first",
+      "sqlCount": 1,
+      "tables": {},
+      "semantic": "one statement"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 2,
+        "organizations": 2,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 2,
+        "organizations": 2,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 30,
+      "tables": {
+        "agents": 5,
+        "org_members": 4,
+        "organizations": 4,
+        "apps": 2,
+        "agent_subscriptions": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 30,
+      "tables": {
+        "agents": 5,
+        "org_members": 4,
+        "organizations": 4,
+        "apps": 2,
+        "agent_subscriptions": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 2,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 2,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 1,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 1,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 5,
+      "tables": {
+        "org_members": 2,
+        "organizations": 3,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 5,
+      "tables": {
+        "org_members": 2,
+        "organizations": 3,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "org_members": 3,
+        "organizations": 5,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "org_members": 3,
+        "organizations": 5,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 4,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 4,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "agents": 5,
+        "org_members": 2,
+        "organizations": 5,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "agents": 5,
+        "org_members": 2,
+        "organizations": 5,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "apps": 1,
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "BOOT_PROMPT_INSTALL_LICENSE_INACTIVE"
+    },
+    {
+      "shape": "owner-revoked/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "apps": 1,
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "BOOT_PROMPT_INSTALL_LICENSE_INACTIVE"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 2,
+        "organizations": 2,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 2,
+        "organizations": 2,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 15,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 15,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 15,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 15,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 18,
+      "tables": {
+        "agents": 7,
+        "org_members": 4,
+        "organizations": 7,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 18,
+      "tables": {
+        "agents": 7,
+        "org_members": 4,
+        "organizations": 7,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "outsider/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 4,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 4,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 2,
+        "agent_subscriptions": 2,
+        "org_members": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 14,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 14,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0/1 definitions"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 13,
+      "tables": {
+        "apps": 2,
+        "organizations": 4,
+        "users": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "org_members": 2
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 13,
+      "tables": {
+        "apps": 2,
+        "organizations": 4,
+        "users": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "org_members": 2
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 40,
+      "tables": {
+        "agents": 8,
+        "apps": 4,
+        "organizations": 6,
+        "users": 1,
+        "app_agents": 2,
+        "agent_imports": 1,
+        "agent_subscriptions": 5,
+        "org_members": 4,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 40,
+      "tables": {
+        "agents": 8,
+        "apps": 4,
+        "organizations": 6,
+        "users": 1,
+        "app_agents": 2,
+        "agent_imports": 1,
+        "agent_subscriptions": 5,
+        "org_members": 4,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 6,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 6,
+      "tables": {
+        "app_agents": 1,
+        "agents": 2,
+        "apps": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 4,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 4,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "org_members": 1,
+        "organizations": 3,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "org_members": 1,
+        "organizations": 3,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 3,
+        "app_agents": 2,
+        "agents": 5,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 3,
+        "app_agents": 2,
+        "agents": 5,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 23,
+      "tables": {
+        "agents": 4,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 23,
+      "tables": {
+        "agents": 4,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 20,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 20,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 4,
+      "tables": {
+        "app_agents": 1,
+        "agents": 1,
+        "apps": 1,
+        "organizations": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 4,
+      "tables": {
+        "app_agents": 1,
+        "agents": 1,
+        "apps": 1,
+        "organizations": 1
+      },
+      "semantic": "1/1"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 9,
+      "tables": {
+        "apps": 1,
+        "organizations": 2,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 9,
+      "tables": {
+        "apps": 1,
+        "organizations": 2,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "workers": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1
+      },
+      "semantic": "1 installs"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 9,
+      "tables": {
+        "org_members": 1,
+        "organizations": 4,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_imports": 1,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 9,
+      "tables": {
+        "org_members": 1,
+        "organizations": 4,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_imports": 1,
+        "memories": 1
+      },
+      "semantic": "1/1 definitions"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 3,
+        "agent_imports": 2,
+        "users": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 3,
+        "agent_imports": 2,
+        "users": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 19,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/1-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 19,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "agents": 2,
+        "org_members": 6,
+        "organizations": 6,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "agents": 2,
+        "org_members": 6,
+        "organizations": 6,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 30,
+      "tables": {
+        "agents": 5,
+        "org_members": 4,
+        "organizations": 4,
+        "apps": 2,
+        "agent_subscriptions": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 30,
+      "tables": {
+        "agents": 5,
+        "org_members": 4,
+        "organizations": 4,
+        "apps": 2,
+        "agent_subscriptions": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "active/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 4,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 4,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 3,
+        "organizations": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 5,
+      "tables": {
+        "agents": 2,
+        "org_members": 3,
+        "organizations": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 15,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 15,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 1,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 1,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 5,
+      "tables": {
+        "org_members": 2,
+        "organizations": 3,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 5,
+      "tables": {
+        "org_members": 2,
+        "organizations": 3,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "org_members": 3,
+        "organizations": 5,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "org_members": 3,
+        "organizations": 5,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 4,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 4,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1,
+        "org_members": 1
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "agents": 5,
+        "org_members": 2,
+        "organizations": 5,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "agents": 5,
+        "org_members": 2,
+        "organizations": 5,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "apps": 1,
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "BOOT_PROMPT_INSTALL_LICENSE_INACTIVE"
+    },
+    {
+      "shape": "owner-revoked/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "apps": 1,
+        "agents": 1,
+        "org_members": 1,
+        "organizations": 1
+      },
+      "semantic": "BOOT_PROMPT_INSTALL_LICENSE_INACTIVE"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "agents": 2,
+        "org_members": 6,
+        "organizations": 6,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "agents": 2,
+        "org_members": 6,
+        "organizations": 6,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 15,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 15,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 4,
+        "agent_subscriptions": 3,
+        "org_members": 3,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "org_members": 3,
+        "organizations": 4,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 15,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 15,
+      "tables": {
+        "org_members": 4,
+        "organizations": 6,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 16,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 6,
+        "app_agents": 2,
+        "agents": 6,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3,
+        "org_members": 3
+      },
+      "semantic": "0 apps"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 18,
+      "tables": {
+        "agents": 7,
+        "org_members": 4,
+        "organizations": 7,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 18,
+      "tables": {
+        "agents": 7,
+        "org_members": 4,
+        "organizations": 7,
+        "app_members": 1,
+        "apps": 3,
+        "app_agents": 2,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 3
+      },
+      "semantic": "AGENT_NOT_FOUND"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "outsider/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 7,
+      "tables": {
+        "agents": 1,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "agents": 2,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "agents": 2,
+        "org_members": 3,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "0/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 18,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 6,
+        "agent_subscriptions": 6,
+        "org_members": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 14,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 14,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 2,
+        "agent_imports": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3,
+        "org_members": 2,
+        "workers": 1
+      },
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0 installs"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "0/3 definitions"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 13,
+      "tables": {
+        "apps": 2,
+        "organizations": 4,
+        "users": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "org_members": 2
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 13,
+      "tables": {
+        "apps": 2,
+        "organizations": 4,
+        "users": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 3,
+        "org_members": 2
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 40,
+      "tables": {
+        "agents": 8,
+        "apps": 4,
+        "organizations": 6,
+        "users": 1,
+        "app_agents": 2,
+        "agent_imports": 1,
+        "agent_subscriptions": 5,
+        "org_members": 4,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 40,
+      "tables": {
+        "agents": 8,
+        "apps": 4,
+        "organizations": 6,
+        "users": 1,
+        "app_agents": 2,
+        "agent_imports": 1,
+        "agent_subscriptions": 5,
+        "org_members": 4,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "userless/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 1,
+      "tables": {
+        "agents": 1
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 12,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 12,
+      "tables": {
+        "app_agents": 1,
+        "agents": 4,
+        "apps": 1,
+        "organizations": 3,
+        "agent_subscriptions": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "organizations": 1,
+        "agent_subscriptions": 1,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 4,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 4,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1,
+        "agents": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 11,
+      "tables": {
+        "org_members": 1,
+        "organizations": 3,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 11,
+      "tables": {
+        "org_members": 1,
+        "organizations": 3,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 4,
+        "agent_imports": 1,
+        "agent_subscriptions": 1,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 3,
+        "app_agents": 2,
+        "agents": 5,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 10,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 3,
+        "app_agents": 2,
+        "agents": 5,
+        "agent_imports": 2,
+        "users": 1,
+        "agent_subscriptions": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 23,
+      "tables": {
+        "agents": 4,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 23,
+      "tables": {
+        "agents": 4,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 20,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "public/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 20,
+      "tables": {
+        "apps": 1,
+        "agents": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "licence-helper",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "licence-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "text-helper",
+      "repeat": "first",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "text-helper",
+      "repeat": "same-context-repeat",
+      "sqlCount": 0,
+      "tables": {},
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "installed-licence",
+      "repeat": "first",
+      "sqlCount": 6,
+      "tables": {
+        "app_agents": 1,
+        "agents": 1,
+        "apps": 1,
+        "organizations": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "installed-licence",
+      "repeat": "same-context-repeat",
+      "sqlCount": 6,
+      "tables": {
+        "app_agents": 1,
+        "agents": 1,
+        "apps": 1,
+        "organizations": 3
+      },
+      "semantic": "3/3"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "first",
+      "sqlCount": 9,
+      "tables": {
+        "apps": 1,
+        "organizations": 2,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "app-memory-candidates",
+      "repeat": "same-context-repeat",
+      "sqlCount": 9,
+      "tables": {
+        "apps": 1,
+        "organizations": 2,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_memory_items": 1,
+        "memories": 3,
+        "agent_imports": 1,
+        "workers": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "first",
+      "sqlCount": 3,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "readable-install-memories",
+      "repeat": "same-context-repeat",
+      "sqlCount": 3,
+      "tables": {
+        "org_members": 1,
+        "organizations": 2,
+        "memories": 1,
+        "apps": 2,
+        "app_members": 1
+      },
+      "semantic": "3 installs"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "first",
+      "sqlCount": 9,
+      "tables": {
+        "org_members": 1,
+        "organizations": 4,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_imports": 1,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "participant-system-folds",
+      "repeat": "same-context-repeat",
+      "sqlCount": 9,
+      "tables": {
+        "org_members": 1,
+        "organizations": 4,
+        "apps": 2,
+        "app_members": 1,
+        "app_agents": 1,
+        "agents": 2,
+        "agent_imports": 1,
+        "memories": 1
+      },
+      "semantic": "3/3 definitions"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "first",
+      "sqlCount": 8,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 3,
+        "agent_imports": 2,
+        "users": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "chat-carrier-apps",
+      "repeat": "same-context-repeat",
+      "sqlCount": 8,
+      "tables": {
+        "app_members": 1,
+        "apps": 3,
+        "organizations": 4,
+        "app_agents": 2,
+        "agents": 3,
+        "agent_imports": 2,
+        "users": 1
+      },
+      "semantic": "1 apps"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "first",
+      "sqlCount": 22,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "serve-chat-prompt",
+      "repeat": "same-context-repeat",
+      "sqlCount": 22,
+      "tables": {
+        "agents": 2,
+        "org_members": 1,
+        "organizations": 1,
+        "apps": 2,
+        "app_agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "first",
+      "sqlCount": 19,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    },
+    {
+      "shape": "org-app/3-agents",
+      "path": "boot-serve-preview",
+      "repeat": "same-context-repeat",
+      "sqlCount": 19,
+      "tables": {
+        "apps": 1,
+        "app_agents": 1,
+        "agents": 1,
+        "nodes": 6,
+        "memories": 3,
+        "node_revisions": 4,
+        "compiled_prompt_revisions": 2
+      },
+      "semantic": "served"
+    }
+  ]
+}

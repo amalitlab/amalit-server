@@ -1,0 +1,72 @@
+Memory.findFirst {"select":{"id":true},"where":{"deletedAt":null,"id":"<MEMORY>"}}
+Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
+Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+Node.findFirst {"select":{"id":true},"where":{"memoryId":"<MEMORY>","role":"question.log"}}
+Memory.updateMany {"data":{"isEncrypted":true,"keyVerifier":"<opaque>","updatedBy":"<OWNER>"},"where":{"id":"<MEMORY>","isEncrypted":false}}
+Node.updateMany {"data":{"approvalHash":null},"where":{"approvalHash":{"not":null},"memoryId":"<MEMORY>"}}
+NodeRevision.updateMany {"data":{"approvalHash":null},"where":{"OR":[{"memoryId":"<MEMORY>"},{"node":{"memoryId":"<MEMORY>"}}],"approvalHash":{"not":null}}}
+COMMIT
+Node.findMany {"orderBy":{"id":"asc"},"select":{"id":true},"take":200,"where":{"memoryId":"<MEMORY>"}}
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+$queryRaw {"sql":"SELECT id FROM nodes WHERE id = ? FOR UPDATE","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+$queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+$queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<ROOT>"}}
+ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
+$executeRaw {"sql":"UPDATE chat_turns SET result = NULL WHERE id = ANY(?::text[])","values":[["<TURN_PLAIN>"]]}
+Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<ROOT>"}}
+COMMIT
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+$queryRaw {"sql":"SELECT id FROM nodes WHERE id = ? FOR UPDATE","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+$queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+$queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
+Node.update {"data":{"abstract":null,"content":"<opaque>","data":null,"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<PLAIN>"}}
+COMMIT
+Node.findMany {"orderBy":{"id":"asc"},"select":{"id":true},"take":200,"where":{"memoryId":"<MEMORY>"}}
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+$queryRaw {"sql":"SELECT id FROM nodes WHERE id = ? FOR UPDATE","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+$queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+$queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
+Node.findUnique {"where":{"id":"<ROOT>"}}
+ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
+COMMIT
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+$queryRaw {"sql":"SELECT id FROM nodes WHERE id = ? FOR UPDATE","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+$queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+$queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
+Node.findUnique {"where":{"id":"<PLAIN>"}}
+ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
+COMMIT
+NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true},"take":200,"where":{"OR":[{"memoryId":"<MEMORY>"},{"memoryId":null,"node":{"memoryId":"<MEMORY>"}}]}}
+NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true},"take":200,"where":{"OR":[{"memoryId":"<MEMORY>"},{"memoryId":null,"node":{"memoryId":"<MEMORY>"}}]}}
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+Node.updateMany {"data":{"approvalHash":null},"where":{"approvalHash":{"not":null},"memoryId":"<MEMORY>"}}
+NodeRevision.updateMany {"data":{"approvalHash":null},"where":{"OR":[{"memoryId":"<MEMORY>"},{"node":{"memoryId":"<MEMORY>"}}],"approvalHash":{"not":null}}}
+COMMIT

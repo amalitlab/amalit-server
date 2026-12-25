@@ -1,0 +1,148 @@
+/**
+ * #1632 / cor:aut:040:06, cor:dmo:130:04 — server-side verification of a
+ * signing assertion with @simplewebauthn/server (DAQ, 2026-10-06; pinned
+ * exact). The credential, never the authenticator's userHandle, says who
+ * signed. Note (Bindi): 14.0.3 does no low-S check, so an ES256 signature is
+ * malleable and must never serve as a dedupe key.
+ */
+import { verifyAuthenticationResponse } from '@simplewebauthn/server';
+import { signatureChallenge } from './challenge.js';
+import { SigningNotConfiguredError } from './config.js';
+
+export interface AssertionParts {
+  authenticatorData: Buffer;
+  clientDataJson: Buffer;
+  signature: Buffer;
+}
+
+export interface VerifierCredential {
+  credentialId: Buffer;
+  /** COSE-encoded public key, as registered. */
+  publicKey: Buffer;
+  counter: bigint;
+}
+
+/** The assertion did not verify. Deliberately carries no detail for the caller. */
+export class SignatureVerificationError extends Error {
+  constructor(readonly reason: string) {
+    super('The signature did not verify');
+  }
+}
+
+const b64url = (b: Buffer) => b.toString('base64url');
+
+function responseJson(credentialId: Buffer, a: AssertionParts) {
+  return {
+    id: b64url(credentialId),
+    rawId: b64url(credentialId),
+    type: 'public-key' as const,
+    clientExtensionResults: {},
+    response: {
+      authenticatorData: b64url(a.authenticatorData),
+      clientDataJSON: b64url(a.clientDataJson),
+      signature: b64url(a.signature),
+    },
+  };
+}
+
+/**
+ * Full verification over an exact challenge: user verification required, the
+ * exact RP ID, an origin from the exact allowlist, `webauthn.get`. Shared by
+ * signing (challenge derived from the payload) and ceremony sign-in (#1631,
+ * challenge issued by the server). Returns the authenticator's new counter.
+ */
+export async function verifyAssertionOverChallenge(args: {
+  assertion: AssertionParts;
+  credential: VerifierCredential;
+  challenge: Buffer;
+  rpId: string;
+  origins: string[];
+}): Promise<{ newCounter: number }> {
+  if (args.origins.length === 0) throw new SigningNotConfiguredError('SIGNING_CEREMONY_ORIGINS is not set');
+  let result;
+  try {
+    result = await verifyAuthenticationResponse({
+      response: responseJson(args.credential.credentialId, args.assertion),
+      expectedChallenge: b64url(args.challenge),
+      expectedOrigin: args.origins,
+      expectedRPID: args.rpId,
+      expectedType: 'webauthn.get',
+      credential: {
+        id: b64url(args.credential.credentialId),
+        publicKey: new Uint8Array(args.credential.publicKey),
+        counter: Number(args.credential.counter),
+      },
+      requireUserVerification: true,
+    });
+  } catch (e) {
+    throw new SignatureVerificationError(e instanceof Error ? e.message : String(e));
+  }
+  if (!result.verified || !result.authenticationInfo.userVerified) throw new SignatureVerificationError('not verified');
+  return { newCounter: result.authenticationInfo.newCounter };
+}
+
+/** Signing completion: the challenge is derived from the pinned payload. */
+export async function verifySigningAssertion(args: {
+  assertion: AssertionParts;
+  credential: VerifierCredential;
+  payload: Buffer;
+  rpId: string;
+  origins: string[];
+}): Promise<{ newCounter: number }> {
+  return verifyAssertionOverChallenge({ ...args, challenge: signatureChallenge(args.payload) });
+}
+
+const REVERIFY_CACHE_MAX = 10_000;
+const reverifyCache = new Map<string, boolean>();
+
+/**
+ * Re-verification of a STORED assertion on read (cor:dmo:130:04 "invalid"): the stored assertion against the stored
+ * public key, the challenge rebuilt from the payload bytes the caller rebuilds from the record's own pins, the RP ID
+ * hash, UV and `webauthn.get`. The origin was enforced at completion and is not re-checked, so an allowlist change
+ * never turns historical signatures invalid (#1632 contract note, gap 6). Any failure, including a `payload` that
+ * throws, is `false`: invalid.
+ *
+ * What is signed belongs to the module that signs it (#6153): a node approval is `core`'s
+ * (`core/lib/signing/recordVerify.ts`), a grant is `platform`'s (`platform/lib/signing/grantRecordVerify.ts`). Each
+ * rebuilds its own bytes and names its own `cacheKey`; the verdicts share this one bounded cache, as they did when
+ * both lived in this file.
+ */
+export async function storedAssertionVerifies(args: {
+  /** Names the verdict in the cache. The caller binds what it must: the record, its assertion bytes, the RP ID. */
+  cacheKey: string;
+  /** The bytes the record signed. Called only on a cache miss; a throw means the record cannot verify. */
+  payload: () => Buffer;
+  assertion: AssertionParts;
+  credential: VerifierCredential;
+  rpId: string;
+}): Promise<boolean> {
+  const hit = reverifyCache.get(args.cacheKey);
+  if (hit !== undefined) return hit;
+  let ok = false;
+  try {
+    const payload = args.payload();
+    const origin = JSON.parse(args.assertion.clientDataJson.toString('utf8'))?.origin;
+    if (typeof origin === 'string') {
+      const result = await verifyAuthenticationResponse({
+        response: responseJson(args.credential.credentialId, args.assertion),
+        expectedChallenge: b64url(signatureChallenge(payload)),
+        expectedOrigin: origin,
+        expectedRPID: args.rpId,
+        expectedType: 'webauthn.get',
+        credential: { id: b64url(args.credential.credentialId), publicKey: new Uint8Array(args.credential.publicKey), counter: 0 },
+        requireUserVerification: true,
+      });
+      ok = result.verified && result.authenticationInfo.userVerified;
+    }
+  } catch {
+    ok = false;
+  }
+  if (reverifyCache.size >= REVERIFY_CACHE_MAX) reverifyCache.delete(reverifyCache.keys().next().value!);
+  reverifyCache.set(args.cacheKey, ok);
+  return ok;
+}
+
+/** Test seam: forget cached verdicts. */
+export function clearSignatureVerifyCache(): void {
+  reverifyCache.clear();
+}

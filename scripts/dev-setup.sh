@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync a local Hadron DB to the current schema WITHOUT wiping data.
+# Sync a local Amalit DB to the current schema WITHOUT wiping data.
 #
 # This is the dev-DB analogue of the `db:test-setup` script: it applies the
 # schema with `prisma db push`, then runs post-push.sql to (re)create the
@@ -11,7 +11,7 @@
 # a "possible data loss" prompt for the nullable `users` composite-unique even
 # when no data is actually at risk. This script does push + post-push.sql so
 # the HNSW index is rebuilt in the same breath. See the "Local Postgres setup"
-# section in CLAUDE.md.
+# section in AGENTS.md.
 #
 # For a from-scratch wipe + reseed, use scripts/reset-db.sh instead.
 #
@@ -24,8 +24,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+
 if [[ "${1:-}" != "" ]]; then
-  export DATABASE_URL="postgresql://holger@localhost:5432/$1"
+  export DATABASE_URL="$(local_db_url "$1")"
 fi
 
 # Pick up DATABASE_URL from .env if not already in the environment. `.env` is
