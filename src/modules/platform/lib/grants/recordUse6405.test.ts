@@ -95,6 +95,7 @@ describe('the door refuses, and a refusal writes nothing', () => {
     ['GRANT_REVOKED', 'revoked', { revoked_at: past('10 seconds'), revoked_by: 'someone' }],
     ['GRANT_WITHDRAWN', 'withdrawn', { revoked_at: STAMP, revoked_by: 'someone', withdrawn_at: STAMP, activated_at: null }],
     ['GRANT_HOLDER_GONE', 'holder gone', { holder_departed_at: past('10 seconds'), holder_departure_reason: 'WORKER_RETIRED' }],
+    ['GRANT_SECRET_DELETED', 'secret deleted (#8528)', { secret_deleted_at: past('10 seconds') }],
     ['GRANT_PENDING', 'pending (never signed)', { activated_at: null }],
     ['GRANT_NOT_STARTED', 'signed but before its start', { starts_at: ahead('1 hour'), expires_at: ahead('2 hours') }],
   ];

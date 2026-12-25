@@ -23,7 +23,7 @@ import { newSigningRequestId, requesterAccount, type SigningRequester } from '..
 interface SelectionGrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
-  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; expired: boolean;
+  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null; expired: boolean;
 }
 
 /** The refs as one ascending, repeat-free list, or the refusal. Judged before any read (the cap is not a number a read may shape). */
@@ -56,7 +56,7 @@ export async function createGrantSelectionInTransaction(
   // Judged in a second statement, on ONE clock read taken after the last lock.
   const rows = await tx.$queryRaw<SelectionGrantRow[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at,
+           version, activated_at, revoked_at, holder_departed_at, secret_deleted_at,
            (expires_at IS NOT NULL AND expires_at <= hadron_signing_now()) AS expired
       FROM grants WHERE app_id = ${opts.appId} AND id IN (${Prisma.join(ids)})`;
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -64,7 +64,7 @@ export async function createGrantSelectionInTransaction(
   for (const id of ids) {
     const g = byId.get(id);
     if (!g) throw new GrantSigningRefusal('GRANT_NOT_FOUND', 'Grant not found', { grantRef: id });
-    if (g.activated_at || g.revoked_at || g.holder_departed_at) {
+    if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) {
       throw new GrantSigningRefusal('GRANT_NOT_PENDING', 'Only a pending grant can be signed.', { grantRef: id });
     }
     if (g.expired) throw new GrantSigningRefusal('GRANT_EXPIRED', 'This grant is past its expiry, so it can no longer be signed.', { grantRef: id });

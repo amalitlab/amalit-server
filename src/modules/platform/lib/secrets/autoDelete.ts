@@ -2,6 +2,9 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { safeErrorCode } from '../../../../shared/lib/safeErrorCode.js';
 import { recordSecretEvent, type SecretActor } from './appSecrets.js';
+import { ALREADY_ENDED } from '../grants/departure.js';
+import { GRANT_DB_NOW } from '../grants/live.js';
+import { READ_CLIENT_GRANT_ACTIONS } from './endReadClients.js';
 
 /**
  * The signed, activated delete mark that is due, as ONE fragment for the candidate statement and the after-lock recheck
@@ -35,7 +38,16 @@ export function autoDeleteLimitRefusal(autoDelete: boolean, expiresAt: Date | nu
     : null;
 }
 
-/** Caller holds the secret row lock. DELETE cascades all versions and its DB trigger ends all clients, preserving prior ends. */
+/**
+ * Caller holds the secret row lock. DELETE cascades all versions and its DB trigger ends all clients, preserving prior ends.
+ *
+ * #8528 (cor:acl:140:03, Vera V2(c); QACO = A): the same transaction ends every grant that names the secret, pending or active, as
+ * SECRET_DELETED (`grants.secret_deleted_at`), for `secret.reveal` and `secret.use` alike (READ_CLIENT_GRANT_ACTIONS). Lock order: the
+ * secret row (the caller), then the grant rows (id order, FOR UPDATE, judged after the lock), then the DELETE, then the stamp: the grant
+ * guard admits the stamp only once the secret is gone. A grant already revoked, departed, stamped, expired, spent or past its action's
+ * limits keeps its first end (ruling 0259; ALREADY_ENDED is the one fragment departure.ts uses). Done in code and not in a trigger, so
+ * the previous image never stamps. No grant event: the stamp is the record. A failure of the stamp or the delete rolls back both.
+ */
 export async function deleteLockedAppSecret(
   tx: Prisma.TransactionClient, secret: { id: string; ownerId: string; name: string },
   actor: SecretActor = { userId: null, workerId: null, sessionId: null },
@@ -44,7 +56,20 @@ export async function deleteLockedAppSecret(
 ): Promise<void> {
   const newest = await tx.secretVersion.findFirst({ where: { secretId: secret.id }, orderBy: { versionNo: 'desc' }, select: { versionNo: true } });
   await recordSecretEvent(tx, { ownerId: secret.ownerId, secretId: secret.id, secretName: secret.name, kind: 'DELETE', versionNo: newest?.versionNo ?? null, actor, clientId: cause.clientId ?? null, runId: cause.runId ?? null });
+  // Lock first, judge second (two statements, as departure.ts): a grant that expired while this waited for the row lock is judged on
+  // the clock AFTER the lock, so it keeps its first end instead of being stamped.
+  const grantIds = (await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT id FROM grants
+     WHERE app_id = ${secret.ownerId} AND action IN (${Prisma.join(READ_CLIENT_GRANT_ACTIONS)}) AND action_values->>'secret' = ${secret.id}
+       AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
+     ORDER BY id FOR UPDATE`)).map((r) => r.id);
   await tx.secret.delete({ where: { id: secret.id } });
+  if (grantIds.length > 0) {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE grants SET secret_deleted_at = ${GRANT_DB_NOW}, updated_at = ${GRANT_DB_NOW}
+       WHERE id = ANY(${grantIds}::text[]) AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
+         AND NOT ${ALREADY_ENDED}`);
+  }
 }
 
 /**

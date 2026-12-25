@@ -23,11 +23,11 @@ import { endGrant } from '../grants/manage.js';
 import { grantStateSql } from '../grants/state.js';
 
 /**
- * Every grant action a read client is issued under: the ONE place the restore step reads them from. Today only
- * `secret.reveal` (S3, #3998). S5 (#4000) adds `secret.use` here when it builds use by reference, so the restore step
- * ends those clients too (cor:sec:010:03 says every live read client).
+ * Every grant action a read client is issued under: the ONE place the restore step reads them from, and the set a secret's deletion
+ * ends the grants of (#8528: `deleteLockedAppSecret`, cor:acl:140:03). `secret.reveal` (S3, #3998) and `secret.use` (S5, #4000), so the
+ * restore step ends live `secret.use` clients too (cor:sec:010:03 says every live read client).
  */
-export const READ_CLIENT_GRANT_ACTIONS: readonly string[] = ['secret.reveal'];
+export const READ_CLIENT_GRANT_ACTIONS: readonly string[] = ['secret.reveal', 'secret.use'];
 
 /** The operator named as the revoker does not exist or was erased. Fixed text: the id is never echoed. */
 export class UnknownRevokerError extends Error {
@@ -57,7 +57,7 @@ export async function endLiveSecretReadClients(
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT g.id FROM grants g
       JOIN apps a ON a.id = g.app_id AND a.deleted_at IS NULL
-      WHERE g.action IN (${Prisma.join(READ_CLIENT_GRANT_ACTIONS)}) AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL
+      WHERE g.action IN (${Prisma.join(READ_CLIENT_GRANT_ACTIONS)}) AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL
         AND ${grantStateSql('g')} NOT IN ('EXPIRED', 'SPENT')
       ORDER BY g.id`);
     if (!opts.apply) return { applied: false, candidates: rows.length, ended: 0 };

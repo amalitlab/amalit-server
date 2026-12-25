@@ -666,7 +666,7 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
         await requireProtectedSecretHolder(tx, found.id, userId, holder.kind === 'user' ? holder.id : null);
         const live = await tx.$queryRaw<Array<{ n: bigint }>>`
           SELECT count(*) AS n FROM secret_read_clients c JOIN grants g ON g.id = c.grant_id
-           WHERE c.secret_id = ${found.id} AND c.ended_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL`;
+           WHERE c.secret_id = ${found.id} AND c.ended_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL`;
         if (Number(live[0]?.n ?? 0) >= MAX_LIVE_READ_CLIENTS) {
           throw readClientRefusal('SECRET_READ_CLIENT_LIMIT', 'This secret already has the most read clients it may have.');
         }
