@@ -1156,7 +1156,13 @@ const restTypeDefs = `#graphql
     description: String
     "Recorded on a session the redemption starts. Never replaces the tool of a session it resumes."
     tool: String
-    "Recorded on a session the redemption starts only."
+    """
+    The machine this resume comes from. Recorded as the host of a session the redemption starts. On an OPEN session it
+    resumes, the host is compared with the one that last drove it (the value recorded by an earlier resume that sent a
+    host, else the host the session started on) and never replaces Session.host or its transcriptPath: a live session last
+    driven from another host refuses SESSION_DRIVEN_ELSEWHERE unless \`force\` (#8433). Omitted or blank: no comparison,
+    nothing recorded.
+    """
     host: String
     "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
@@ -1190,6 +1196,13 @@ const restTypeDefs = `#graphql
     URN (a name, a relative URN, another type): URN_NOT_QUALIFIED, before any read.
     """
     expectedWorkerRef: ID
+    """
+    #8433: the informed takeover of a live open session last driven from another host (#940's contract: you were shown
+    who drives it, and proceed). Without it, \`host\` differing from the driver's refuses SESSION_DRIVEN_ELSEWHERE; with it the
+    resume passes and records \`host\` as the new driver (Session.host and transcriptPath are never overwritten). A
+    stop-gap until the per-session credential is in effect, not fencing. Omitted or false: no takeover.
+    """
+    force: Boolean
   }
 
   type UsageEvent {
@@ -10930,8 +10943,30 @@ const restTypeDefs = `#graphql
     the same lifecycle gate as any resume (you still hold the name and may drive
     its App, it is not past its hard expiry or dormant, no other session of the
     worker is live), else RESUME_REFUSED; starting the next one passes
-    startSession's. Either refusal spends the claim. More recently driven worker
+    startSession's. Either refusal spends the claim, except SESSION_DRIVEN_ELSEWHERE
+    (below), which leaves it unspent. More recently driven worker
     sessions than one scan holds refuses RESUME_AMBIGUOUS rather than guessing.
+
+    #8433 (hrn:node:hadronmemory.com:specs:cor:agt:020:03; the clause is Proposed): resuming an OPEN session from
+    \`input.host\` other than the host that last drove it (the last resume that sent a host, else the host the session
+    started on) while the session is LIVE refuses SESSION_DRIVEN_ELSEWHERE, with extensions drivenFrom (that host) and
+    lastSeenAt (the session's own derived activity), unless \`input.force\` is true. A claim redeemed from another host is
+    no waiver: it is refused too, left UNSPENT, so the retry with force redeems the same claim (a claim lives 60 seconds;
+    after that, force still resumes through the no-claim path while the session is live). The ways through are force, or a
+    new startSession; a session idle past its live window needs neither for the host (it resumes with its claim). Same
+    host, no recorded host, no host sent and an idle session pass unprompted. A passing resume records its host beside the
+    session's, and never overwrites Session.host or transcriptPath. The refusal tells only the session's own holder
+    anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
+    database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
+
+    This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
+    the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to
+    hrn:node:hadronmemory.com:specs:cor:agt:020's "No engagement lease or lock" (an exception the owner decided): derived from activity, no stored lease, always
+    overridable. Four failure modes: (a) a crashed driver host holds other hosts out for up to one live window, and force
+    is the way through; (b) the host is self-reported: copied state that copies the host value looks like the same host,
+    and this is not a security boundary; (c) not closed here: copied state with the same credentials, or two operators
+    sharing a token; (d) \`host\` and \`launchHostId\` can differ for a host-launched session, and the comparison never uses
+    launchHostId.
     """
     resumeSession(input: ResumeSessionInput): ResumeSessionResult!
 
