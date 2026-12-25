@@ -44,7 +44,7 @@ export default defineConfig({
     maxWorkers: testMaxWorkers(readRenamedEnv('TEST_MAX_WORKERS')),
     // gitEnvSetup.ts registers no hook, only drops the variables that choose a git repository (#6573), so it can lead.
     // slowTestsSetup.ts comes first of the hooks: its beforeEach skips a left-out test before any other hook does work for it.
-    setupFiles: ['./src/shared/test/gitEnvSetup.ts', './src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
+    setupFiles: ['./src/shared/test/gitEnvSetup.ts', './src/shared/test/slowTestsSetup.ts', './src/shared/test/perWorkerDb.ts', './src/shared/test/keepFailedCloneSetup.ts', './src/shared/test/graphRootSetup.ts', './src/modules/analytics/test/drainUsage.ts', './src/composition/test/registerHooks.ts'],
     // CHECK constraints declared in migrations don't survive `prisma db push`
     // (which is what tests use to set up a fresh schema). Apply them once
     // here, before any test file runs. Per spec 005-agent-subscription FR-014.
