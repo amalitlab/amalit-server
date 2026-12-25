@@ -521,7 +521,7 @@ describe('#7701 item 10: why a credential is not live is logged, never the crede
 
 describe('#7701 item 11: bindLineageOf answers no lineage for a worker session\'s credential', () => {
   it('is null for the credential, and the person\'s own token still has one', () => {
-    expect(bindLineageOf({ userId: holder })).toEqual({ kind: 'token' });
+    expect(bindLineageOf({ workerCredential: null, userId: holder })).toEqual({ kind: 'token' });
     expect(bindLineageOf({ userId: holder, workerCredential: { id: 'c', sessionId: 's', workerId: 'w' } })).toBeNull();
   });
 });

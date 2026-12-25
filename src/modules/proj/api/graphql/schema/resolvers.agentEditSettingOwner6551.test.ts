@@ -19,7 +19,7 @@ type Owner = { organizationId: string } | { ownerUserId: string };
 
 let orgA: any, orgB: any, holder: any, u1: any, u2: any;
 
-const ctx = (): Context => ({ db, userId: holder.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: holder.id, roles: ['READER'] });
 const errorOf = async (p: Promise<unknown>): Promise<{ message: string; code: unknown } | 'NO_ERROR'> =>
   p.then(() => 'NO_ERROR' as const, (e: any) => ({ message: e?.message, code: e?.extensions?.code }));
 

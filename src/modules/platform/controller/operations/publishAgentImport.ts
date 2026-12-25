@@ -156,7 +156,7 @@ export async function publishAgentImport(
   }
 
   const parentBefore = await db.agent.findUniqueOrThrow({ where: { id: parentAgentId } });
-  return withAuthorizedTx(ctx ?? { db, roles: [] }, [
+  return withAuthorizedTx(ctx ?? { workerCredential: null, db, roles: [] }, [
     { kind: 'agent', id: parentAgentId },
     { kind: 'agent', id: importedAgentId },
     ...(parentBefore.organizationId ? [{ kind: 'org' as const, id: parentBefore.organizationId }] : []),

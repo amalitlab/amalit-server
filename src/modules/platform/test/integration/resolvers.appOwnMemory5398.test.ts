@@ -226,7 +226,7 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('a stranger with the App selected gains nothing', async () => {
     const own = await appMemory(userApp, 'own');
-    const strangerAuth = { userId: stranger.id, appId: userApp.id, roles: [], clientId: `user:${stranger.id}` } as AuthContext;
+    const strangerAuth = { workerCredential: null, userId: stranger.id, appId: userApp.id, roles: [], clientId: `user:${stranger.id}` } as AuthContext;
     await refusedLikeMissing(strangerAuth, own);
     const orgOwn = await appMemory(orgApp, 'orgown');
     await refusedLikeMissing(strangerAuth, orgOwn);
@@ -234,7 +234,7 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('the App\'s own owner with the App selected reads their memory in their own right; the arm is not theirs (#5423 F1)', async () => {
     const own = await appMemory(userApp, 'own');
-    const ownerAuth = { userId: otto.id, appId: userApp.id, roles: [], clientId: `user:${otto.id}` } as AuthContext;
+    const ownerAuth = { workerCredential: null, userId: otto.id, appId: userApp.id, roles: [], clientId: `user:${otto.id}` } as AuthContext;
     // the owner's read is the ownerUserId branch's, as on main: the arm adds nothing to a user and answers empty for one
     expect(await ownAppMemoryIds(db as never, ownerAuth)).toEqual(new Set());
     expect(await canReadMemory(db as never, ownerAuth, own.id)).toBe(true);
@@ -269,7 +269,7 @@ describe('#5398 controls (green on main, stay green)', () => {
 
   it('a userless run of a user-owned App gains nothing (the arm is the key\'s)', async () => {
     const own = await appMemory(userApp, 'own');
-    const auth = { appId: userApp.id, roles: [], clientId: 'run:r5398' } as AuthContext;
+    const auth = { workerCredential: null, appId: userApp.id, roles: [], clientId: 'run:r5398' } as AuthContext;
     expect(await canReadMemory(db as never, auth, own.id)).toBe(false);
     expect((await getMemoryAccess(db as never, auth)).has(own.id)).toBe(false);
     expect(await recordRead(auth, own.id)).toBeNull();

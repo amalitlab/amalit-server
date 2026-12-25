@@ -18,7 +18,7 @@ let foreignOrgId: string;
 let agentId: string;
 const users: Record<string, string> = {};
 const memories: Record<string, string> = {};
-const ctx = (who: string): Context => ({ db, userId: users[who], roles: ['READER'] });
+const ctx = (who: string): Context => ({ workerCredential: null, db, userId: users[who], roles: ['READER'] });
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -73,7 +73,7 @@ describe('#1795 shared authorization', () => {
         expect(error.extensions?.code).toBe('FORBIDDEN');
         return false;
       });
-      const mcp = await canWriteToMemory(db, { userId: users[who], roles: ['READER'] }, memories[key]);
+      const mcp = await canWriteToMemory(db, { workerCredential: null, userId: users[who], roles: ['READER'] }, memories[key]);
       expect({ graphql, mcp }).toEqual({ graphql: expected, mcp: expected });
     };
     await agrees('contributor', 'ordinary', true);

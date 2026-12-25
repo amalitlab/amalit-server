@@ -34,7 +34,7 @@ vi.mock('../../lib/bootPrompt.js', async (importOriginal) => {
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: admin.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) {
     return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;

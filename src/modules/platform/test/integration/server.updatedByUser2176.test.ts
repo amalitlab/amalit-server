@@ -40,7 +40,7 @@ beforeEach(async () => {
   target = await db.user.create({ data: { id: generateId(), handle: 'upd-target', name: 'target', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: target.id, role: 'CONTRIBUTOR' } });
-  const ctx: Context = { db, userId: user.id, roles: [] };
+  const ctx: Context = { workerCredential: null, db, userId: user.id, roles: [] };
   memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'upd-user' }, ctx);
   agent = await db.agent.create({ data: { id: generateId(), urn: 'updbyuser.example:eng', name: 'eng', organizationId: org.id } });
   const app = await db.app.create({ data: { id: generateId(), name: 'Team', urn: 'updbyuser.example:team', organizationId: org.id } });

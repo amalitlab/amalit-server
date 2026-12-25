@@ -17,7 +17,7 @@ let outsider: { id: string };
 let org: { id: string };
 let mem: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const allocate = (parentLoc: string, extra: Record<string, unknown> = {}, userId = admin.id, memoryRef = mem.id) =>
   resolvers.Mutation.allocateSpecNode(null, { memoryRef, parentLoc, ...extra } as never, as(userId));
 const reserve = (loc: string) =>

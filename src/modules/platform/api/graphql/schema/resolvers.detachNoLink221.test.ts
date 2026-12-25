@@ -19,7 +19,7 @@ let attacher: string; // org reader, member of the org App
 let mgrApp: { id: string };
 let orgApp: { id: string };
 
-const asUser = (userId: string): Context => ({ db, userId, roles: [] } as Context);
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] } as Context);
 const detach = (c: Context, memoryRef: string, appRef: string) => M.detachMemoryFromApp(null, { memoryRef, appRef }, c);
 const attach = (c: Context, memoryRef: string, appRef: string) => M.attachMemoryToApp(null, { memoryRef, appRef }, c);
 const codeOf = (e: any) => e?.extensions?.code ?? e?.code;

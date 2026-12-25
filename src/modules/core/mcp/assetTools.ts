@@ -43,7 +43,6 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
-    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     ...mcpContextSessionFields(auth),
@@ -51,6 +50,7 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   });
 
   server.tool(

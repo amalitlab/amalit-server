@@ -124,7 +124,7 @@ describe('getAppMemoryCandidates (candidate inventory, not authority)', () => {
       data: { id: generateId(), name: 'invalid role', urn: `${orgId}:invalid-role`, organizationId: orgId, class: 'knowledge' },
     });
     await db.agentMemoryItem.create({ data: { agentId, memoryId: invalid.id, role: 'bogus' } });
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
     expect((await getAppMemoryCandidates(db, app.id)).get(knowledgeMemoryId)).toBe('READ_ONLY');
     expect((await getAppMemoryCandidates(db, app.id)).has(invalid.id)).toBe(false);
     expect(await canReadMemory(db, auth, invalid.id)).toBe(false);
@@ -154,7 +154,7 @@ describe('getAppMemoryCandidates (candidate inventory, not authority)', () => {
     expect((await getAppMemoryCandidates(db, app.id)).has(knowledgeMemoryId)).toBe(true);
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
     expect((await getAppMemoryCandidates(db, app.id)).size).toBe(0);
-    expect(await canReadMemory(db, { appId: app.id, organizationId: orgId }, knowledgeMemoryId)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, organizationId: orgId }, knowledgeMemoryId)).toBe(false);
   });
 
   it('drops a same-org install when its organization is soft-deleted', async () => {
@@ -163,7 +163,7 @@ describe('getAppMemoryCandidates (candidate inventory, not authority)', () => {
     expect((await getAppMemoryCandidates(db, app.id)).has(knowledgeMemoryId)).toBe(true);
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
     expect((await getAppMemoryCandidates(db, app.id)).size).toBe(0);
-    expect(await canReadMemory(db, { appId: app.id, organizationId: orgId }, knowledgeMemoryId)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, organizationId: orgId }, knowledgeMemoryId)).toBe(false);
   });
 
   it('drops a licensed cross-org install when the Agent’s organization is soft-deleted', async () => {
@@ -201,7 +201,7 @@ describe('getAppMemoryCandidates (candidate inventory, not authority)', () => {
     });
     expect((await getAppMemoryCandidates(db, app.id)).has(knowledgeMemoryId)).toBe(true);
     expect((await getAppMemoryCandidates(db, app.id)).has(holding.id)).toBe(false);
-    expect(await canReadMemory(db, { appId: app.id, organizationId: foreignOrg.id }, holding.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, organizationId: foreignOrg.id }, holding.id)).toBe(false);
   });
 
   it('does not fold another App’s scoped knowledge through a globally linked Agent', async () => {
@@ -218,7 +218,7 @@ describe('getAppMemoryCandidates (candidate inventory, not authority)', () => {
     await db.agentMemoryItem.create({ data: { agentId, memoryId: scoped.id, role: 'read' } });
     expect((await getAppMemoryCandidates(db, appA.id)).has(scoped.id)).toBe(true);
     expect((await getAppMemoryCandidates(db, appB.id)).has(scoped.id)).toBe(false);
-    expect(await canReadMemory(db, { appId: appB.id, organizationId: orgId }, scoped.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, appId: appB.id, organizationId: orgId }, scoped.id)).toBe(false);
   });
 });
 
@@ -231,7 +231,7 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
     const { app } = await createDbAppWithKey(db, 'app-d', orgId);
     await createDbAppAgent(db, app.id, agentId);
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
     const access = await getMemoryAccess(db, auth);
 
     // #1376: a bare App key keeps only the Agent's own system memory; the item-linked ORGANIZATION knowledge is not a grant.
@@ -241,7 +241,7 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
   });
 
   it('returns empty when no appId AND no userId is set', async () => {
-    const auth: AuthContext = {};
+    const auth: AuthContext = { workerCredential: null };
     const access = await getMemoryAccess(db, auth);
     expect(access.size).toBe(0);
   });
@@ -268,7 +268,7 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
       data: { appId: appB.id, userId: user.id, role: 'owner' },
     });
 
-    const auth: AuthContext = { userId: user.id };
+    const auth: AuthContext = { workerCredential: null, userId: user.id };
     const access = await getMemoryAccess(db, auth);
 
     // #3305: installed system reach survives; membership never admits the knowledge item.
@@ -281,7 +281,7 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
     const user = await db.user.create({
       data: { id: generateId(), name: 'no-apps-user' },
     });
-    const auth: AuthContext = { userId: user.id };
+    const auth: AuthContext = { workerCredential: null, userId: user.id };
     const access = await getMemoryAccess(db, auth);
     expect(access.size).toBe(0);
   });
@@ -308,9 +308,9 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
     await db.appMember.create({ data: { appId: appA.id, userId: user.id, role: 'owner' } });
     await db.appMember.create({ data: { appId: appB.id, userId: user.id, role: 'owner' } });
 
-    const unionView = await getMemoryAccess(db, { userId: user.id });
-    const appAView = await getMemoryAccess(db, { userId: user.id, appId: appA.id, organizationId: orgId });
-    const appBView = await getMemoryAccess(db, { userId: user.id, appId: appB.id, organizationId: orgId });
+    const unionView = await getMemoryAccess(db, { workerCredential: null, userId: user.id });
+    const appAView = await getMemoryAccess(db, { workerCredential: null, userId: user.id, appId: appA.id, organizationId: orgId });
+    const appBView = await getMemoryAccess(db, { workerCredential: null, userId: user.id, appId: appB.id, organizationId: orgId });
 
     // Both per-App views see the same memories (same Agent backing both
     // Apps). The union view equals their (identical) set — no spurious
@@ -341,7 +341,7 @@ describe('getMemoryAccess (dispatch by principal kind)', () => {
     // Membership on the ACTIVE row.
     await db.appMember.create({ data: { appId: active.id, userId: user.id, role: 'owner' } });
 
-    const access = await getMemoryAccess(db, { userId: user.id });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: user.id });
     // The user IS a member of the active App → cross-App union returns
     // its memories. resolveUserApps's filter (`app: { is: { deletedAt:
     // null, uninstalledAt: null } }`) already excludes the history row;
@@ -382,7 +382,7 @@ describe('getMemoryAccess — direct org-read (portal parity)', () => {
     const orphan = await createOrphanOrgKnowledgeMemory();
     const user = await makeOrgMember('org-only-user');
 
-    const access = await getMemoryAccess(db, { userId: user.id });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: user.id });
 
     // All three org knowledge memories — including the orphan never attached
     // to the Agent — are readable purely via org membership. No App install
@@ -395,15 +395,15 @@ describe('getMemoryAccess — direct org-read (portal parity)', () => {
   it('org-read is READ_ONLY — an OrgMember can read but not write without an App role', async () => {
     const user = await makeOrgMember('org-ro-user');
 
-    expect(await canReadMemory(db, { userId: user.id }, knowledgeMemoryId)).toBe(true);
-    expect(await canWriteToMemory(db, { userId: user.id }, knowledgeMemoryId)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: user.id }, knowledgeMemoryId)).toBe(true);
+    expect(await canWriteToMemory(db, { workerCredential: null, userId: user.id }, knowledgeMemoryId)).toBe(false);
   });
 
   it('getAccessibleMemoryIds includes org memories for a bare OrgMember', async () => {
     const orphan = await createOrphanOrgKnowledgeMemory();
     const user = await makeOrgMember('org-ids-user');
 
-    const ids = await getAccessibleMemoryIds(db, { userId: user.id });
+    const ids = await getAccessibleMemoryIds(db, { workerCredential: null, userId: user.id });
 
     expect(new Set(ids)).toEqual(
       new Set([systemMemoryId, knowledgeMemoryId, orphan.id]),
@@ -416,7 +416,7 @@ describe('getMemoryAccess — direct org-read (portal parity)', () => {
       data: { id: generateId(), name: 'stranger' },
     });
 
-    const access = await getMemoryAccess(db, { userId: stranger.id });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: stranger.id });
 
     expect(access.size).toBe(0);
   });
@@ -427,7 +427,7 @@ describe('getMemoryAccess — direct org-read (portal parity)', () => {
     const { app } = await createDbAppWithKey(db, 'app-iso', orgId);
     await createDbAppAgent(db, app.id, agentId);
 
-    const access = await getMemoryAccess(db, { appId: app.id, organizationId: orgId });
+    const access = await getMemoryAccess(db, { workerCredential: null, appId: app.id, organizationId: orgId });
 
     // #1376: only the Agent's own system memory — neither the orphan org memory nor the
     // item-linked ORGANIZATION knowledge reaches a bare App key.
@@ -448,7 +448,7 @@ describe('canWriteToMemory', () => {
     const { app } = await createDbAppWithKey(db, 'app-w', orgId);
     await createDbAppAgent(db, app.id, agentId, { role: 'DEVELOP' });
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
 
     expect(await canWriteToMemory(db, auth, systemMemoryId)).toBe(false);
   });
@@ -457,23 +457,23 @@ describe('canWriteToMemory', () => {
     const { app } = await createDbAppWithKey(db, 'app-ro', orgId);
     await createDbAppAgent(db, app.id, agentId);
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
 
     expect(await canWriteToMemory(db, auth, systemMemoryId)).toBe(false);
   });
 
   it('returns true for an ADMIN role regardless of subscription', async () => {
-    const auth: AuthContext = { roles: ['ADMIN'], userId: 'u' };
+    const auth: AuthContext = { workerCredential: null, roles: ['ADMIN'], userId: 'u' };
     expect(await canWriteToMemory(db, auth, systemMemoryId)).toBe(true);
   });
 
   it('returns true for an OWNER role regardless of subscription', async () => {
-    const auth: AuthContext = { roles: ['OWNER'], userId: 'u' };
+    const auth: AuthContext = { workerCredential: null, roles: ['OWNER'], userId: 'u' };
     expect(await canWriteToMemory(db, auth, systemMemoryId)).toBe(true);
   });
 
   it('returns false when no principal is set', async () => {
-    const auth: AuthContext = {};
+    const auth: AuthContext = { workerCredential: null };
     expect(await canWriteToMemory(db, auth, systemMemoryId)).toBe(false);
   });
 
@@ -486,7 +486,7 @@ describe('canWriteToMemory', () => {
       class: 'knowledge', id: generateId(), name: 'unrelated', urn: `${orgId}:unrelated`, organizationId: orgId },
     });
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
 
     expect(await canWriteToMemory(db, auth, otherMem.id)).toBe(false);
   });
@@ -530,7 +530,7 @@ describe('canReadMemory / canWriteToMemory — free-standing personal/private (0
 
   it('owner reads+writes with NO active App', async () => {
     const { owner, mem } = await createFreeStanding('personal');
-    const auth: AuthContext = { userId: owner.id };
+    const auth: AuthContext = { workerCredential: null, userId: owner.id };
     expect(await canReadMemory(db, auth, mem.id)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(true);
   });
@@ -541,7 +541,7 @@ describe('canReadMemory / canWriteToMemory — free-standing personal/private (0
   it('owner reads+writes WITH an active App (regression: #282 free-standing gate)', async () => {
     const { owner, mem } = await createFreeStanding('personal');
     const app = await activeAppFor(owner.id, 'fs-app');
-    const auth: AuthContext = { userId: owner.id, appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, userId: owner.id, appId: app.id, organizationId: orgId };
     expect(await canReadMemory(db, auth, mem.id)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(true);
   });
@@ -549,7 +549,7 @@ describe('canReadMemory / canWriteToMemory — free-standing personal/private (0
   it('free-standing PRIVATE memory: owner allowed with an active App', async () => {
     const { owner, mem } = await createFreeStanding('private');
     const app = await activeAppFor(owner.id, 'fs-app-priv');
-    const auth: AuthContext = { userId: owner.id, appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, userId: owner.id, appId: app.id, organizationId: orgId };
     expect(await canReadMemory(db, auth, mem.id)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(true);
   });
@@ -559,21 +559,21 @@ describe('canReadMemory / canWriteToMemory — free-standing personal/private (0
     const other = await db.user.create({ data: { id: generateId(), name: 'fs-other' } });
     const app = await activeAppFor(other.id, 'fs-app-other');
 
-    expect(await canReadMemory(db, { userId: other.id }, mem.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: other.id }, mem.id)).toBe(false);
     expect(
-      await canReadMemory(db, { userId: other.id, appId: app.id, organizationId: orgId }, mem.id),
+      await canReadMemory(db, { workerCredential: null, userId: other.id, appId: app.id, organizationId: orgId }, mem.id),
     ).toBe(false);
     // Even ADMIN cannot read another user's personal/private memory — the
     // strict-owner check fires before the short-circuit and before any bypass.
-    expect(await canReadMemory(db, { userId: other.id, roles: ['ADMIN'] }, mem.id)).toBe(false);
-    expect(await canWriteToMemory(db, { userId: other.id }, mem.id)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: other.id, roles: ['ADMIN'] }, mem.id)).toBe(false);
+    expect(await canWriteToMemory(db, { workerCredential: null, userId: other.id }, mem.id)).toBe(false);
   });
 
   it('an App Key principal (no userId) cannot reach a free-standing memory', async () => {
     const { mem } = await createFreeStanding('personal');
     const { app } = await createDbAppWithKey(db, 'fs-appkey', orgId);
     await createDbAppAgent(db, app.id, agentId);
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
     expect(await canReadMemory(db, auth, mem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(false);
   });
@@ -588,7 +588,7 @@ describe('getAccessibleMemoryIds', () => {
     const { app } = await createDbAppWithKey(db, 'app-l', orgId);
     await createDbAppAgent(db, app.id, agentId);
 
-    const auth: AuthContext = { appId: app.id, organizationId: orgId };
+    const auth: AuthContext = { workerCredential: null, appId: app.id, organizationId: orgId };
     const ids = await getAccessibleMemoryIds(db, auth);
 
     expect(ids).not.toBeNull();
@@ -605,7 +605,7 @@ describe('getAccessibleMemoryIds', () => {
     await db.agent.create({ data: { id: generateId(), name: 'Defined', urn: `${orgId}:defined-6715`, organizationId: orgId, systemMemoryId: definition.id } });
     const unattached = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'loose', urn: `${orgId}:loose-6715`, organizationId: orgId } });
     const personal = await db.memory.create({ data: { id: generateId(), class: 'personal', name: 'p', urn: `${orgId}:p-6715`, userId: other.id, ownerUserId: other.id } });
-    const auth: AuthContext = { roles: [role], userId: caller.id };
+    const auth: AuthContext = { workerCredential: null, roles: [role], userId: caller.id };
 
     const ids = await getAccessibleMemoryIds(db, auth);
     expect(Array.isArray(ids)).toBe(true);
@@ -624,7 +624,7 @@ describe('getAccessibleMemoryIds', () => {
   });
 
   it('returns an empty array when no principal is set', async () => {
-    const auth: AuthContext = {};
+    const auth: AuthContext = { workerCredential: null };
     expect(await getAccessibleMemoryIds(db, auth)).toEqual([]);
   });
 });

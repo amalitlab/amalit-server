@@ -27,7 +27,7 @@ let outsider: { id: string };
 let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const urnOf = (loc: string) => `hrn:node:${draft.urn}:${loc}`;
 const repeat = (loc: string, n: number) => Array.from({ length: n }, () => urnOf(loc)).join(' and ');
 const spec = (loc: string, content: string | null) => db.node.create({

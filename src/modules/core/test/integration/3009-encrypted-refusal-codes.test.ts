@@ -39,6 +39,7 @@ beforeEach(async () => {
     data: { name: 'Private', urn: `enc-${n}:private`, class: 'private', userId: user.id, ownerUserId: user.id, vectorIndexEnabled: false },
   });
   await encryptWithSecret({}, { memoryRef: memory.id, passphrase: 'synthetic-test-passphrase' }, {
+    workerCredential: null,
     db, userId: user.id, roles: ['READER'],
   });
   sessionKeyCache.clear(); // Neither HTTP request supplies x-hadron-memory-keys.

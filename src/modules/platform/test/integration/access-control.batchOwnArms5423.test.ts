@@ -25,7 +25,7 @@ let keyId: string;
 
 const keyAuth = (extra: Partial<AuthContext> = {}): AuthContext =>
   ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}`, ...extra } as AuthContext);
-const runAuth = (): AuthContext => ({ appId: app.id, roles: [], clientId: 'run:r5423' } as AuthContext);
+const runAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, roles: [], clientId: 'run:r5423' } as AuthContext);
 
 async function memory(data: Record<string, unknown>) {
   return db.memory.create({
@@ -78,7 +78,7 @@ describe('#5423 item 3: the batch admits and refuses exactly what the point gate
     ['a pure key without grant:read', () => keyAuth()],
     ['a userless run', () => runAuth()],
     ['a session-bound key', () => keyAuth({ sessionId: generateId() })],
-    ['a user with the App selected', () => ({ userId: user, appId: app.id, roles: [], clientId: `user:${user}` } as AuthContext)],
+    ['a user with the App selected', () => ({ workerCredential: null, userId: user, appId: app.id, roles: [], clientId: `user:${user}` } as AuthContext)],
   ] as const)('%s: same rows with no opts.access, with opts.access, and per row', async (_n, auth) => {
     const r = await rows();
     const a = auth();
@@ -126,7 +126,7 @@ describe('#5423 item 3: a user-owned App (SEC10 Riana P3: the own-set is NOT red
     const strangers = await db.memory.create({ data: { id: generateId(), name: 's', urn: `u5423-${generateId().slice(-6)}:other`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: (await db.user.create({ data: { id: generateId(), handle: `x-${generateId().slice(-6)}`, roles: [] } as never })).id } as never });
     const gone = await db.memory.create({ data: { id: generateId(), name: 'g', urn: `u5423-${generateId().slice(-6)}:gone`, class: 'app', appId: userApp.id, visibility: null, ownerUserId: owner, deletedAt: new Date() } as never });
     const ids = [mine.id, mine2.id, strangers.id, gone.id];
-    const key = { appId: userApp.id, roles: [], clientId: `app:${userApp.id}` } as AuthContext;
+    const key = { workerCredential: null, appId: userApp.id, roles: [], clientId: `app:${userApp.id}` } as AuthContext;
     const perRow = new Set<string>();
     for (const id of ids) if (await canReadMemory(db as never, key, id)) perRow.add(id);
     expect([...perRow].sort()).toEqual([mine.id, mine2.id].sort()); // non-vacuous: the point gate admits exactly the own rows

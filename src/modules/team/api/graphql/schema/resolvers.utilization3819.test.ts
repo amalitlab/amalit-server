@@ -16,7 +16,7 @@ const M = resolvers.Mutation as any;
 const HOUR = 3_600_000;
 const ago = (h: number) => new Date(Date.now() - h * HOUR);
 let appId: string, agentId: string, memberId: string, outsiderId: string;
-const ctx = (userId = memberId): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = memberId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 beforeEach(async () => {
   await cleanDb(db);
   const org = await db.organization.create({ data: { name: 'Utilization', urn: `util-${generateId()}.test` } });

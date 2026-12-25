@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, foreignOrgId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -371,7 +371,7 @@ it('a bound App-key session starts only in its licensed home', async () => {
   const first = await start();
   const root = await chatNodeByLocOrThrow(db, first.chatId);
   const session = await db.session.create({ data: { id: generateId(), appId, agentId, userId, memoryId: root.memoryId, tool: 'vitest' } });
-  const keyCtx: Context = { db, appId, sessionId: session.id, roles: [] };
+  const keyCtx: Context = { workerCredential: null, db, appId, sessionId: session.id, roles: [] };
   expect((await M.startChat({}, { agentRef: agentId, conversationName: 'flow' }, keyCtx)).systemMessage).toContain('LICENSED STAGE');
   await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
   const before = await state();

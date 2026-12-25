@@ -59,7 +59,7 @@ beforeEach(async () => {
   const admin = await db.user.create({ data: { id: generateId(), handle: 'embed5094', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   orgId = org.id;
-  ctx = { db, roles: ['ADMIN'], userId: admin.id };
+  ctx = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 });
 
 afterEach(async () => {

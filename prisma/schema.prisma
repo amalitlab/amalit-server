@@ -11827,6 +11827,8 @@ model WakeCeilingEpisode {
   event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@index([appId, endedAt])
+  /// #8438: `holdOne` judges `max(ended_at)` of a worker's CLOSED episodes; the partial unique `(worker_id) WHERE ended_at IS NULL` cannot serve it.
+  @@index([workerId, endedAt])
   @@map("wake_ceiling_episodes")
 }
 

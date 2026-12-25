@@ -28,33 +28,33 @@
 # #7318 removed what was a repeat: the last-usage-event probe where the session row alone proves the session live
 # (isSessionLiveNow), and ownBatchSession's second read of the session row on its unlocked pass.
 request	caller	step	ops	per_worker
-node get (small)	platform-admin	ResolveUrn	9	-
-node get (small)	platform-admin	LiveRevisions (urn)	36	-
+node get (small)	platform-admin	ResolveUrn	10	-
+node get (small)	platform-admin	LiveRevisions (urn)	37	-
 node get (small)	platform-admin	GetNode	21	-
 node get (small)	platform-admin	LiveRevisions (id)	33	-
 node get (small)	platform-admin	CommentSummaries	22	-
-node get (small)	member	ResolveUrn	11	-
-node get (small)	member	LiveRevisions (urn)	48	-
+node get (small)	member	ResolveUrn	12	-
+node get (small)	member	LiveRevisions (urn)	49	-
 node get (small)	member	GetNode	28	-
 node get (small)	member	LiveRevisions (id)	45	-
 node get (small)	member	CommentSummaries	29	-
-node get (small)	member-session	ResolveUrn	13	-
-node get (small)	member-session	LiveRevisions (urn)	47	-
+node get (small)	member-session	ResolveUrn	14	-
+node get (small)	member-session	LiveRevisions (urn)	48	-
 node get (small)	member-session	GetNode	29	-
 node get (small)	member-session	LiveRevisions (id)	44	-
 node get (small)	member-session	CommentSummaries	30	-
-node get (large)	platform-admin	ResolveUrn	9	-
-node get (large)	platform-admin	LiveRevisions (urn)	36	-
+node get (large)	platform-admin	ResolveUrn	10	-
+node get (large)	platform-admin	LiveRevisions (urn)	37	-
 node get (large)	platform-admin	GetNode	22	-
 node get (large)	platform-admin	LiveRevisions (id)	33	-
 node get (large)	platform-admin	CommentSummaries	22	-
-node get (large)	member	ResolveUrn	11	-
-node get (large)	member	LiveRevisions (urn)	48	-
+node get (large)	member	ResolveUrn	12	-
+node get (large)	member	LiveRevisions (urn)	49	-
 node get (large)	member	GetNode	29	-
 node get (large)	member	LiveRevisions (id)	45	-
 node get (large)	member	CommentSummaries	29	-
-node get (large)	member-session	ResolveUrn	13	-
-node get (large)	member-session	LiveRevisions (urn)	47	-
+node get (large)	member-session	ResolveUrn	14	-
+node get (large)	member-session	LiveRevisions (urn)	48	-
 node get (large)	member-session	GetNode	30	-
 node get (large)	member-session	LiveRevisions (id)	44	-
 node get (large)	member-session	CommentSummaries	30	-
@@ -65,16 +65,16 @@ chat read	platform-admin	TeamChatReadHead	19	-
 chat read	platform-admin	TeamChatReadPage	20	-
 chat read	member	TeamChatReadHead	35	-
 chat read	member	TeamChatReadPage	35	-
-chat read	member-session	TeamChatReadHead	47	-
-chat read	member-session	TeamChatReadPage	115	-
+chat read	member-session	TeamChatReadHead	48	-
+chat read	member-session	TeamChatReadPage	116	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 event read	member-session	AgentTeamEventsPage	13	-
 team roster	platform-admin	TeamRoster	61	-
 team roster	member	TeamRoster	63	-
 team roster	member-session	TeamRoster	66	-
-wake poll	host-key	DueWakes	249	3.8
-wake poll	member-session	DueWakes	160	2
+wake poll	host-key	DueWakes	209	1
+wake poll	member-session	DueWakes	120	0.1
 delivery-batch read	host-key	DeliveryBatches	113	-
 delivery-batch read	member-session	DeliveryBatches	102	-
 acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-

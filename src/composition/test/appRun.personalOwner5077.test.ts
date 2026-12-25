@@ -346,7 +346,8 @@ describe('#5077 acceptance 8: organization-only tools', () => {
   const orgOnly = ['amalit_send_sms', 'amalit_send_email', 'web_poll_start', 'web_poll_cancel', 'web_poll_list', 'github_issue_snapshot', 'mcp__srv__tool', 'ha__home__get_state'];
   // #8160 F3: the former names are translated before the refusal, so they are refused the same way, under the current name
   // (a mutant that refuses before translating lets a former name through the load).
-  const formerOrgOnly: Array<[declared: string, refused: string]> = [['hadron_send_sms', 'amalit_send_sms'], ['hadron_send_email', 'amalit_send_email']]; // rename:keep
+  // #8289: the refusal names the tool as the node wrote it, then the current name when they differ (the unknown-tool label).
+  const formerOrgOnly: Array<[declared: string, refused: string]> = [['hadron_send_sms', 'hadron_send_sms (amalit_send_sms)'], ['hadron_send_email', 'hadron_send_email (amalit_send_email)']]; // rename:keep
   for (const [declared, refused] of [...orgOnly.map((t): [string, string] => [t, t]), ...formerOrgOnly]) {
     it(`a node naming ${declared} fails NODE_LOAD_FAILED with no model call`, async () => {
       const a = await person('pa5077');
@@ -363,7 +364,24 @@ describe('#5077 acceptance 8: organization-only tools', () => {
     });
   }
 
-  for (const [declared, refused] of [['amalit_send_sms', 'amalit_send_sms'], ...formerOrgOnly]) {
+  // #8289: a node declaring both names of one tool, in either order, is refused once, under the first name it declared.
+  const declaredBoth: Array<[declared: string[], label: string]> = [ // rename:keep
+    [['hadron_send_sms', 'amalit_send_sms'], 'hadron_send_sms (amalit_send_sms)'], // rename:keep
+    [['amalit_send_sms', 'hadron_send_sms'], 'amalit_send_sms'], // rename:keep
+  ];
+  for (const [declared, label] of declaredBoth) {
+    it(`a node declaring ${declared.join(' then ')} is refused once, labelled by the first`, async () => {
+      const a = await person('pa5077');
+      await db.aiServiceConfig.create({ data: { name: 'default', appId: a.app.id, provider: 'test', model: 'test' } });
+      await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { tools: declared } } });
+      const run = await mintFor(a, { userId: a.user.id });
+      await executeAppRun(db, run.id, { ...makeProdRunDeps(db), llm: vi.fn(), llmWithTools: vi.fn(), writeOutput: vi.fn(async () => null) } as never);
+      const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
+      expect((after.failure as { message: string }).message).toBe(`Tool(s) not available to an App a person owns: ${label}.`);
+    });
+  }
+
+  for (const [declared, refused] of [['amalit_send_sms', 'amalit_send_sms'] as [string, string], ...formerOrgOnly]) {
     it(`a script node naming ${declared} fails the same way`, async () => {
       const a = await person('pa5077');
       await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: declared, args: {} } } } } });

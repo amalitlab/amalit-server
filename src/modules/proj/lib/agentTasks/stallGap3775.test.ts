@@ -22,7 +22,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const M = resolvers.Mutation as any;
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let agentId: string;

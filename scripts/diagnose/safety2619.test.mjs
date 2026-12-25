@@ -1,11 +1,12 @@
 import {test, expect} from 'vitest';
-import {spawnSync, spawn} from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import {mkdtempSync, writeFileSync, readFileSync, symlinkSync, existsSync, readdirSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const here=dirname(fileURLToPath(import.meta.url));
-const shell=(body,dir,env={})=>spawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir,env:{...process.env,...env},encoding:'utf8'});
+const shell=(body,dir,env={})=>boundedSpawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir,env:{...process.env,...env}});
 const scratch=()=>mkdtempSync(join(tmpdir(),'dorian-diag2619-'));
 const response=(status,sid=null)=>({status,headers:{get:()=>sid},text:async()=>''});
 // Exercise the actual driver CLI against local HTTP; no server/provider/private stack is touched.

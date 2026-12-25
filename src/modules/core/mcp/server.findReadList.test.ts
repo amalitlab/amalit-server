@@ -61,14 +61,14 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 function viewerAuth(): AuthContext {
   // Non-admin, no AppMember, no roles. resolveUserApps returns []; the
   // memory-access map is empty; canReadMemory returns false for any
   // non-personal memory; the BOLA gate must fire.
-  return { userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
+  return { workerCredential: null, userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
 }
 
 beforeEach(async () => {
@@ -87,7 +87,7 @@ beforeEach(async () => {
     data: { githubId: 9602, githubUsername: 'truth-viewer', roles: [] },
   });
 
-  const localGqlCtx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const localGqlCtx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   const memory = await resolvers.Mutation.createMemory(
     {},
     { orgRef: org.id, name: 'trees' },
@@ -865,7 +865,7 @@ describe('PR-482 — amalit_find_nodes literal fallback notes', () => {
 describe('#498 — amalit_find_nodes multi-memory scope', () => {
   async function twoMemoriesWithKeyword() {
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'truth-org' } });
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     const a = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'alpha' }, ctx);
     const b = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'beta' }, ctx);
     await db.node.create({

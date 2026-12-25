@@ -20,8 +20,8 @@ const MESSAGE = 'The move ran out of time and was rolled back, so nothing was mo
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
-const auth = (): AuthContext => ({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
 const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 

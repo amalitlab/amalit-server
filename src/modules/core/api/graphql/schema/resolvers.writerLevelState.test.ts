@@ -18,7 +18,7 @@ let admin: { id: string };
 let contrib: { id: string };
 let reader: { id: string };
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [], clientId: `user:${u.id}` });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [], clientId: `user:${u.id}` });
 const REFUSED = 'ROLE_WRITER_LEVEL_REQUIRED';
 
 async function code(p: Promise<unknown>): Promise<string> {
@@ -39,7 +39,7 @@ const state = (loc: string) => db.node.findFirst({ where: { memoryId, loc } });
 const door = (name: string, u: { id: string }, input: Record<string, unknown>) =>
   (resolvers.Mutation as any)[name](null, { input: { memoryRef: memoryId, name: String(input.loc), content: 'x', ...input } }, as(u));
 const edgeCount = () => db.edge.count({ where: { memoryId } });
-const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 
 beforeEach(async () => {

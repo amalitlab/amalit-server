@@ -33,7 +33,7 @@ let admin: string;
 let app: { id: string; urn: string };
 let key: { id: string };
 
-const asAdmin = (extra: Partial<Context> = {}): Context => ({ db, userId: admin, roles: ['READER'], ...extra });
+const asAdmin = (extra: Partial<Context> = {}): Context => ({ db, userId: admin, roles: ['READER'], workerCredential: null, ...extra });
 const keyUrn = (keyId: string) => `hrn:appkey:${app.urn}:${keyId}`;
 /** The actor a bound non-worker agent session publishes: an agent, no worker. */
 const asAgentActor = <T>(fn: () => Promise<T>) => runAsActor({ workerId: null, agentId: generateId() }, fn);

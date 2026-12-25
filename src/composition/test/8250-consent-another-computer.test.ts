@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -67,6 +68,41 @@ async function consent(redirect: string, challenge: string, query: Params = {}, 
 /** linkedom keeps a textarea's entities as written; a browser decodes them. */
 const unescapeAmp = (t: string) => t.replace(/&amp;/g, '&');
 const CHOSEN = { another_computer: '1' };
+
+/**
+ * #8265 — runs the served page's own script over a stand-in for the three elements it reads. The field measures as a
+ * browser's does: with a fixed height it never reports less than that height, so a script that forgets `auto` cannot
+ * shrink it.
+ */
+function mountCodePage(page: string, clipboard?: { writeText: (text: string) => Promise<void> }) {
+  const { document } = parseHTML(page);
+  let content = 100;
+  const on: Record<string, () => void> = {};
+  const field = {
+    value: unescapeAmp(document.querySelector('#code')!.textContent!),
+    style: { height: '' },
+    get scrollHeight() { return this.style.height === 'auto' ? content : Math.max(content, parseInt(this.style.height || '0', 10)); },
+    selected: 0,
+    select() { this.selected += 1; },
+    focus() {},
+    addEventListener() {},
+  };
+  const status = { textContent: '' };
+  const copy = { hidden: true, addEventListener(_type: string, listener: () => void) { on.click = listener; } };
+  const elements: Record<string, unknown> = { code: field, status, copy };
+  runInNewContext(document.querySelector('script')!.textContent!, {
+    document: { getElementById: (id: string) => elements[id] },
+    navigator: { clipboard },
+    window: { addEventListener: (type: string, listener: () => void) => { on[type] = listener; } },
+  });
+  return {
+    field, status, copy,
+    async click() { on.click(); await new Promise((resolve) => setImmediate(resolve)); },
+    /** The window changes width, so the text wraps to `height`. */
+    resize(height: number) { content = height; on.resize?.(); },
+  };
+}
+const chosenPage = async () => (await consent(LOOPBACK, pkce().challenge, {}, CHOSEN)).post.text();
 
 describe('#8250 the consent page offers the choice', () => {
   it.each([LOOPBACK, LOOKALIKE, REMOTE])('shows an unchecked box for %s, whatever the redirect address, and no code_delivery field', async (redirect) => {
@@ -172,16 +208,46 @@ describe('#8250 chosen: the page shows the callback address', () => {
     expect(seen).not.toContain('/callback?code=');
   });
 
-  it('the checkbox is tied to its helper text, and the field grows to its text so the whole address stays visible', async () => {
-    const { html, post } = await consent(LOOPBACK, pkce().challenge);
+  it('the checkbox is tied to its helper text', async () => {
+    const { html } = await consent(LOOPBACK, pkce().challenge);
     expect(parseHTML(html).document.querySelector('input[name="another_computer"]')!.getAttribute('aria-describedby')).toBe('another-computer-help');
     expect(parseHTML(html).document.querySelector('#another-computer-help')).not.toBeNull();
-    const chosenPage = await (await consent(LOOPBACK, pkce().challenge, {}, CHOSEN)).post.text();
-    expect(chosenPage).toContain('scrollHeight');
-    expect(post.status).toBe(302);
   });
 
-  it('a registered address that holds template braces shows them literally and touches nothing else on the page', async () => {
+  it('the field grows to its text, so the whole address stays visible', async () => {
+    const { field } = mountCodePage(await chosenPage());
+    expect(field.style.height).toBe('102px');
+  });
+
+  it('the field follows its text when the window is resized, taller and shorter', async () => {
+    const mounted = mountCodePage(await chosenPage());
+    mounted.resize(180);
+    expect(mounted.field.style.height).toBe('182px');
+    mounted.resize(60);
+    expect(mounted.field.style.height).toBe('62px');
+  });
+
+  it('the copy button appears, copies the whole address and says so', async () => {
+    const writeText = vi.fn(async () => {});
+    const mounted = mountCodePage(await chosenPage(), { writeText });
+    expect(mounted.copy.hidden).toBe(false);
+    await mounted.click();
+    expect(writeText).toHaveBeenCalledWith(mounted.field.value);
+    expect(mounted.field.value).toContain(`${LOOPBACK}?code=`);
+    expect(mounted.status.textContent).toBe('Address copied.');
+  });
+
+  it.each([
+    ['there is no clipboard', undefined],
+    ['the clipboard refuses', { writeText: async () => { throw new Error('denied'); } }],
+  ])('when %s, the address is selected and the page says how to copy it by hand', async (_case, clipboard) => {
+    const mounted = mountCodePage(await chosenPage(), clipboard);
+    await mounted.click();
+    expect(mounted.field.selected).toBe(1);
+    expect(mounted.status.textContent).toBe('Press Ctrl+C or Cmd+C to copy the address.');
+  });
+
+  it('a registered address that holds template braces reaches the page percent-encoded, and the policy nonce is intact', async () => {
     const braces = 'http://127.0.0.1:8765/callback?x={{nonce}}{{clientName}}';
     await db.oAuthClient.update({ where: { clientId: CLIENT }, data: { redirectUris: [braces] } });
     const { post } = await consent(braces, pkce().challenge, {}, CHOSEN);

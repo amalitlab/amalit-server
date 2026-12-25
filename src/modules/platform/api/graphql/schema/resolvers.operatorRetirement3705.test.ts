@@ -21,7 +21,7 @@ import { getAccessibleMemoryIds, requireMemoryWriteAccess, type Context } from '
 const RETIRED_CLIENT_ID = 'operator:boot-prompt-conversion:P9';
 
 const shapes: ReadonlyArray<[string, () => Context]> = [
-  ['userId undefined (ordinary Context)', () => ({ db, roles: [], clientId: RETIRED_CLIENT_ID })],
+  ['userId undefined (ordinary Context)', () => ({ workerCredential: null, db, roles: [], clientId: RETIRED_CLIENT_ID })],
   // Test-only: `Context.userId` is `string | undefined`, so the retired null shape
   // needs a cast. scripts/check-null-context.mjs refuses this cast in production code.
   ['userId null (retired factory shape)', () => ({ db, roles: [], clientId: RETIRED_CLIENT_ID, userId: null } as unknown as Context)],

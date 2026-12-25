@@ -285,7 +285,7 @@ describe('PR #1169 review, round 2 — liveness and the convenience read', () =>
     const session = await db.session.create({ data: { id: generateId(), appId: appA.id, type: 'CHATBOT', startedAt: new Date() } as never });
     const endUser = { db, appId: appA.id, sessionId: session.id, roles: [] } as unknown as Context;
     await M.createTeamChatMessage({}, { appRef: appA.urn, body: 'team hello' }, ctx(admin.id));
-    expect(await Q.teamChatMessages({}, { appRef: appA.urn }, endUser)).toEqual({ items: [], total: 0 });
+    expect(await Q.teamChatMessages({}, { appRef: appA.urn }, endUser)).toEqual({ items: [], total: 0, readMark: { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null } });
     expect((await Q.teamChatMessages({}, { appRef: appA.urn }, ctx(admin.id))).total).toBe(1);
   });
 });

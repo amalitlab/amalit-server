@@ -42,7 +42,7 @@ const MEM = 'purlmem';
 let fx: { admin: { id: string }; memory: { id: string; urn: string } };
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 
 /** The `URL:` value from a projection, or null when the line is absent. */
@@ -68,7 +68,7 @@ beforeEach(async () => {
   await db.orgMember.create({
     data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
   });
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   const memory = await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: MEM }, ctx);
 
   fx = { admin: { id: admin.id }, memory };

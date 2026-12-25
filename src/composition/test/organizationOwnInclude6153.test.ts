@@ -22,7 +22,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 type Who = 'admin' | 'member' | 'stranger';
 let users: Record<Who, string>;
 let orgs: string[];
-const ctx = (who: Who): Context => ({ db, userId: users[who], roles: who === 'admin' ? ['ADMIN'] : ['READER'] });
+const ctx = (who: Who): Context => ({ workerCredential: null, db, userId: users[who], roles: who === 'admin' ? ['ADMIN'] : ['READER'] });
 const ids = (rows: unknown) => (rows as Array<{ id: string }>).map((row) => row.id);
 
 beforeEach(async () => {

@@ -8,10 +8,12 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
+import { redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { CEREMONY_ROUTE_FAILED } from './grantSigningCeremonyRoutes.js';
 
 const ORIGIN = 'https://sign.example.test';
-const LINE = 'grant.signing.ceremony.route_failed';
+const LINE = CEREMONY_ROUTE_FAILED;
 const SECRET = 'SECRET-grant-terms-delete-prod-db-token-9f3a';
 const REQUEST_ID = 'req_8368_token';
 const FORBIDDEN = '{"error":"forbidden"}';
@@ -20,6 +22,9 @@ class LeakyDriverError extends Error {}
 
 let server: Server | undefined;
 let base: string;
+/** Every line the server logger wrote (#8406 item 4: the failure line goes through it, not the console). */
+let logged: Array<Record<string, unknown>> = [];
+let undoLog: (() => void) | null = null;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -29,9 +34,13 @@ beforeEach(async () => {
   server = httpServer(await createServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  logged = [];
+  undoLog = redirectLogOutput((line) => { logged.push(JSON.parse(line) as Record<string, unknown>); }, 'trace');
 });
 
 afterEach(async () => {
+  undoLog?.();
+  undoLog = null;
   vi.restoreAllMocks();
   if (server) await new Promise<void>((resolve, reject) => server!.close((e) => (e ? reject(e) : resolve())));
   server = undefined;
@@ -60,8 +69,20 @@ function breakDatabase() {
 function consoleSpies() {
   return (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
 }
-const lines = (spies: ReturnType<typeof consoleSpies>) => spies.flatMap((s) => s.mock.calls).filter((c) => c[0] === LINE);
-const everything = (spies: ReturnType<typeof consoleSpies>) => JSON.stringify(spies.flatMap((s) => s.mock.calls));
+/**
+ * The failure lines, as [event, { route, errorClass }], from the logger and the console. #8406: the logger's line carries
+ * only the logger's own fields (time, level, service, release, the server-minted requestId, msg) besides those three.
+ */
+const LOGGER_FIELDS = new Set(['time', 'level', 'service', 'release', 'requestId', 'msg', 'event', 'route', 'errorClass']);
+const lines = (spies: ReturnType<typeof consoleSpies>) => [
+  ...logged.filter((l) => l.event === LINE).map((l) => {
+    for (const key of Object.keys(l)) expect(LOGGER_FIELDS, `unexpected field ${key} on the failure line`).toContain(key);
+    return [l.event, { route: l.route, errorClass: l.errorClass }];
+  }),
+  ...spies.flatMap((s) => s.mock.calls).filter((c) => c[0] === LINE),
+];
+/** Everything written to the logger and the console, as one string. */
+const everything = (spies: ReturnType<typeof consoleSpies>) => JSON.stringify([logged, spies.flatMap((s) => s.mock.calls)]);
 
 describe('#8368: ceremony-route failures are logged by class and answered unchanged', () => {
   it('proof/challenge: one line, class only, same 403', async () => {

@@ -31,7 +31,7 @@ let workerY: { id: string };
 let taskX: { id: string; handle: string };
 let taskY: { id: string; handle: string };
 
-const userCtx = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const userCtx = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const search = (ctx: Context, query: string, extra: Record<string, unknown> = {}) =>
   Q.globalSearch({}, { query, entityTypes: ['agentTask'], ...extra }, ctx);
 const mkTask = async (u: { id: string }, appRef: string, title: string) =>
@@ -135,7 +135,7 @@ describe('agentTask global search (#3945)', () => {
   });
 
   it('the App\'s own key gets no task hits, even for its own App (ruled userless carve-out)', async () => {
-    const keyCtx: Context = { db, appId: appX.id, appKeyId: keyX.id, roles: [] };
+    const keyCtx: Context = { workerCredential: null, db, appId: appX.id, appKeyId: keyX.id, roles: [] };
     // The direct read admits the key…
     expect((await Q.agentTask({}, { ref: taskX.id }, keyCtx))?.id).toBe(taskX.id);
     // …the search does not.
@@ -148,7 +148,7 @@ describe('agentTask global search (#3945)', () => {
     // A RUNNING scheduled run of the App, judged by the real gate (`runMayReadTeam`). With the grant the direct read
     // admits it, so the search carve-out is what refuses it.
     const run = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
-    const runCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${run.runId}`, roles: [] };
+    const runCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: orgId, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [false, true]) {
       await (granted ? grantTeamSnapshot : revokeTeamSnapshot)(db, run, orgAdminRef.id);
       expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, 'the direct read follows the grant').toBe(granted ? taskX.id : null);
@@ -163,7 +163,7 @@ describe('agentTask global search (#3945)', () => {
     await revokeTeamSnapshot(db, run, orgAdminRef.id);
     const other = await seedScheduledRun(db, { id: appX.id, organizationId: orgId });
     await grantTeamSnapshot(db, other, orgAdminRef.id);
-    const otherCtx: Context = { db, appId: appX.id, organizationId: orgId, clientId: `run:${other.runId}`, roles: [] };
+    const otherCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: orgId, clientId: `run:${other.runId}`, roles: [] };
     expect((await Q.agentTask({}, { ref: taskX.id }, runCtx))?.id ?? null, "S6: another automation's grant").toBeNull();
     expect((await Q.agentTask({}, { ref: taskX.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(taskX.id);
     expect((await Q.agentTask({}, { ref: taskY.id }, otherCtx))?.id ?? null, 'S7: another App').toBeNull();

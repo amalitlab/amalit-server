@@ -9,7 +9,7 @@ ALTER TABLE signing_requests DROP CONSTRAINT IF EXISTS chk_signing_request_shape
 ALTER TABLE signing_requests ADD CONSTRAINT chk_signing_request_shape CHECK (
   state IS NOT NULL AND state IN ('open','completed','declined','expired','stale','withdrawn')
   AND approval_hash ~ '^[0-9a-f]{64}$'
-  AND payload_version IN ('hadron-signature-v1','hadron-signature-v3')
+  AND payload_version IN ('hadron-signature-v1','hadron-signature-v3','amalit-signature-v3')
   AND revision >= 1
   AND (requester_user_id IS NOT NULL OR requester_app_id IS NOT NULL)
   AND expires_at > created_at
@@ -20,7 +20,7 @@ ALTER TABLE signing_requests ADD CONSTRAINT chk_signing_request_shape CHECK (
 ALTER TABLE node_signatures DROP CONSTRAINT IF EXISTS chk_node_signature_shape;
 ALTER TABLE node_signatures ADD CONSTRAINT chk_node_signature_shape CHECK (
   approval_hash ~ '^[0-9a-f]{64}$'
-  AND payload_version IN ('hadron-signature-v1','hadron-signature-v3')
+  AND payload_version IN ('hadron-signature-v1','hadron-signature-v3','amalit-signature-v3')
   AND revision >= 1
   AND rp_id IS NOT NULL AND rp_id <> ''
   AND octet_length(authenticator_data) >= 37

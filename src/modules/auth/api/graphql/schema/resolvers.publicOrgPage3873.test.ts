@@ -17,7 +17,7 @@ const PubOrg = (resolvers as any).PublicOrganization;
 const PUBLIC_COUNT = 205; // over the 200 cap
 let stranger: { id: string };
 let org: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: stranger.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: stranger.id, roles: [] });
 const parent = async () => Q.publicOrganization({}, { ref: org.id }, ctx());
 
 async function seed() {

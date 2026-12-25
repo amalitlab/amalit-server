@@ -206,7 +206,7 @@ describe('#6233 every release path leaves no key resident', () => {
   it('the session superseded by a rebind of its worker', async () => {
     sessionless();
     const key = await mintKey();
-    const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+    const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
     const bind = () => M.startSession({}, { input: { id: generateId(), workerRef: worker.id, tool: 'codex', force: true } }, ctx());
     const a = await bind();
     const witness = await unlockedUnder(key, a);

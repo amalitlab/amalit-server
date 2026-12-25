@@ -49,8 +49,8 @@ let admin: string;
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
-const runAuth = (): AuthContext => ({ appId: app.id, roles: [], clientId: `run:r5418b-${generateId().slice(-8)}` } as AuthContext);
+const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const runAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, roles: [], clientId: `run:r5418b-${generateId().slice(-8)}` } as AuthContext);
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 
 async function gql(auth: AuthContext, query: string, variables: Record<string, unknown> = {}) {

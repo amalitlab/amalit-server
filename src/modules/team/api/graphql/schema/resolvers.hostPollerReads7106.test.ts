@@ -43,7 +43,7 @@ let n = 0;
 
 const userCtx = (userId: string, roles: string[] = ['READER']): Context => ({ db, userId, roles }) as Context;
 const keyCtx = (client: Context['db'] = db): Context =>
-  ({ db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
+  ({ workerCredential: null, db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
 
 async function user(roles: string[] = ['READER'], orgRole?: 'ADMIN' | 'READER') {
   const u = await db.user.create({ data: { githubId: 82_000_000 + (++n) + Math.floor(Math.random() * 100_000) * 100, githubUsername: `hp-${generateId().slice(-8)}`, roles: roles as never }, select: { id: true } });

@@ -20,7 +20,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'Retired tick', urn: 'retiredtick4312.com' } });
   const admin = await db.user.create({ data: { id: generateId(), githubId: 431200, githubUsername: 'retiredtick-admin' } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  ctx = { db, userId: admin.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'test-worker' }, ctx)).id;
   appId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } })).id;
   await db.appAgent.create({ data: { appId, agentId } });

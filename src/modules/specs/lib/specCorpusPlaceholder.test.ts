@@ -28,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const reserve = (memoryRef: string, loc: string, name?: string, userId = admin.id) =>
   resolvers.Mutation.reserveSpecCitation(null, { memoryRef, loc, ...(name ? { name } : {}) }, as(userId));
 const updateSpec = (memoryId: string, loc: string, patch: Record<string, unknown>) =>

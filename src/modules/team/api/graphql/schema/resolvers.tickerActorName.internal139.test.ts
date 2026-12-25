@@ -13,7 +13,7 @@ import { teamChatMutations } from '../../../../platform/api/graphql/schema/resol
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { renderTicker } from '../../../mcp/tickerTools.js';
 
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 const T = tickerFieldResolvers as any;
 let n = 0;
 let owner: { id: string; handle: string };

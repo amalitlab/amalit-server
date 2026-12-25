@@ -28,8 +28,8 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import { embedNode } from '../../../jobs/embedNodes.js';
 
 const Q = resolvers.Query as any;
-const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-5556' });
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const admin = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: 'admin-5556' });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const findNodes = (args: Record<string, unknown>, ctx: Context = admin()) => Q.findNodes(null, args, ctx);
 const locsOf = (res: any) => res.hits.map((h: any) => h.node.loc).sort();
 const keyOf = (h: any) => `${h.node.memoryId}|${h.node.loc}`;

@@ -189,7 +189,7 @@ describe('#5453 Ask 4: a rule is a first-class member of the family', () => {
     const f = await fixture();
     await put(f.agentMem.id, 'boot:rules:inc', 'INCLUDED {{greeting}}');
     await put(f.agentMem.id, 'boot:rules:core', 'You are {{worker.name}}. [{{> boot:rules:inc}}]', { nodeType: 'system', role: RULE, data: { worker: { name: 'DATA' } } });
-    const mcp = (await import('../../../../composition/mcp/server.js')).createTestableMcpServer({ userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` });
+    const mcp = (await import('../../../../composition/mcp/server.js')).createTestableMcpServer({ workerCredential: null, userId: f.admin.id, roles: [], clientId: `user:${f.admin.id}` });
     const text = await mcp.callToolText('amalit_get_node', { urn: 'hrn:node:r5453-org:agent-sys:boot:rules:core' });
     expect(text).toContain('You are {{worker.name}}. [INCLUDED {{greeting}}]');
   });

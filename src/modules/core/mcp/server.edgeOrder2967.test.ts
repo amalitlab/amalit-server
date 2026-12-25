@@ -16,7 +16,7 @@ let adminId: string;
 let memoryId: string;
 let ids: { s: string; targets: Record<string, string>; sources: Record<string, string> };
 
-const auth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const LETTERS = ['a', 'b', 'c', 'd', 'e'] as const;
 // Edge priority per letter: priority order (e, b, d, c, a) disagrees with loc order (a..e).
 const PRIORITY: Record<string, number> = { a: 3, b: 1, c: 2, d: 1, e: 0 };

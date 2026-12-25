@@ -34,7 +34,7 @@ beforeEach(async () => {
   void parent;
 });
 
-const srv = () => createTestableMcpServer({ userId: bob.id, roles: ['READER'], clientId: `user:${bob.id}` });
+const srv = () => createTestableMcpServer({ workerCredential: null, userId: bob.id, roles: ['READER'], clientId: `user:${bob.id}` });
 
 describe('far-endpoint concealment (#1647)', () => {
   it('amalit_get_node hides the unreadable far endpoint (both directions) and keeps the readable one', async () => {

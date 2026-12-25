@@ -16,7 +16,7 @@ let memUrn: string;
 let memId: string;
 let otherMemUrn: string;
 let outsiderId: string;
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const call = (tool: string, args: Record<string, unknown>, auth: AuthContext = adminAuth()) =>
   createTestableMcpServer(auth).callToolText(tool, args);
 
@@ -92,7 +92,7 @@ describe('amalit_find_nodes — nodeType facet (#331)', () => {
   });
 
   it('never leaks a node of that type from an unreadable memory', async () => {
-    const outsiderAuth: AuthContext = { userId: outsiderId, roles: [], clientId: `user:${outsiderId}` };
+    const outsiderAuth: AuthContext = { workerCredential: null, userId: outsiderId, roles: [], clientId: `user:${outsiderId}` };
     const scoped = await call('amalit_find_nodes', { query: '*', memoryUrn: otherMemUrn, nodeType: 'task' }, outsiderAuth);
     expect(scoped).not.toContain('secret-task');
     const broad = await call('amalit_find_nodes', { query: '*', allMemories: true, nodeType: 'task' }, outsiderAuth);

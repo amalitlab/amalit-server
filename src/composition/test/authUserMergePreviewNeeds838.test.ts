@@ -34,7 +34,7 @@ describe('#838 preview owner slots', () => {
     const proof = await approvedMergeProof(db, source.id, target.id, admin.id);
     restore = authNeeds.clearForTests();
     await expect(orgQueries.mergeUsersPreview({}, { input: { source: source.id, target: target.id, consentProof: proof } },
-      { db, userId: admin.id, roles: ['ADMIN'] })).rejects.toThrow('Merge preview is unavailable');
+      { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] })).rejects.toThrow('Merge preview is unavailable');
     expect(await db.userMergeConsent.count({ where: { requestedBy: admin.id, consumedAt: { not: null } } })).toBe(0);
   });
   it('refuses to read either slot when composition was never loaded', () => {

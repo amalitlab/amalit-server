@@ -16,7 +16,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import * as warnings from '../../../core/lib/includes/plainPinWarnings.js';
 let userId: string;
 let memoryId: string;
-const ctx = (id = userId): Context => ({ db, userId: id, roles: ['READER'] });
+const ctx = (id = userId): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
 const check = (text: string, c = ctx()) => warnings.plainPinWarnings(c, { memoryId }, text);
 beforeEach(async () => {
   await cleanDb(db);
@@ -100,7 +100,7 @@ it('MCP create/update/parent and governed doors carry the same warning and suppr
   const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
   const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });
-  const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+  const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
   expect(await client.callToolText('amalit_create_node', { urn: urn('mcp'), name: 'MCP', content: '{{> target rev=1}}' })).toContain('Warning [include.pin.unkept]');
   expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), content: '{{> target rev=1}}' })).not.toContain('include.pin.unkept');
   expect(await client.callToolText('amalit_update_node', { urn: urn('mcp'), description: 'metadata' })).not.toContain('include.pin.unkept');

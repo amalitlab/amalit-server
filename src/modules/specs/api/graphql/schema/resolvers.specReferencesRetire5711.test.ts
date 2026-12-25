@@ -53,7 +53,7 @@ describe('#5711 over HTTP', () => {
   const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
   let url: string;
   beforeAll(async () => {
-    ({ url } = await startStandaloneServer(server, { listen: { port: 0 }, context: async () => ({ db, roles: [] }) as Context }));
+    ({ url } = await startStandaloneServer(server, { listen: { port: 0 }, context: async () => ({ workerCredential: null, db, roles: [] }) as Context }));
   });
   afterAll(async () => { await server.stop(); });
 

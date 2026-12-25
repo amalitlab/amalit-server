@@ -35,7 +35,7 @@ vi.mock('../../../shared/lib/bus/index.js', () => ({
 let admin: { id: string };
 let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
-const auth = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
 const mcp = () => createTestableMcpServer(auth());
 const urnFor = (loc: string, m: { urn: string } = memory) => `hrn:node:${m.urn}:${loc}`;
 
@@ -314,7 +314,7 @@ describe('#340 acceptance 5 — refusals write nothing', () => {
       return { content: n.content, revSeq: n.revSeq, revisions: await db.nodeRevision.count({ where: { nodeId: node.id } }) };
     };
     const before = await raw();
-    const client = createTestableMcpServer({ userId: owner, roles: ['READER'], clientId: `user:${owner}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId: owner, roles: ['READER'], clientId: `user:${owner}` });
     sessionKeyCache.set('app340', enc.id, key);
     for (const args of [{ appendContent: 'TAIL' }, { prependContent: 'HEAD' }]) {
       const text = await client.callToolText('amalit_update_node', { urn: urnFor('secret', enc), ...args });
@@ -383,7 +383,7 @@ describe('#340 acceptance 5 — refusals write nothing', () => {
     const node = await seed('refuse:denied');
     const before = await snapshot(node.id);
     const stranger = await db.user.create({ data: { handle: `app340-stranger-${generateId()}`, roles: ['READER'] } });
-    const client = createTestableMcpServer({ userId: stranger.id, roles: ['READER'], clientId: `user:${stranger.id}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId: stranger.id, roles: ['READER'], clientId: `user:${stranger.id}` });
     const text = await client.callToolText('amalit_update_node', { urn: urnFor(node.loc), appendContent: 'TAIL' });
     const replace = await client.callToolText('amalit_update_node', { urn: urnFor(node.loc), content: 'BODY\n\nTAIL' });
     expect(text).not.toContain('Node updated:');

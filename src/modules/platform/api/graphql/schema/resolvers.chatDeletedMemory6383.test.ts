@@ -31,7 +31,7 @@ beforeEach(async () => {
   const tag = `c6383-${generateId().slice(-8)}`;
   const orgId = (await db.organization.create({ data: { id: generateId(), name: tag, urn: tag } })).id;
   const admin = await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `${tag}-admin`, roles: ['ADMIN'] } });
-  ctx = { db, userId: admin.id, roles: ['ADMIN'] };
+  ctx = { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
   memoryId = (await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'm', urn: `${tag}:m`, organizationId: orgId } })).id;
   await db.node.create({ data: { id: generateId(), memoryId, loc: CHAT, name: 'chat', content: '' } as never });
 });
@@ -94,7 +94,7 @@ describe('#6383 the remaining difference, on purpose: an admitted author with no
     // (Rodolfo F1, answered by the ruling); a change to the former-creator carve-out is a separate question for the specs.
     const author = await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `a6383-${generateId()}`, roles: ['READER'] } });
     await db.node.updateMany({ where: { memoryId, loc: CHAT }, data: { createdBy: author.id } });
-    const asAuthor: Context = { db, userId: author.id, roles: ['READER'] };
+    const asAuthor: Context = { workerCredential: null, db, userId: author.id, roles: ['READER'] };
     const renameAs = (chatId: string) => () => chatMutations.updateChatTitle(null, { chatId, title: 'renamed' }, asAuthor);
     expect(await doorAnswer(renameAs(CHAT)), 'live memory: the write denial').toMatchObject({ code: 'FORBIDDEN' });
     await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
@@ -111,7 +111,7 @@ describe('#6383 a caller who READS the host memory but cannot write it keeps FOR
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
     await db.orgMember.create({ data: { organizationId: mem.organizationId!, userId: reader.id, role: 'READER' } });
     await db.node.updateMany({ where: { memoryId, loc: CHAT }, data: { createdBy: reader.id } });
-    const answer = await doorAnswer(() => chatMutations.updateChatTitle(null, { chatId: CHAT, title: 'renamed' }, { db, userId: reader.id, roles: ['READER'] }));
+    const answer = await doorAnswer(() => chatMutations.updateChatTitle(null, { chatId: CHAT, title: 'renamed' }, { workerCredential: null, db, userId: reader.id, roles: ['READER'] }));
     expect(answer).toMatchObject({ code: 'FORBIDDEN' });
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
   });

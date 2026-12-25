@@ -23,7 +23,7 @@ beforeEach(async () => {
   const mem = await db.memory.findUniqueOrThrow({ where: { id: graph.id } });
   memUrn = mem.urn.startsWith('hrn:') ? mem.urn : `hrn:mem:${mem.urn}`;
   const user = await db.user.create({ data: { githubId: 311303, githubUsername: 'nt-mcp-admin', handle: 'nt-mcp-admin', roles: [] } });
-  mcp = createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
+  mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 });
 
 const find = (args: Record<string, unknown>) => mcp.callToolText('amalit_find_nodes', { memoryUrn: memUrn, ...args });

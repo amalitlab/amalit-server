@@ -16,7 +16,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const M = resolvers.Mutation as any;
 let userId: string, memoryId: string, a: any, b: any, c: any, d: any;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const auth = () => ({ userId, roles: ['ADMIN'], clientId: null }) as any;
 const row = (id: string) => db.edge.findUniqueOrThrow({ where: { id } });
 const shape = async (id: string) => { const e = await row(id); return { name: e.name, type: e.type, priority: e.priority, loc: e.loc }; };

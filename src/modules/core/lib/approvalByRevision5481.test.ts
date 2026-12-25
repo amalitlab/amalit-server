@@ -22,7 +22,7 @@ let admin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const mk = (loc: string, content = 'A') => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, abstract: null, content },
 });
@@ -284,7 +284,7 @@ describe('#5481 a history row is judged by what it carries, and by nothing it ca
     await approve(n.id); // rev 1
     await tag(n.id, ['x']); // rev 2
     await edit(n.id, 'B'); // rev 3; row 2 carries revision 1's approval forward
-    const historyReader: Context = { db, userId: admin.id, roles: ['READER'] }; // the advice is for a history reader
+    const historyReader: Context = { workerCredential: null, db, userId: admin.id, roles: ['READER'] }; // the advice is for a history reader
     expect(await plainPinWarnings(historyReader, { memoryId: memory.id }, '{{> pinned rev=1}}')).toEqual([]);
     expect(await plainPinWarnings(historyReader, { memoryId: memory.id }, '{{> pinned rev=2}}')).toMatchObject([{ code: 'include.pin.unkept' }]);
     // control: a revision that carries nothing is warned the same way.

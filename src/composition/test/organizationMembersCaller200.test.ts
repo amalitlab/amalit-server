@@ -21,7 +21,7 @@ let orgO: { id: string }, orgP: { id: string };
 let appX: { id: string }, appY: { id: string };
 let alice: { id: string }, bob: { id: string }, carol: { id: string }, pat: { id: string };
 const user = (handle: string) => db.user.create({ data: { handle: `${handle}-${generateId().slice(-6).toLowerCase()}`, githubUsername: `gh-${generateId()}` } });
-const ctx = (userId: string | undefined, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId: string | undefined, extra: Partial<Context> = {}): Context => ({ workerCredential: null, db, userId, roles: ['READER'], ...extra });
 
 const LIST = '{ organizations(limit: 50) { items { id members { id role createdAt user { id handle githubUsername } } } } }';
 async function listed(c: Context): Promise<Map<string, any[]>> {
