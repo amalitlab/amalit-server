@@ -17,11 +17,9 @@ import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { LONG_TRANSACTION_GATE_WAIT_MS, acquireTeamEventHorizonGate, withLongTransactionGate } from '../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-// #8569: a test that holds a transaction open waits first for the horizon gate (up to LONG_TRANSACTION_GATE_WAIT_MS).
-vi.setConfig({ testTimeout: LONG_TRANSACTION_GATE_WAIT_MS + 30_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -162,63 +160,52 @@ const goneQuiet = async () => {
 };
 const changed = (current: number) => ({ extensions: { code: 'CHANNEL_INCARNATION_CHANGED', channelId: channel.id, currentIncarnation: current } });
 
-type HeldTx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
-
-/**
- * #8569: run `body` in a transaction held open on purpose, under the team-event horizon gate held exclusive. xmin is
- * cluster-wide, so a held transaction stalls every horizon wait in every worker database and every concurrent run on
- * the instance; under the gate it starts only once no horizon file is running, and no horizon file starts until it
- * commits. Resolves (with the transaction's promise) once `body` calls `locked`; rejects, rather than hangs, if the
- * transaction ends before that (a gate wait that ran out, or a failed statement).
- */
-async function heldUnderGate(body: (t: HeldTx, locked: () => void) => Promise<void>): Promise<{ done: Promise<void> }> {
-  let locked!: () => void;
-  let endedEarly!: (error: unknown) => void;
-  const ready = new Promise<void>((resolve, reject) => { locked = resolve; endedEarly = reject; });
-  const done = withLongTransactionGate(() => db.$transaction((t) => body(t, locked), { timeout: 30_000 }));
-  // Once `ready` has resolved, a later settlement of `done` is a no-op here; the caller awaits `done` itself.
-  void done.then(() => endedEarly(new Error('the held transaction ended before it held its lock')), endedEarly);
-  await ready;
-  return { done };
-}
-
 /** Hold an exclusive lock on the Channel row (a recreation mid-flight) until `release()`, from a second connection. */
 async function holdRecreation() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  const { done } = await heldUnderGate(async (t, locked) => {
+  let locked!: () => void;
+  const ready = new Promise<void>((r) => { locked = r; });
+  const tx = db.$transaction(async (t) => {
     await t.channel.update({ where: { id: channel.id }, data: recreateData });
     locked();
     await gate;
-  });
-  return { release, done };
+  }, { timeout: 30_000 });
+  await ready;
+  return { release, done: tx };
 }
 
 /** Hold the Channel row FOR UPDATE (not a recreation): anything that fences on it must wait. */
 async function holdChannelRowForUpdate() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
+  let locked!: () => void;
+  const ready = new Promise<void>((r) => { locked = r; });
   let holderPid = 0;
-  const { done } = await heldUnderGate(async (t, locked) => {
+  const tx = db.$transaction(async (t) => {
     const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
     holderPid = pid;
     await t.$queryRaw`SELECT id FROM channels WHERE id = ${channel.id} FOR UPDATE`;
     locked();
     await gate;
-  });
-  return { release, done, pid: holderPid };
+  }, { timeout: 30_000 });
+  await ready;
+  return { release, done: tx, pid: holderPid };
 }
 
 /** Hold the worker's read-state row (so a guarded effect blocks AFTER it took the Channel row lock). */
 async function holdReadStateRow() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  const { done } = await heldUnderGate(async (t, locked) => {
+  let locked!: () => void;
+  const ready = new Promise<void>((r) => { locked = r; });
+  const tx = db.$transaction(async (t) => {
     await t.$queryRaw`SELECT id FROM channel_read_states WHERE worker_id = ${worker.id} AND channel_id = ${channel.id} FOR UPDATE`;
     locked();
     await gate;
-  });
-  return { release, done };
+  }, { timeout: 30_000 });
+  await ready;
+  return { release, done: tx };
 }
 
 describe('#2181 the wire', () => {
@@ -252,23 +239,6 @@ describe('#2181 the wire', () => {
 });
 
 describe('#2181 the mark fence', () => {
-  it('#8569: a deliberate holder waits for the team-event horizon gate, so no horizon file runs while it is open', async () => {
-    // Hold the gate SHARED, as a file that waits on the horizon does from its first test to its last.
-    const horizonFile = await acquireTeamEventHorizonGate('shared', LONG_TRANSACTION_GATE_WAIT_MS);
-    let held = false;
-    const holding = holdChannelRowForUpdate().then((h) => { held = true; return h; });
-    try {
-      await new Promise((r) => setTimeout(r, 1_500));
-      expect(held).toBe(false); // queued behind the horizon file: the row is not held, no transaction is open yet
-    } finally {
-      await horizonFile.release();
-    }
-    const h = await holding;
-    expect(h.pid).toBeGreaterThan(0);
-    h.release();
-    await h.done;
-  });
-
   it('a current pin marks, labels the cursor and answers both incarnations', async () => {
     await post('one'); await post('two');
     expect(await mark(2, 1)).toEqual({ workerId: worker.id, channelId: channel.id, lastSeenSeq: 2, channelIncarnation: 1, cursorIncarnation: 1 });
@@ -522,11 +492,14 @@ describe('#2181 the pinned read', () => {
     // Another transaction holds the worker's wake lock (as acknowledgeDeliveryBatches does before it raises read state).
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const { done: wake } = await heldUnderGate(async (t, locked) => {
+    let locked!: () => void;
+    const ready = new Promise<void>((r) => { locked = r; });
+    const wake = db.$transaction(async (t) => {
       await t.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wake:' + worker.id}, 0))`;
       locked();
       await gate;
-    });
+    }, { timeout: 30_000 });
+    await ready;
     const reading = readPinned(1, { mentionsRef: worker.id });
     await waitForLockWaiters(db, 1); // the read is blocked on the wake lock
     const probe = new Client({ connectionString: process.env.DATABASE_URL });
