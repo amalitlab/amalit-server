@@ -279,9 +279,11 @@ async function main(argv: string[]): Promise<number> {
   console.log(`people: ${p.people.full} in full, ${p.people.stubs} as an empty account`);
   for (const [link, n] of Object.entries(p.lostLinks)) {
     const [column] = link.split(' > ');
-    // A stamp column takes the whole stamp with it (#8268 item 6).
+    // A stamp column takes the whole stamp with it (#8268 item 6). The count is per link: a signature that loses two
+    // stamp columns is on both lines, so the lines are not added up (#8606 item 5).
     const stamp = STAMP_GROUP.columns.some((c) => column === `${STAMP_GROUP.table}.${c}`)
-      ? ` (the whole stamp, ${STAMP_GROUP.columns.length} columns, is cleared on these ${n} signature(s); they stay)`
+      ? ` (each of these signatures loses its whole stamp, all ${STAMP_GROUP.columns.length} columns, and stays;` +
+        ' one that loses more than one stamp column is counted on each of their lines)'
       : '';
     console.log(`lost link: ${link}: ${n}${stamp}`);
   }
