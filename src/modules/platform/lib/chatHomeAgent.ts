@@ -122,7 +122,9 @@ export async function legacyChatHomeAgents(
     memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
   };
   const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
-  // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. A link counts only as far as the
+  // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. Only a memory with neither a
+  // recorded Agent nor a pointer gets here, and the Agents linked to one such memory are few, so the single-memory case
+  // reads them all rather than paging. A link counts only as far as the
   // Agent's tenant reaches the memory on its own (`cappedLinkLevel`, as `sharedChatKnowledgeMemoryIds` applies): an item
   // that confers nothing does not choose the Agent. The Agents come in the documented order, so the first one with a
   // counted link to a memory is that memory's choice.
