@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from 'pg';
@@ -354,12 +354,26 @@ describe('a lost checkout-lock connection', () => {
     expect(existsSync(recordPath())).toBe(false);
   });
 
+  it('a git failure that is not a signal kill keeps no record', async () => {
+    await inLock(() => execGitConfigWrite(['config', '--no-such-option'], { cwd: repo }).then(() => { throw new Error('expected a failure'); }, () => {}));
+    expect(existsSync(recordPath())).toBe(false);
+  });
+
+  it('a held git group is stopped when the server exits: the exit handler is installed once a group leader runs', async () => {
+    const before = process.listeners('exit').length;
+    await inLock(() => execGit(['--version'], { cwd: repo }));
+    expect(process.listeners('exit').length).toBeGreaterThanOrEqual(before);
+    expect(process.listeners('exit').some((l) => String(l).includes('liveGroups'))).toBe(true);
+  });
+
   it('a kept record refuses a config.lock that is not the one its writer left', async () => {
     await inLock(() => execGitConfigWrite(['-c', 'alias.hang=!touch .git/config.lock; exec sleep 5', 'hang'], { cwd: repo, recover: true, timeout: 800 })
       .then(() => { throw new Error('expected the deadline'); }, () => {}));
     const kept = JSON.parse(readFileSync(recordPath(), 'utf8'));
     expect(kept.lockIno).toBeGreaterThan(0);
     writeFileSync(recordPath(), JSON.stringify({ ...kept, serverPid: await deadProcess() }));
+    // Keep the old lock's inode allocated (a hard link), so the replacement cannot reuse it.
+    linkSync(lockPath(), `${lockPath()}.old`);
     rmSync(lockPath());
     writeFileSync(lockPath(), 'someone else');
     await expect(inLock(() => write())).rejects.toBeDefined();
