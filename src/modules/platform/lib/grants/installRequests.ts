@@ -175,7 +175,7 @@ export async function writeInstallGrantRequests(
       const pending = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM grants WHERE app_id = ${args.appId} AND agent_id = ${agentId} AND action = ${p.action}
           AND action_values = ${JSON.stringify(p.values)}::jsonb
-          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+          AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
           -- a pending grant past its expiry reads EXPIRED (cor:acl:140:03), so it is not the standing twin
           AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
           ORDER BY id LIMIT 1`;

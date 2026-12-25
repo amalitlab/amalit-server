@@ -699,8 +699,8 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
 
   it('App.properties of an organization\'s App: the credential is refused as an outsider is, never served them; Leo\'s key reads them', async () => {
     for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
-    // The App read itself is bounded for the credential (hadron-internal#202): the denial an outsider gets on that App.
-    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('FORBIDDEN: Forbidden');
+    // The App read itself is bounded for the credential (hadron-internal#202): the answer an outsider gets on that App (a missing App, null, hadron-internal#110).
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('OK {"app":null}');
     expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
     expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
   }, 60_000);

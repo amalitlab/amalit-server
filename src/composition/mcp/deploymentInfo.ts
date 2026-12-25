@@ -758,7 +758,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.137.0';
+// 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.138.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

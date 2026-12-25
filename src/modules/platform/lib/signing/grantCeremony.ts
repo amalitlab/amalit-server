@@ -135,7 +135,7 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
 export interface GrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
-  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null;
+  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null;
   requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_run_id: string | null;
   requested_by_agent_id: string | null;
 }
@@ -143,7 +143,7 @@ export interface GrantRow {
 export async function readGrant(tx: Prisma.TransactionClient, grantId: string, appId: string): Promise<GrantRow | null> {
   const [row] = await tx.$queryRaw<GrantRow[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id,
+           version, activated_at, revoked_at, holder_departed_at, secret_deleted_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id,
            requested_by_agent_id
       FROM grants WHERE id = ${grantId} AND app_id = ${appId}`;
   return row ?? null;
@@ -167,7 +167,7 @@ function termsHashOf(g: GrantRow, payloadVersion: string): string | null {
  * the deadline must read EXPIRED here, not reach the activation guard and fail as a raw refusal (Anne P2, #3805).
  */
 export function grantEnded(g: GrantRow, req: RequestPins, now: Date): 'STALE' | 'EXPIRED' | null {
-  if (g.activated_at || g.revoked_at || g.holder_departed_at) return 'STALE';
+  if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) return 'STALE';
   // A grant past its expiry can never be signed (ruling 0255 item 16).
   if (g.expires_at !== null && g.expires_at.getTime() <= now.getTime()) return 'EXPIRED';
   if (g.version !== req.version || termsHashOf(g, req.payloadVersion) !== req.termsHash) return 'STALE';
