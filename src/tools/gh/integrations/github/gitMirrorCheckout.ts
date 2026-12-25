@@ -30,6 +30,7 @@ import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import { compareMirrorObligations, mirrorRetryDue } from './mirrorDueTime.js';
 import { execGit } from './execGit.js';
+import { execGitConfigWrite } from './gitConfigWrite.js';
 import { sourceNamesRepo, validateMemorySource, GitSourceError } from '../../lib/gitSource.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
@@ -335,7 +336,7 @@ export async function withMirrorCheckout(
         if (token || opts.retry) {
           // #3042: a tokenless retry must follow current source config too, not the clone's stale origin.
           const tokenUrl = token ? toHttpsUrl(memory.source, token) : memory.source;
-          await execGit(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath });
+          await execGitConfigWrite(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath, recover: true });
         }
         // #3042: remove stale remote-tracking refs, so a deleted owed branch is published again.
         await execGit(opts.retry ? ['fetch', '--prune', 'origin'] : ['fetch', 'origin'], { cwd: localPath });
@@ -513,7 +514,7 @@ export function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
 
 async function restoreRemote(localPath: string, originalUrl: string): Promise<void> {
   try {
-    await execGit(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
+    await execGitConfigWrite(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS, recover: true });
   } catch (err) {
     console.error('[git-mirror] Failed to restore the origin URL; the checkout may still hold an installation token until the next successful restore. A config.lock can block future restores; safe recovery requires proven ownership.', mirrorFailureMetadata(err, 'restore', 'REMOTE_RESTORE'));
   }

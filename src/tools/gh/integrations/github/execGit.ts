@@ -83,9 +83,10 @@
  * `GIT_CONFIG_PARAMETERS`, so a helper git spawns inherits them.
  */
 
-import { execFile as execFileCb, spawn } from 'child_process';
+import { execFile as execFileCb, spawn, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { mirrorFailureMetadata, type MirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { assertMirrorLockHeld, registerLockScopeChild } from './mirrorLockScope.js';
 
 const execFile = promisify(execFileCb);
 
@@ -109,6 +110,8 @@ export interface ExecGitOptions {
   env?: NodeJS.ProcessEnv;
   /** #2569: opt-in local-command deadline in milliseconds; network callers leave this unset. */
   timeout?: number;
+  /** #31: called with the child's pid once the spawn returns. */
+  onSpawn?: (pid: number) => void;
 }
 
 /**
@@ -146,17 +149,22 @@ export async function execGit(
   args: string[],
   options: ExecGitOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
+  // #31: a scope that lost its checkout lock starts no further child.
+  assertMirrorLockHeld();
   try {
     // #2569: a bounded child must not ignore the timeout's default SIGTERM and
     // outlive the checkout lock. execFile's callback settles after child close;
     // await it (including reap), never race a timer against a live process.
-    const bounded = options.timeout === undefined ? options : { ...options, killSignal: 'SIGKILL' as const };
+    const { onSpawn, ...plain } = options;
+    const bounded = options.timeout === undefined ? plain : { ...plain, killSignal: 'SIGKILL' as const };
     if (options.onStdout) {
       return await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
         const child = spawn('git', [...GIT_TRANSPORT_GUARD, ...args], {
           cwd: options.cwd, env: options.env, timeout: options.timeout,
           killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
         });
+        registerLockScopeChild(child);
+        if (child.pid !== undefined) onSpawn?.(child.pid);
         let failure: unknown;
         // A failed spawn may have no stdio and emits error on the next tick.
         // Install lifecycle handlers before inspecting or touching the streams.
@@ -183,7 +191,12 @@ export async function execGit(
         child.stderr.resume();
       });
     }
-    return await execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
+    const pending = execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
+    // The promisified execFile carries its child; an injected stand-in may not.
+    const child = (pending as { child?: ChildProcess }).child;
+    if (child) registerLockScopeChild(child);
+    if (child?.pid !== undefined) onSpawn?.(child.pid);
+    return await pending;
   } catch (error) {
     throw new GitCommandError(error);
   }

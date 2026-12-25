@@ -9,6 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { getInstallationToken, toHttpsUrl } from './githubApp.js';
 import { prepareWriteBranch, unpublishedCommitCount } from './gitBranch.js';
 import { execGit } from './execGit.js';
+import { execGitConfigWrite } from './gitConfigWrite.js';
 import { validateMemorySource, GitSourceError } from '../../lib/gitSource.js';
 import { deserializeTags } from '../../../../shared/integrations/db/provider.js';
 import {
@@ -157,7 +158,7 @@ async function pushMemoryToGitUnderLock(
 
       if (checkoutPathExists(localPath, join(localPath, '.git'))) {
         if (token) {
-          await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
+          await execGitConfigWrite(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath, recover: true });
         }
         await execGit(['fetch', 'origin'], { cwd: localPath });
       } else {
@@ -367,7 +368,7 @@ async function pushMemoryToGitUnderLock(
 
       if (token) {
         const tokenUrl = toHttpsUrl(memory.source, token);
-        await execGit(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath });
+        await execGitConfigWrite(['remote', 'set-url', 'origin', tokenUrl], { cwd: localPath, recover: true });
       }
 
       // `-u` sets upstream tracking so the branch isn't left tracking-less —
@@ -404,7 +405,7 @@ async function pushMemoryToGitUnderLock(
 async function restoreRemote(localPath: string, originalUrl: string): Promise<void> {
   try {
     if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
-    await execGit(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
+    await execGitConfigWrite(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS, recover: true });
   } catch (err) {
     console.error(
       '[pushMemoryToGit] Failed to restore the origin URL; the checkout may still hold an installation token until the next successful restore. A config.lock can block future restores; safe recovery requires proven ownership.',
