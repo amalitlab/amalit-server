@@ -455,36 +455,139 @@ async function ownLiveSessionWorker(
 }
 
 /**
+ * #1616 (QHR = A, Holger 2026-12-15): why a chat read did or did not move the caller's OWN read mark. Carries only the
+ * caller's own state; a read with no own live Worker session is NOT_APPLICABLE, never another worker's position.
+ * - ADVANCED: the mark moved (the read position, or on an own mentions read delivered-through).
+ * - ALREADY_CURRENT: a contiguous forward read that ended at or below the mark.
+ * - GAP: `sinceSeq` is past the mark; a skipped interval is not evidence it was consumed.
+ * - BEFORE_WINDOW / OFFSET / NO_LIMIT / CURSORLESS: a backward window, a nonzero offset, a count-only read, a newest-page read.
+ * - FILTERED: a reply, team-tag or untagged window, or a mentions filter that is not this worker's own reach.
+ * - ENCRYPTED, ALL_TICKER: a mentions read in an encrypted channel, or under an ALL-relevance ticker covering a full attendance.
+ * - DEFERRED: the caller asked to acknowledge later (`advanceReadState: false`).
+ * - NOT_ATTENDING: the session's worker has no readable, non-POST attendance of the channel.
+ * - CHANNEL_CHANGED: the channel was recreated or removed while the read ran; no position is reported.
+ * - NOT_APPLICABLE: no own live Worker session drove this read (none presented, not the caller's, refused revive, lost authority or a failed fence check).
+ * - FAILED: the cursor write failed; the page stands and nothing is known about the mark.
+ */
+export type ReadMarkReason =
+  | 'ADVANCED' | 'ALREADY_CURRENT' | 'GAP' | 'BEFORE_WINDOW' | 'OFFSET' | 'NO_LIMIT' | 'CURSORLESS' | 'FILTERED'
+  | 'ENCRYPTED' | 'ALL_TICKER' | 'DEFERRED' | 'NOT_ATTENDING' | 'CHANNEL_CHANGED' | 'NOT_APPLICABLE' | 'FAILED';
+
+/** What a chat read reports about the caller's own read mark (#1616). Both positions are null when none is known. */
+export type ReadMarkReport = { moved: boolean; reason: ReadMarkReason; readPosition: number | null; deliveredThrough: number | null };
+
+/** What each reason tells a worker to do, for a text surface (the MCP read prints this line, #1616). */
+const READ_MARK_ADVICE: Record<ReadMarkReason, string> = {
+  ADVANCED: 'moved',
+  ALREADY_CURRENT: 'not moved: this read ended at or below the mark',
+  GAP: 'not moved: this read began past the mark (a gap), so skipped messages are not counted as read; read again with sinceSeq set to the read position (a mentions read: the larger of the read position and delivered-through), or mark it explicitly',
+  BEFORE_WINDOW: 'not moved: a beforeSeq (backward) window never moves it',
+  OFFSET: 'not moved: a read with an offset never moves it',
+  NO_LIMIT: 'not moved: a read with a limit of 0 or less never moves it',
+  CURSORLESS: 'not moved: a read without sinceSeq (and without an explicit offset of 0) returns the newest page and never moves it',
+  FILTERED: 'not moved: a filtered window (reply, team tag, untagged, or not your own mentions) never moves it',
+  ENCRYPTED: 'not moved: a mentions read in an encrypted channel never moves it',
+  ALL_TICKER: 'not moved: an ALL-relevance ticker covers this channel, so a mentions page does not cover what is due',
+  DEFERRED: 'not moved: you deferred the acknowledgement (advanceReadState false)',
+  NOT_ATTENDING: 'not moved: your worker has no readable attendance of this channel',
+  CHANNEL_CHANGED: 'not moved: the channel was recreated or removed during the read',
+  NOT_APPLICABLE: 'not applicable: no live session of yours drove this read, or the session was refused (revive refused, authority lost), so no mark is reported',
+  FAILED: 'unknown: the mark write failed (the page is unaffected)',
+};
+
+/** One text line stating a read's mark verdict, with where the mark stands (#1616). */
+export function describeReadMark(m: ReadMarkReport): string {
+  const at = [m.readPosition != null ? `read position #${m.readPosition}` : null, m.deliveredThrough != null ? `delivered-through #${m.deliveredThrough}` : null].filter(Boolean).join(', ');
+  return `read mark ${m.reason}: ${READ_MARK_ADVICE[m.reason]}${at ? ` (${at})` : ''}`;
+}
+
+/** The report for a read that no own live Worker session drove. */
+export const READ_MARK_NOT_APPLICABLE: ReadMarkReport = { moved: false, reason: 'NOT_APPLICABLE', readPosition: null, deliveredThrough: null };
+/** The report for a read whose cursor write threw: the page stands, the mark is unknown. */
+export const READ_MARK_FAILED: ReadMarkReport = { moved: false, reason: 'FAILED', readPosition: null, deliveredThrough: null };
+/** The report for a read whose channel was recreated or removed while it ran: no position is reported. */
+export const READ_MARK_CHANNEL_CHANGED: ReadMarkReport = { moved: false, reason: 'CHANNEL_CHANGED', readPosition: null, deliveredThrough: null };
+
+/** Reasons after which no position of this worker in this channel is reported. */
+const READ_MARK_NO_STANDING: ReadonlySet<ReadMarkReason> = new Set(['NOT_APPLICABLE', 'NOT_ATTENDING', 'CHANNEL_CHANGED', 'FAILED']);
+
+type ReadWindow = { beforeSeq?: number | null; offset?: number | null; limit?: number | null; sinceSeq?: number | null };
+
+/** A window that is never a contiguous forward page, as the reason it refuses; null when the window qualifies. */
+function windowRefusal(a: ReadWindow, opts: { needsSince: boolean }): ReadMarkReason | null {
+  if (a.beforeSeq != null) return 'BEFORE_WINDOW';
+  if ((a.offset ?? 0) !== 0) return 'OFFSET';
+  if ((a.limit ?? 1) <= 0) return 'NO_LIMIT';
+  // #1536: no cursor and no offset selects the newest page; a mentions read always needs its cursor.
+  if (a.sinceSeq == null && (opts.needsSince || a.offset == null)) return 'CURSORLESS';
+  return null;
+}
+
+/** Team-tag, reply and untagged reads are partial windows, never a contiguous tail acknowledgement. */
+const isFilteredWindow = (a: { replyToSeq?: number | null; teamHeadRef?: string | null; teamHeadRefs?: string[] | null; untagged?: boolean | null }): boolean =>
+  a.replyToSeq != null || a.teamHeadRef != null || (a.teamHeadRefs?.length ?? 0) > 0 || a.untagged != null;
+
+/** The caller's own marks in a channel, for the report: the read position and delivered-through of this incarnation. */
+async function standingMarks(db: Context['db'], workerId: string, channelId: string): Promise<{ readPosition: number | null; deliveredThrough: number | null }> {
+  // ONE statement: this runs on every chat read of an own session, and the db-ops budget (#7101) counts each query.
+  // A cursor label (#2181) is current when it equals the channel's incarnation; an unlabelled (NULL) legacy cursor is
+  // current only while the channel was never recreated (incarnation 1). Under another label no position is claimed.
+  const [row] = await db.$queryRaw<Array<{ has_row: boolean; read_position: number | null; delivered_through: number | null }>>`
+    SELECT
+      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
+      (SELECT rs.last_seen_seq FROM channel_read_states rs
+         WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id
+           AND (rs.channel_incarnation = c.incarnation OR (rs.channel_incarnation IS NULL AND c.incarnation = 1)) LIMIT 1) AS read_position,
+      (SELECT d.delivered_through_seq FROM worker_delivery_channels d
+         WHERE d.worker_id = ${workerId} AND d.channel_id = c.id AND d.channel_incarnation = c.incarnation) AS delivered_through
+    FROM channels c WHERE c.id = ${channelId} AND c.deleted_at IS NULL`;
+  // No channel row: no position is known, and none is invented.
+  if (!row) return { readPosition: null, deliveredThrough: null };
+  // No row at all is a mark at 0; a row under another or unknown label is a mark of unknown standing: null.
+  const readPosition = row.read_position ?? (row.has_row ? null : 0);
+  return { readPosition, deliveredThrough: row.delivered_through ?? 0 };
+}
+
+type ReadArgs = {
+  channelId: string;
+  capturedHead: number;
+  sessionRef?: string | null;
+  /** Only false defers acknowledgement; session ownership and heartbeat still run. */
+  advanceReadState?: boolean | null;
+  sinceSeq?: number | null;
+  beforeSeq?: number | null;
+  mentionsRef?: string | null;
+  replyToSeq?: number | null;
+  teamHeadRef?: string | null;
+  teamHeadRefs?: string[] | null;
+  untagged?: boolean | null;
+  limit?: number | null;
+  offset?: number | null;
+  /** #2181: the incarnation the page was pinned to; when set, every effect below runs in ONE fenced transaction. */
+  expectedIncarnation?: number | null;
+  page: { items: Array<{ seq: number }>; total: number };
+};
+
+/**
  * Advance only a contiguous forward page. A skipped offset, cursor-less tail,
  * backward window, count-only read, or sinceSeq gap is not evidence that the
  * unseen interval was consumed. An unfiltered page moves the read position; an
  * own mentions page moves delivered-through instead (#2018, see
- * {@link advanceOwnMentionsRead}).
+ * {@link advanceOwnMentionsRead}). Returns the read position after an advance, else null;
+ * {@link reportOwnChannelRead} says why a read did not move it (#1616).
  */
-export async function maybeAdvanceOwnChannelRead(
-  ctx: Context,
-  args: {
-    channelId: string;
-    capturedHead: number;
-    sessionRef?: string | null;
-    /** Only false defers acknowledgement; session ownership and heartbeat still run. */
-    advanceReadState?: boolean | null;
-    sinceSeq?: number | null;
-    beforeSeq?: number | null;
-    mentionsRef?: string | null;
-    replyToSeq?: number | null;
-    teamHeadRef?: string | null;
-    teamHeadRefs?: string[] | null;
-    untagged?: boolean | null;
-    limit?: number | null;
-    offset?: number | null;
-    /** #2181: the incarnation the page was pinned to; when set, every effect below runs in ONE fenced transaction. */
-    expectedIncarnation?: number | null;
-    page: { items: Array<{ seq: number }>; total: number };
-  },
-): Promise<number | null> {
+export async function maybeAdvanceOwnChannelRead(ctx: Context, args: ReadArgs): Promise<number | null> {
+  const r = await reportOwnChannelRead(ctx, args);
+  return r.reason === 'ADVANCED' || r.reason === 'ALREADY_CURRENT' ? r.readPosition : null;
+}
+
+/**
+ * #1616 — {@link maybeAdvanceOwnChannelRead} with its verdict kept: whether the caller's own mark moved, why not, and
+ * where it stands. The side effects are exactly those of the advance; the standing marks are read after them.
+ */
+export async function reportOwnChannelRead(ctx: Context, args: ReadArgs): Promise<ReadMarkReport> {
   const sessionRef = args.sessionRef?.trim() || ctx.sessionId?.trim();
-  if (!sessionRef) return null;
+  if (!sessionRef) return READ_MARK_NOT_APPLICABLE;
   // #1540 (Codex P1 on #1542): EVERY successful read through an owned, live
   // session is its driver driving it, whether or not the page qualifies to
   // advance the cursor below. Resolving the session first runs the keep-alive
@@ -493,8 +596,24 @@ export async function maybeAdvanceOwnChannelRead(
   const session = await ownLiveSessionWorker(ctx, sessionRef);
   if (!session) {
     await recordCheckMiss(ctx.db, { channelId: args.channelId, sessionId: sessionRef, reason: 'SESSION_NOT_OWN_LIVE', via: 'read' });
-    return null;
+    return READ_MARK_NOT_APPLICABLE;
   }
+  const reason = await decideOwnChannelRead(ctx, session, args);
+  if (READ_MARK_NO_STANDING.has(reason)) return { moved: false, reason, readPosition: null, deliveredThrough: null };
+  // The decision above has already committed its effects: a failing position read must not turn into FAILED ("the write
+  // failed"), so it keeps the decided verdict and reports no positions.
+  const standing = await standingMarks(ctx.db, session.workerId, args.channelId).catch((error) => {
+    console.warn('[reportOwnChannelRead] standing marks unavailable:', error);
+    return { readPosition: null, deliveredThrough: null };
+  });
+  return { moved: reason === 'ADVANCED', reason, ...standing };
+}
+
+async function decideOwnChannelRead(
+  ctx: Context,
+  session: { workerId: string; appId: string; sessionId: string; lapsed: boolean },
+  args: ReadArgs,
+): Promise<ReadMarkReason> {
   // #2181: a pinned read decides revive, check stamp and cursor/mentions advance in one transaction behind the
   // incarnation fence. The live-session heartbeat above is the one effect that stays independent of it.
   if (args.expectedIncarnation != null) return advanceOwnChannelReadFenced(ctx, session, args, args.expectedIncarnation);
@@ -504,7 +623,7 @@ export async function maybeAdvanceOwnChannelRead(
   // is still driving the session, so it still resumes it.
   if (session.lapsed && !(await reviveOwnLapsedSession(ctx, session.sessionId))) {
     await recordCheckMiss(ctx.db, { channelId: args.channelId, sessionId: session.sessionId, reason: 'SESSION_REVIVE_REFUSED', via: 'read' });
-    return null;
+    return 'NOT_APPLICABLE';
   }
   // #2138 §3.1: a read of the team channel through the worker's OWN session is a check, whatever it returned and
   // whether or not it moves the cursor; another channel's read stamps nothing (stampChannelCheck).
@@ -514,15 +633,11 @@ export async function maybeAdvanceOwnChannelRead(
   }
   // #1628: attribution is activity even when the caller will acknowledge only
   // after validating and delivering the page. Never skip the heartbeat above.
-  if (args.advanceReadState === false) return null;
-  // Team-tag and reply-filtered reads are partial windows, never a contiguous tail acknowledgement.
-  if (args.replyToSeq != null || args.teamHeadRef != null || (args.teamHeadRefs?.length ?? 0) > 0 || args.untagged != null) return null;
+  if (args.advanceReadState === false) return 'DEFERRED';
+  if (isFilteredWindow(args)) return 'FILTERED';
   if (args.mentionsRef) return advanceOwnMentionsRead(ctx, session, args);
-  if (args.beforeSeq != null || (args.offset ?? 0) !== 0 || (args.limit ?? 1) <= 0) return null;
-  // #1536: no cursor and no offset now selects the newest page. Even when
-  // total says it is complete, count and fetch are separate queries: a post
-  // between them could make the fetched tail skip earlier unseen messages.
-  if (args.sinceSeq == null && args.offset == null) return null;
+  const refused = windowRefusal(args, { needsSince: false });
+  if (refused) return refused;
   return advanceUnfilteredRead(ctx, ctx.db, session.workerId, args);
 }
 
@@ -535,12 +650,12 @@ async function advanceUnfilteredRead(
     channelId: string; capturedHead: number; sinceSeq?: number | null; offset?: number | null;
     page: { items: Array<{ seq: number }>; total: number };
   },
-): Promise<number | null> {
+): Promise<ReadMarkReason> {
   const view = await resolveRegister(db, { attendee: { workerId }, actor: ctx });
   const row = view?.rows.find((r) => r.channel.id === args.channelId);
-  if (!row || row.entry.role === 'POST' || !row.canRead || row.channel.deleted) return null;
+  if (!row || row.entry.role === 'POST' || !row.canRead || row.channel.deleted) return 'NOT_ATTENDING';
   const seen = row.readState?.lastSeenSeq ?? 0;
-  if (args.sinceSeq != null && args.sinceSeq > seen) return null;
+  if (args.sinceSeq != null && args.sinceSeq > seen) return 'GAP';
   const exhausted = args.page.total <= args.page.items.length;
   const visible = args.page.items.reduce((max, item) => Math.max(max, item.seq), seen);
   let through = exhausted ? args.capturedHead : visible;
@@ -562,8 +677,9 @@ async function advanceUnfilteredRead(
     if (atEdge > returnedAtEdge) through = visible - 1;
   }
   through = Math.min(args.capturedHead, through);
-  if (through <= seen) return seen;
-  return advanceReadState(db as never, { workerId }, args.channelId, through);
+  if (through <= seen) return 'ALREADY_CURRENT';
+  const now = await advanceReadState(db as never, { workerId }, args.channelId, through);
+  return now > seen ? 'ADVANCED' : 'ALREADY_CURRENT';
 }
 
 /**
@@ -574,22 +690,23 @@ async function advanceUnfilteredRead(
 async function advanceOwnChannelReadFenced(
   ctx: Context,
   session: { workerId: string; appId: string; sessionId: string; lapsed?: boolean },
-  args: Parameters<typeof maybeAdvanceOwnChannelRead>[1],
+  args: ReadArgs,
   expected: number,
-): Promise<number | null> {
+): Promise<ReadMarkReason> {
+  // The pinned path excludes only a reply window, as before #1616: the report must describe what it does, not change it.
   if (args.advanceReadState !== false && args.replyToSeq == null && args.mentionsRef) {
     return advanceOwnMentionsRead(ctx, session, args, { expected });
   }
   const out = await ctx.db.$transaction(async (tx) => {
     const effects = await fencedCheckEffects(ctx, tx, session, args.channelId, expected);
-    if (effects.refused || args.advanceReadState === false) return { effects, advanced: null as number | null };
-    const advanced = args.replyToSeq != null || args.beforeSeq != null || (args.offset ?? 0) !== 0 || (args.limit ?? 1) <= 0 || (args.sinceSeq == null && args.offset == null)
-      ? null
-      : await advanceUnfilteredRead(ctx, tx as never, session.workerId, args);
-    return { effects, advanced };
+    if (effects.refused) return { effects, reason: 'NOT_APPLICABLE' as ReadMarkReason };
+    if (args.advanceReadState === false) return { effects, reason: 'DEFERRED' as ReadMarkReason };
+    if (args.replyToSeq != null) return { effects, reason: 'FILTERED' as ReadMarkReason };
+    const refused = windowRefusal(args, { needsSince: false });
+    return { effects, reason: refused ?? await advanceUnfilteredRead(ctx, tx as never, session.workerId, args) };
   });
   await recordFencedMisses(ctx, session, args.channelId, out.effects);
-  return out.advanced;
+  return out.reason;
 }
 
 type FencedEffects = { refused: boolean; stamped: boolean };
@@ -678,22 +795,24 @@ async function advanceOwnMentionsRead(
    * transaction (or, when the page does not qualify, in a plain fenced one), so a refused read changes nothing.
    */
   fence?: { expected: number },
-): Promise<number | null> {
+): Promise<ReadMarkReason> {
   const { workerId, appId } = session;
-  const bail = async (): Promise<null> => {
-    if (!fence) return null;
+  const bail = async (reason: ReadMarkReason): Promise<ReadMarkReason> => {
+    if (!fence) return reason;
     const effects = await ctx.db.$transaction((tx) => fencedCheckEffects(ctx, tx, session, args.channelId, fence.expected));
     await recordFencedMisses(ctx, session, args.channelId, effects);
-    return null;
+    return effects.refused ? 'NOT_APPLICABLE' : reason;
   };
-  if (mentionsWorkerOf(args.page) !== workerId) return bail();
-  if (args.sinceSeq == null || args.beforeSeq != null || (args.offset ?? 0) !== 0 || (args.limit ?? 1) <= 0) return bail();
+  if (mentionsWorkerOf(args.page) !== workerId) return bail('FILTERED');
+  const refused = windowRefusal(args, { needsSince: true });
+  if (refused) return bail(refused);
   const read = await ctx.db.channel.findFirst({
     where: { id: args.channelId, deletedAt: null },
     select: { incarnation: true, memoryId: true, loc: true },
   });
   const app = await ctx.db.app.findUnique({ where: { id: appId }, select: { organizationId: true, ownerUserId: true } });
-  if (!read || !app) return bail();
+  if (!read) return bail('CHANNEL_CHANGED');
+  if (!app) return bail('NOT_APPLICABLE');
   const exhausted = args.page.total <= args.page.items.length;
   const visible = args.page.items.reduce((max, item) => Math.max(max, item.seq), 0);
   let through = exhausted ? args.capturedHead : visible;
@@ -711,7 +830,7 @@ async function advanceOwnMentionsRead(
     if (atEdge > returnedAtEdge) through = visible - 1;
   }
   through = Math.min(args.capturedHead, through);
-  const sinceSeq = args.sinceSeq;
+  const sinceSeq = args.sinceSeq as number; // windowRefusal above refused a null cursor
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: appId },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
@@ -721,10 +840,10 @@ async function advanceOwnMentionsRead(
 
   let fencedEffects: FencedEffects | null = null;
   try {
-    const advanced = await withAuthorizedTx(ctx, anchors, async () => undefined, async (tx, txCtx) => {
+    const advanced = await withAuthorizedTx(ctx, anchors, async () => undefined, async (tx, txCtx): Promise<ReadMarkReason> => {
       if (fence) {
         fencedEffects = await fencedCheckEffects(ctx, tx, session, args.channelId, fence.expected, { stamp: false });
-        if (fencedEffects.refused) return null;
+        if (fencedEffects.refused) return 'NOT_APPLICABLE';
       }
       if (ctx.userId) {
         await tx.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${appId} AND user_id = ${ctx.userId} FOR SHARE`;
@@ -744,15 +863,16 @@ async function advanceOwnMentionsRead(
       // Read-only: the heartbeat already ran outside (maybeAdvanceOwnChannelRead); an UPDATE of the session row here
       // would wait on another reader's FOR SHARE while that reader waits on this wake lock (George P2 on 8ed33339).
       const live = await ownLiveSessionWorker(txCtx, session.sessionId, appId, { readOnly: true });
-      if (!live || live.lapsed || live.workerId !== workerId) return null;
+      if (!live || live.lapsed || live.workerId !== workerId) return 'NOT_APPLICABLE';
       const view = await resolveRegister(tx as never, { attendee: { workerId }, actor: txCtx });
       const row = view?.rows.find((r) => r.channel.id === args.channelId);
-      if (!row || row.entry.role === 'POST' || !row.canRead || row.channel.deleted) return null;
+      if (!row || row.entry.role === 'POST' || !row.canRead || row.channel.deleted) return 'NOT_ATTENDING';
       const channel = await tx.channel.findFirst({
         where: { id: args.channelId, deletedAt: null },
         select: { incarnation: true, memory: { select: { isEncrypted: true } } },
       });
-      if (!channel || channel.incarnation !== read.incarnation || channel.memory.isEncrypted) return null;
+      if (!channel || channel.incarnation !== read.incarnation) return 'CHANNEL_CHANGED';
+      if (channel.memory.isEncrypted) return 'ENCRYPTED';
       if (!row.entry.mentionOnly) {
         const allTicker = await tx.tickerSubscription.findFirst({
           where: {
@@ -761,25 +881,25 @@ async function advanceOwnMentionsRead(
           },
           select: { id: true },
         });
-        if (allTicker) return null;
+        if (allTicker) return 'ALL_TICKER';
       }
       const d = await tx.workerDeliveryChannel.findUnique({ where: { workerId_channelId: { workerId, channelId: args.channelId } } });
       const delivered = d && d.channelIncarnation === channel.incarnation ? d.deliveredThroughSeq : 0;
       const seen = (await tx.channelReadState.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? 0;
-      if (sinceSeq > Math.max(seen, delivered)) return null;
-      if (through <= delivered) return seen;
+      if (sinceSeq > Math.max(seen, delivered)) return 'GAP';
+      if (through <= delivered) return 'ALREADY_CURRENT';
       const s = await tx.session.findUnique({ where: { id: session.sessionId }, select: { userId: true } });
       await raiseDeliveryMark(tx, { workerId, channelId: args.channelId, incarnation: channel.incarnation, through }, toNaiveUtc(new Date()), {
         ackedByUserId: s?.userId ?? ctx.userId ?? null, ackedByWorkerId: workerId, ackedByAppKeyId: null,
       });
       await raiseReadIfMentionOnly(tx, { workerId, channelId: args.channelId, through });
-      return (await tx.channelReadState.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? seen;
+      return 'ADVANCED';
     });
     if (fencedEffects) await recordFencedMisses(ctx, session, args.channelId, fencedEffects);
     return advanced;
   } catch (e) {
     // Authority gone under the anchors (an App, org, memory or user deleted): the page stands, no mark moves.
-    if (e instanceof Error && e.message === 'Forbidden') return null;
+    if (e instanceof Error && e.message === 'Forbidden') return 'NOT_APPLICABLE';
     throw e;
   }
 }
