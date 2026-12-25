@@ -86,6 +86,8 @@ describe('wake_ceiling_episodes (worker_id, ended_at)', () => {
         'PREPARE wake_ceiling_lookup(text) AS SELECT max(ended_at) AS last FROM wake_ceiling_episodes WHERE worker_id = $1 AND ended_at IS NOT NULL',
       );
       const rows = await tx.$queryRawUnsafe<{ 'QUERY PLAN': unknown }[]>(`EXPLAIN (FORMAT JSON) EXECUTE wake_ceiling_lookup('${workerId}')`);
+      // A prepared statement belongs to the session, not the transaction: release it so a rerun on this pooled connection can PREPARE again.
+      await tx.$executeRawUnsafe('DEALLOCATE wake_ceiling_lookup');
       return JSON.stringify(rows[0]!['QUERY PLAN']);
     });
     expect(plan).toContain(`"Index Name":"${INDEX}"`);
