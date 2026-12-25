@@ -170,7 +170,7 @@ describe('#8145 execution (QYI A): whoever started it executes it, and no one el
     return { ...p, proof };
   }
 
-  it('the holder who started it executes without a platform role (was: refused FORBIDDEN before QYI A)', async () => {
+  it('the holder who started it executes without a platform role', async () => {
     const p = await approvedByBoth();
     await expect(orgMutations.mergeUsers({}, { input: { source: p.source.id, target: p.target.id, consentProof: p.proof } }, person(p.source.id)))
       .resolves.toMatchObject({ id: p.target.id });
@@ -234,9 +234,9 @@ describe('#8292 a begin by a caller who is no platform admin is charged before a
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-// #8292 BLIND P3 (Axel): the platform admin's path, which this PR keeps as on main.
-describe('#8292 a platform admin keeps the path it had', () => {
-  it('a platform admin naming a missing account gets the ref error it saw on main, and nothing is written', async () => {
+// #8292 BLIND P3 (Axel): the platform admin's path, whose begin keeps its own ref errors and its single charge.
+describe('#8292 a platform admin begin path', () => {
+  it('a platform admin naming a missing account gets the ref error, and nothing is written', async () => {
     const p = await people();
     await expect(begin(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, 'hrn:user:no-such-person')).rejects.toBeInstanceOf(UserNotFoundError);
     expect(await db.userMergeConsent.count()).toBe(0);
@@ -249,7 +249,7 @@ describe('#8292 a platform admin keeps the path it had', () => {
     expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id });
   });
 
-  it('a platform admin is charged once per begin, as on main', async () => {
+  it('a platform admin is charged once per begin', async () => {
     const p = await people();
     await assertRateReadiness(db);
     await withinOneRateWindow(db, 'CREDENTIALS');

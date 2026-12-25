@@ -234,3 +234,109 @@ describe('#8145 execution: only whoever started a merge executes it, with no pla
     await nothingMoved(p.source.id, proof);
   });
 });
+
+describe('#8393 execution refusals: a starter who lost standing or an account, a spent or expired proof, a race', () => {
+  // Unlike `nothingMoved`, this does not assert the proof is still unspent: it serves the cases where the proof is already spent
+  // or expired (or the merge committed), and only checks that both accounts are live and no merge row exists.
+  const refusedAndUntouched = async (sourceId: string, targetId: string) => {
+    expect((await db.user.findUniqueOrThrow({ where: { id: sourceId } })).deletedAt).toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: targetId } })).deletedAt).toBeNull();
+    expect(await db.userMerge.count()).toBe(0);
+  };
+
+  it('a platform-admin starter who loses the role between begin and execute is refused FORBIDDEN and nothing moves', async () => {
+    const p = await people();
+    const admin = person(p.admin.id, { roles: ['ADMIN'] });
+    const { proof } = await begin(admin, p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await db.user.update({ where: { id: p.admin.id }, data: { roles: ['READER'] } });
+    // The credential in hand still says ADMIN: the standing is judged on the account row, under the locks.
+    await expect(execute(admin, p.source.id, p.target.id, proof)).rejects.toMatchObject(forbidden);
+    await nothingMoved(p.source.id, proof);
+  });
+
+  it('a starter whose own account is deleted between begin and execute is refused and nothing moves', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await db.user.update({ where: { id: p.admin.id }, data: { deletedAt: new Date() } });
+    await expect(mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.admin.id, consentProof: proof }))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(execute(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, p.target.id, proof)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await nothingMoved(p.source.id, proof);
+  });
+
+  it('replaying the proof of a merge that committed answers MERGE_CONSENT_REQUIRED', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await execute(person(p.source.id), p.source.id, p.target.id, proof);
+    await expect(execute(person(p.source.id), p.source.id, p.target.id, proof)).rejects.toMatchObject(consentRequired);
+    expect(await db.userMerge.count()).toBe(1);
+  });
+
+  it('a proof already spent answers MERGE_CONSENT_REQUIRED while both accounts are still live', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await db.userMergeConsent.update({ where: { proofHash: hash(proof) }, data: { consumedAt: new Date() } });
+    await expect(execute(person(p.source.id), p.source.id, p.target.id, proof)).rejects.toMatchObject(consentRequired);
+    await expect(mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.source.id, consentProof: proof }))
+      .rejects.toMatchObject(consentRequired);
+    await refusedAndUntouched(p.source.id, p.target.id);
+  });
+
+  it('an expired proof answers MERGE_CONSENT_REQUIRED and nothing moves', async () => {
+    const p = await people();
+    const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+    await approveBoth(proof, p.source.id, p.target.id);
+    await db.userMergeConsent.update({ where: { proofHash: hash(proof) }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    await expect(execute(person(p.source.id), p.source.id, p.target.id, proof)).rejects.toMatchObject(consentRequired);
+    await expect(mergeUsers(db, { sourceUserId: p.source.id, targetUserId: p.target.id, actorUserId: p.source.id, consentProof: proof }))
+      .rejects.toMatchObject(consentRequired);
+    await nothingMoved(p.source.id, proof);
+  });
+
+  it('two executions of one proof at once: exactly one merge commits, the other answers MERGE_ALREADY_APPLIED or MERGE_CONSENT_REQUIRED', async () => {
+    for (let round = 0; round < 3; round++) {
+      await cleanDb(db);
+      const p = await people();
+      const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+      await approveBoth(proof, p.source.id, p.target.id);
+      const results = await Promise.allSettled([1, 2].map(() => execute(person(p.source.id), p.source.id, p.target.id, proof)));
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      const loser = (results.find(r => r.status === 'rejected') as PromiseRejectedResult).reason;
+      expect(loser).toMatchObject({ extensions: { code: expect.stringMatching(/^MERGE_(ALREADY_APPLIED|CONSENT_REQUIRED)$/) } });
+      expect(await db.userMerge.count()).toBe(1);
+      expect((await db.user.findUniqueOrThrow({ where: { id: p.source.id } })).deletedAt).not.toBeNull();
+    }
+  });
+
+  it('a begin on the pair racing its execution leaves one merge and no half-merged account; one after it is refused', async () => {
+    // cleanDb also clears the rate-limit buckets, so no round starts charged: the only refusals a racing begin can meet are
+    // the merge's own (a deleted source answers MERGE_CONSENT_REQUIRED or FORBIDDEN), never the #8292 rate limit.
+    for (let round = 0; round < 3; round++) {
+      await cleanDb(db);
+      const p = await people();
+      const { proof } = await begin(person(p.source.id), p.source.id, p.target.id);
+      await approveBoth(proof, p.source.id, p.target.id);
+      const [executed, began] = await Promise.allSettled([
+        execute(person(p.source.id), p.source.id, p.target.id, proof),
+        begin(person(p.source.id), p.source.id, p.target.id),
+      ]);
+      expect(executed.status).toBe('fulfilled');
+      expect(await db.userMerge.count()).toBe(1);
+      expect((await db.user.findUniqueOrThrow({ where: { id: p.source.id } })).deletedAt).not.toBeNull();
+      // The racing begin either won the race and wrote one more request that no approval ever reached, or was refused by the
+      // merge's own refusal and wrote none.
+      if (began.status === 'rejected') expect(['FORBIDDEN', 'MERGE_CONSENT_REQUIRED']).toContain(began.reason?.extensions?.code);
+      const extra = await db.userMergeConsent.findMany({ where: { proofHash: { not: hash(proof) } } });
+      expect(extra).toHaveLength(began.status === 'fulfilled' ? 1 : 0);
+      for (const c of extra) expect([c.sourceLoginAt, c.targetLoginAt, c.consumedAt]).toEqual([null, null, null]);
+      // Once the merge has committed, a begin naming the merged-away source is refused and writes nothing.
+      const before = await db.userMergeConsent.count();
+      await expect(begin(person(p.target.id), p.source.id, p.target.id)).rejects.toMatchObject({ extensions: { code: expect.stringMatching(/^(FORBIDDEN|MERGE_CONSENT_REQUIRED)$/) } });
+      expect(await db.userMergeConsent.count()).toBe(before);
+    }
+  });
+});
