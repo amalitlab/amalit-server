@@ -460,7 +460,13 @@ describe('issueSecretReadClient over GraphQL goes through the cap, and a dead re
     expect(await count()).toBe(PER_REQUESTER);
   });
 
-  it('INTENDED (#8449 slot decision): a PENDING secret.reveal grant whose secret was deleted still holds its slot; withdrawing it admits the next ask', async () => {
+  /**
+   * CURRENT BEHAVIOUR, not a rule (#8449): the cap counts PENDING grants and does not look at the secret, so a pending `secret.reveal`
+   * grant whose secret was deleted keeps its slot until it is withdrawn or expires. hrn:node:hadronmemory.com:specs:cor:acl:140:03
+   * proposes that deleting a secret ends its grants (end state on QACO); when that is built, the first assertion here flips to
+   * "admitted" and this pin is rewritten with it.
+   */
+  it('CURRENT BEHAVIOUR (cor:acl:140:03, QACO): a PENDING secret.reveal grant whose secret was deleted still holds its slot; withdrawing it admits the next ask', async () => {
     const secret = await mkSecret('cap-b');
     await seed(PER_REQUESTER - 1, { person: managerId });
     const issued = await issue(secret.id);
