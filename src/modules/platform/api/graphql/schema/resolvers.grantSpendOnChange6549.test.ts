@@ -112,7 +112,7 @@ describe('#6549 retireWorker under a counted workers.staff grant', () => {
     const g = await grant('workers.staff', 5);
     await failEventWrite();
     const a = await answer(retire(f.target.id));
-    expect(a.code).not.toBe('RESOLVED');
+    expect(a.message).toContain('injected failure after the act');
     expect(await retiredAt(f.target.id)).toBeNull();
     expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
   });
@@ -162,7 +162,7 @@ describe('#6549 removeAppMember under a counted app.members grant', () => {
     const g = await grant('app.members', 5);
     await failEventWrite();
     const a = await answer(remove(f.other.id));
-    expect(a.code).not.toBe('RESOLVED');
+    expect(a.message).toContain('injected failure after the act');
     expect(await isMember(f.other.id)).toBe(true);
     expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
   });
@@ -182,9 +182,79 @@ describe('#6549 removeAppMember under a counted app.members grant', () => {
 
   it('a worker leaving the App (leaveApp) spends its one use, once', async () => {
     const g = await grant('app.members', 5);
-    await db.appMember.create({ data: { appId: f.app.id, userId: f.holder.id, role: 'member' } }).catch(() => undefined);
+    expect(await isMember(f.holder.id)).toBe(true);
     expect((await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).code).toBe('RESOLVED');
     expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+});
+
+/** Admission is unchanged by #6549: a grant that no longer allows the act refuses a call that would change nothing too. */
+describe('#6549 line 8: spent, revoked and expired grants refuse the no-op', () => {
+  /** A counted Agent grant that is already ended: revoked through the door, or inserted past its expiry (the guards forbid editing it). */
+  const ended = async (action: 'workers.staff' | 'app.members', state: 'revoked' | 'expired'): Promise<string> => {
+    if (state === 'revoked') { const g = await grant(action, 5); await M.revokeGrant({}, { ref: g }, ctx()); return g; }
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    await ensureTestAction(action);
+    return insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+      user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: 5, expires_at: raw(`${DB_NOW} - interval '1 second'`),
+      activated_at: raw(`${DB_NOW} - interval '1 hour'`), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+    } as never);
+  };
+  for (const state of ['revoked', 'expired'] as const) {
+    it(`${state}: retireWorker of a retired worker refuses and changes nothing`, async () => {
+      const g = await ended('workers.staff', state);
+      await db.worker.update({ where: { id: f.target.id }, data: { retiredAt: new Date() } });
+      expect((await answer(retire(f.target.id))).code).toBe('FORBIDDEN');
+      expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
+    });
+    it(`${state}: removeAppMember of a non-member refuses and changes nothing`, async () => {
+      const g = await ended('app.members', state);
+      expect((await answer(remove(f.stranger.id))).code).toBe('FORBIDDEN');
+      expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
+    });
+  }
+});
+
+describe('#6549 the last use goes to exactly one of two real acts', () => {
+  it('two retires of different workers race for the last use: one retires, the other is refused untouched', async () => {
+    const g = await grant('workers.staff', 1);
+    const second = await newTarget('Second');
+    const answers = await Promise.all([answer(retire(f.target.id)), answer(retire(second.id))]);
+    expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
+    const retired = [await retiredAt(f.target.id), await retiredAt(second.id)].filter((r) => r !== null);
+    expect(retired).toHaveLength(1);
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+
+  it('two removals of different members race for the last use: one removes, the other is refused untouched', async () => {
+    const g = await grant('app.members', 1);
+    await db.appMember.create({ data: { appId: f.app.id, userId: f.stranger.id, role: 'reader' } });
+    const answers = await Promise.all([answer(remove(f.other.id)), answer(remove(f.stranger.id))]);
+    expect(answers.map((a) => a.code).sort()).toEqual(['FORBIDDEN', 'RESOLVED']);
+    const left = [await isMember(f.other.id), await isMember(f.stranger.id)].filter(Boolean);
+    expect(left).toHaveLength(1);
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+});
+
+describe('#6549 a worker retiring itself under its own grant', () => {
+  it('spends its use even though the act ends the worker; the agent-held grant outlives it', async () => {
+    const g = await grant('workers.staff', 2);
+    expect((await answer(retire(f.worker.id))).code).toBe('RESOLVED');
+    expect(await retiredAt(f.worker.id)).not.toBeNull();
+    expect(await uses(g)).toEqual({ useCount: 1, events: 1 });
+  });
+
+  it('a worker-held grant is spent before the retirement ends it, and the retire commits', async () => {
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    await ensureTestAction('workers.staff');
+    const id = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+      user_id: null, worker_id: f.worker.id, action: 'workers.staff', action_values: {}, max_uses: 3,
+      activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.holder.id, issuer_user_id: f.holder.id,
+    });
+    expect((await answer(retire(f.worker.id))).code).toBe('RESOLVED');
+    expect(await retiredAt(f.worker.id)).not.toBeNull();
+    expect(await uses(id)).toEqual({ useCount: 1, events: 1 });
   });
 });
 
@@ -208,8 +278,8 @@ describe('#6549 deleteWorker, the third staff act: a missing worker is a refusal
     await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION vanish_6549() RETURNS trigger AS $$ BEGIN DELETE FROM workers WHERE id = NEW.subject_id; RETURN NULL; END $$ LANGUAGE plpgsql`);
     await db.$executeRawUnsafe('CREATE TRIGGER vanish_6549 AFTER INSERT OR UPDATE ON worker_reference_fences FOR EACH ROW EXECUTE FUNCTION vanish_6549()');
     const a = await answer(del(f.target.id));
-    // The reference fence refuses a worker that is gone (WORKER_REFERENCE_NOT_FOUND, answered to the caller as not found).
-    expect(['WORKER_NOT_FOUND', 'WORKER_REFERENCE_NOT_FOUND']).toContain(a.code);
+    // The reference fence refuses a worker that is gone before the door's own WORKER_NOT_FOUND check can be reached.
+    expect(a.code).toBe('WORKER_REFERENCE_NOT_FOUND');
     expect(await uses(g)).toEqual({ useCount: 0, events: 0 });
   });
 });
