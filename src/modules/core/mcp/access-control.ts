@@ -167,13 +167,7 @@ export async function getMemoryAccess(
   // in this set; their strict-owner path in canReadMemory / canWriteToMemory
   // is the sole gate and runs before this map is consulted.
   if (auth.userId) {
-    // hadron-internal#23 (cor:acl:100:03): rows the person owns are judged by the ownership rule below, not by this set.
-    let orgReadable = await getOrgReadableMemoryIds(db, auth.userId);
-    if (auth.impersonation && orgReadable.length > 0) {
-      const theirs = new Set((await db.memory.findMany({ where: { id: { in: orgReadable }, ownerUserId: auth.userId }, select: { id: true } })).map((m) => m.id));
-      orgReadable = orgReadable.filter((id) => !theirs.has(id));
-    }
-    for (const memoryId of orgReadable) {
+    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId)) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
@@ -195,9 +189,8 @@ export async function getMemoryAccess(
   // read reach are folded separately. App-key callers never match this write
   // arm. canReadMemory / canWriteToMemory
   // remain the canonical per-memory gates (no role-only admin bypass).
-  // Ownership is judged as `isOwnerOrOrgMember` judges it (cor:acl:100:03), here and in the two point gates.
   if (auth.userId) {
-    const owned = auth.impersonation ? [] : await db.memory.findMany({
+    const owned = await db.memory.findMany({
       where: {
         ownerUserId: auth.userId,
         class: { notIn: ['personal', 'private'] },
@@ -213,6 +206,13 @@ export async function getMemoryAccess(
 
     // ── #2044: install memories — read for participants, write for managers ──
     for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
+  }
+
+  // hadron-internal#23 (cor:acl:100:03): ownership is the person's own, as `isOwnerOrOrgMember` judges it. Several arms
+  // above can carry a row the person owns, so the one test is here, after all of them. One more read, for that view alone.
+  if (auth.impersonation && auth.userId && access.size > 0) {
+    const theirs = await db.memory.findMany({ where: { id: { in: [...access.keys()] }, ownerUserId: auth.userId }, select: { id: true } });
+    for (const { id } of theirs) access.delete(id);
   }
 
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
