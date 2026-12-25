@@ -492,9 +492,60 @@ describe('#8417 item 2: completion holds the other rows the issuer rule reads', 
     } finally { release(); await holder; }
   });
 
+  // #8562 (folded into #8556): the two refusals of `lockIssuerRuleRows`, each reached by a real change between the unlocked naming read
+  // and the locks. The writer holds the row the completion takes FIRST, changes the other, and commits: the completion then reads the
+  // rows as they are under its locks and refuses the ceremony (the uniform 403), the grant stays pending.
+  describe('rows that changed after they were named (the unlocked read) refuse the ceremony', () => {
+    it('a named memory moved to an organization nobody anchored: refused, nothing activated', async () => {
+      const g = await memoryRead();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      const orgC = await db.organization.create({ data: { name: 'gc-orgc', urn: 'gc-orgc.example' } });
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR UPDATE', [memoryB]);
+        const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the named memory\'s row').toBe(true);
+        await b.c.query('UPDATE memories SET organization_id = $2 WHERE id = $1', [memoryB, orgC.id]);
+        await b.c.query('COMMIT');
+        const r = await done;
+        expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      expect(await activatedAt(g)).toBeNull();
+    });
+
+    it('a named node moved to another memory: refused, nothing activated', async () => {
+      const g = await sourceEdit();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      const b = await blocker();
+      try {
+        await b.c.query('SELECT id FROM memories WHERE id = $1 FOR NO KEY UPDATE', [sysMemoryId]);
+        const done = post(req.id, 'complete', signingBody(p, owner), p.cookie);
+        expect(await waitingBehind(b.pid, /memories/), 'the completion must wait on the node\'s memory row first').toBe(true);
+        await b.c.query('UPDATE nodes SET memory_id = $2 WHERE id = $1', [sysNodeId, memoryB]);
+        await b.c.query('COMMIT');
+        const r = await done;
+        expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+      expect(await activatedAt(g)).toBeNull();
+    });
+  });
+
   describe('secret.use (SECRET_READ_CLIENT)', () => {
     it('completion first: a write to the secret\'s row waits', async () => {
       await writerWaitsThenLands(await secretUse(), `UPDATE secrets SET name = 'renamed' WHERE id = $1`, [secretId], /secrets/);
+    });
+    // #8562 item 3 (BLIND F2): as `secret.reveal` always did, a deleted secret refuses the whole completion of a `secret.use` grant.
+    it('a deleted secret refuses the completion, nothing activated', async () => {
+      const g = await secretUse();
+      const req = await openRequest(g);
+      const p = await prove(req.id, owner);
+      await db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', secretId);
+      const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+      // The uniform ceremony refusal, not the typed SIGNER_NOT_ELIGIBLE the issuer judgement would give for a missing secret.
+      expect([r.status, await r.json()]).toEqual([403, { error: 'forbidden' }]);
+      expect(await activatedAt(g)).toBeNull();
     });
   });
 });
