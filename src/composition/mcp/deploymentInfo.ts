@@ -1,5 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
+import { loadServerVersion } from './versionNotes.js';
 
 /**
  * Server-identity / deployment-info surface — answers "which hadron-server
@@ -19,10 +20,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
- * Bump when the MCP/API surface changes in a way callers should be
+ * Moves when the MCP/API surface changes in a way callers should be
  * able to detect: new tool/query added, tool removed or renamed, response-
  * shape break, semantics change that would surprise a previously-
- * working caller.
+ * working caller. A change that does so ADDS one note file under
+ * `version-notes/` (see versionNotes.ts); nobody edits the number.
  *
  * Intentionally NOT tied to `package.json`'s version — that tracks the
  * repo's release identity (deploy / npm-publish cadence), and the two
@@ -766,13 +768,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
 // 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
-// 0.148.0 — BEHAVIOUR (HTTP pages; no GraphQL or MCP change) (#8429, cor:aut:030, cor:aut:040:09): the add-a-passkey page and the
-// ceremony confirmation. Confirm renews this browser's binding for the confirmation's 10 minutes plus one ceremony; a link sent
-// before a second "Send link" still confirms in the same browser; `register/start` answers `{"error":"has-passkey"}` to the person a
-// live confirmation proved when they already hold a passkey (every other refusal is unchanged), and leaves the confirmation unspent.
-// The register page takes a fixed return target (`?return=account|action`), never a URL. The ceremony pages carry the brand header;
-// the link email and the confirm pages use plain words. No migration.
-export const HADRON_SERVER_VERSION = '0.148.0';
+// 0.143.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
+/**
+ * The server version, `0.<142 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
+ */
+export const HADRON_SERVER_VERSION = loadServerVersion();
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

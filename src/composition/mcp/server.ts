@@ -241,7 +241,6 @@ import {
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
-import { type PrismaClient } from '../../generated/prisma/index.js';
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
