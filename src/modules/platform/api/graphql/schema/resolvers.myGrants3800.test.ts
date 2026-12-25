@@ -160,9 +160,9 @@ describe('every other caller gets an empty page', () => {
     await mine();
     const empty = { myGrants: { total: 0, items: [] } };
     const ctxs: Context[] = [
-      { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
-      { db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
-      { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
+      { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
     ];
     for (const contextValue of ctxs) {
       const a = await runAsActor({ workerId: null, agentId: null, userId: w.userId }, () => direct.executeOperation({ query: LIST, variables: {} }, { contextValue }));
@@ -177,9 +177,9 @@ describe('every other caller gets an empty page', () => {
     await mine();
     const empty = { myGrants: { total: 0, items: [] } };
     const row = await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.userId, workerId: w.workerId, agentId: w.agentId } });
-    const base = { db, userId: w.userId, roles: [] };
+    const base = { workerCredential: null, db, userId: w.userId, roles: [] };
     const shapes: Array<[string, Context, { workerId: null; agentId: null; userId: string; ambiguousSessionIds?: string[] }]> = [
-      ['worker-bound session row', { ...base, sessionId: row.id } as Context, { workerId: null, agentId: null, userId: w.userId }],
+      ['worker-bound session row', { ...base, sessionId: row.id, workerCredential: null } as Context, { workerId: null, agentId: null, userId: w.userId }],
       ['ambiguous actor', base as Context, { workerId: null, agentId: null, userId: w.userId, ambiguousSessionIds: [generateId(), generateId()] }],
       ['refused binding', { ...base, sessionBindingRefused: true } as unknown as Context, { workerId: null, agentId: null, userId: w.userId }],
     ];

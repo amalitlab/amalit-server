@@ -32,7 +32,7 @@ async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const personCtx = (): Context => ({ db, userId: manager.id, roles: ['READER'] }) as Context;
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId } });
 

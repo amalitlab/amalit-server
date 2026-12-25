@@ -51,21 +51,21 @@ beforeEach(async () => {
 describe('user-owned memory — canReadMemory / canWriteToMemory', () => {
   it('grants the owner read + write', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const auth: AuthContext = { userId: ownerId };
+    const auth: AuthContext = { workerCredential: null, userId: ownerId };
     expect(await canReadMemory(db, auth, mem.id)).toBe(true);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(true);
   });
 
   it('denies a different user read + write', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const auth: AuthContext = { userId: otherUserId };
+    const auth: AuthContext = { workerCredential: null, userId: otherUserId };
     expect(await canReadMemory(db, auth, mem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(false);
   });
 
   it('denies a platform ADMIN read + write (strict ownership — NO admin bypass)', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const auth: AuthContext = { userId: otherUserId, roles: ['ADMIN'] };
+    const auth: AuthContext = { workerCredential: null, userId: otherUserId, roles: ['ADMIN'] };
     expect(await canReadMemory(db, auth, mem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(false);
   });
@@ -76,7 +76,7 @@ describe('user-owned memory — canReadMemory / canWriteToMemory', () => {
       data: { id: generateId(), name: 'uo-appkey-org', urn: `uo-appkey-org-${generateId()}` },
     });
     const { app } = await createDbAppWithKey(db, 'uo-appkey', org.id);
-    const auth: AuthContext = { appId: app.id };
+    const auth: AuthContext = { workerCredential: null, appId: app.id };
     expect(await canReadMemory(db, auth, mem.id)).toBe(false);
     expect(await canWriteToMemory(db, auth, mem.id)).toBe(false);
   });
@@ -85,19 +85,19 @@ describe('user-owned memory — canReadMemory / canWriteToMemory', () => {
 describe('user-owned memory — getMemoryAccess (discovery)', () => {
   it('folds the owner’s user-owned memory in as READ_WRITE', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const access = await getMemoryAccess(db, { userId: ownerId });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: ownerId });
     expect(access.get(mem.id)).toBe('READ_WRITE');
   });
 
   it('never surfaces another user’s user-owned memory', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const access = await getMemoryAccess(db, { userId: otherUserId });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: otherUserId });
     expect(access.has(mem.id)).toBe(false);
   });
 
   it('never surfaces a user-owned memory to a platform ADMIN via the map', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const access = await getMemoryAccess(db, { userId: otherUserId, roles: ['ADMIN'] });
+    const access = await getMemoryAccess(db, { workerCredential: null, userId: otherUserId, roles: ['ADMIN'] });
     expect(access.has(mem.id)).toBe(false);
   });
 });
@@ -105,14 +105,14 @@ describe('user-owned memory — getMemoryAccess (discovery)', () => {
 describe('user-owned memory — getAccessibleMemoryIds (list mode)', () => {
   it('includes the owner’s user-owned memory', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const ids = await getAccessibleMemoryIds(db, { userId: ownerId });
+    const ids = await getAccessibleMemoryIds(db, { workerCredential: null, userId: ownerId });
     expect(ids).not.toBeNull();
     expect(ids).toContain(mem.id);
   });
 
   it('excludes it for a different user', async () => {
     const mem = await createUserOwnedKnowledge(ownerId);
-    const ids = await getAccessibleMemoryIds(db, { userId: otherUserId });
+    const ids = await getAccessibleMemoryIds(db, { workerCredential: null, userId: otherUserId });
     expect(ids ?? []).not.toContain(mem.id);
   });
 });

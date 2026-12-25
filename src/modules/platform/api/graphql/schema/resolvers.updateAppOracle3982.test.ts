@@ -16,7 +16,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
 afterAll(() => api.stop());
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 
 async function refusal(p: Promise<unknown>): Promise<{ code: unknown; message: string }> {
   try {
@@ -145,11 +145,11 @@ describe('#3982 updateApp reach versus act (Holger model A)', () => {
 
   it('live own-App keys reach but cannot manage; foreign, revoked and selected-only keys learn nothing', async () => {
     const key = await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'test' } });
-    const own = { db, roles: [], appId: app.id, appKeyId: key.id } as Context;
+    const own = { workerCredential: null, db, roles: [], appId: app.id, appKeyId: key.id } as Context;
     expect(await refusal(update(app.id, own))).toEqual(denied);
     const foreign = { ...own, appId: generateId() };
     expect(await refusal(update(app.id, foreign))).toEqual(unknown(app.id));
-    expect(await refusal(update(app.id, { db, roles: [], appId: app.id } as Context))).toEqual(unknown(app.id));
+    expect(await refusal(update(app.id, { workerCredential: null, db, roles: [], appId: app.id } as Context))).toEqual(unknown(app.id));
     await db.appKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });
     expect(await refusal(update(app.id, own))).toEqual(unknown(app.id));
   });

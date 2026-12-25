@@ -31,7 +31,7 @@ vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(asyn
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 let org: { id: string; urn: string };
 let admin: { id: string };

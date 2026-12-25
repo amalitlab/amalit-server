@@ -26,7 +26,7 @@ import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds
 
 /** An App-key principal operating inside a session (no userId — a credential). */
 const appKeyCtx = (appId: string, sessionId: string): Context =>
-  ({ db, appId, sessionId, roles: [] }) as Context;
+  ({ workerCredential: null, db, appId, sessionId, roles: [] }) as Context;
 
 let org: { id: string; urn: string };
 let foreignOrg: { id: string; urn: string };

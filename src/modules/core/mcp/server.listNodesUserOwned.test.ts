@@ -45,7 +45,7 @@ beforeEach(async () => {
 
 describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', () => {
   it('does NOT list another user’s user-owned child nodes for a platform ADMIN', async () => {
-    const adminAuth: AuthContext = { userId: adminId, roles: ['ADMIN'] };
+    const adminAuth: AuthContext = { workerCredential: null, userId: adminId, roles: ['ADMIN'] };
     const srv = createTestableMcpServer(adminAuth);
     // Bare parentRel 'uosecret' resolves to the loc without pinning a memoryId
     // (the loc only exists in the user-owned memory), so the browse query is
@@ -55,7 +55,7 @@ describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', 
   });
 
   it('the direct memoryUrn path is also denied (parity control)', async () => {
-    const adminAuth: AuthContext = { userId: adminId, roles: ['ADMIN'] };
+    const adminAuth: AuthContext = { workerCredential: null, userId: adminId, roles: ['ADMIN'] };
     const srv = createTestableMcpServer(adminAuth);
     const mem = await db.memory.findUniqueOrThrow({ where: { id: userOwnedMemoryId }, select: { urn: true } });
     const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: mem.urn });
@@ -81,6 +81,7 @@ describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', 
     });
 
     const text = await createTestableMcpServer({
+      workerCredential: null,
       userId: adminId,
       roles: ['ADMIN'],
     }).callToolText('amalit_list_nodes', { parentRel: 'strictowner' });
@@ -121,6 +122,7 @@ describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', 
     });
 
     const text = await createTestableMcpServer({
+      workerCredential: null,
       userId: adminId,
       roles: ['ADMIN'],
       appId: appA.id,
@@ -164,7 +166,7 @@ describe('#676 — amalit_list_nodes user-owned leak (ADMIN + bare parentRel)', 
       name: 'FOLDED-PERSONAL-SECRET',
     });
 
-    const text = await createTestableMcpServer({ appId: app.id }).callToolText(
+    const text = await createTestableMcpServer({ workerCredential: null, appId: app.id }).callToolText(
       'amalit_list_nodes',
       { parentRel: 'foldsecret' },
     );

@@ -24,7 +24,7 @@ let admin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 /** A comment revision as the comment path wrote them before #1721 (it writes none now). */
 const legacyRevision = async (id: string) => {
   const row = await db.node.findUniqueOrThrow({ where: { id } });
@@ -70,7 +70,7 @@ describe('generic node writes refuse comments (cor:dmo:110:04)', () => {
   it('MCP amalit_update_node and amalit_create_node refuse too', async () => {
     const target = await node('g:3');
     const c = await comment(target.id);
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
     expect(await mcp.callToolText('amalit_update_node', { urn: nodeUrn(memory, c.loc), content: 'x' })).toMatch(/\[role_governed\]/);
     expect(await mcp.callToolText('amalit_create_node', { urn: nodeUrn(memory, 'g:4'), name: 'x', nodeType: 'comment' })).toMatch(/\[role_governed\]/);
     expect(await mcp.callToolText('amalit_delete_node', { urn: nodeUrn(memory, c.loc) })).toMatch(/\[role_governed\]/);

@@ -13,7 +13,7 @@ beforeEach(async () => {
   const user = await db.user.create({ data: { email: `${generateId()}@s5.test` } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   orgId = org.id;
-  ctx = { db, userId: user.id, roles: [] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: [] };
 });
 describe('secret.use action tickets (#4000)', () => {
   it('mints its own class and continues to refuse unregistered classes', async () => {

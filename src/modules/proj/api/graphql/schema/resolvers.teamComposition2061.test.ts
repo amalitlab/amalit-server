@@ -13,7 +13,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());
 afterAll(() => server.stop());
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 let appId: string, memberId: string, outsiderId: string;
 const ids: Record<string, string> = {};
 const party = 'kind id name urn';
@@ -99,7 +99,7 @@ describe('#2061 teamComposition', () => {
         .toEqual(roster.errors?.map(e => ({ message: e.message, code: e.extensions?.code })));
       expect(composed.errors?.[0].extensions?.code).toBe('APP_NOT_FOUND');
     }
-    const foreignCtx: Context = { db, roles: ['READER'], appId: generateId(), appKeyId: generateId() };
+    const foreignCtx: Context = { workerCredential: null, db, roles: ['READER'], appId: generateId(), appKeyId: generateId() };
     const Q = resolvers.Query as any;
     const errors = [];
     for (const name of ['teamRoster', 'teamComposition']) {

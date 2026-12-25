@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let userId: string;
 let org: { id: string };
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 const makeAgent = (name: string) => M.createAgent(null, {
   orgRef: org.id, name, visibility: 'PUBLIC',
 }, ctx());

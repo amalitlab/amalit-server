@@ -663,7 +663,7 @@ const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
  * `resource`, form-supplied `email`), so escaping here is load-bearing
  * for the XSS posture.
  */
-function renderTemplate(template: string, params: Record<string, string>): string {
+export function renderTemplate(template: string, params: Record<string, string>): string {
   // One pass over the template (#1716): a value that holds `{{other}}` is never substituted again, whatever the key
   // order, so no value can pull another value into its own place. A placeholder with no value stays as written.
   return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>

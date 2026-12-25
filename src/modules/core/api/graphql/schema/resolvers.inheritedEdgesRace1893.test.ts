@@ -74,7 +74,7 @@ let lead: { id: string; mem: string };
 let elsewhere: string;
 const ids: Record<string, string> = {};
 
-const racyCtx = (): Context => ({ db: racyDb, userId: reader, roles: ['READER'] });
+const racyCtx = (): Context => ({ workerCredential: null, db: racyDb, userId: reader, roles: ['READER'] });
 
 async function agent(slug: string, baseId?: string) {
   const mem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: slug, urn: `${org.urn}:${slug}-system` } });

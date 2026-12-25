@@ -52,7 +52,7 @@ const refusal = (e: Error & { extensions?: { code?: unknown } }) => ({ code: e.e
 const WRITE_REFUSAL = { code: 'NODE_NOT_FOUND', message: 'Node not found' };
 
 // #8235: typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
-const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` });
+const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ workerCredential: null, userId, roles, clientId: `user:${userId}` });
 const mcpGet = (ref: string, userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_node', { urn: ref });
 const mcpGetMany = (refs: string[], userId = admin, roles: Role[] = ['ADMIN']) =>
@@ -367,6 +367,18 @@ describe('#8234: the loc as given keeps every fragment', () => {
     expect(() => splitNodeUrn(urn('a#'))).toThrow(UrnNotQualifiedError);
     expect(splitNodeUrn(`${urn('a')}#data`).fragment).toBe('data');
   });
+
+  // Through a read: the inherited lookups use `memoryAndLocAsGiven`, which rests on that strict split, so an address with an
+  // empty fragment answers as a missing node, on the single and the batch read, and never as the node `a`.
+  it('a trailing # is never read as the plain address, on node(ref:) and nodeBatch', async () => {
+    const plain = await node('a', 'A');
+    expect((await read(urn('a')))?.id).toBe(plain.id); // control: the plain address reads
+    const single = await read(urn('a#')).then((n) => n?.id ?? null, refusal);
+    const batched = await batch([urn('a#')]).then((b) => b.nodes.map((n: { id: string }) => n.id), refusal);
+    expect(single).toBeNull();
+    expect(batched).toEqual([]);
+    expect((await batch([urn('a')])).nodes.map((n: { id: string }) => n.id)).toEqual([plain.id]); // control: the plain address reads
+  });
 });
 
 describe('#8234 GraphQL: a soft-deleted row through a #data address', () => {
@@ -403,16 +415,22 @@ describe('#8234 GraphQL: nodeBatch memory + locPrefix reads #data literally', ()
   });
 
   it('refs together with memory + locPrefix is refused, a #data ref included', async () => {
-    await node('topic', 'TOPIC');
+    const topic = await node('topic', 'TOPIC');
+    // Controls: each form alone succeeds, so the refusal below is the combination and nothing else.
+    const refsOnly = await Q.nodeBatch({}, { refs: [`${urn('topic')}#data`] }, adminCtx());
+    expect(refsOnly.nodes.map((x: { id: string }) => x.id)).toEqual([topic.id]);
+    const prefixOnly = await Q.nodeBatch({}, { memory: mem.id, locPrefix: 'topic' }, adminCtx());
+    expect(prefixOnly.nodes.map((x: { id: string }) => x.id)).toEqual([topic.id]);
     const out = await Q.nodeBatch({}, { refs: [`${urn('topic')}#data`], memory: mem.id, locPrefix: 'topic' }, adminCtx()).then(() => 'read', refusal);
-    expect(out).toMatchObject({ code: 'BAD_USER_INPUT' });
+    expect(out).toEqual({ code: 'BAD_USER_INPUT', message: expect.stringContaining('EITHER `refs`') });
   });
 });
 
 describe('#8234 GraphQL: nodeBatch resolves both candidates of a #data ref', () => {
   // The batch resolves the literal address and the parent address of a `#data` ref together, so an error on the parent
   // lookup fails the batch even when the literal address names a readable node. The single read reads the parent only after
-  // the literal misses, so it returns the literal node. Here the parent address `amb` is an old address recorded for two
+  // the literal misses, so it returns the literal node. Whether that divergence is wanted is open: amalitlab/amalit-server#8435
+  // (a ruling there changes this pin). Here the parent address `amb` is an old address recorded for two
   // live nodes the caller reads (cor:urn:030:02): resolving it refuses with the ambiguity.
   it('an error on the parent lookup fails the batch; the single read returns the literal node', async () => {
     const one = await node('one', 'ONE');
@@ -423,7 +441,8 @@ describe('#8234 GraphQL: nodeBatch resolves both candidates of a #data ref', () 
     const literal = await node('amb#data', 'LITERAL');
     expect((await read(urn('amb#data')))?.id).toBe(literal.id);
     const out = await batch([urn('amb#data')]).then(() => 'read', refusal);
-    expect(out).toEqual({ code: 'AmbiguousLegacyUrnError', message: expect.stringMatching(/^AMBIGUOUS_LEGACY_URN:/) });
+    // The code names the refusal; the message is not pinned beyond saying so, since its wording is not the contract here.
+    expect(out).toMatchObject({ code: 'AmbiguousLegacyUrnError', message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
     // Control: the parent address alone refuses the same way.
     expect(await batch([urn('amb')]).then(() => 'read', refusal)).toEqual(out);
   });

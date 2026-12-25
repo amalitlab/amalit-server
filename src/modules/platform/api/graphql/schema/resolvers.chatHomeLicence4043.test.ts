@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, foreignOrgId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

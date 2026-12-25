@@ -23,7 +23,7 @@ const M = resolvers.Mutation as any;
 const W = resolvers.Worker as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -276,7 +276,7 @@ describe('#990 — App lifecycle is checked on the ctx.appId path (PR #996 revie
   // When appId comes from an App-key credential / MCP active-App SELECTION
   // rather than appRef, the name branch is the ONLY lifecycle check before
   // session.create. A stale selection must not open a session in a dead App.
-  const appKeyCtx = (): Context => ({ db, appId: app.id, roles: ['READER'] });
+  const appKeyCtx = (): Context => ({ workerCredential: null, db, appId: app.id, roles: ['READER'] });
 
   it('resolves a name on the App-key path while the App is healthy', async () => {
     const w = await cast('Iris');

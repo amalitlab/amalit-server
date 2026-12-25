@@ -39,7 +39,7 @@ let memberUser: { id: string }; // App member only (NOT org admin)
 let outsiderUser: { id: string }; // org ADMIN but NOT an App member
 
 /** Context for a specific user with no platform roles (so requireOrgRole checks real org membership). */
-const asUser = (userId: string): Context => ({ db, userId, roles: [] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -291,11 +291,11 @@ describe('#1405 — createMemoryInApp inherits a user-owned App tenant', () => {
       });
       expect(link?.role ?? null).toBe(memoryClass === 'knowledge' ? 'read' : null);
       expect((await getAppMemoryAccess(db, ownedApp.id, { callerUserId: owner.id })).get(mem.id)).toBe('READ_ONLY');
-      expect(await canReadMemory(db, { userId: owner.id, roles: [] }, mem.id)).toBe(true);
-      expect(await canReadMemory(db, { userId: outsiderUser.id, roles: ['ADMIN'] }, mem.id)).toBe(false);
+      expect(await canReadMemory(db, { workerCredential: null, userId: owner.id, roles: [] }, mem.id)).toBe(true);
+      expect(await canReadMemory(db, { workerCredential: null, userId: outsiderUser.id, roles: ['ADMIN'] }, mem.id)).toBe(false);
       // #5398: a pure key of the App reads the App's own shared app-class memory (the user-owned App's exception to
       // admissibleFoldRows rule 2), and nothing wider: a knowledge memory created in the same App stays unreadable to it.
-      expect(await canReadMemory(db, { appId: ownedApp.id, roles: [] }, mem.id)).toBe(memoryClass === 'app');
+      expect(await canReadMemory(db, { workerCredential: null, appId: ownedApp.id, roles: [] }, mem.id)).toBe(memoryClass === 'app');
     },
   );
 
@@ -385,7 +385,7 @@ describe('#653 — app-scoped knowledge is App-internal (no org-wide leak)', () 
     await db.memory.update({ where: { id: knowledgeId }, data: { visibility: 'PUBLIC' } });
     // Unauthenticated context → the public-only branch, which now excludes
     // app-scoped rows.
-    const ids = await getAccessibleMemoryIds({ db, roles: [] } as Context);
+    const ids = await getAccessibleMemoryIds({ workerCredential: null, db, roles: [] } as Context);
     expect(ids).not.toContain(knowledgeId);
   });
 });
@@ -447,7 +447,7 @@ describe('attachMemoryToApp', () => {
     });
     await expect(attachMemoryToApp(null, {
       memoryRef: mem.id, appRef: app.id, agentRef: agent.id,
-    }, { db: raceDb, userId: adminUser.id, roles: [] })).rejects.toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+    }, { workerCredential: null, db: raceDb, userId: adminUser.id, roles: [] })).rejects.toMatchObject({ code: 'MEMORY_NOT_FOUND' });
     expect(lost).toBe(true);
     expect(await linksOf(mem.id)).toEqual([]);
     expect(await rowOf(mem.id)).toMatchObject({ userId: memberUser.id, appId: null, userMemoryOfAgentId: null });

@@ -62,7 +62,7 @@ async function gql(p: Promise<unknown>): Promise<string> {
   }
 }
 async function mcpText(name: string, args: Record<string, unknown>): Promise<string> {
-  const server = createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
+  const server = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: [], clientId: `user:${adminId}` });
   const r = await server.callTool(name, args).catch((e: Error) => ({ isError: true, content: [{ text: `THROWN ${e.message}` }] })) as { isError?: boolean; content: Array<{ text: string }> };
   return r.isError ? r.content.map((c) => c.text).join('\n') : 'ADMITTED';
 }

@@ -92,13 +92,14 @@ export interface AuthContext {
    */
   impersonation?: ImpersonationContext;
   /**
-   * #1880 (S3): set ONLY when the request authenticated with a worker session's credential (`hdr_wsc_`). The one field
+   * #1880 (S3): the credential of a worker session, non-null ONLY when the request authenticated with one (`hdr_wsc_`). Required since #8140, `null`
+   * for every other caller (a person, an App key, a run, an anonymous request), so a context built by hand states which it is. The one field
    * every rule about such a caller keys on. Beside it `userId` is the worker's HOLDER, `appId` and `organizationId` the
    * session's App (a selection, never an App key's authority), `sessionId` this session, and `roles` is `[]`: a platform
    * role is the person's and is not lent to a worker, so a site that re-reads the roles of the user row asks
    * `carriesNoPlatformRole` (`lib/auth/platformRole.ts`) first. No `apiKeyId`, `signInId` or `signInCredential`: it is not the person's login.
    */
-  workerCredential?: Readonly<{ id: string; sessionId: string; workerId: string }>;
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 // App Keys use a distinct prefix so the middleware can route them without
@@ -275,8 +276,8 @@ async function resolveAuthContextInner(
   const authHeader = req.headers.authorization;
   // Ruling 0192: another scheme (or none) presented no credential. Ruling 0193: `Bearer` with an empty token DID
   // present one; HTTP parsers trim the trailing space, so the bare word counts too.
-  if (authHeader === 'Bearer') return { auth: {}, credentialStatus: 'refused' };
-  if (!authHeader?.startsWith('Bearer ')) return { auth: {}, credentialStatus: 'anonymous' };
+  if (authHeader === 'Bearer') return { auth: { workerCredential: null }, credentialStatus: 'refused' };
+  if (!authHeader?.startsWith('Bearer ')) return { auth: { workerCredential: null }, credentialStatus: 'anonymous' };
 
   const token = authHeader.slice(7);
 
@@ -292,7 +293,7 @@ async function resolveAuthContextInner(
     // JWTs have the form header.payload.signature — three base64url segments.
     ctx = await resolveJwt(token, db);
   } else {
-    return { auth: {}, credentialStatus: 'refused' };
+    return { auth: { workerCredential: null }, credentialStatus: 'refused' };
   }
 
   // Ruling 0194: the status describes the credential, so it is fixed BEFORE the worker-session binding is tried.
@@ -313,7 +314,7 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     // answer stays the same for every reason. The reason is a closed word; the credential itself is never logged. A value
     // no credential has (`unknown`) is not logged: anyone can present one, as often as they like (blind P3 at 98212232).
     if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
-    return {};
+    return { workerCredential: null };
   }
   const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
   return {
@@ -339,7 +340,7 @@ async function resolveAppKey(
     where: { keyHash },
     include: { app: true },
   });
-  if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return {};
+  if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
   // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
@@ -350,6 +351,7 @@ async function resolveAppKey(
   // Session binding (X-Amalit-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
   return {
+    workerCredential: null,
     appId: appKey.app.id,
     appKeyId: appKey.id,
     // A user-owned App (spec 047) has no organizationId — undefined
@@ -418,7 +420,7 @@ async function resolveUserApiKey(
   // Length precheck: tokens are USER_API_KEY_PREFIX + 64 hex chars.
   // Reject anything else without touching the DB — cheap defense
   // against garbage-token probing.
-  if (rawKey.length !== USER_API_KEY_PREFIX.length + 64) return {};
+  if (rawKey.length !== USER_API_KEY_PREFIX.length + 64) return { workerCredential: null };
 
   // Same hash-lookup pattern as AppKey: SHA-256 over the 256-bit raw key,
   // direct lookup by hash. bcrypt would prevent the lookup; the raw key's
@@ -432,7 +434,7 @@ async function resolveUserApiKey(
   if (!userApiKey || userApiKey.revokedAt || userApiKey.user.deletedAt || userApiKey.originSignIn?.endedAt) {
     // Revoked / deleted-user keys fail authentication identically to
     // unknown keys — no information leakage per spec Edge Cases.
-    return {};
+    return { workerCredential: null };
   }
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
@@ -473,6 +475,7 @@ async function resolveUserApiKey(
       ? { oauthScopes: userApiKey.oauthScopes }
       : {}),
     ...(oauthClientId ? { oauthClientId } : {}),
+    workerCredential: null,
   };
 }
 
@@ -618,7 +621,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
       where: { id: payload.sub, deletedAt: null },
       select: { id: true, roles: true },
     });
-    if (!user) return {};
+    if (!user) return { workerCredential: null };
     const clientId = payload.githubUsername
       ? `github:${payload.githubUsername}`
       : `email:${payload.email}`;
@@ -629,6 +632,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
       signInCredential: true,
       ...(payload.sid ? { signInId: payload.sid } : {}),
       roles: validatedUserRoles(user.roles),
+      workerCredential: null,
     };
   } catch (err) {
     // An invalid, expired, wrongly signed or ended-sign-in JWT is a VERDICT: `{}`, the anonymous identity. Anything
@@ -637,7 +641,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // The list of VERDICT errors is deliberately the closed one: a fault nobody classified fails safe as incomplete,
     // never as REFUSED (#3537 BLIND P2-2). A verdict that returns `{}` without throwing (unknown sub, deleted user,
     // impersonation mismatch) never reaches this catch.
-    const ctx: AuthContext = {};
+    const ctx: AuthContext = { workerCredential: null };
     if (!(err instanceof joseErrors.JOSEError) && !(err instanceof SignInNotLive)) incompleteChecks.add(ctx);
     return ctx;
   }
@@ -690,13 +694,13 @@ async function resolveImpersonationJwt(
   db: PrismaClient,
 ): Promise<AuthContext> {
   const imp = payload.imp;
-  if (!imp?.sid || !imp.act || !imp.org) return {};
+  if (!imp?.sid || !imp.act || !imp.org) return { workerCredential: null };
 
   // Live session row: not ended, not expired.
   const session = await db.impersonationSession.findFirst({
     where: { id: imp.sid, endedAt: null, expiresAt: { gt: new Date() } },
   });
-  if (!session) return {};
+  if (!session) return { workerCredential: null };
 
   // Claims must match the row exactly — a token can never repoint a session
   // at a different target/org than the one audited at mint.
@@ -713,7 +717,7 @@ async function resolveImpersonationJwt(
     session.targetUserId !== payload.sub ||
     session.organizationId !== imp.org
   ) {
-    return {};
+    return { workerCredential: null };
   }
 
   // Both accounts must still be live. The TARGET check lives here rather than
@@ -729,7 +733,7 @@ async function resolveImpersonationJwt(
   ]);
   if (!target || !admin) {
     markImpersonationRevoked(db, session.id); // #878 — one of the parties is gone
-    return {};
+    return { workerCredential: null };
   }
 
   // Re-derive BOTH live org roles and re-apply the full peer-or-below rule on
@@ -757,10 +761,11 @@ async function resolveImpersonationJwt(
     // #878 — role change or lost membership: the session is over, not merely
     // failing this one request, so the audit trail should say so immediately.
     markImpersonationRevoked(db, session.id);
-    return {};
+    return { workerCredential: null };
   }
 
   return {
+    workerCredential: null,
     clientId: `impersonation:${session.adminUserId}`,
     userId: session.targetUserId,
     // Never the target's platform roles: the impersonated context must not

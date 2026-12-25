@@ -32,7 +32,7 @@ const DAY = '2026-12-01';
 const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm}:00Z`);
 const SONNET = 'claude-sonnet-5-5';
 
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string };
 let admin: { id: string };

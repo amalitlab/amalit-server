@@ -93,7 +93,7 @@ describe('#2309 read gate, through the GraphQL executor', () => {
     const member = await db.user.create({ data: { githubId: 230901, githubUsername: 'pu-member', roles: [] } });
     const outsider = await db.user.create({ data: { githubId: 230902, githubUsername: 'pu-outsider', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'ADMIN' } });
-    const as = (userId: string): Context => ({ db, userId, roles: [] });
+    const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
     const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'pu-mem' }, as(member.id)) as { id: string };
     const app = await db.app.create({ data: { name: 'PuApp', urn: 'pu-org.example:pu-app', organizationId: org.id } });
     const agent = await db.agent.create({ data: { id: generateId(), name: 'PuAgent', urn: 'pu-org.example:pu-agent', organizationId: org.id, visibility: 'ORGANIZATION' } });

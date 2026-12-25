@@ -108,7 +108,7 @@ async function privateMemory(opts: { blocked?: boolean } = {}): Promise<void> {
   await chatRoot(OWNER, { createdBy: OWNER });
   if (opts.blocked) await blockedRoot();
 }
-const ownerCtx = (): Context => ({ db, userId: OWNER, roles: [], portalHumanUserId: OWNER } as Context);
+const ownerCtx = (): Context => ({ workerCredential: null, db, userId: OWNER, roles: [], portalHumanUserId: OWNER } as Context);
 const encrypt = () => encryptWithSecret(null, { memoryRef: MEMORY, dataKey: DATA_KEY }, ownerCtx());
 
 async function anonymousMemory(opts: { blocked?: boolean } = {}): Promise<void> {
@@ -119,7 +119,7 @@ async function anonymousMemory(opts: { blocked?: boolean } = {}): Promise<void> 
   await chatRoot(APP_USER);
   if (opts.blocked) await blockedRoot();
 }
-const promote = () => withTestOperationKey(DATA_KEY, APP, () => M.linkMemoryToUser(null, { memoryRef: MEMORY, externalUserId: 'hooks-6153' }, { db, appId: APP, roles: [] } as Context));
+const promote = () => withTestOperationKey(DATA_KEY, APP, () => M.linkMemoryToUser(null, { memoryRef: MEMORY, externalUserId: 'hooks-6153' }, { workerCredential: null, db, appId: APP, roles: [] } as Context));
 
 async function publicKnowledge(opts: { ownPublicAgent?: boolean } = {}): Promise<void> {
   await db.memory.create({ data: { id: MEMORY, organizationId: ORG, urn: 'hooks6153.example:pub', name: 'pub', class: 'knowledge', visibility: 'PUBLIC' } });

@@ -10,6 +10,16 @@
  *   - AiServiceConfig: the id read's gate (#3917, aiConfigReadScope): org ADMIN+, a user-owned App/Agent's owner, platform admin for server-owned
  *   - User:            authenticated viewer only (parity with `searchUsers`)
  *
+ * A worker session's credential (hadron-internal#207, cor:dmo:050:12, `principal.credentialOwner`) is bounded further by
+ * the owner of its own App, AND-ed onto each scope above, so it only narrows:
+ *   - Organization:    that organization, or a discoverable one (any signed-in caller finds it, a stranger included)
+ *   - Memory / Node:   unchanged here: the accessible set the surface hands in is already the credential's
+ *   - Agent:           the owner's Agents and those installed in a live App of it (`agentsOfAppOwnerWhere`)
+ *   - App:             the owner's Apps
+ *   - AiServiceConfig: the owner's own configs, and those of its Apps and Agents; never a server's
+ *   - User:            a live member of the owner organization; for a person, that person
+ *   - AgentTask:       tasks of the owner's Apps
+ *
  * Encryption: only Node `content` is ciphertext on encrypted memories
  * (`name`/`loc`/`description` stay plaintext — see `nodeCrypto.ts`), so the
  * `content` predicate is guarded to non-encrypted memories and emits a degraded
@@ -40,6 +50,8 @@ import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
 import { AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../agentTasks/taskUrn.js';
+import { agentsOfAppOwnerWhere, type CredentialAppOwnerWhere } from '../auth/sessionCredentialReach.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
 type AnyWhere = Record<string, unknown>;
 
@@ -91,6 +103,27 @@ function nodeScopeWhere(p: SearchPrincipal): AnyWhere {
         };
   const scoped = p.leaveOutWhere ? { AND: [base, { memory: { NOT: p.leaveOutWhere } }] } : base;
   return p.orgScopeId ? { AND: [scoped, { memory: { organizationId: p.orgScopeId } }] } : scoped;
+}
+
+/**
+ * hadron-internal#207: the credential's owner bound for each kind but Memory and Node, as a `where` to AND onto the kind's
+ * scope; `{}` for a caller that is not a credential. A credential with no owner never reaches an adapter (`globalSearch`).
+ */
+const ownerBound = {
+  organization: (o: CredentialAppOwnerWhere): Prisma.OrganizationWhereInput =>
+    // A discoverable organization stays: any signed-in caller finds it, so it is nothing the holder's membership adds.
+    o.organizationId ? { OR: [{ id: o.organizationId }, discoverableOrgWhere()] } : discoverableOrgWhere(),
+  agent: (o: CredentialAppOwnerWhere): Prisma.AgentWhereInput => agentsOfAppOwnerWhere(o),
+  app: (o: CredentialAppOwnerWhere): Prisma.AppWhereInput => o,
+  aiServiceConfig: (o: CredentialAppOwnerWhere): Prisma.AiServiceConfigWhereInput => ({
+    OR: [...(o.organizationId ? [{ organizationId: o.organizationId }] : []), { app: o }, { agent: o }],
+  }),
+  user: (o: CredentialAppOwnerWhere): Prisma.UserWhereInput =>
+    'ownerUserId' in o ? { id: o.ownerUserId } : { memberships: { some: { organizationId: o.organizationId, ...LIVE_ORG_MEMBERSHIP } } },
+};
+
+function credentialBound<K extends keyof typeof ownerBound>(p: SearchPrincipal, kind: K): ReturnType<(typeof ownerBound)[K]> | AnyWhere {
+  return p.credentialOwner ? ownerBound[kind](p.credentialOwner) as ReturnType<(typeof ownerBound)[K]> : {};
 }
 
 // ── Predicate builders ──────────────────────────────────────────────────────
@@ -199,7 +232,7 @@ async function searchOrganizations(ctx: AdapterCtx): Promise<GlobalSearchHit[]> 
 
   const rows = await ctx.db.organization.findMany({
     where: {
-      AND: [orgScope, { deletedAt: null }, { OR: preds }],
+      AND: [orgScope, credentialBound(principal, 'organization'), { deletedAt: null }, { OR: preds }],
     } as Prisma.OrganizationWhereInput,
     select: { id: true, urn: true, name: true },
     take: ctx.cap,
@@ -389,7 +422,7 @@ async function searchAgents(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (preds.length === 0) return [];
   if (principal.orgIds !== null && principal.orgIds.length === 0) return [];
 
-  const scope: AnyWhere[] = [{ deletedAt: null }, { OR: preds }];
+  const scope: AnyWhere[] = [{ deletedAt: null }, { OR: preds }, credentialBound(principal, 'agent')];
   if (principal.orgIds !== null) {
     scope.push({ organizationId: { in: principal.orgIds } });
   }
@@ -449,6 +482,7 @@ async function searchApps(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     where: {
       AND: [
         principal.orgIds !== null ? { organizationId: { in: principal.orgIds } } : {},
+        credentialBound(principal, 'app'),
         { deletedAt: null },
         { uninstalledAt: null }, // active rows only (021 FR-028 partial-unique URN)
         { OR: preds },
@@ -503,14 +537,15 @@ async function searchAiServiceConfigs(ctx: AdapterCtx): Promise<GlobalSearchHit[
   if (fields.has('name')) preds.push(textPred('name', q));
   if (preds.length === 0 && !wantUrn) return [];
 
-  const readable = await aiConfigReadScope(ctx.db, {
+  const scope = await aiConfigReadScope(ctx.db, {
     viewerUserId: principal.viewerUserId,
     isPlatformAdmin: principal.isPlatformAdmin,
     orgIds: principal.orgIds,
     orgScopeId: principal.orgScopeId,
     impersonationOrgId: principal.impersonationOrgId,
   });
-  if (!readable) return [];
+  if (!scope) return [];
+  const readable: Prisma.AiServiceConfigWhereInput = { AND: [scope, credentialBound(principal, 'aiServiceConfig')] };
 
   // AiServiceConfig has NO deletedAt (hard-deleted) — no soft-delete filter.
   const select = {
@@ -625,7 +660,7 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   }
 
   const rows = await ctx.db.user.findMany({
-    where: { AND: [{ deletedAt: null }, { OR: preds }] } as Prisma.UserWhereInput,
+    where: { AND: [{ deletedAt: null }, credentialBound(principal, 'user'), { OR: preds }] } as Prisma.UserWhereInput,
     select: { id: true, name: true, handle: true, githubUsername: true, email: true },
     take: Math.min(ctx.cap, 20),
   });
@@ -813,12 +848,14 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const anyDirect = [...byName, ...urn.direct];
   if (anyDirect.length === 0 && urn.broad.length === 0) return [];
   const appScope: AnyWhere =
-    principal.orgScopeId || principal.taskAppScope
+    principal.orgScopeId || principal.taskAppScope || principal.credentialOwner
       ? {
           app: {
             AND: [
               ...(principal.orgScopeId ? [{ organizationId: principal.orgScopeId }] : []),
               ...(principal.taskAppScope ? [principal.taskAppScope] : []),
+              // hadron-internal#207: a credential's tasks are those of its own App's owner's Apps.
+              ...(principal.credentialOwner ? [principal.credentialOwner] : []),
             ],
           },
         }

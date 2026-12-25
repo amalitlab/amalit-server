@@ -295,7 +295,7 @@ function directDeciderReads(ctx: ContextBase, log: Pick<QuestionLogData, 'defaul
     survivorOf: async (id) => (await survivors(ctx.db, [id]))[0],
     logDeciders: async () => new Set(await survivors(ctx.db, [...log.defaultDeciders, ...log.eligibleDeciders])),
     // The same predicate assertDecidersEligible applies, as that user.
-    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { userId: ctx.userId as string, roles: [] }, memoryId),
+    mayWriteAsSelf: () => canWriteToMemory(ctx.db, { workerCredential: null, userId: ctx.userId as string, roles: [] }, memoryId),
   };
 }
 
@@ -629,7 +629,7 @@ async function assertDecidersEligible(txCtx: ContextBase, memoryId: string, user
   for (const userId of userIds) {
     const user = await txCtx.db.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
     const writable = user && !user.deletedAt &&
-      await canWriteToMemory(txCtx.db, { userId, roles: [] }, memoryId);
+      await canWriteToMemory(txCtx.db, { workerCredential: null, userId, roles: [] }, memoryId);
     if (!writable) {
       throw questionError(
         'QUESTION_DECIDER_NOT_ELIGIBLE',
@@ -2076,7 +2076,33 @@ async function identityMergesOf(ctx: Context, payload: unknown) {
 async function effectiveAssigneeShownTo(ctx: Context, v: QuestionView): Promise<string | null> {
   const [from, to] = [v.effectiveAssigneeFromId ?? null, v.effectiveAssigneeId ?? null];
   if (!from || !to || from === to) return to;
-  return shownEffective(v, await canSeeUserPersonalFieldsMany(ctx, [from, to]));
+  return shownEffective(v, await visibleToCaller(ctx, [from, to]));
+}
+
+const visibilityTicks = new WeakMap<Context, { ids: Set<string>; visible: Promise<Set<string>> }>();
+
+/**
+ * #8372 — `effectiveAssigneeId` and `effectiveAssignee` are field resolvers, so a list of N merged questions asked this
+ * once per view (2N times). The calls made synchronously together (how graphql-js starts the fields of a list's rows) share
+ * ONE `canSeeUserPersonalFieldsMany` read over every account they name, the shared predicate and nothing of our own. The
+ * sharing lasts to the next microtask checkpoint, like {@link viewerLogReadsOf}: a later read asks again. Each caller gets
+ * back only the accounts it named, so the answer is what asking alone would have given (the predicate judges each target on
+ * its own); a database error rejects every call that shares the read.
+ */
+async function visibleToCaller(ctx: Context, ids: readonly string[]): Promise<Set<string>> {
+  let tick = visibilityTicks.get(ctx);
+  if (!tick) {
+    const fresh = { ids: new Set<string>(), visible: undefined as unknown as Promise<Set<string>> };
+    fresh.visible = Promise.resolve().then(() => {
+      if (visibilityTicks.get(ctx) === fresh) visibilityTicks.delete(ctx);
+      return canSeeUserPersonalFieldsMany(ctx, [...fresh.ids]);
+    });
+    visibilityTicks.set(ctx, fresh);
+    tick = fresh;
+  }
+  for (const id of ids) tick.ids.add(id);
+  const all = await tick.visible;
+  return new Set(ids.filter((id) => all.has(id)));
 }
 
 /** The same rule over a visibility set already read for a batch of views (the list filter matches on what the caller is shown). */

@@ -28,7 +28,7 @@ let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
 let minted: { id: string; urn: string };
 
-const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}) });
+const as = (userId = admin.id, clientId?: string): Context => ({ db, userId, roles: [], ...(clientId !== undefined ? { clientId } : {}), workerCredential: null });
 /** A portal link to a spec in the draft, as Micromentor's corpus writes it. */
 const link = (label: string, loc: string) => `[${label} [${loc}]](https://hadronmemory.com/app/u/hrn:node:${draft.urn}:${loc})`;
 const spec = (loc: string, name: string, content: string | null) => db.node.create({
@@ -780,7 +780,7 @@ describe('an alias claimant the caller cannot read decides nothing (@codex P1 on
     const prior = await unreadablePriorHolder();
     await cites500();
     await db.node.create({ data: { id: generateId(), memoryId: prior.id, loc: 'pas:500', name: 'Theirs' } });
-    const readableCtx: Context = { db, userId: outsider.id, roles: [] };
+    const readableCtx: Context = { workerCredential: null, db, userId: outsider.id, roles: [] };
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: outsider.id }, data: { role: 'ADMIN' } });
     const unresolved = await allUnresolved(null, { memoryRef: draft.id }, readableCtx);
     expect(unresolved.map((r) => r.targetLoc)).not.toContain('pas:500');
@@ -904,7 +904,7 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
     }) as typeof db;
     const outcome = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true },
-      { db: interleaved, userId: admin.id, roles: [] },
+      { workerCredential: null, db: interleaved, userId: admin.id, roles: [] },
     ).then((r) => JSON.stringify(r), (e: unknown) => JSON.stringify({ message: (e as Error).message, ext: (e as GraphQLError).extensions }));
     expect(moved).toBe(true);
     expect(outcome).not.toContain('secret');

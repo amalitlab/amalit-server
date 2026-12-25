@@ -46,7 +46,7 @@ let agentB: { id: string; urn: string };
 let appB: { id: string; urn: string };
 let anaApp: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const urnOf = (a: { urn: string }) => `hrn:agent:${a.urn}`;
 const nobody = () => `hrn:agent:${orgA.urn}:nobody`;
 const masked = (a: Answer, ref: string) => JSON.parse(JSON.stringify(a).split(ref).join('<ref>').replace(/"requestId":"[^"]+"/g, '"requestId":"<id>"'));

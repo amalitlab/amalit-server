@@ -14,7 +14,7 @@ const deleteNode = resolvers.Mutation.deleteNode as (p: unknown, a: unknown, c: 
 const Q = resolvers.Query as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
 
 const ADMIN = generateId();
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: ADMIN });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: ADMIN });
 
 interface Fx { memoryId: string; memoryUrn: string; nodeId: string; loc: string }
 

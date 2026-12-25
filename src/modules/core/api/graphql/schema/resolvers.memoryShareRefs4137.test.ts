@@ -58,7 +58,7 @@ const mkUser = async (h: string): Promise<U> => {
   const u = await db.user.create({ data: { id: generateId(), handle, email, roles: ['READER'] } });
   return { id: u.id, handle, email };
 };
-const asOwnerCtx = (): Context => ({ db, userId: owner.id, roles: ['READER'] });
+const asOwnerCtx = (): Context => ({ workerCredential: null, db, userId: owner.id, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

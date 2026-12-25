@@ -99,12 +99,12 @@ describe('#1880 S1: issued at the hand bind, returned once, stored hashed', () =
 
   it('gives no lineage, so no credential, to an impersonation, an App key or a headless run', () => {
     // Pinned at the predicate: a resolver bind under each is refused or reshaped earlier for reasons of its own.
-    const person = { userId: holder.id, apiKeyId: keyId, signInId };
+    const person = { workerCredential: null, userId: holder.id, apiKeyId: keyId, signInId };
     expect(bindLineageOf(person)).toEqual({ kind: 'user-api-key', userApiKeyId: keyId, signInId });
-    expect(bindLineageOf({ ...person, impersonation: {} as Context['impersonation'] })).toBeNull();
-    expect(bindLineageOf({ ...person, appKeyId: generateId() })).toBeNull();
-    expect(bindLineageOf({ ...person, clientId: `run:${generateId()}` })).toBeNull();
-    expect(bindLineageOf({ ...person, userId: undefined })).toBeNull();
+    expect(bindLineageOf({ ...person, impersonation: {} as Context['impersonation'], workerCredential: null })).toBeNull();
+    expect(bindLineageOf({ ...person, appKeyId: generateId(), workerCredential: null })).toBeNull();
+    expect(bindLineageOf({ ...person, clientId: `run:${generateId()}`, workerCredential: null })).toBeNull();
+    expect(bindLineageOf({ ...person, userId: undefined, workerCredential: null })).toBeNull();
   });
 
   it('is accepted nowhere while the switch is off: presenting it as a bearer authenticates nothing', async () => {

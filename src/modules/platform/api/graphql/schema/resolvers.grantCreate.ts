@@ -18,7 +18,7 @@ import { manageRefusal, resolveGrantManager, sessionOpen } from './resolvers.gra
 import { GrantManageRefusal } from '../../../lib/grants/manage.js';
 import { getGrantForManager } from '../../../lib/grants/read.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
-import { createPendingGrant, GrantCreateRefusal, GrantRunGone } from '../../../lib/grants/create.js';
+import { askPendingGrant, GrantCreateRefusal, GrantRunGone } from '../../../lib/grants/create.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
@@ -93,7 +93,7 @@ export const grantCreateMutations = {
           if (!again || again.appId !== reader.appId || again.workerId !== reader.workerId) throw notWorker();
         },
         async (tx, txCtx) => {
-          const id = await createPendingGrant(tx, {
+          const { id } = await askPendingGrant(tx, {
             canReadMemory: (memoryId) => isMemoryReadableCached(txCtx, memoryId),
             appId: reader.appId,
             requester: { userId, workerId: reader.workerId, sessionId: ctx.sessionId ?? null },
@@ -151,7 +151,7 @@ async function createAsManager(ctx: Context, input: CreateGrantInput) {
         if (!fresh || fresh.deletedAt || !(await managesApp(txCtx, fresh, 'grant-give'))) throw notManager();
       },
       async (tx, txCtx) => {
-        const id = await createPendingGrant(tx, {
+        const { id } = await askPendingGrant(tx, {
           canReadMemory: (memoryId) => isMemoryReadableCached(txCtx, memoryId),
           appId: app.id,
           requester: { userId, workerId: null, sessionId: null },
@@ -216,14 +216,14 @@ export async function createGrantForRun(principal: Context, run: { id: string; a
     const id = await withAuthorizedTx(
       principal, anchors,
       async () => { /* the run itself is judged by the core under these locks */ },
-      (tx, txCtx) => createPendingGrant(tx, {
+      async (tx, txCtx) => (await askPendingGrant(tx, {
         canReadMemory: (memoryId) => isMemoryReadableCached(txCtx, memoryId),
         appId: app.id,
         requester: { runId: run.id, agentId },
         holder: { kind: 'agent', id: agentId },
         heldAgentAnchor: agentId,
         action: input.action, values: input.values, startsAt, expiresAt, maxUses: input.maxUses ?? null, reason: input.reason,
-      }),
+      })).id,
     );
     return { id };
   } catch (error) {

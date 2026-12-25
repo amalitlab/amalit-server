@@ -26,7 +26,7 @@ const M = resolvers.Mutation as any;
 const DIM = 768;
 
 let memoryId: string, foreignId: string, userId: string;
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 type Fx = { e1: string; e2: string; w1: string; w2: string; dead: string; foreign: string };
 let fx: Fx;
 const nameOf = new Map<string, string>();

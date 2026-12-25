@@ -21,7 +21,7 @@ let agent: { id: string };
 let worker: { id: string };
 let session: { id: string };
 
-const as = (userId = user.id): Context => ({ db, userId, roles: [] });
+const as = (userId = user.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const W = () => ({ workerId: worker.id, agentId: agent.id });
 const A = () => ({ workerId: null, agentId: agent.id });
 const NOBODY = { workerId: null, agentId: null };
@@ -195,7 +195,7 @@ describe('revision and MCP reads (#1610)', () => {
 
   it('amalit_get_node prints who created and last edited the node, and nothing when no actor was behind it', async () => {
     const lines = async (loc: string) => {
-      const mcp = createTestableMcpServer({ userId: user.id, roles: [], clientId: `user:${user.id}` });
+      const mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: [], clientId: `user:${user.id}` });
       const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
       return text.split('\n').filter((line) => line.startsWith('Created by:') || line.startsWith('Last edited by:'));
     };

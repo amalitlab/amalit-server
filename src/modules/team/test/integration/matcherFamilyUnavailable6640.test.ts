@@ -38,7 +38,7 @@ beforeEach(async () => {
     await joinHostForKey(db, key.id, hostId);
     await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId }, ctx(admin.id));
     await M.registerHost({}, { input: { appRef: app.id, label: hostId, pollIntervalSeconds: 600, workers: [{ worker: sam.id, family, worktrees: [`repo/${hostId}`] }] } },
-      { db, appId: app.id, appKeyId: key.id, roles: [] } as Context);
+      { workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] } as Context);
   }
 });
 

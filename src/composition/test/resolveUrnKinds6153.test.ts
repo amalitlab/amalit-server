@@ -28,8 +28,8 @@ const f = {} as {
   entryId: string; systemMemoryId: string;
   appId: string; appUrn: string; runId: string; workerId: string; workerSlug: string;
 };
-const asOwner = (): Context => ({ db, userId: f.owner, roles: ['READER'] });
-const asOutsider = (): Context => ({ db, userId: f.outsider, roles: ['READER'] });
+const asOwner = (): Context => ({ workerCredential: null, db, userId: f.owner, roles: ['READER'] });
+const asOutsider = (): Context => ({ workerCredential: null, db, userId: f.outsider, roles: ['READER'] });
 const anonymous = (): Context => ({ db, roles: [] } as unknown as Context);
 
 beforeAll(async () => {

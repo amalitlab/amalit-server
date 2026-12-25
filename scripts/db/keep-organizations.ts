@@ -24,9 +24,18 @@
  * take them from `plan`, which reads the rows before the wipe and the renames. The scan stays in `apply`.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
  * text, other spellings): run the search for mentions.
+ * The scan reads a removed organization's URN as a URN segment (#8342; `orgUrnPatterns` in
+ * keep-organizations/apply.ts), not as a substring as it did before, so a count carried from an older round can only
+ * fall. It gives these forms up
+ * (#8359, Xan's gate): a bare root (`company`, no `.` or `:`) inside a longer atom (`company-x`, `acme-sub`: another
+ * organization's slug may begin with it), in prose (`the company is`), after `=` (`org=company`), in single quotes or
+ * brackets (`'company'`, `[company]`) and as a whole value padded with spaces (` company `); and any removed URN
+ * percent-encoded (`hrn%3Anode%3Acompany%3Ax`). A bare root in double quotes counts, a JSON key or prose alike
+ * (`He said "company"`). The search for mentions covers what the scan gives up.
  * With `keepAgents` set (#7862), `check` refuses to run without the plan file, as only the plan names every renamed
  * URN. A moved Agent or memory becomes `<serverOrganization>:<slug>`; where that URN is taken, `renames` in input.json
  * names its new one, old URN -> new URN (#8266), and the plan lists it under `renamedByMap`.
+ * A key named twice in input.json is not an error (JSON.parse keeps the last one); `renamedByMap` shows what won (#8302).
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
  * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and

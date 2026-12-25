@@ -23,14 +23,14 @@ let outsider: { id: string };
 let alpha: Mem;
 let foreign: Mem;
 
-const asAdmin = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const asAdmin = (): AuthContext => ({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
 // A plain user with no membership anywhere: readable set is empty-ish.
-const asOutsider = (): AuthContext => ({ userId: outsider.id, roles: [], clientId: `user:${outsider.id}` });
+const asOutsider = (): AuthContext => ({ workerCredential: null, userId: outsider.id, roles: [], clientId: `user:${outsider.id}` });
 
 async function mkOrgMem(orgName: string, memName: string, adminId: string): Promise<Mem> {
   const org = await db.organization.create({ data: { id: generateId(), name: orgName, urn: orgName } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: adminId, role: 'ADMIN' } });
-  const ctx: Context = { db, roles: ['ADMIN'], userId: adminId };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: adminId };
   const created = (await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: memName }, ctx)) as {
     id: string;
   };

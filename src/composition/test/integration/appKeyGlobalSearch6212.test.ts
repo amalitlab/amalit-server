@@ -27,9 +27,9 @@ type Hit = { entityType: string; id: string; memoryId?: string | null; urn?: str
 const hasNodeHit = (hits: Hit[], m: Mem) => hits.some((h) => String(h.entityType).toLowerCase() === 'node' && h.id === probeNodeId.get(m.id) && h.memoryId === m.id);
 const hasMemoryHit = (hits: Hit[], m: Mem) => hits.some((h) => String(h.entityType).toLowerCase() === 'memory' && h.id === m.id);
 
-const userCtx = (userId: string): Context => ({ db, userId, roles: [] });
-const keyCtx = (appId: string): Context => ({ db, appId, appKeyId: generateId(), roles: ['READER'] });
-const keyClient = (appId: string) => createTestableMcpServer({ appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
+const keyCtx = (appId: string): Context => ({ workerCredential: null, db, appId, appKeyId: generateId(), roles: ['READER'] });
+const keyClient = (appId: string) => createTestableMcpServer({ workerCredential: null, appId, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appId}` });
 const makeIn = (appId: string, userId: string, memoryClass: 'personal' | 'private'): Promise<Mem> =>
   M.createMemoryInApp(null, { appRef: appId, agentRef: agent.id, memoryClass }, userCtx(userId));
 const nodeUrn = (m: Mem) => `hrn:node:${m.urn}:probe6212`;

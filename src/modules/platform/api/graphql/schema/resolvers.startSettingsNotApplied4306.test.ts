@@ -28,7 +28,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 const M = resolvers.Mutation as any;
 const T = (resolvers as any).AgentTask;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 async function refusal(p: Promise<unknown>): Promise<{ code?: string; reason?: string; message?: string }> {
   try {

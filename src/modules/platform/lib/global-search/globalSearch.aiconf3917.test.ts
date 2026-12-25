@@ -35,13 +35,13 @@ const mkUser = (n: number, roles: string[] = ['READER']) =>
 const imp = (adminOf: string, orgId: string) =>
   ({ sessionId: 's', actorUserId: u.padmin!.id, orgId, expiresAt: new Date(Date.now() + 60_000) }) as NonNullable<Context['impersonation']>;
 const ctxOf = (who: string): Context =>
-  who === 'padmin' ? { db, userId: u.padmin!.id, roles: ['ADMIN'] }
-  : who === 'anon' ? { db, roles: [] }
+  who === 'padmin' ? { workerCredential: null, db, userId: u.padmin!.id, roles: ['ADMIN'] }
+  : who === 'anon' ? { workerCredential: null, db, roles: [] }
   // An impersonated session sees into its ONE shared org and never a user-owned row (identity-scoped).
-  : who === 'impOrgAdmin' ? { db, userId: u.orgAdmin!.id, roles: [], impersonation: imp('orgAdmin', org.id) }
-  : who === 'impOtherOrg' ? { db, userId: u.orgAdmin!.id, roles: [], impersonation: imp('orgAdmin', otherOrg.id) }
-  : who === 'impAppOwner' ? { db, userId: u.appOwner!.id, roles: [], impersonation: imp('appOwner', org.id) }
-  : { db, userId: u[who]!.id, roles: ['READER'] };
+  : who === 'impOrgAdmin' ? { workerCredential: null, db, userId: u.orgAdmin!.id, roles: [], impersonation: imp('orgAdmin', org.id) }
+  : who === 'impOtherOrg' ? { workerCredential: null, db, userId: u.orgAdmin!.id, roles: [], impersonation: imp('orgAdmin', otherOrg.id) }
+  : who === 'impAppOwner' ? { workerCredential: null, db, userId: u.appOwner!.id, roles: [], impersonation: imp('appOwner', org.id) }
+  : { workerCredential: null, db, userId: u[who]!.id, roles: ['READER'] };
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -44,7 +44,7 @@ import {
   STAMP_GROUP,
 } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
-import { type Moved, scannable } from './keep-organizations/rename.js';
+import { type Moved, newUrnOf, scannable } from './keep-organizations/rename.js';
 import { type Rule, RULES } from './keep-organizations/rules.js';
 import { quoteDbIdent, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { emptyTemplate } from '../../src/shared/test/schemaTemplate.js';
@@ -687,6 +687,37 @@ describe('keep-organizations: the wipe', () => {
   });
 });
 
+/** A scratch directory with the command, a file writer, and the INPUT and SAFE files (hoisted: two describes use it, #8302). */
+function cli() {
+  const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
+  const command = (to: string, ...args: string[]) => {
+    const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: to },
+      encoding: 'utf8',
+    });
+    // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
+    if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
+    return run;
+  };
+  const file = (name: string, value: unknown) => {
+    writeFileSync(join(dir, name), JSON.stringify(value));
+    return join(dir, name);
+  };
+  const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
+  return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
+}
+
+// #8302 item 8: one formula for where a URN goes; a URN with no owner part refuses (`slice(-1)` kept its last character).
+describe('newUrnOf', () => {
+  it('keeps the part from the first colon, and refuses a URN with no owner part', () => {
+    expect(newUrnOf('gone.test:top:sub', 'client.test')).toBe('client.test:top:sub');
+    for (const bad of ['nocolon', ':x', ''])
+      expect(() => newUrnOf(bad, 'client.test')).toThrow('the URN has no owner part to rename');
+    expect(() => newUrnOf('gone.test:', 'client.test')).toThrow('the URN has nothing after its owner part to rename');
+  });
+});
+
 /**
  * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
  * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
@@ -909,6 +940,69 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:agent': 'client.test:top-base' } }, SAFE),
       ).rejects.toThrow('agent gone.test:agent and agent gone.test:top would both become client.test:top-base');
     });
+
+    // #8302 items 4 and 5.
+    it('refuses two keys that name one new URN in different letter case, and a mapped URN another moved row would take by default', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      await expect(
+        plan(url, { ...SHARED, renames: { 'gone.test:top': 'client.test:Top-Base', 'gone.test:agent-sys': 'client.test:top-base' } }, SAFE),
+      ).rejects.toThrow(/agent gone\.test:top and memory gone\.test:agent-sys would both become client\.test:(Top-Base|top-base)|memory gone\.test:agent-sys and agent gone\.test:top would both become client\.test:(Top-Base|top-base)/i);
+      // gone.test:agent moves to client.test:agent unless named; naming gone.test:top there makes the two clash.
+      await expect(plan(url, { ...SHARED, renames: { ...MAP, 'gone.test:top': 'client.test:agent' } }, SAFE)).rejects.toThrow(
+        'agent gone.test:agent and agent gone.test:top would both become client.test:agent',
+      );
+    });
+
+    it('refuses two moved rows that share one old URN, since a key could name only one of them (#8302 item 3)', async () => {
+      // The Agent's own system memory takes the Agent's URN in another letter case: both move, and a key names either.
+      await seed(`${TOP}; ${CHILD};
+        INSERT INTO memories (id, name, urn, class, organization_id, updated_at) VALUES ('s-dup', 'd', 'GONE.TEST:top', 'system', 'gone', now());
+        UPDATE agents SET system_memory_id = 's-dup' WHERE id = 'gone-top'`);
+      await expect(plan(url, MAPPED, SAFE)).rejects.toThrow(
+        /moves rows the renames map could not tell apart[^\n]*:\n.*(agent gone\.test:top and memory GONE\.TEST:top|memory GONE\.TEST:top and agent gone\.test:top) share one old URN/,
+      );
+    });
+
+    it('check refuses a plan file whose mapped new URN was edited; an edit to renamedByMap alone changes nothing (#8302 item 1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, file, safe, done } = cli();
+      try {
+        const p = JSON.parse(JSON.stringify(await plan(url, MAPPED, SAFE)));
+        const input = file('mapped.json', MAPPED);
+        const mappedRow = (row: { old: string }) => row.old === 'gone.test:top';
+        const editedNew = { ...p, moved: p.moved.map((m: Moved) => (mappedRow(m) ? { ...m, new: 'client.test:top-edited' } : m)) };
+        const refused = command(url, 'check', input, safe, file('edited.json', editedNew));
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('moved was edited: make the plan again');
+        // renamedByMap is information only: check answers an edit to that list alone exactly as it answers the plan as written.
+        const asWritten = command(url, 'check', input, safe, file('written.json', p));
+        const listOnly = command(url, 'check', input, safe, file('listonly.json', { ...p, renamedByMap: ['agent gone.test:top -> client.test:other'] }));
+        expect(listOnly.stderr).not.toContain('was edited');
+        expect([listOnly.status, listOnly.stderr]).toEqual([asWritten.status, asWritten.stderr]);
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
+
+    it('a key named twice in input.json is not an error: the last one wins, and renamedByMap shows the result (#8302 item 5)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const { command, dir, safe, done } = cli();
+      try {
+        const doubled = join(dir, 'doubled.json');
+        const text = JSON.stringify(MAPPED).replace(
+          '"gone.test:top":"client.test:top-base"',
+          '"gone.test:top":"client.test:top-old","gone.test:top":"client.test:top-base"',
+        );
+        expect(text).toContain('top-old');
+        writeFileSync(doubled, text);
+        const out = join(dir, 'doubled-plan.json');
+        const run = command(url, 'plan', doubled, safe, out);
+        expect(run.status).toBe(0);
+        expect(JSON.parse(readFileSync(out, 'utf8')).renamedByMap).toContain('agent gone.test:top -> client.test:top-base');
+      } finally {
+        done();
+      }
+    }, CLI_TIMEOUT);
   });
 
   it('refuses a new URN that an Agent, memory, App or kept alias holds already, naming both', async () => {
@@ -1079,6 +1173,29 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`,
       ),
     ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
+    // #8302 item 6: after the run no vector names a moved URN, and check says so; a passage that does again is reported.
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+    await sql(
+      url,
+      `INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text)
+       VALUES ('v-back', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys')`,
+    );
+    expect(await checked(url, SHARED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([
+      expect.stringContaining('node_embeddings.chunk_text'),
+    ]);
+  });
+  // #8302 item 7: the only hit is a stale passage, so no node is rewritten; the node is still embedded again.
+  it('a stale passage alone, with no node rewritten, still drops its node\'s vectors and asks for new ones', async () => {
+    await seed(`${TOP};
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-only', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-only2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([2, { before: 2, keep: 0 }]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    expect(
+      await sql(url, `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending FROM nodes WHERE id = 'n-s-child'`),
+    ).toEqual([{ rev_seq: 1, pending: true }]);
   });
   it('keeps the vector of an encrypted memory: it holds no passage, so nothing names a moved URN (#8266 acceptance 7)', async () => {
     await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
@@ -1490,25 +1607,6 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
   /** The command as a process, with a directory of its own for its files; each spawn starts `tsx`, so use few. */
-  function cli() {
-    const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) => {
-      const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
-        cwd: ROOT,
-        env: { ...process.env, DATABASE_URL: to },
-        encoding: 'utf8',
-      });
-      // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
-      if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
-      return run;
-    };
-    const file = (name: string, value: unknown) => {
-      writeFileSync(join(dir, name), JSON.stringify(value));
-      return join(dir, name);
-    };
-    const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
-    return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
-  }
   it('the command checks its files, and hides the text of a database error', () => {
     const { dir, command, file, good, safe, done } = cli();
     try {
@@ -2371,18 +2469,23 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
   describe('a removed organization URN is matched as a URN segment, not as a substring (#8342)', () => {
     const HITS = ['hrn:node:company:x:y', 'company:mem', 'see company:mem here', 'https://company/x', 'a@company',
       'company', 'hrn:org:company', 'x/company', 'see hrn:org:company.', 'x/company. Next',
-      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}'];
+      'a@company.', 'company.', '{"org":"company"}', '{"org":"company."}',
+      // A JSON key, and a bare root in double quotes in prose: the whole-JSON-string arm (#8359 item 9, an accepted
+      // over-hit).
+      '{"company":"x"}', 'He said "company"'];
     const MISSES = ['company.example', 'accompany', 'company-x', 'companyname', 'the company is', 'company, Inc.',
       'Company:mem', 'a_company:mem', 'https://company.example/x', 'x.company:mem',
       'the company.', 'x/company.example',
-      '{"org":"company-x"}', 'said "the company"'];
+      '{"org":"company-x"}', 'said "the company"',
+      // Given up in the header of keep-organizations.ts (#8359 items 2, 5 and 6, Xan's gate).
+      'acme-sub', 'company/x', 'org=company', "'company'", '[company]', ' company ', 'hrn%3Anode%3Acompany%3Ax'];
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
     const q = (v: string) => v.replace(/'/g, "''");
     // One value in a text column, a text[] element and a JSON string of a kept row, each read by the scan.
     const seed = (v: string) =>
       sql(
         url,
-        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}';
+        `UPDATE agent_schedules SET entry_node_urn = '${q(v)}' WHERE id = 'sch';
         UPDATE agents SET surfaces = ARRAY['web', '${q(v)}'], chat_turn_limits = jsonb_build_object('v', '${q(v)}')
           WHERE id = 'child'`,
       );
@@ -2390,6 +2493,18 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     const hits = (found: string[]) =>
       found.map((f) => f.match(/^(\S+) holds a removed organization's value: (\d+)/)).filter(Boolean)
         .map((m) => `${m![1]}:${m![2]}`).sort();
+    // The scan of a cut copy for these removed values, by name rather than as `checked`'s seven arguments (#8359
+    // item 5).
+    type Removed = NonNullable<Parameters<typeof check>[5]>;
+    const scan = async (removed: Removed) =>
+      hits(await checked(url, INPUT, SAFE, broken, undefined, removed, []));
+    /** Each value seeded on its own: 1 is a hit in all three columns, 0 in none. */
+    const expectHits = async (removed: Removed, cases: readonly (readonly [string, 0 | 1])[]) => {
+      for (const [v, n] of cases) {
+        await seed(v);
+        expect(await scan(removed), v).toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
+      }
+    };
 
     it('each hit form is found in text, text[] and jsonb; each other form in none', async () => {
       const p = await cut();
@@ -2413,19 +2528,59 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
         ['x.gone.test', 1], ['a.b.gone.test', 1], ['srv.gone.test', 1], ['a@mail.gone.test', 1],
         ['https://srv.gone.test/x', 1],
         ['gone.testing:mem', 0], ['notgone.test:mem', 0], ['notgone.test', 0], ['gone.test.example', 0],
-        ['gone.test..x', 0]] as const) {
+        // The `.` of a removed URN is escaped, not a wildcard (#8359 item 7).
+        ['gone.test..x', 0], ['goneXtest:mem', 0], ['goneXtest', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, p.removed, [])), v)
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
       }
       // A removed URN that holds colons itself (a former form): any segment bound counts, prose included.
       const removed = { ...p.removed, urns: ['hrn:org:company'] };
+      // With no `.` in it, a `.` on its left is not a bound (#8359 item 11).
       for (const [v, n] of [['see hrn:org:company now', 1], ['hrn:org:company:mem', 1], ['hrn:org:companyx', 0],
-        ['xhrn:org:company', 0]] as const) {
+        ['xhrn:org:company', 0], ['x.hrn:org:company', 0]] as const) {
         await seed(v);
         expect(hits(await checked(url, INPUT, SAFE, broken, undefined, removed, [])), v)
           .toEqual(n ? COLUMNS.map((c) => `${c}:1`) : []);
       }
+    });
+
+    it('a colon-form URN with a dotted root takes the dotted bound; a mixed list keeps both bounds (#8359)', async () => {
+      await cut();
+      // `u.includes('.')` reads the whole URN: the safe side, kept on purpose (Xan's gate on #8359 item 12).
+      await expectHits({ ids: [], urns: ['hrn:org:acme.corp'], handles: [] }, [
+        ['x.hrn:org:acme.corp', 1], ['see hrn:org:acme.corp now', 1], ['xhrn:org:acme.corp', 0],
+        ['hrn:org:acme.corpx', 0],
+      ]);
+      // One removed list with a dotted root and a colon-only former URN: each keeps its own left bound.
+      await expectHits({ ids: [], urns: ['gone.test', 'hrn:org:company'], handles: [] }, [
+        ['srv.gone.test', 1], ['see hrn:org:company now', 1], ['x.hrn:org:company', 0], ['notgone.test', 0],
+      ]);
+    });
+
+    it('a removed list longer than one chunk of 300 is read in full, in each list (#8359 items 5, 8, 11)', async () => {
+      await cut();
+      const n300 = (f: (i: number) => string) => Array.from({ length: 300 }, (_, i) => f(i));
+      // 301 of each kind: the last of the first chunk (299) and the first of the second (the 301st) must both be read.
+      const removed = {
+        ids: [],
+        urns: [...n300((i) => `bare${i}`), 'barelast', ...n300((i) => `dom${i}.test`), 'gone.test',
+          ...n300((i) => `hrn:org:col${i}`), 'hrn:org:collast'],
+        handles: [],
+      };
+      await expectHits(removed, [
+        ['bare299:mem', 1], ['barelast:mem', 1], ['srv.dom299.test', 1], ['srv.gone.test', 1],
+        ['see hrn:org:col299 now', 1], ['see hrn:org:collast now', 1], ['bare300:mem', 0],
+      ]);
+    });
+
+    // #8359 item 3: an empty URN builds `()` patterns that match every value, so every kept row would count as a hit.
+    // `organizations.urn` cannot hold one today; the scan refuses it loudly instead of reading the copy.
+    it('an empty removed URN is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
+      ).rejects.toThrow('an empty URN');
     });
   });
 });

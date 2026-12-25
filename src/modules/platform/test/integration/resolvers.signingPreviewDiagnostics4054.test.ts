@@ -16,7 +16,7 @@ const api = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => api.stop());
 const Q = resolvers.Query!;
 let orgId: string, authorRoot: string, servingRoot: string, appId: string, agentId: string, workerId: string, adminId: string, memberId: string;
-const context = (userId = adminId): Context => ({ db, userId, roles: [] });
+const context = (userId = adminId): Context => ({ workerCredential: null, db, userId, roles: [] });
 const preview = (ctx = context()) => Q.orgBootPromptSigningPreview!({}, { orgRef: orgId }, ctx) as Promise<any>;
 
 beforeEach(async () => {

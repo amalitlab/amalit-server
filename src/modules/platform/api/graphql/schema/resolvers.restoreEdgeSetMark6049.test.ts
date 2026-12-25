@@ -26,7 +26,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Restore marks', urn: 'restore-6049.example' } });
   const user = await db.user.create({ data: { handle: 'restore-6049-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  context = { db, userId: user.id, roles: ['ADMIN'] };
+  context = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Restore marks', visibility: 'PERSONAL' }, context);
   agentId = agent.id;
   memoryId = agent.systemMemoryId!;

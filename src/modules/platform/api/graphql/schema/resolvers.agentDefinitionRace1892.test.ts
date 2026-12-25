@@ -93,9 +93,9 @@ let privateMem: { id: string };
 let engineer: { id: string; mem: string; memUrn: string };
 let backend: { id: string; mem: string; memUrn: string };
 const ids: Record<string, string> = {};
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 const mcp = (params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('amalit_agent_tasks', params);
+  createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('amalit_agent_tasks', params);
 const listed = async () => ((await Q.agentTaskList({}, { ref: backend.id }, ctx())) as Array<{ node: { id: string } }>).map((t) => t.node.id);
 
 async function agent(slug: string, baseId?: string) {
@@ -277,7 +277,7 @@ describe('#1941: an inherited INVOLVED process, on the version served', () => {
     ((await Q.agentProcessList({}, { ref: backend.id }, ctx())) as Array<{ node: { id: string }; kind: string }>)
       .filter((p) => p.kind === 'INVOLVED').map((p) => p.node.id);
   const mcpProcesses = () =>
-    createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` })
+    createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` })
       .callToolText('amalit_agent_processes', { agentRef: backend.id });
   const toBootPrompt = async () => { await db.node.update({ where: { id: ids.engRelease }, data: { role: 'boot-prompt' } }); };
 

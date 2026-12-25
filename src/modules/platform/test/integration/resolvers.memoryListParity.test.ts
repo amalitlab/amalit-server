@@ -68,7 +68,7 @@ beforeEach(async () => {
 
 describe('#1626 record/list parity', () => {
   it.each(['reader', 'contributor', 'appMember', 'holder', 'admin', 'groupMember', 'platformAdmin'])('%s receives only readable records, with positive controls', async name => {
-    const ctx: Context = { db, userId: users[name], roles: name === 'platformAdmin' ? ['ADMIN'] : ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: users[name], roles: name === 'platformAdmin' ? ['ADMIN'] : ['READER'] };
     const candidates = Object.values(rows);
     const pointVerdicts = await Promise.all(candidates.map(row => canReadMemoryRecord(ctx, row)));
     expect((await filterReadableMemoryRecords(ctx, candidates)).map(row => row.id)).toEqual(
@@ -122,16 +122,16 @@ describe('#1626 record/list parity', () => {
   });
 
   it('gates Organization.memories when the parent was not eagerly loaded', async () => {
-    const ctx: Context = { db, userId: users.reader, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: users.reader, roles: ['READER'] };
     const result = await resolvers.Organization.memories({ id: orgId }, {}, ctx);
     expect(result.map(row => row.id)).toEqual([rows.knowledge.id]);
   });
 
   it('an agent attachment cannot list a worker record to an App member', async () => {
-    const ctx: Context = { db, userId: users.appMember, appId, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: users.appMember, appId, roles: ['READER'] };
     const result = await query('{ memories { total items { id } } }', ctx);
     expect(result.memories).toEqual({ total: 1, items: [{ id: rows.knowledge.id }] });
-    const manager: Context = { db, userId: users.admin, appId, roles: ['READER'] };
+    const manager: Context = { workerCredential: null, db, userId: users.admin, appId, roles: ['READER'] };
     const allowed = await query('{ memories { items { id } } }', manager);
     expect(allowed.memories.items.map((row: { id: string }) => row.id)).toContain(rows.worker.id);
   });
@@ -147,8 +147,8 @@ describe('#1626 record/list parity', () => {
     const external = await db.user.create({ data: { handle: 'list-external', roles: ['READER'] } });
     await db.appMember.create({ data: { appId: otherApp.id, userId: external.id, role: 'reader' } });
     const nonMemberAdmin = await db.user.create({ data: { handle: 'list-non-member-admin', roles: ['ADMIN'] } });
-    const memberAdminCtx: Context = { db, userId: users.platformAdmin, roles: ['ADMIN'] };
-    const nonMemberCtx: Context = { db, userId: nonMemberAdmin.id, roles: ['ADMIN'] };
+    const memberAdminCtx: Context = { workerCredential: null, db, userId: users.platformAdmin, roles: ['ADMIN'] };
+    const nonMemberCtx: Context = { workerCredential: null, db, userId: nonMemberAdmin.id, roles: ['ADMIN'] };
     for (const ctx of [memberAdminCtx, nonMemberCtx]) {
       const result = await query('{ memories { items { id } } }', ctx);
       const ids = result.memories.items.map((row: { id: string }) => row.id);
@@ -163,13 +163,13 @@ describe('#1626 record/list parity', () => {
       expect(await canReadMemoryRecord(ctx, rows.personal)).toBe(false);
       expect(await canReadMemoryRecord(ctx, rows.private)).toBe(false);
     }
-    const externalCtx: Context = { db, userId: external.id, roles: ['READER'] };
+    const externalCtx: Context = { workerCredential: null, db, userId: external.id, roles: ['READER'] };
     const result = await query('{ memories { total items { id } } }', externalCtx);
     expect(result.memories).toEqual({ total: 1, items: [{ id: team.id }] });
     // An API-invalid app subscription is not a list grant, even when the
     // recipient is a member of its subscribing org.
     await db.memorySubscription.create({ data: { memoryId: worker.id, organizationId: orgId, role: 'READER' } });
-    const subscribed = await query('{ memories { items { id } } }', { db, userId: users.reader, roles: ['READER'] });
+    const subscribed = await query('{ memories { items { id } } }', { workerCredential: null, db, userId: users.reader, roles: ['READER'] });
     expect(subscribed.memories.items.map((row: { id: string }) => row.id)).not.toContain(worker.id);
     // The new AppMember scope cannot widen an explicitly selected org.
     const scoped = await query(`{ memories(orgRef: "${orgId}") { total items { id } } }`, externalCtx);
@@ -184,7 +184,7 @@ describe('#1626 record/list parity', () => {
     const memberPoint = vi.spyOn(db.orgMember, 'findFirst');
     const memoryPoint = vi.spyOn(db.memory, 'findUnique');
     try {
-      const result = await resolvers.Organization.memories({ id: orgId }, {}, { db, userId: users.reader, roles: ['READER'] });
+      const result = await resolvers.Organization.memories({ id: orgId }, {}, { workerCredential: null, db, userId: users.reader, roles: ['READER'] });
       expect(result).toHaveLength(6);
       expect(memberPoint).not.toHaveBeenCalled();
       expect(memoryPoint).not.toHaveBeenCalled();
@@ -195,7 +195,7 @@ describe('#1626 record/list parity', () => {
   });
 
   it('a completed list batch cannot authorize a later list after membership revocation', async () => {
-    const ctx: Context = { db, userId: users.groupMember, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: users.groupMember, roles: ['READER'] };
     expect((await resolvers.Organization.memories({ id: orgId }, {}, ctx)).map(row => row.id).sort()).toEqual([rows.knowledge.id, rows.group.id].sort());
     await db.memoryMember.delete({ where: { memoryId_userId: { memoryId: rows.group.id, userId: users.groupMember } } });
     await db.orgMember.updateMany({ where: { organizationId: orgId, userId: users.groupMember }, data: { deletedAt: new Date() } });

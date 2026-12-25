@@ -3,7 +3,7 @@
 // runs the load generator inside the app container, never on the shared host. Real run.sh, synthetic
 // boundary adapters (fake git/incus/node on PATH) — the runner2619 pattern; no stack or container.
 import { test, expect, vi } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -16,31 +16,8 @@ const RUN_CAP_MS = 20_000;
 // here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test's `5 * RUN_CAP_MS`).
 vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
 
-// #8339: one bounded run of a command. The command runs in its own process group, with its output in files rather
-// than pipes; at the cap the whole group gets SIGKILL (a child that ignores TERM, or a grandchild, cannot outlive it),
-// and the group is killed again when the command exits, so nothing it started is left to hold the shard. spawnSync's
-// own timeout stays as the outer backstop. Returns what spawnSync did, plus timedOut.
-const GROUP_RUNNER = `
-const { spawn } = require('node:child_process');
-const { openSync, writeFileSync } = require('node:fs');
-const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
-const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
-let timedOut = false;
-const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
-const t = setTimeout(() => { timedOut = true; writeFileSync(outFile + '.timedout', '1'); killGroup(); }, Number(capMs));
-// The outer spawnSync backstop signals this runner, not the workload: take the group down with it.
-for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { writeFileSync(outFile + '.timedout', '1'); killGroup(); process.exit(124); });
-c.on('error', () => { clearTimeout(t); process.exit(127); });
-c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); process.exit(code ?? (signal ? 128 : 1)); });
-`;
-function boundedRun(cmd, args, { env, capMs = RUN_CAP_MS, dir }) {
-  // run.out and run.err are overwritten by each run and read straight after it; the .timedout marker says the cap fired, out of band of the exit status.
-  const outFile = join(dir, 'run.out'), errFile = join(dir, 'run.err');
-  rmSync(outFile + '.timedout', { force: true });
-  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, String(capMs), outFile, errFile, cmd, ...args], { env, stdio: 'ignore', timeout: capMs + 10_000 });
-  const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
-  return { status: r.status, stdout: read(outFile), stderr: read(errFile), timedOut: existsSync(outFile + '.timedout') || r.signal !== null };
-}
+// #8339 / #8353: one bounded run of a command, shared by every diagnose test (see boundedRun.mjs).
+import { boundedRun } from './boundedRun.mjs';
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
 function fixture(mode) {
@@ -108,7 +85,7 @@ esac\n`, { mode: 0o755 });
     TMPDIR: dir, XDG_STATE_HOME: join(dir, 'state'), DIAG_OUT: join(dir, 'samples'), DIAG_IDLE_S: '0.01', DIAG_SETTLE_S: '0.01', E2E_BACKEND: 'incus',
     DIAG_SESSION_CAP: mode === 'range' ? '1001' : '100', DIAG_PROBE_N: '7' };
   const args = [join(here, 'run.sh'), 'fixture', '41001', '41002', 'held', '1'];
-  return { dir, env, args, run: (opts = {}) => boundedRun('bash', args, { env, dir, ...opts }), clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, env, args, run: (opts = {}) => boundedRun('bash', args, { env, dir, capMs: RUN_CAP_MS, ...opts }), clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('a requested cap is baked into the staged compose as a literal and reaches the run record', () => {
@@ -389,7 +366,7 @@ test('a hung child that ignores TERM fails its run at the cap and leaves no proc
     expect(r.status).not.toBe(0);
     // Both the shim shell and its grandchild sleep must be gone.
     const pids = ['hang.pid', 'hang.sleep.pid'].map((n) => Number(readFileSync(join(f.dir, n), 'utf8')));
-    for (let i = 0; i < 20 && pids.some(alive); i++) spawnSync('/bin/sleep', ['0.1']);
+    for (let i = 0; i < 20 && pids.some(alive); i++) boundedSpawnSync('/bin/sleep', ['0.1']);
     expect(pids.map(alive)).toEqual([false, false]);
   } finally {
     f.clean();

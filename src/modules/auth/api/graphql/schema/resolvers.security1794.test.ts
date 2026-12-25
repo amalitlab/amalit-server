@@ -9,7 +9,7 @@ beforeEach(async () => { await cleanDb(db); });
 describe('restricted #1794 profile boundary', () => {
   it.each([null, 'current@security1794.test'])('refuses a new address without changing any profile field (existing %s)', async email => {
     const user = await db.user.create({ data: { handle: 'security1794-user', name: 'Original', email, roles: ['READER'] } });
-    const ctx: Context = { db, userId: user.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
     await expect(resolvers.Mutation.updateMyProfile({}, { email: 'other@security1794.test', name: 'Changed', handle: 'changed-name' }, ctx))
       .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     const saved = await db.user.findUniqueOrThrow({ where: { id: user.id } });

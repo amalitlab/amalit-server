@@ -160,9 +160,9 @@ let adminUser: { id: string };
 let readerUser: { id: string };
 let knowledgeMemory: { id: string; urn: string };
 
-const adminCtx = (): Context => ({ db, userId: adminUser.id, roles: ['READER'] });
-const readerCtx = (): Context => ({ db, userId: readerUser.id, roles: ['READER'] });
-const userCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const adminCtx = (): Context => ({ workerCredential: null, db, userId: adminUser.id, roles: ['READER'] });
+const readerCtx = (): Context => ({ workerCredential: null, db, userId: readerUser.id, roles: ['READER'] });
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -221,7 +221,7 @@ describe('#4142 S6 chunk B — memory writes', () => {
     // two refusal texts below are pinned byte-for-byte because clients and
     // the MCP tool surface them.
     const anonymous = await ask(
-      { db, roles: [] },
+      { workerCredential: null, db, roles: [] },
       `mutation { createMemory(name: "anon", memoryClass: personal) { id } }`,
     );
     expect(anonymous.error?.extensions.code).toBe('UNAUTHENTICATED');
@@ -401,7 +401,7 @@ describe('#4142 S6 chunk B — memory writes', () => {
       const out = await resolvers.Mutation.linkMemoryToUser(
         {},
         { memoryRef: byUrn ? memory.urn : memory.id, externalUserId: `ext-${generateId()}` },
-        { db, appId: app.id, roles: [] } as Context,
+        { workerCredential: null, db, appId: app.id, roles: [] } as Context,
       );
       // The plaintext promotion rewrites the anon URN to the registered form
       // and stamps created_by; the App-scoped userId column stays NULL.
@@ -420,7 +420,7 @@ describe('#4142 S6 chunk C — org mutations', () => {
     db.organization.create({ data: { id: generateId(), name: `s6-del-${generateId()}`, urn: `s6-del-${generateId()}` } });
 
   it('deleteOrganization accepts ref as PK and as URN', async () => {
-    const platformAdmin: Context = { db, roles: ['ADMIN'] };
+    const platformAdmin: Context = { workerCredential: null, db, roles: ['ADMIN'] };
     for (const byUrn of [false, true]) {
       const victim = await throwawayOrg();
       const a = await ask(platformAdmin, `mutation($ref: ID!) { deleteOrganization(ref: $ref) }`, {
@@ -650,7 +650,7 @@ describe('#4142 S6 chunk E — joinApp / leaveApp', () => {
     const session = await db.session.create({
       data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: adminUser.id, tool: 'vitest' },
     });
-    const workerCtx: Context = { db, userId: adminUser.id, roles: ['READER'], sessionId: session.id };
+    const workerCtx: Context = { workerCredential: null, db, userId: adminUser.id, roles: ['READER'], sessionId: session.id };
 
     // Bound worker without a grant or instruction: refused, membership kept.
     const refused = await ask(workerCtx, `mutation($ref: ID!) { leaveApp(appRef: $ref) { appId } }`, { ref: app.urn });
@@ -911,11 +911,11 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
     // Subscription family: a non-ADMIN caller on a PUBLIC memory — the gate
     // is requireOrgRole, whose text names no input.
     ['createMemorySubscription (org gate)', `mutation($m: ID!, $o: ID!) { createMemorySubscription(memoryRef: $m, orgRef: $o, role: READER) { role } }`,
-      () => ({ ctx: { db, userId: readerUser.id, roles: [] } as Context, pk: { m: publicMemory.id, o: subscriberOrg.id }, urn: { m: publicMemory.urn, o: subscriberOrg.urn } })],
+      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { m: publicMemory.id, o: subscriberOrg.id }, urn: { m: publicMemory.urn, o: subscriberOrg.urn } })],
     // App-member family: an unrelated caller removing someone else (self-removal
     // is legitimately allowed, so the caller must differ from the target).
     ['removeAppMember (app gate)', `mutation($a: ID!, $u: ID!) { removeAppMember(appRef: $a, userRef: $u) }`,
-      () => ({ ctx: { db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUser } })],
+      () => ({ ctx: { workerCredential: null, db, userId: readerUser.id, roles: [] } as Context, pk: { a: app.id, u: targetUser }, urn: { a: app.urn, u: targetUser } })],
     // Org-member family: a non-admin caller.
     ['addOrgMember (org gate)', `mutation($o: ID!, $u: ID!) { addOrgMember(orgRef: $o, userRef: $u, role: CONTRIBUTOR) { id } }`,
       () => ({ ctx: readerCtx(), pk: { o: org.id, u: targetUser }, urn: { o: org.urn, u: targetUser } })],
@@ -943,7 +943,7 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
 
   it('removeAppMember: an unrelated caller gets one FORBIDDEN for an existing and a missing target (self-only miss-to-Forbidden)', async () => {
     const query = `mutation($a: ID!, $u: ID!) { removeAppMember(appRef: $a, userRef: $u) }`;
-    const unrelated = (): Context => ({ db, userId: readerUser.id, roles: [] });
+    const unrelated = (): Context => ({ workerCredential: null, db, userId: readerUser.id, roles: [] });
     const existing = await refusal(ask(unrelated(), query, { a: app.id, u: targetUser }));
     const missing = await refusal(ask(unrelated(), query, { a: app.id, u: `ghost-${generateId()}` }));
     expect(existing.code).toBe('FORBIDDEN');
@@ -957,7 +957,7 @@ describe('#4142 S6 chunk F — required survivor refs', () => {
 
 describe('#4142 S6 — MCP amalit_create_memory', () => {
   it('maps its org input onto createMemory(orgRef) and emits the same prose', async () => {
-    const auth: AuthContext = { userId: adminUser.id, roles: [], clientId: `user:${adminUser.id}` };
+    const auth: AuthContext = { workerCredential: null, userId: adminUser.id, roles: [], clientId: `user:${adminUser.id}` };
     const text = await createTestableMcpServer(auth).callToolText('amalit_create_memory', {
       name: 's6-mcp-memory', class: 'knowledge', org: org.urn,
     });

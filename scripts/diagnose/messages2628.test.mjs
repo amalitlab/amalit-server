@@ -7,14 +7,14 @@
 // or age, no advice to remove unverified foreign state, no new cleanup authority.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./cleanup.sh', import.meta.url));
-const sh = (body, dir) => spawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${body}`], { encoding: 'utf8', cwd: dir });
+const sh = (body, dir) => boundedSpawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${body}`], { cwd: dir });
 const scratch = (prefix) => mkdtempSync(join(tmpdir(), prefix));
 const withDir = (prefix, fn) => { const dir = scratch(prefix); try { return fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); } };
 
@@ -89,7 +89,7 @@ const downRun = (setup) => withDir('diag-2628-down-', (dir) => {
     + `DIAG_STATE="$state"; DIAG_PROJECT="$project"; DIAG_LOCK="$state.diagnose-lock"; `
     + `${setup}; `
     + `${runShDown()}\ntrap down EXIT\nfalse`;
-  const r = spawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${stubs}`], { encoding: 'utf8', cwd: dir });
+  const r = boundedSpawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${stubs}`], { cwd: dir });
   return { ...r, dir, ran: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
 });
 /** This run's own reservation, so stack_owned gets as far as the state checks. */

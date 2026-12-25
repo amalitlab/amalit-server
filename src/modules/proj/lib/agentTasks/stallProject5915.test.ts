@@ -31,7 +31,7 @@ const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm.length === 5 ? `${hhm
 const MINUTE = 60_000;
 
 function ctx(userId?: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {

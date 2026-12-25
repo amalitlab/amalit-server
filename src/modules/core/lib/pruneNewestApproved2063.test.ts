@@ -9,7 +9,7 @@ import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 let userId: string;
 let memoryId: string;
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 const edit = (id: string, input: Record<string, unknown>) => resolvers.Mutation.updateNode(null, { input: { ref: id, ...input } }, ctx());
 beforeEach(async () => {
   await cleanDb(db);

@@ -68,7 +68,7 @@ describe('removing an org member ends their owner role on the organization\'s Ap
     await seed(appA, person, 'owner');
     await expect(remove(person)).resolves.toBe(true);
     expect(await db.appMember.count({ where: { appId: appA } })).toBe(0);
-    expect(await managesApp({ db, userId: admin, roles: ['READER'] }, { id: appA, organizationId: orgId, ownerUserId: null })).toBe(true);
+    expect(await managesApp({ workerCredential: null, db, userId: admin, roles: ['READER'] }, { id: appA, organizationId: orgId, ownerUserId: null })).toBe(true);
   });
 
   it('row 3: an administrator removes THEMSELF: the same holds', async () => {

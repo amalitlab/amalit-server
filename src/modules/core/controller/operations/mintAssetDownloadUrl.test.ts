@@ -90,7 +90,7 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset();
     const result = await mintAssetDownloadUrl(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId },
     );
     expect(result.url).toBe('https://r2.example/presigned-get');
@@ -104,7 +104,7 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset();
     const result = await mintAssetDownloadUrl(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId, ttlSeconds: 99999 }, // way over max
     );
     // Max is 1 hour
@@ -114,14 +114,14 @@ describe('mintAssetDownloadUrl', () => {
   it('rejects PENDING assets with SCAN_PENDING', async () => {
     await seedAsset({ scanStatus: 'PENDING' });
     await expect(
-      mintAssetDownloadUrl(db, { userId: user.id }, { assetId }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId }),
     ).rejects.toMatchObject({ code: 'SCAN_PENDING' });
   });
 
   it('rejects BLOCKED assets with SCAN_BLOCKED', async () => {
     await seedAsset({ scanStatus: 'BLOCKED' });
     await expect(
-      mintAssetDownloadUrl(db, { userId: user.id }, { assetId }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId }),
     ).rejects.toMatchObject({ code: 'SCAN_BLOCKED' });
   });
 
@@ -131,7 +131,7 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset({ uploadedBy: otherUser.id });
     const result = await mintAssetDownloadUrl(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId },
     );
     expect(result.url).toBe('https://r2.example/presigned-get');
@@ -144,7 +144,7 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset({ uploadedBy: null });
     const result = await mintAssetDownloadUrl(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId },
     );
     expect(result.url).toBe('https://r2.example/presigned-get');
@@ -155,7 +155,7 @@ describe('mintAssetDownloadUrl', () => {
     // otherUser is not an org member, so the ORGANIZATION-visible
     // memory is unreadable to them.
     await expect(
-      mintAssetDownloadUrl(db, { userId: otherUser.id }, { assetId }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: otherUser.id }, { assetId }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
@@ -166,12 +166,12 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset();
     const unreadable = await mintAssetDownloadUrl(
       db,
-      { userId: otherUser.id },
+      { workerCredential: null, userId: otherUser.id },
       { assetId },
     ).catch((e) => e);
     const unknown = await mintAssetDownloadUrl(
       db,
-      { userId: otherUser.id },
+      { workerCredential: null, userId: otherUser.id },
       { assetId: 'nope' },
     ).catch((e) => e);
     expect(unreadable.code).toBe(unknown.code);
@@ -181,13 +181,13 @@ describe('mintAssetDownloadUrl', () => {
   it('rejects soft-deleted assets with NOT_FOUND', async () => {
     await seedAsset({ deletedAt: new Date() });
     await expect(
-      mintAssetDownloadUrl(db, { userId: user.id }, { assetId }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('rejects unknown asset ids with NOT_FOUND', async () => {
     await expect(
-      mintAssetDownloadUrl(db, { userId: user.id }, { assetId: 'nope' }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId: 'nope' }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
@@ -204,7 +204,7 @@ describe('mintAssetDownloadUrl', () => {
     const enc = encryptStorageKeyForMemory(plainKey, { isEncrypted: true }, key);
     await seedAsset({ storageKey: enc });
 
-    await mintAssetDownloadUrl(db, { userId: user.id }, { assetId });
+    await mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId });
 
     expect(mintGetUrlMock).toHaveBeenCalledWith(
       expect.objectContaining({ key: plainKey }),
@@ -227,7 +227,7 @@ describe('mintAssetDownloadUrl', () => {
     await seedAsset({ storageKey: enc });
 
     await expect(
-      mintAssetDownloadUrl(db, { userId: user.id }, { assetId }),
+      mintAssetDownloadUrl(db, { workerCredential: null, userId: user.id }, { assetId }),
     ).rejects.toMatchObject({ code: 'MEMORY_ENCRYPTED_NO_KEY' });
   });
 });

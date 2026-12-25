@@ -156,7 +156,7 @@ it('App-key routers see only readable guidance through the real schema', async (
   await db.tickerSubscription.create({ data: { tickerId: t.id, workerId: teamWorker.id } });
   const key = await db.appKey.create({ data: { appId: f.app.id, label: 'Router', keyHash: 'synthetic2733', keyPreview: 'test' } });
   await db.appKeyScope.create({ data: { id: generateId(), appKeyId: key.id, scope: 'attention:deliver', grantedByUserId: f.admin.id } });
-  const c = { db, roles: [], appId: f.app.id, appKeyId: key.id } as Context;
+  const c = { workerCredential: null, db, roles: [], appId: f.app.id, appKeyId: key.id } as Context;
   const query = 'query($app: String!) { dueWakes(appRef: $app) { wakes { worker { id } tickText reasons { kind action { code state taskLoc taskUrn } ticker { tickCode } } } } }';
   const readable = await wire(query, { app: f.app.id }, c);
   expect(readable.errors).toBeUndefined();

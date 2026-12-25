@@ -19,7 +19,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let f: any;
 let w: World;
-const ctx = (userId = f.holder.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = f.holder.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const adminCtx = () => ctx(f.admin.id);
 const active = (over: Record<string, unknown> = {}) => insertGrantUnguarded(w, { activated_at: raw(`${DB_NOW} - interval '1 hour'`), ...over } as never);
 type Row = { live: boolean; holder_departed_at: string | null; cause: string | null; worker_id: string | null; agent_id: string | null; grantee_app_id: string | null };

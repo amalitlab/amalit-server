@@ -32,8 +32,8 @@ let keyId: string; // a key of `app`
 let key2Id: string; // a key of `app2`
 
 const asUser = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra } as Context);
-const keyAuth = (appId: string, appKeyId: string): AuthContext => ({ appId, appKeyId, roles: [], clientId: `app:${appId}` } as AuthContext);
-const runAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: 'run:r5321' } as AuthContext);
+const keyAuth = (appId: string, appKeyId: string): AuthContext => ({ workerCredential: null, appId, appKeyId, roles: [], clientId: `app:${appId}` } as AuthContext);
+const runAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: 'run:r5321' } as AuthContext);
 
 async function reachFor(auth: AuthContext, memoryId: string) {
   const mcp = await canReadMemory(db as never, auth, memoryId);
@@ -197,8 +197,8 @@ describe('memory.read: the App reads through its grant', () => {
     await grantScope(keyId);
     expect(await reachFor(keyAuth(app.id, keyId), m.id)).toEqual(BOTH); // the control
     const shapes: Array<[string, AuthContext]> = [
-      ['bob, App selected', { userId: bob, appId: app.id, roles: [], clientId: `user:${bob}` } as AuthContext],
-      ['bob, no selection', { userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext],
+      ['bob, App selected', { workerCredential: null, userId: bob, appId: app.id, roles: [], clientId: `user:${bob}` } as AuthContext],
+      ['bob, no selection', { workerCredential: null, userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext],
       ['impersonation', { ...keyAuth(app.id, keyId), impersonation: { orgId: org.id } } as AuthContext],
       ['session-bound key', { ...keyAuth(app.id, keyId), sessionId: generateId() } as AuthContext],
       ['refused binding', { ...keyAuth(app.id, keyId), sessionBindingRefused: true } as AuthContext],

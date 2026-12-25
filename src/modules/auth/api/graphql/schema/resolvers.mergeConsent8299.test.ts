@@ -27,10 +27,10 @@ async function consent() {
   const admin = await db.user.create({ data: { handle: 'm8299-admin', roles: ['ADMIN'] } });
   const source = await db.user.create({ data: { handle: 'm8299-source' } });
   const target = await db.user.create({ data: { handle: 'm8299-target' } });
-  const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ userId: admin.id }));
+  const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ workerCredential: null, userId: admin.id }));
   const row = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
   const party = (extra: Partial<AuthRequest> = {}): AuthRequest =>
-    ({ db, userId: source.id, roles: ['READER'], login: { at: row.createdAt.getTime(), method: 'email' }, ...extra });
+    ({ workerCredential: null, db, userId: source.id, roles: ['READER'], login: { at: row.createdAt.getTime(), method: 'email' }, ...extra });
   const approve = (ctx: AuthRequest, p: string = proof) =>
     orgMutations.approveMergeUsersConsent({}, { proof: p, source: source.id, target: target.id }, ctx);
   const untouched = async () => expect(await db.userMergeConsent.findUniqueOrThrow({ where: { id: row.id } })).toEqual(row);

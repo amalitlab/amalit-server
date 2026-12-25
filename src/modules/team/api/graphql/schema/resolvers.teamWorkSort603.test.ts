@@ -19,7 +19,7 @@ import { WORKLOG_OBJECT_TYPE } from './resolvers.teamWork.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let contrib: { id: string };

@@ -49,16 +49,16 @@ const CLOSED_QUERY = `
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
   appRuns appSecurityReviewers appTickerSettings appWorkerGrants apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent
-  calendarEvents calendarSchedule calendars castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
+  calendarEvents calendarSchedule calendars calendarsPage castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
   chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatHistoryPage chatServedPrompts chatToolChoiceFor chatTurnLimitMaximums comment commentThreads
   compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
   dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deletedAppsWithPiiAccessRecord deleteWorkerPreview
   deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveActionPolicy effectiveModelGroups
-  exchangeConnections exchangeConnectionsPage exchangeFolders exchangeMessages externalTasksReport findObjects globalSearch grant
+  exchangeConnections exchangeConnectionsPage exchangeFolders exchangeFoldersPage exchangeMessages externalTasksReport findObjects globalSearch grant
   grantActions grantSigningRequest grantSigningSelection grants heldWorkers homeAssistantInstance homeAssistantInstanceOps
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
-  marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
+  marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServerToolsPage mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
   memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
@@ -204,7 +204,7 @@ let alice: string;
 let app: { id: string; urn: string };
 let keyId: string;
 
-const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
 async function gql(query: string, variables: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: { db, ...keyAuth() } as unknown as Context });
   if (res.body.kind !== 'single') throw new Error('incremental');

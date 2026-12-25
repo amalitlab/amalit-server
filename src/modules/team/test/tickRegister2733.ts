@@ -20,7 +20,7 @@ export async function tickFixture2733() {
   const member = await db.user.create({ data: { githubId: 273302, githubUsername: 'tick-member', roles: ['READER'] } });
   const outside = await db.user.create({ data: { githubId: 273303, githubUsername: 'tick-outside', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  const context = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+  const context = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
   async function agent(name: string, orgId = org.id) {
     const made = await M.createAgent({}, { orgRef: orgId, name }, context());
     const row = await db.agent.findUniqueOrThrow({ where: { id: made.id } });

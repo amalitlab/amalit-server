@@ -20,7 +20,7 @@ let taskId: string;
 let foreignTaskId: string;
 let configId: string;
 let organizationId: string;
-const ctx = (): Context => ({ db, roles: [], userId }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, roles: [], userId }) as Context;
 const rule = (role: string, authorTaskId: string) =>
   db.nodeRoleRule.create({ data: { id: generateId(), configId, role, authorTaskId, authorTaskRequired: true } });
 const refusal = async (promise: Promise<unknown>) => {

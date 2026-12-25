@@ -36,8 +36,9 @@ let boss: { id: string };
 let liam: { id: string };
 let channelId: string;
 let floorMs: number;
-/** The origin is the real clock: a proof is acknowledged against it. */
-const T0 = new Date();
+let mem: { memory: { id: string }; made: { channel: { id: string }; rootId: string } };
+/** The origin, taken per test from the real clock: a proof is acknowledged against it. */
+let T0: Date;
 const at = (min: number) => new Date(T0.getTime() + min * MIN);
 
 const mkUser = (n: number) =>
@@ -53,6 +54,7 @@ const mkWorker = (name: string, extra: Record<string, unknown> = {}) =>
 
 beforeEach(async () => {
   await cleanDb(db);
+  T0 = new Date();
   const suffix = generateId().slice(-10).toLowerCase();
   org = await db.organization.create({ data: { id: generateId(), name: 'wb-org', urn: `wb-org-${suffix}.com` } });
   [manager, holder] = [await mkUser(1), await mkUser(2)];
@@ -73,8 +75,6 @@ beforeEach(async () => {
   await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId, attendeeWorkerId: liam.id, role: 'BOTH' } });
   mem = { memory, made };
 });
-let mem: { memory: { id: string }; made: { channel: { id: string }; rootId: string } };
-
 /** A message mentioning Liam, by a manager or not. */
 async function mention(managerPost: boolean) {
   const enc = await getMemoryEncryptionInfo(db, mem.memory.id);
@@ -87,15 +87,27 @@ async function dueTask(w: { id: string } = liam) {
   const old = new Date(Date.now() - 600 * MIN);
   const t = await db.agentTask.create({
     data: { appId: app.id, title: `Task ${generateId().slice(-4)}`, ownerWorkerId: boss.id, assigneeWorkerId: w.id, assignedAt: old, createdAt: old },
-    select: { id: true },
+    select: { id: true, handle: true },
   });
   await db.agentTeamEvent.create({ data: { appId: app.id, type: 'task.assigned', taskId: t.id, subjectWorkerId: w.id, createdAt: old } });
+  return t;
+}
+/** A saturation alarm that names Liam through its own chain, already woken. */
+async function saturationAlarm() {
+  const eventId = generateId();
+  const created = at(-3);
+  await db.agentTeamEvent.create({ data: { id: eventId, appId: app.id, type: SATURATION_EVENT_TYPE, severity: 'alarm', chain: [{ workerId: liam.id }], createdAt: created, payload: { family: 'claude', tier: 'mid', role: 'server-engineer' } } });
+  await db.agentTeamAlarmSchedule.create({ data: { eventId, chainIndex: 0, dueAt: created, wokenAt: created } });
+  await db.saturationEpisode.create({ data: { appId: app.id, family: 'claude', tier: 'mid', role: 'server-engineer', eventId, openedAt: created } });
 }
 const dueFor = (now: Date) => computeDueWakes({ ctx: ctx(manager.id), app, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, now });
 const liamWake = (page: Awaited<ReturnType<typeof dueFor>>) => page.wakes.find((w) => w.workerId === liam.id);
 const kinds = (w: NonNullable<ReturnType<typeof liamWake>>) => w.wake.reasons.map((r) => (r.kind === 'TASK' ? `TASK:${r.handle}` : r.kind)).sort();
-const dayCount = async () => (await db.appWakeDay.findFirstOrThrow({ where: { appId: app.id } })).wakes;
-const raise = () => raiseWakeBudgetAlarm(db, app.id, new Date(Date.UTC(T0.getUTCFullYear(), T0.getUTCMonth(), T0.getUTCDate())), 3, at(-1));
+const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+/** The wakes charged on the day an acknowledgement made now is charged to; no row is no charge. */
+const dayCount = async () => (await db.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day: utcDay(new Date()) } } }))?.wakes ?? 0;
+/** The alarm is raised a minute before the origin, but never on the day before it: its day and its time stay on one UTC day. */
+const raise = () => raiseWakeBudgetAlarm(db, app.id, utcDay(T0), 3, new Date(Math.max(at(-1).getTime(), utcDay(T0).getTime())));
 
 describe('the budget alarm wake under a spent budget (cor:agt:080:15 r17, S8)', () => {
   it('a listed worker due a non-manager mention and a task gets the alarm ALONE; the day count is unchanged; the rest stays due', async () => {
@@ -109,6 +121,8 @@ describe('the budget alarm wake under a spent budget (cor:agt:080:15 r17, S8)', 
     expect(wake, 'the alarm gets through the spent budget').toBeDefined();
     expect(kinds(wake), 'and carries only the alarm').toEqual(['TASK:WAKEBUDGET']);
     expect(wake.wake.channels).toEqual([]);
+    expect(page.status, 'the rest of the bundle is reported as withheld').toBe('WAKE_BUDGET_EXHAUSTED');
+    expect(page.withheld).toBe(1);
     await M.acknowledgeWakes({}, { proofs: [wake.proof] }, ctx(manager.id));
     expect(await dayCount(), 'the ack charges nothing').toBe(0);
     // The mention and the task were never delivered: still due, still withheld by the spent budget.
@@ -121,12 +135,10 @@ describe('the budget alarm wake under a spent budget (cor:agt:080:15 r17, S8)', 
 
   it('a manager\'s mention is delivered as before, by its own exemption: with the alarm, and still no charge', async () => {
     await mention(true);
-    await dueTask();
+    const task = await dueTask();
     expect(await raise()).not.toBeNull();
     const wake = liamWake(await dueFor(at(0)))!;
-    expect(kinds(wake)).toContain('MENTION');
-    expect(kinds(wake)).toContain('TASK:WAKEBUDGET');
-    expect(kinds(wake)).toHaveLength(3);
+    expect(kinds(wake)).toEqual(['MENTION', `TASK:${task.handle}`, 'TASK:WAKEBUDGET']);
     await M.acknowledgeWakes({}, { proofs: [wake.proof] }, ctx(manager.id));
     expect(await dayCount()).toBe(0);
   });
@@ -139,26 +151,34 @@ describe('the budget alarm wake under a spent budget (cor:agt:080:15 r17, S8)', 
     expect(liamWake(await dueFor(at(floorMs / MIN + 1)))).toBeDefined();
   });
 
+  it('control for the next row: with the budget not spent, the same saturation alarm reaches Liam', async () => {
+    await db.app.update({ where: { id: app.id }, data: { wakeDailyBudget: 100 } });
+    await saturationAlarm();
+    const wake = liamWake(await dueFor(at(0)));
+    expect(wake).toBeDefined();
+    expect(kinds(wake!)).toEqual(['TASK:SATURATION']);
+  });
+
   it('only the BUDGET alarm is exempt: another alarm for the same listed worker is withheld by the spent budget (the handle filter)', async () => {
-    // A saturation alarm names Liam through its own chain; it is an ordinary alarm and gets no exemption.
-    const eventId = generateId();
-    const created = at(-3);
-    await db.agentTeamEvent.create({ data: { id: eventId, appId: app.id, type: SATURATION_EVENT_TYPE, severity: 'alarm', chain: [{ workerId: liam.id }], createdAt: created, payload: { family: 'claude', tier: 'mid', role: 'server-engineer' } } });
-    await db.agentTeamAlarmSchedule.create({ data: { eventId, chainIndex: 0, dueAt: created, wokenAt: created } });
-    await db.saturationEpisode.create({ data: { appId: app.id, family: 'claude', tier: 'mid', role: 'server-engineer', eventId, openedAt: created } });
+    await saturationAlarm();
     const page = await dueFor(at(0));
     expect(liamWake(page), 'a saturation alarm does not pass a spent budget').toBeUndefined();
     expect(page.status).toBe('WAKE_BUDGET_EXHAUSTED');
     // With the budget alarm raised too, the wake carries the budget alarm alone, never the saturation one.
     expect(await raise()).not.toBeNull();
-    const wake = liamWake(await dueFor(at(0)))!;
-    expect(kinds(wake)).toEqual(['TASK:WAKEBUDGET']);
+    const wake = liamWake(await dueFor(at(0)));
+    expect(wake).toBeDefined();
+    expect(kinds(wake!)).toEqual(['TASK:WAKEBUDGET']);
   });
 
   it('a worker the alarm does not list gets nothing through the spent budget', async () => {
     const rook = await mkWorker('Rook', { reportsToWorkerId: boss.id, role: 'Engineer' });
     await dueTask(rook);
     expect(await raise()).not.toBeNull();
-    expect((await dueFor(at(0))).wakes.some((w) => w.workerId === rook.id)).toBe(false);
+    const page = await dueFor(at(0));
+    expect(page.wakes.some((w) => w.workerId === rook.id)).toBe(false);
+    const wake = liamWake(page);
+    expect(wake, 'the same page does deliver the alarm to the listed worker').toBeDefined();
+    expect(kinds(wake!)).toEqual(['TASK:WAKEBUDGET']);
   });
 });

@@ -473,7 +473,7 @@ describe('#5481 day one keeps every answer an approval in force gave, with every
   });
 
   it('a pinned `approved` include of a re-anchored revision keeps resolving; one in an ordinary memory, or on restored text, does not', async () => {
-    const ctx = (): Context => ({ db, userId: approver, roles: [] });
+    const ctx = (): Context => ({ workerCredential: null, db, userId: approver, roles: [] });
     const read = async (nodeId: string): Promise<string> => {
       const n = await resolvers.Query.node(null, { ref: nodeId } as never, ctx());
       return (await (resolvers as never as { Node: { content: (...a: unknown[]) => Promise<string> } }).Node.content(n, {}, ctx(), {}));
