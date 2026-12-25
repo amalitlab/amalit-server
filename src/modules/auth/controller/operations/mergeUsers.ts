@@ -8,7 +8,7 @@ import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChain
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
-import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
+import { isDeadlock, waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
 
@@ -211,9 +211,10 @@ function isUniqueViolation(e: unknown): boolean {
  * only reach a refusal or a merge the lock allows; the retry budget (MERGE_RETRIES) bounds it.
  */
 function isSerializationAbort(e: unknown): boolean {
+  // The shared predicate judges both forms of 40P01: raw (P2010) and a typed query's PrismaClientUnknownRequestError (#5798).
+  if (isDeadlock(e)) return true;
   if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  const state = (e.meta as { code?: string } | undefined)?.code;
-  return e.code === 'P2034' || (e.code === 'P2010' && (state === '40001' || state === '40P01'));
+  return e.code === 'P2034' || (e.code === 'P2010' && (e.meta as { code?: string } | undefined)?.code === '40001');
 }
 
 /** The template-name grammar's length cap: a template's name is a short name (`shared/lib/shortName.ts`). */

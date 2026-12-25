@@ -86,11 +86,13 @@ export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionCli
  *   not narrow to live ones. The merge moves or deletes the source's and target's revoked rows too, and an org it rewrites
  *   may be deleted, so those rows are written either way; locking them here, org first, keeps one order for every write.
  *   Leaving them out would make the merge take them later, unordered. What the wider set costs is the deadlock of a third
- *   member's `deleteUser` against the merge (40P01), which fails closed and which the merge now re-runs.
+ *   member's `deleteUser` against the merge (40P01), which fails closed (the merge or the other side is the victim) and which the merge re-runs when it is the victim.
  * - Item 2: `rewritten` and `written` are read before the locks. A concurrent write that sets an audit column to the
- *   source in that gap leaves a row held FOR SHARE that the merge then upgrades; the upgrade can deadlock only against a
- *   second shared holder that also upgrades (40P01), which fails closed and is re-run, and the re-run reads the new flag.
- *   Nothing is merged on a stale reading, so the gap is accepted rather than closed with a second pass.
+ *   source in that gap leaves a row held FOR SHARE that the merge then upgrades; the upgrade can deadlock with another
+ *   transaction that holds a conflicting lock on the row and waits for one the merge holds (one that also upgrades a shared
+ *   lock, or one that takes the org's rows in another order). Postgres picks the victim: it can be the other side, whose
+ *   caller sees 40P01, or the merge, which re-runs on its own 40P01 and reads the new flag. Nothing is merged on a stale
+ *   reading, so the gap is accepted rather than closed with a second pass.
  */
 export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, actorUserId: string, sourceUserId: string,
   targetUserId: string): Promise<void> {

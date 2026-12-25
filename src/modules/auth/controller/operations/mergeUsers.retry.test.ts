@@ -50,6 +50,15 @@ describe('mergeUsers retry timing', () => {
     expect(delays).toEqual([5, 10, 20]);
   });
 
+  it('retries a deadlock a typed query raised (PrismaClientUnknownRequestError, #5798) the same way', async () => {
+    const delays = recordDelays();
+    const error = new Prisma.PrismaClientUnknownRequestError('Error in connector: PostgresError { code: "40P01", message: "deadlock detected" }', { clientVersion: 'test' });
+    const txn = vi.fn().mockRejectedValue(error);
+    await expect(mergeUsers(asDb(txn), args)).rejects.toBe(error);
+    expect(txn).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([5, 10, 20]);
+  });
+
   it('does not broaden retries to a different raw SQL failure', async () => {
     const delays = recordDelays();
     const error = abort('P2010', '23505');
