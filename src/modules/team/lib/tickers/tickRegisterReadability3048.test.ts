@@ -240,9 +240,10 @@ it('a principal\'s batch never answers for another principal, even for the same 
     const asOutside = { db: tx, userId: f.outside.id, roles: ['READER'] } as never;
     // The same user twice: as a platform ADMIN (no access map) and as a plain READER. #6715: a platform admin no longer
     // reads an Agent's instructions (roleA's system memory, which this pair read before), so the pair reads a system row
-    // no live Agent points at, which the platform role still reads and the plain READER does not.
+    // no live Agent points at. hadron-internal#32: the record gate does not open that row, so the second pair reads an org
+    // knowledge memory instead, which the platform role reads and a plain READER outside the organization does not.
     const outsideAsAdmin = { db: tx, userId: f.outside.id, roles: ['ADMIN'] } as never;
-    const orphan = (await tx.memory.create({ data: { id: generateId(), class: 'system', name: 'orphan-3048', urn: `orphan-3048-${generateId().toLowerCase()}`, organizationId: f.org.id } })).id;
+    const orphan = (await tx.memory.create({ data: { id: generateId(), class: 'knowledge', visibility: 'ORGANIZATION', name: 'orphan-3048', urn: `orphan-3048-${generateId().toLowerCase()}`, organizationId: f.org.id } })).id;
     const pairs = [[asMember, true, asOutside, false, f.roleA.systemMemoryId], [outsideAsAdmin, true, asOutside, false, orphan]] as const;
     for (const [a, aReads, b, bReads, memoryId] of pairs) {
       for (const order of [[a, b], [b, a]]) {

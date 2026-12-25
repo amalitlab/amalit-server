@@ -751,6 +751,8 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
 // PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
 // person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
+// 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
+// `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
 // 0.135.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
 export const HADRON_SERVER_VERSION = '0.135.0';
 
