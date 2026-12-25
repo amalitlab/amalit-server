@@ -32,10 +32,8 @@ if (PARALLEL_DBS && keepFailedCloneEnabled()) {
         // Diagnosis only.
       }
     };
-    // eslint-disable-next-line no-empty-pattern
     beforeEach(({ onTestFailed }) => { onTestFailed(mark); });
     // Both hooks take a destructuring pattern first: vitest parses the first parameter for fixtures and refuses any other spelling.
-    // eslint-disable-next-line no-empty-pattern
     // The promise is returned (awaited by vitest): a worker that exits first loses the failure-time state read.
     afterAll(async ({}, suite) => { if (failed(suite as unknown as Task)) await mark(); });
   } catch {

@@ -13,9 +13,10 @@ export async function snapshotVectorState(url = process.env.DATABASE_URL): Promi
   const c = new Client({ connectionString: withHostOnly(url), connectionTimeoutMillis: 5000 });
   const work = (async (): Promise<FailureState> => {
     await c.connect();
+    const dbname = (await c.query('SELECT current_database() AS db')).rows[0].db as string;
     const dims = (await c.query('SELECT vector_dims(embedding) AS dims, count(*) AS count FROM node_embeddings GROUP BY 1')).rows;
     const indexSize = (await c.query("SELECT pg_relation_size('node_embeddings_embedding_hnsw') AS size")).rows;
-    return { at, dims, indexSize };
+    return { at, dbname, dims, indexSize };
   })();
   let timer: NodeJS.Timeout | undefined;
   try {

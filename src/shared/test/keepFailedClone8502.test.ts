@@ -132,9 +132,9 @@ describe('#8502 the marker and the pool log', () => {
   it('the failure-time state is written once (first wins) and read back; a garbled one reads as none', () => {
     const root = join(tmp, 'root'); mkdirSync(root);
     expect(readFailureState(root)).toBeNull();
-    writeFailureState(root, { at: 't1', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
+    writeFailureState(root, { at: 't1', dbname: 'b_x', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
     writeFailureState(root, { at: 't2', error: 'late' });
-    expect(readFailureState(root)).toEqual({ at: 't1', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
+    expect(readFailureState(root)).toEqual({ at: 't1', dbname: 'b_x', dims: [{ dims: 768, count: '3' }], indexSize: [{ size: '8192' }] });
     writeFileSync(join(root, 'keep-failed-clone.state.json'), '[1');
     expect(readFailureState(root)).toBeNull();
   });
@@ -147,7 +147,7 @@ describe('#8502 teardown', () => {
     const root = runGraphRoot(pid);
     mkdirSync(root, { recursive: true });
     for (const f of ['early.test.ts', 'findNodesChatMessages2836.test.ts']) recordPoolFile(root, '1', f);
-    if (marker !== 'none') { writeFailureMarker(root, { datname: own1, poolId: marker.poolId, file: marker.file }); writeFailureState(root, { at: 'T0', dims: [], indexSize: [] }); }
+    if (marker !== 'none') { writeFailureMarker(root, { datname: own1, poolId: marker.poolId, file: marker.file }); writeFailureState(root, { at: 'T0', dbname: 'b_x', dims: [], indexSize: [] }); }
     rec.sql = []; rec.urls = []; rec.rows = [{ datname: own1 }, { datname: own2 }];
     return { own1, own2, teardown };
   };

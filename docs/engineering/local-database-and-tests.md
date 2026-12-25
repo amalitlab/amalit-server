@@ -144,8 +144,9 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # invalid value warns and keeps it too (src/shared/test/dbWorkers.ts testMaxWorkers).
 #
 # To read a flake after the fact (#8502), set AMALIT_TEST_KEEP_FAILED_CLONE=1: the FIRST failing file's worker
-# clone is kept for 24 hours (a database comment the orphan sweep honours) and the teardown prints its name, the
-# node_embeddings vector_dims counts, the HNSW index size and the files that ran on that pool before it, with the
+# clone is kept for 24 hours (a database comment the orphan sweep honours). The failing worker reads the node_embeddings
+# vector_dims counts and the HNSW index size at the failure; the teardown prints that, then the same two as the run ended
+# (files that ran on the pool after the failing one kept writing), the files before and after it, and the
 # drop command: DROP DATABASE "<name>" WITH (FORCE) from the postgres database. Unset: every clone is dropped as
 # before. Hand check: scripts/test-harness/keep-failed-clone-check.sh. Train runs: merge-train.mjs test --keep-failed-clone.
 #

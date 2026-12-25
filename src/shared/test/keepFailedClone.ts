@@ -34,7 +34,7 @@ const STATE_FILE = 'keep-failed-clone.state.json';
 
 export type FailureMarker = { datname: string; poolId: string; file: string };
 /** What a worker read from its clone at the moment of the failure (keepFailedCloneSnapshot.ts). */
-export type FailureState = { at: string; dims: unknown; indexSize: unknown } | { at: string; error: string };
+export type FailureState = { at: string; dbname: string; dims: unknown; indexSize: unknown } | { at: string; error: string };
 
 export function keepFailedCloneEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return readRenamedEnv('TEST_KEEP_FAILED_CLONE', env)?.trim() === '1';

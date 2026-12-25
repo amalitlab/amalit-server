@@ -18,6 +18,9 @@ function child(probe: string, flag: string | undefined) {
   // The child is its own run: it stamps its own id and scope, and is not a worker of this one.
   for (const k of Object.keys(env)) if (k.startsWith('VITEST') || k === 'AMALIT_TEST_RUN_ID' || k === 'AMALIT_TEST_RUN_SCOPE') delete env[k];
   delete env.HADRON_TEST_KEEP_FAILED_CLONE;
+  // The child needs per-worker clones: a parent run in serial mode (AMALIT_TEST_PARALLEL=0) must not make it serial too.
+  delete env.HADRON_TEST_PARALLEL;
+  env.AMALIT_TEST_PARALLEL = '1';
   if (flag === undefined) delete env.AMALIT_TEST_KEEP_FAILED_CLONE; else env.AMALIT_TEST_KEEP_FAILED_CLONE = flag;
   const r = spawnSync(process.execPath, [vitestBin, 'run', '--config', 'vitest.keepFailed8502.config.ts', `src/shared/test/fixtures/keepFailed8502/${probe}.probe.ts`], { cwd: root, env, encoding: 'utf8', timeout: 150_000 });
   return { code: r.status, out: `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '') };
@@ -42,14 +45,17 @@ async function noteThenDrop(name: string): Promise<string | null> {
 
 describe('#8502 a child vitest run with the flag set', () => {
   for (const probe of ['failing', 'hook'] as const) {
-    it(`keeps the clone of a ${probe === 'failing' ? 'failing test' : 'file whose beforeAll throws'}, with a keep note and the state read at the failure`, () => {
+    it(`keeps the clone of a ${probe === 'failing' ? 'failing test' : 'file whose beforeAll throws'}, with a keep note and the state read at the failure`, async () => {
       const r = child(probe, '1');
-      expect(r.code).not.toBe(0);
       const name = /keeping clone (\S+)/.exec(r.out)?.[1];
+      // Once the child has named a clone it is dropped whatever the assertions say, so a failing assertion cannot leak it.
+      let note: string | null = null;
+      if (name) note = await noteThenDrop(name);
+      expect(r.code).not.toBe(0);
       expect(name, r.out.slice(-1500)).toBeTruthy();
-      expect(r.out).toMatch(/state read by the failing worker at the failure: \{"at":"[^"]+","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}/);
-      expect(r.out).toContain('after');
-      return noteThenDrop(name!).then((note) => expect(note, `${name} exists and is noted`).toMatch(/^amalit-keep-failed-clone until=/));
+      expect(note, `${name} exists and is noted`).toMatch(/^amalit-keep-failed-clone until=/);
+      expect(r.out).toMatch(/state read by the failing worker at the failure: \{"at":"[^"]+","dbname":"hadron_test[^"]*","dims":\[\],"indexSize":\[\{"size":"[0-9]+"\}\]\}/);
+      expect(r.out).toMatch(/files that ran on pool \d+ after \S+: \[/);
     }, 170_000);
   }
 
