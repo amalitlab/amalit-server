@@ -766,12 +766,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
 // 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
-// 0.143.0 — BEHAVIOUR + ADDITIVE (MCP) (#8602, cor:api:120:04; S4a of #2213): `amalit_list_nodes` takes optional `limit` (integer clamped to 1-200, default 20)
+// 0.149.0 — BEHAVIOUR + ADDITIVE (MCP) (#8602, cor:api:120:04; S4a of #2213): `amalit_list_nodes` takes optional `limit` (integer clamped to 1-200, default 20)
 // and `offset` (floored at 0, at most 2147483647; a larger one is refused), as `hadron_find_nodes` does. It shows at most `limit` entries of the tree view, counted
 // after the depth window and the isRunnable filter, and a listing that does not fit ends with a `[cut] Showing entries a-b of N (limit L); send offset: b for the next page.`
 // line (the last page of a paged read ends `[end] ...`; a page past the end says how many entries there are). A caller that listed more than 20 entries in one call now
 // reads the rest by `offset`; every entry stays reachable. A listing of 20 entries or fewer, the access gates, and the comment and tombstone filters are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.143.0';
+export const HADRON_SERVER_VERSION = '0.149.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
