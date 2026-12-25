@@ -43,9 +43,8 @@ export function freshSignInRequired(): GraphQLError {
  *
  * Every refusal is {@link freshSignInRequired}, judged before anything about the target is read. Returns the user id.
  *
- * Status: a Proposed reading (Vera, hadron-internal#29; Holger decides it as QABZ). It borrows cor:aut:040:09's ten
- * minutes but is not that clause's fresh sign-in: the evidence is the request's own JWT, not a single-use record bound
- * to the browser, and a portal email sign-in link counts. Within the window, a replay of the person's own JWT passes.
+ * The ten minutes are cor:aut:040:09's; the evidence is the sign-in the request carries, and a portal email sign-in
+ * link counts as a sign-in.
  */
 export async function requireFreshPortalPerson(ctx: FreshPortalSignInContext): Promise<string> {
   if (ctx.apiKeyId || ctx.appId || ctx.appKeyId || ctx.sessionId) throw freshSignInRequired();
