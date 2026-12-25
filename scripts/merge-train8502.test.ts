@@ -1,8 +1,10 @@
 /** #8502: `merge-train test --keep-failed-clone` is the only way AMALIT_TEST_KEEP_FAILED_CLONE reaches the train's suite. */
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { runBuiltSuite } from './merge-train-test.mjs';
-import { parseArgs } from './merge-train.mjs';
+import { main, parseArgs } from './merge-train.mjs';
 
 const GUIDE = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
 const passThrough = (command: string, args: string[]) => [command, args];
@@ -56,5 +58,32 @@ describe('#8502 test --keep-failed-clone', () => {
     expect(row).toContain('DROP DATABASE');
     expect(row).toContain('24 hours');
     expect(row).toContain('MAIN suite step only');
+  });
+
+  // The hops between the two ends (LOCAL review of #8503): each one, removed, makes `merge-train test --keep-failed-clone` do nothing.
+  // Kills: merge-train.mjs `main` not forwarding the option to merge-train-test.mjs.
+  it('main forwards it to the test script, and only when given', () => {
+    const run = vi.fn(() => ({ code: 0, stdout: '', stderr: '' }));
+    main(['test', '--worktree', '/w', '--operator', 'x', '--keep-failed-clone'], { run, out: vi.fn(), err: vi.fn() });
+    expect((run.mock.calls[0] as unknown as [string, string[]])[1]).toContain('--keep-failed-clone');
+    const without = vi.fn(() => ({ code: 0, stdout: '', stderr: '' }));
+    main(['test', '--worktree', '/w', '--operator', 'x'], { run: without, out: vi.fn(), err: vi.fn() });
+    expect((without.mock.calls[0] as unknown as [string, string[]])[1]).not.toContain('--keep-failed-clone');
+  });
+  // Kills: merge-train-test.mjs's own command line not accepting the option (it would answer "unknown or incomplete argument").
+  it('the test script accepts it on its own command line', () => {
+    const script = fileURLToPath(new URL('./merge-train-test.mjs', import.meta.url));
+    const run = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 60_000 });
+    const withFlag = run('--keep-failed-clone');
+    expect(withFlag.stderr).toContain('test requires --worktree');
+    expect(withFlag.stderr).not.toContain('unknown or incomplete argument');
+    expect(run('--no-such-option').stderr).toContain('unknown or incomplete argument: --no-such-option');
+  });
+  // Kills: testCommand not passing the option to runBuiltSuite. A source pin: driving testCommand needs the real boundary
+  // (merge-train8083.test.ts), which a host without bwrap skips.
+  it('testCommand hands it to runBuiltSuite', () => {
+    const src = readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8');
+    expect(src).toMatch(/runSuite: \(b, files\) => runBuiltSuite\(b, files, \{[^}]*\bkeepFailedClone\b/);
+    expect(src).toMatch(/testCommand\(\{ worktree, operator, workers, useTestSlot, keepFailedClone,/);
   });
 });
