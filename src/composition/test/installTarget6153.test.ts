@@ -219,7 +219,7 @@ async function mcp(c: Case, own: string): Promise<unknown> {
   const u = users[(c.who ?? 'manager') as 'manager' | 'member' | 'stranger'];
   const before = await totals();
   try {
-    const text = await createTestableMcpServer({ userId: u.id, roles: ['READER'], clientId: `user:${u.id}` }).callToolText(`amalit_${c.op}_node`, params);
+    const text = await createTestableMcpServer({ workerCredential: null, userId: u.id, roles: ['READER'], clientId: `user:${u.id}` }).callToolText(`amalit_${c.op}_node`, params);
     const after = await totals();
     const row = await written(appOf(c), loc, before) as { node?: { content?: string } } | null;
     const moved = after.memories !== before.memories || after.nodes !== before.nodes || after.revisions !== before.revisions;

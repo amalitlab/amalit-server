@@ -1,5 +1,5 @@
 /** #2040 S1 — the MCP inline writers (amalit_create_node / amalit_update_node / amalit_create_parent_node). */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -9,12 +9,17 @@ import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 let memoryId: string;
 let memoryUrn: string;
 let admin: { id: string };
-const gql = (): Context => ({ db, userId: admin.id, roles: [] });
-const mcp = () => createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+const gql = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const edgesOf = (loc: string) => db.edge.findMany({
   where: { source: { memoryId, loc }, governedKind: 'INCLUDE' }, include: { target: true },
 });
+
+// #8481: every case drives the MCP writers end to end, and the over-depth chain makes twelve create calls and one update
+// (about 2.8 s on a quiet host). A loaded full test:all timed it out at the 5 s default, so the whole file gets explicit
+// headroom, as branchRead5412 does, rather than a per-case number that drifts as cases are added.
+vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(async () => {
   await cleanDb(db);

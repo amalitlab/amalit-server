@@ -126,7 +126,7 @@ let worker: { id: string };
 let appKeyId: string;
 
 const userAuth = (): AuthContext => ({ userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` }) as AuthContext;
-const appKeyAuth = (): AuthContext => ({ appId: app.id, appKeyId, roles: [] }) as AuthContext;
+const appKeyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId, roles: [] }) as AuthContext;
 const impersonationAuth = (): AuthContext =>
   ({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}`,
     impersonation: { sessionId: 's', actorUserId: user.id, orgId: org.id, expiresAt: new Date('2099-01-01') } }) as AuthContext;

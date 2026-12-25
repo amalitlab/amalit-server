@@ -31,9 +31,9 @@ let openMem: { id: string; urn: string };
 let closedMem: { id: string; urn: string };
 const ids: Record<string, string> = {};
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const mcp = (tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
 const childUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
 const baseUrn = (loc: string) => `hrn:node:${engineer.memUrn}:${loc}`;
 

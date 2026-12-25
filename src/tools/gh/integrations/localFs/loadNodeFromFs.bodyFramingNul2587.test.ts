@@ -30,7 +30,7 @@ describe('#2587 NUL row in the shared body-framing fixture', () => {
       const org = await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'nul2587.test' } });
       const user = await db.user.create({ data: { githubId: 258701, githubUsername: 'u2587' } });
       await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-      ctx = { db, userId: user.id, roles: [] };
+      ctx = { workerCredential: null, db, userId: user.id, roles: [] };
       memoryId = (await (resolvers.Mutation as any).createMemory({}, { orgRef: org.id, name: 'framing' }, ctx)).id;
     });
 

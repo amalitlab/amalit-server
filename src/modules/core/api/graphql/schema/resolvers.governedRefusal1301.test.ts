@@ -23,7 +23,7 @@ import { GOVERNED_KINDS, RoleGovernedError } from '../../../lib/governedRole.js'
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 let memoryId: string;
 let uid: string;
-const ctx = (): Context => ({ db, roles: ['READER'], userId: uid, clientId: `user:${uid}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: uid, clientId: `user:${uid}` });
 
 /** The refusal, as data, so each case can assert on it. */
 async function refusal(p: Promise<unknown>): Promise<{ code?: string; message: string; ext: Record<string, unknown> }> {

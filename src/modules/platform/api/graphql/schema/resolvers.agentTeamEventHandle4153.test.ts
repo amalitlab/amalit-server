@@ -23,7 +23,7 @@ let app: { id: string };
 let other: { id: string };
 let member: { id: string };
 let stranger: { id: string };
-const ctx = (): Context => ({ db, userId: member.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
 const run = (source: string, contextValue = ctx()) => graphql({ schema, source, contextValue,
   fieldResolver: (parent, args, context, info) => {
     const fields = (info.parentType.name === 'Query' ? settledQueries : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;

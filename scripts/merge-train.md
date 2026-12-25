@@ -18,7 +18,7 @@ code and this file disagree, the code is right and this file needs fixing.
 node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--repo <owner/name>] [--json]
 TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<full sha>]... --operator <worker> [--repo <owner/name>] [--json]
 TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
-TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot]
+TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> [--operator <worker>] [--workers <1-12>] [--test-slot] [--keep-failed-clone]
 node scripts/merge-train.mjs push --worktree <absolute path> --operator <worker> [--push|--no-push|--verify-only]
 node scripts/merge-train.mjs record --result <path> --signature <signed operator> [--repo <owner/name>]
 ```
@@ -259,8 +259,9 @@ not a proof; rerun the suspect PR alone before you drop it. The result's `culpri
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason (`no
 execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds is the
 operator's HOME, a direct entry of it (such as `~/.local`), which would hand on every sibling there, or a directory that
-contains HOME, or a path whose real path is the real path of a direct entry of HOME (HOME entries that are links out; each bound path is judged in both spellings, as written and as its real path after symbolic links, against
-both spellings of HOME, since bubblewrap binds what a link leads to); the probe does not run (user
+contains HOME, or a path whose real path is the real path of a direct entry of HOME (a HOME entry that is a link out;
+each bound path is judged in both spellings, as written and as its real path after symbolic links, against both
+spellings of HOME, since bubblewrap binds what a link leads to); the probe does not run (user
 namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's HOME (other than the
 directories a bind passes through), an environment variable outside the allow-list, a HOME other than the sandbox's, or
 a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
@@ -275,7 +276,7 @@ string, and connect as another role); or that role reaches beyond the test datab
 connects as it with `psql`, from outside the sandbox and with no `PG*` variable of the operator, and refuses when it or
 any role it is a member of is a superuser or has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or when it is a member of
 any role at all (the owner of the current database, `pg_database_owner`, aside), and also when it cannot connect or
-read the answer; or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
+read the answer; or another role that reaches as far logs in from loopback without a password, or the probe for one could not tell (hadron-server#8236, below); or the worktree is under `/tmp`, which the sandbox replaces with the run directory (set `TMPDIR` to a
 directory outside `/tmp`). The batch's `DATABASE_URL` is only ever the
 URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names, never a
 value. A host without a working bubblewrap therefore stops testing until it has one.
@@ -295,13 +296,26 @@ value. A host without a working bubblewrap therefore stops testing until it has 
   as a template (`template0`, `template1`, `hadron_train_empty`, and a template another tool left). It can still read
   what any role may read in `postgres` (the catalog: other databases' and roles' names), take connections and memory
   from the cluster, and hold a transaction open long enough to time out another suite on it.
-- **The local Postgres, as any other role pg_hba admits from loopback without a password.** The check bounds the role
-  the URL names; the batch can open a connection of its own, as any role, and it carries no password (no `PG*`
-  variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
-  loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
-  cluster's OS user through it. Closing that is a host change (`holger` moves to `peer` on the unix socket, which the
-  sandbox cannot reach, and the workspaces' URLs to socket URLs: Holger, QYB) followed by a check that refuses while any
-  role but the train's is admitted from loopback without a password: hadron-server#8236. Until then #8028 stays open.
+- **The local Postgres, as any other role pg_hba admits from loopback without a password** (hadron-server#8236).
+  Before the batch, `test` reads from `pg_roles`, as the train's role, every role that can log in and is a superuser,
+  has `CREATEROLE`, `REPLICATION` or `BYPASSRLS`, or is a member of any role (the train's own role left out), and tries
+  to log in as each one on every loopback address the URL's host stands for (`localhost` is `127.0.0.1` and `::1`: a
+  `reject` on one must not hide a `trust` on the other), to `postgres` and to the URL's database: no password, no
+  prompt (`-w`), five seconds to connect, 120 seconds for the whole probe, and an environment of the connection fields
+  only (no `PG*` variable of the operator; the `.pgpass`, service file, TLS certificate and Kerberos sources libpq finds
+  through the user's home point at nothing). It refuses when one connects, and names up to five such roles (never a part
+  of the URL; a name that is not a plain identifier is counted, not shown). A role that cannot log in is not probed: the
+  server refuses it whatever pg_hba says. Only a refusal passes a role (`no password supplied`, `password authentication
+  failed`, `no pg_hba.conf entry`, an explicit `reject`, a role that may not log in), and an address where nothing listens
+  is skipped when another answered. The role list unreadable, a timeout, the server down, no address answering, or any
+  other answer (including a server that words its refusals in another language) refuses the train too. The probe is as
+  wide as pg_hba at the time of the run: not a rule added later, a role created after it, or a login that works only
+  from another source address or a unix socket. The batch's own login as the train's role is the one left open (it is
+  bounded by the entry above). A role that has none of those attributes is not probed, so a plain login role pg_hba
+  admits without a password reaches what that role owns or may connect to (a database of its own, for one): keep every
+  such role off loopback `trust`, or give it a password. Nor are a role whose only reach is a grant on a server
+  parameter, and a `trust` rule that names a database other than `postgres` and the URL's: pg_hba is read through the
+  logins it admits, to those two databases.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.
@@ -540,6 +554,7 @@ file disagrees):
 | `tsc-slot` | A **full** run (no failing-file rerun) typechecks with `tsc-slot run -- pnpm tsc --noEmit`, with `--max-old-space-size=8192` added to `NODE_OPTIONS`. It does this with or without `--test-slot`. | `tsc-slot` is a host command (`~/.local/bin/tsc-slot` on orca1) that waits for one of the host's typecheck slots. It must be on `PATH`: if it is not, the step fails as `tsc-slot run failed` and names the spawn error. If no slot frees within its wait (900 s by default) it exits 75 and the step fails the same way. |
 | `--test-slot` | The suite and the failing-file reruns run as `test-slot run -- pnpm vitest run ...`. The result records `testSlot: true`. | `test-slot` waits for one of the host's full-suite slots and for the host load to allow it, and clamps the fork count to 4. With `--test-slot`, `--workers` must be 1 to 4 (`workers must be 1–12, or 1–4 with test-slot`). If no slot frees in time it exits 75 with no report and `test` says `test-slot timed out; no suite ran`. |
 | `--workers <1-12>` | Sets `AMALIT_TEST_MAX_WORKERS`; the default is 12. The suite also runs with `AMALIT_TEST_PARALLEL=1` and `AMALIT_TEST_SLOW=1`, so the slow tests run too. | **The 12-fork default is the merge-train operator's explicit grant for a train, not a host-wide grant.** Anyone else's full suite on orca1 uses `--workers 4 --test-slot`, and the operator confirms its current host-load grant before running 12 (the header of `merge-train.mjs`). Nothing in the script checks the grant. |
+| `--keep-failed-clone` | Sets `AMALIT_TEST_KEEP_FAILED_CLONE=1` for the MAIN suite step only, not for its failing-file reruns (each rerun is a second run that could keep a second clone; nothing else sets it: the environment is an allow-list). When a test file fails, the **first** failing file's worker clone (one per run) is left in place instead of dropped, its keep note (`amalit-keep-failed-clone until=<time>`) makes the orphan sweep skip it for 24 hours, and the failing worker reads the vector state of its clone at the moment of the failure, and the teardown prints, on stderr, that state, the clone's name (as the run ended: files that ran on that pool after the failing one kept writing to it, and are listed), `SELECT vector_dims(embedding), count(*) FROM node_embeddings GROUP BY 1`, `SELECT pg_relation_size('node_embeddings_embedding_hnsw')`, the test files that ran on that pool before the failing one, and the drop command. | Turn it on for a train run you want to read after a flake (hadron-server#8502, for the vector-dimension flake of #8408). Hugo reads the clone with `psql` on the name printed; a run with no failing file keeps nothing. Drop it when done: `DROP DATABASE "<name>" WITH (FORCE)` from the `postgres` database (the sweep collects a kept clone after 24 hours only if its run is provably dead in the same scope; the scope includes the pid namespace (`computeRunScope`), and each sandboxed train run has its own, so by that rule no later run collects a train's kept clone: plan on this manual drop; not yet observed on orca1). A clone is a full test database: at most one is kept per train run (the main suite; reruns keep none). |
 
 Which results can be pushed: `push` accepts only a result with `maxWorkers: 12` and `testSlot: false`. A run under
 `--test-slot`, or with fewer workers, is a real result for the batch, but `push` refuses it. So a train that is going

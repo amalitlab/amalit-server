@@ -36,7 +36,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Pages', urn: `pages-${generateId().toLowerCase()}.example` } });
   userId = (await db.user.create({ data: { roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
-  const ctx: Context = { db, userId, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId, roles: ['READER'] };
   const agent = await resolvers.Mutation.createAgent({}, { orgRef: org.id, name: 'Page Agent', personaRole: 'engineer' }, ctx);
   await serveAgentBootPrompt(db, agent.id, 'PAGE-PROMPT {{worker.name}}');
   const app = await db.app.create({ data: { organizationId: org.id, name: 'Pages', urn: `${org.urn}:pages` } });
@@ -52,7 +52,7 @@ beforeEach(async () => {
 
 async function page(args: { limit?: number; offset?: number; includeRetired?: boolean } = {}): Promise<Page> {
   const response = await api.executeOperation({ query: QUERY, variables: { app: appId, ...args } }, {
-    contextValue: { db, userId, roles: ['READER'] },
+    contextValue: { workerCredential: null, db, userId, roles: ['READER'] },
   });
   expect(response.body.kind).toBe('single');
   if (response.body.kind !== 'single') throw new Error('unexpected incremental response');

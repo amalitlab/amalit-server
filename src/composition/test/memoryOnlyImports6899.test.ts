@@ -19,14 +19,22 @@ import { parseUrn, UrnParseError } from '../../shared/lib/urn.js';
 import * as shared from '../../shared/lib/urnFederation.js';
 import * as fed from '../../modules/fed/lib/federationRefusal.js';
 import { CLIENT_ERROR_MAPPINGS } from '../api/graphql/clientErrorMappings.js';
-import { MEMORY_LAYER_CLIENT_ERROR_MAPPINGS } from '../api/graphql/memoryLayerErrorMappings.js';
+import * as memoryOnlyMappings from '../api/graphql/memoryOnlyErrorMappings.js';
+import type { ClientErrorMapping } from '../../modules/core/lib/clientErrorMapping.js';
 import { moduleToolRefusal } from '../mcp/toolRefusals.js';
-import { memoryLayerToolRefusal } from '../mcp/memoryLayerToolRefusal.js';
+import { memoryOnlyToolRefusal } from '../mcp/memoryOnlyToolRefusal.js';
 import { reach } from './importWalk.js';
 
+const { MEMORY_ONLY_CLIENT_ERROR_MAPPINGS } = memoryOnlyMappings;
 const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(COMPOSITION, '../..');
 const ENTRY = join(COMPOSITION, 'memoryOnly/index.ts');
+/**
+ * #8481: the walks below read and parse every file their entry point loads, synchronously (about 1.2 s from the memory-only
+ * entry and 2.9 s from the full one on a quiet host). A loaded full test:all timed the full walk out at the 5 s default, so
+ * each walk gets explicit headroom.
+ */
+const WALK_TIMEOUT = 30_000;
 
 /** A file the memory-only server may load. */
 function allowed(file: string): boolean {
@@ -47,13 +55,13 @@ describe('#6899 PR 4: the memory-only server loads nothing of a module above cor
     }
     expect(files.some((f) => f.startsWith('src/modules/core/'))).toBe(true);
     expect(files.some((f) => f.startsWith('src/modules/auth/'))).toBe(true);
-  });
+  }, WALK_TIMEOUT);
 
   it('a planted import of a module above core is found (the walk from the full entry point reaches platform)', () => {
     const files = [...reach([join(COMPOSITION, 'index.ts')]).keys()].map((f) => relative(REPO, f));
     expect(files).toContain('src/composition/hooks.ts');
     expect(files.some((f) => f.startsWith('src/modules/platform/'))).toBe(true);
-  });
+  }, WALK_TIMEOUT);
 
   it('fills the registers before it loads the server', () => {
     const entry = readFileSync(ENTRY, 'utf8');
@@ -66,10 +74,16 @@ describe('#6899 PR 4: the memory-only server loads nothing of a module above cor
 
 describe('#6899 PR 4: the memory-only refusals are the full server\'s, less the modules above', () => {
   it('the full mapping list is the memory-only list in its order, with four upper entries added', () => {
-    const lower = new Set(MEMORY_LAYER_CLIENT_ERROR_MAPPINGS);
-    expect(CLIENT_ERROR_MAPPINGS.filter((m) => lower.has(m))).toEqual([...MEMORY_LAYER_CLIENT_ERROR_MAPPINGS]);
-    expect(CLIENT_ERROR_MAPPINGS.filter((m) => !lower.has(m))).toHaveLength(4);
-    expect(MEMORY_LAYER_CLIENT_ERROR_MAPPINGS).toHaveLength(14);
+    const lower = new Set(MEMORY_ONLY_CLIENT_ERROR_MAPPINGS);
+    expect(CLIENT_ERROR_MAPPINGS.filter((m) => lower.has(m))).toEqual([...MEMORY_ONLY_CLIENT_ERROR_MAPPINGS]);
+    // The counts are read off the files, not typed here: every entry the memory-only file exports is in its list, and the
+    // full server's own entries are the `mapping(` calls written in `clientErrorMappings.ts` itself.
+    const written = Object.values(memoryOnlyMappings).filter((v): v is ClientErrorMapping => typeof v === 'object' && v !== null && !Array.isArray(v));
+    expect(new Set(written)).toEqual(lower);
+    expect(MEMORY_ONLY_CLIENT_ERROR_MAPPINGS).toHaveLength(written.length);
+    const upper = readFileSync(join(COMPOSITION, 'api/graphql/clientErrorMappings.ts'), 'utf8').match(/^ {2}mapping\($/gm)?.length ?? 0;
+    expect(upper).toBeGreaterThan(0);
+    expect(CLIENT_ERROR_MAPPINGS.filter((m) => !lower.has(m))).toHaveLength(upper);
   });
 
   it('answers a federated URN with the same tool refusal as the full server', () => {
@@ -77,10 +91,10 @@ describe('#6899 PR 4: the memory-only refusals are the full server\'s, less the 
     try { parseUrn('hrn:node:example.com:mem:loc@elsewhere.example'); } catch (e) { error = e; }
     expect(error).toBeInstanceOf(UrnParseError);
     expect(shared.isFederationRefusal(error)).toBe(true);
-    const lower = memoryLayerToolRefusal(error);
+    const lower = memoryOnlyToolRefusal(error);
     expect(lower).not.toBeNull();
     expect(lower).toEqual(moduleToolRefusal(error));
-    expect(memoryLayerToolRefusal(new Error('something else'))).toBeNull();
+    expect(memoryOnlyToolRefusal(new Error('something else'))).toBeNull();
   });
 
   it('fed judges with the recogniser it moved to shared', () => {

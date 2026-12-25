@@ -38,7 +38,7 @@ beforeEach(async () => {
   const root = await M.createComment(null, { targetRef: t1.id, body: 'root' }, ctx);
   rootId = root.id;
   await M.replyToComment(null, { commentRef: root.id, body: 'reply' }, ctx);
-  mcp = createTestableMcpServer({ userId: bob.id, roles: ['READER'], clientId: `user:${bob.id}` });
+  mcp = createTestableMcpServer({ workerCredential: null, userId: bob.id, roles: ['READER'], clientId: `user:${bob.id}` });
 });
 
 describe('MCP governedKind annotation (#2124)', () => {

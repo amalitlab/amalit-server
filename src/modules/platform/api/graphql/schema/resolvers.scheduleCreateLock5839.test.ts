@@ -22,7 +22,7 @@ let appId: string;
 let adminId: string;
 let agentId: string;
 
-const ctx = (): Context => ({ db, roles: ['READER'], userId: adminId });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: adminId });
 
 /** How many backends of this database wait on a row or transaction lock. */
 async function lockWaiters(): Promise<number> {

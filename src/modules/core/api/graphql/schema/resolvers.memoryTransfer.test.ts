@@ -7,6 +7,7 @@ import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
@@ -18,7 +19,7 @@ let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
 let node: { id: string; loc: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const transfer = (input: Record<string, unknown>, userId = owner.id) =>
   resolvers.Mutation.transferMemoryOwnership(null, input as never, ctx(userId));
 
@@ -450,7 +451,7 @@ describe('transferMemoryOwnership', () => {
     const preview = await transfer({ ...input, dryRun: true });
     expect(preview).toMatchObject({ canApply: true, applied: false, oldUrn: memory.urn });
     await transfer({ ...input, expectedNewUrn: preview.newUrn });
-    await resolvers.Mutation.deleteUser(null, {}, ctx(owner.id));
+    await resolvers.Mutation.deleteUser(null, {}, { ...ctx(owner.id), ...portalPersonFields(owner.id) });
     expect(await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).toMatchObject({
       organizationId: org.id, ownerUserId: null,
       urn: preview.newUrn, legacyUrn: memory.urn,

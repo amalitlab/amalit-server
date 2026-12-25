@@ -41,7 +41,7 @@ async function appKey(host: string | null) {
   await db.appKey.create({ data: { id, appId: f.app.id, label: host ? 'host' : 'router', keyHash: id, keyPreview: 'test' } });
   await db.appKeyScope.create({ data: { id: generateId(), appKeyId: id, scope: 'attention:deliver', grantedByUserId: f.admin.id } });
   if (host) await db.appKeyScope.create({ data: { id: generateId(), appKeyId: id, scope: 'host:operate', hostId: host, grantedByUserId: f.admin.id } });
-  return { id, ctx: { db, roles: [], appId: f.app.id, appKeyId: id, organizationId: f.org.id } as Context };
+  return { id, ctx: { workerCredential: null, db, roles: [], appId: f.app.id, appKeyId: id, organizationId: f.org.id } as Context };
 }
 
 const register = (hostId: string, workerIds: string[]) =>
@@ -186,7 +186,7 @@ describe('#6400 a host key is told the role task of a worker on its own host', (
     const id = generateId();
     await db.appKey.create({ data: { id, appId: other.id, label: 'host', keyHash: id, keyPreview: 'test' } });
     await db.appKeyScope.create({ data: { id: generateId(), appKeyId: id, scope: 'host:operate', hostId: HOST, grantedByUserId: f.admin.id } });
-    const ctx = { db, roles: [], appId: other.id, appKeyId: id, organizationId: f.org.id } as Context;
+    const ctx = { workerCredential: null, db, roles: [], appId: other.id, appKeyId: id, organizationId: f.org.id } as Context;
     expect(await enrich(ctx, w.id, t.id)).toEqual({ code: 'tick.shared', state: 'WITHHELD' });
   });
 

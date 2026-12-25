@@ -1519,7 +1519,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: hadron-grant-signature-v1."
+    "The payload version the signer signs: hadron-grant-signature-v1. It also verifies as amalit-grant-signature-v1; new requests still report hadron-grant-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -1557,7 +1557,7 @@ const restTypeDefs = `#graphql
     id: ID!
     "The items in ascending grant id order (the order the signed bytes list them)."
     items: [GrantSigningRequest!]!
-    "The payload version the signer signs: hadron-grant-selection-signature-v1."
+    "The payload version the signer signs: hadron-grant-selection-signature-v1. It also verifies as amalit-grant-selection-signature-v1; new requests still report hadron-grant-selection-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningSelectionState!
@@ -3840,6 +3840,55 @@ const restTypeDefs = `#graphql
     channelIncarnation: Int
   }
 
+  """
+  #1616: the verdict on the caller's OWN read mark for one chat read. Only the caller's own state, never
+  another worker's. A read with no own live Worker session answers NOT_APPLICABLE with both positions null.
+  """
+  type ChatReadMark {
+    "True when this read moved the mark: the read position, or on an own mentions read delivered-through."
+    moved: Boolean!
+    "Why the mark moved or stayed."
+    reason: ChatReadMarkReason!
+    "Where the caller's read position stands after this read. Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, when the positions could not be read, and when a position above 0 is stored but from another or unknown incarnation of the channel (it is not claimed as current; a stored 0 is certain under any label and reports 0). A text surface prints it as unknown."
+    readPosition: Int
+    "Where the caller's delivered-through stands for the channel's current incarnation (0 when none is stored). Null when NOT_APPLICABLE, NOT_ATTENDING, CHANNEL_CHANGED or FAILED, and when the positions could not be read; it is not null for a read position from another incarnation."
+    deliveredThrough: Int
+  }
+
+  "Why a chat read did or did not move the caller's own read mark (#1616)."
+  enum ChatReadMarkReason {
+    "The mark moved."
+    ADVANCED
+    "A contiguous forward read that ended at or below the mark."
+    ALREADY_CURRENT
+    "sinceSeq is past the mark: a skipped interval is not evidence it was consumed, so nothing moved. Read from the mark."
+    GAP
+    "A beforeSeq (backward) window."
+    BEFORE_WINDOW
+    "A nonzero offset."
+    OFFSET
+    "A limit of 0 or less (a count-only read)."
+    NO_LIMIT
+    "No sinceSeq: a newest-page read."
+    CURSORLESS
+    "A reply, team-tag or untagged window, or a mentions filter that is not this worker's own reach."
+    FILTERED
+    "A mentions read in an encrypted channel."
+    ENCRYPTED
+    "An ALL-relevance ticker covers a full attendance of the channel, so a mentions page does not cover what is due."
+    ALL_TICKER
+    "The caller asked to acknowledge later (advanceReadState: false)."
+    DEFERRED
+    "The session's worker has no readable, non-POST attendance of the channel."
+    NOT_ATTENDING
+    "The channel was recreated or removed while the read ran."
+    CHANNEL_CHANGED
+    "No own live Worker session drove this read (none presented, not the caller's, a refused revive, a session that ended while the read ran, or lost authority), so there is no mark to report. A failed incarnation fence is not this reason: a pinned read throws CHANNEL_INCARNATION_CHANGED or CHANNEL_NOT_FOUND."
+    NOT_APPLICABLE
+    "The cursor write failed; the page stands and the mark is unknown."
+    FAILED
+  }
+
   type TeamChatMessagesPage {
     items: [TeamChatMessage!]!
     """
@@ -3852,6 +3901,8 @@ const restTypeDefs = `#graphql
     channelId: ID
     "#2181 — that Channel's incarnation at the read; pin the next read or mark with expectedIncarnation."
     channelIncarnation: Int
+    "#1616 — whether this read moved the caller's own read mark, and if not why and where it stands. Always set by teamChatMessages and channelMessages."
+    readMark: ChatReadMark
   }
 
   """
@@ -5867,8 +5918,8 @@ const restTypeDefs = `#graphql
 
   """
   #4173 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): where a grant stands, worked out from its record on every read and never stored. An
-  ended grant keeps its first end. A grant withdrawn before #4173 shipped reads REVOKED (its withdrawal was not recorded separately). No
-  name exists yet for an end from a deleted secret or from protection being turned on.
+  ended grant keeps its first end. A grant withdrawn before #4173 shipped reads REVOKED (its withdrawal was not recorded separately). #8528:
+  an end from a deleted App secret is SECRET_DELETED; an end from protection being turned on reads REVOKED (as built).
   """
   enum GrantState {
     "Asked for and not yet signed. Allows nothing."
@@ -5885,6 +5936,8 @@ const restTypeDefs = `#graphql
     WITHDRAWN
     "The holder went (a person erased, a worker retired, an agent or App deleted)."
     HOLDER_GONE
+    "#8528: the App secret the grant names was deleted. Ends a pending or an active secret.reveal or secret.use grant; an earlier end stands."
+    SECRET_DELETED
   }
 
   """
@@ -5963,6 +6016,8 @@ const restTypeDefs = `#graphql
     revokedByUserId: ID
     "#3711: when the holder went (a person erased, a worker retired, an agent or App deleted); a fact, not a state. Only the App's manager reads it (appGrants); every other read answers null."
     holderDepartedAt: DateTime
+    "#8528 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): when the App secret the grant names was deleted, a fact and not a state; null while the secret stands. Read by anyone who can read the grant (it is a stamp on that grant, no other tenant's data). Set once, with state SECRET_DELETED."
+    secretDeletedAt: DateTime
     "#4180 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): why the holder went, as a cause with no wording; null unless the holder ended the grant (state HOLDER_GONE). REASON_NOT_RECORDED for a departure stamped before causes were kept, never a guess. Every read of the grant carries it."
     holderDepartureReason: GrantHolderDepartureReason
     "Whether the grant allows its action right now, judged on the database clock by the one live function (activated, not revoked, holder not gone, App not deleted, started, not expired, not spent). A fact about this instant, never a lifecycle name. #7737: a headless run of the agent reads false for a grant of a described act (act.described), a production read (prod.read), staffing workers (workers.staff) or managing members (app.members), whatever its state: such a grant reaches the agent's workers, not its runs (hrn:node:hadronmemory.com:specs:cor:acl:140:06). The worker's own read answers as the live function does."
@@ -6111,7 +6166,7 @@ const restTypeDefs = `#graphql
     startsAt: DateTime
     "Not usable after this time; must follow startsAt when both are given."
     expiresAt: DateTime
-    "At most this many uses once signed; a positive integer."
+    "At most this many uses once signed; a positive integer, at most 2,147,483,647 (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE)."
     maxUses: Int
     "Why the grant is asked for: at most 2,000 Unicode characters (code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Shown to the signer as the requester's words, labelled as theirs."
     reason: String!
@@ -8132,6 +8187,16 @@ const restTypeDefs = `#graphql
     """
     mcpServerTools(ref: ID!): [McpServerTool!]
 
+    """
+    #2213 S5 (amalit-server#8378) — \`mcpServerTools\` as a page: the same answers in the same order, before the tool is
+    called and before anything is counted (null for a missing server and for a non-member alike; MCP_SERVER_DISABLED for a
+    member of a disabled server, so a non-member learns nothing about \`enabled\`). \`total\` counts only the ADMISSIBLE tools
+    (allowlist, name grammar, length: what a run can call). Ordered by \`name\`; a duplicate upstream name keeps the first and
+    drops the rest before counting. The old field keeps the upstream's own order, and the page does not: a client that shows the
+    upstream's order must not read it from the page. A page past the end is an empty page, not null. Sizes, \`total\` and \`hasMore\` are described on \`McpServerToolPage\`.
+    """
+    mcpServerToolsPage(ref: ID!, limit: Int, offset: Int): McpServerToolPage
+
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
@@ -8242,6 +8307,13 @@ const restTypeDefs = `#graphql
     ): [ExchangeMessage!]!
     exchangeFolders(connectionId: ID!): [ExchangeFolder!]!
 
+    """
+    #2213 S5 (amalit-server#8378) — \`exchangeFolders\` as a page: the same owner-only gate and refusals, in the same order,
+    before the tool is called. Ordered by \`id\` (unique). The old field keeps the tool's own order, and the page does not: a
+    client that shows the tool's order must not read it from the page. Sizes, \`total\` and \`hasMore\` are described on its page type, \`ExchangeFolderPage\`.
+    """
+    exchangeFoldersPage(connectionId: ID!, limit: Int, offset: Int): ExchangeFolderPage!
+
     # ── Calendar reads (hadrontool-google-cal) ─────────────────────────
     # Owner-only for interactive users; App/headless callers need a
     # ConnectionGrant covering calendar.read (calendar.freebusy for
@@ -8249,6 +8321,13 @@ const restTypeDefs = `#graphql
 
     "Calendars the connected account can see. Grant scope: calendar.read."
     calendars(connectionRef: ID!): [CalendarInfo!]!
+
+    """
+    #2213 S5 (amalit-server#8378) — \`calendars\` as a page: the same gate (owner-only; an App needs a grant covering
+    calendar.read) and refusals, in the same order, before the tool is called. Ordered by \`id\` (unique). The old field keeps
+    the tool's own order, and the page does not: a client that shows the tool's order must not read it from the page. Sizes, \`total\` and \`hasMore\` are described on its page type, \`CalendarInfoPage\`.
+    """
+    calendarsPage(connectionRef: ID!, limit: Int, offset: Int): CalendarInfoPage!
 
     """
     Events in a time window (recurring events expand to instances, ordered
@@ -8337,6 +8416,9 @@ const restTypeDefs = `#graphql
     list).
 
     'ref' accepts the entity's ID or URN.
+
+    hrn:node:hadronmemory.com:specs:cor:api:120:01: an App the caller may not read answers as a missing App does, \`null\`
+    with no error, by ID and by URN alike.
     """
     app(ref: ID!): App
     """
@@ -8778,6 +8860,14 @@ const restTypeDefs = `#graphql
     resolveAiServiceConfigs(appRef: ID, agentRef: ID): [AiServiceConfig!]!
 
     """
+    #8375 (#2213 S4, hrn:node:hadronmemory.com:specs:cor:api:120:04): \`resolveAiServiceConfigs\` as a page. The same read gate, refusals
+    (an Agent not installed in the App answers as no such Agent) and per-row masking, answered before anything is counted. The rows are
+    the deduped set (innermost owner wins per name) in \`name\` order, which is unique after the dedup, so an offset is repeatable;
+    \`total\` counts every config the caller may list, masked rows included. Offset paging only, no cursor.
+    """
+    resolveAiServiceConfigsPage(appRef: ID, agentRef: ID, limit: Int, offset: Int): AiServiceConfigPage!
+
+    """
     #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): what a chat of this App may choose from — the App's OWN enabled AI configs plus one
     \`default\` entry, which resolves through the App -> Agent -> Org -> Host walk at turn time (a person's App reaches only its own and its Agent's configurations, #5075). Send an entry's
     \`value\` back as the chat's aiConfigChoice. Never a key, key preview, params or endpoint. Any App member, or the owner of a personal App, may
@@ -8870,6 +8960,34 @@ const restTypeDefs = `#graphql
         so paging can skip the sibling. See #992 for the underlying gap.
     """
     chatHistory(chatId: String!, limit: Int, beforeSeq: Int): [ChatMessage!]!
+
+    """
+    #2212 A4 (hrn:node:hadronmemory.com:specs:cor:api:120:04): chatHistory as a page. The same gate and refusals as
+    chatHistory (unauthenticated; Forbidden for an impersonated session; chat not found when no chat you may read
+    matches; Forbidden when its memory is not readable), the same window (the newest limit messages, after beforeSeq),
+    the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
+    key answers SESSION_EXPIRED when the page would return a message, and each message returned is recorded as read. A
+    call that returns no message (limit: 0, an empty chat, or a cursor with nothing below it) decrypts nothing: it
+    answers items: [] with total and hasMore (counts, no content) and raises no SESSION_EXPIRED, as chatHistory(limit: 0)
+    raises none.
+
+    total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
+    it: it is a position, not a filter.
+
+    hasMore is true only if passing the lowest seq on this page as beforeSeq would return at least one message this
+    page did not. A page that reaches the messages with no seq (pre-#919 transcripts; they are the oldest,
+    hrn:node:hadronmemory.com:specs:cor:cht:050:02) offers no such cursor, so it answers false even when older
+    seq-less messages exist: they are counted in total and readable through chatHistory
+    (hrn:node:hadronmemory.com:specs:cor:cht:050:01: a cursor is not a completeness guarantee). Two legacy messages
+    sharing a seq (#992) can be split: when the page's lowest message shares its seq with an older one, the cursor at
+    that seq excludes the older one, so paging skips it; hasMore then says only whether messages below that seq remain.
+    The skipped message is counted in total and readable through chatHistory.
+
+    Capped, where chatHistory is not: default page 20, limit: 0 is count-only (no messages; hasMore says whether this
+    cursor has any), a negative limit is 0, and a limit over 200 is served as 200, never refused. There is no offset
+    and no nextCursor: page back with beforeSeq.
+    """
+    chatHistoryPage(chatId: String!, limit: Int, beforeSeq: Int): ChatMessagePage!
 
     """
     Read a team App's chat (#939), seq-ordered ascending, as a uniform
@@ -10435,7 +10553,7 @@ const restTypeDefs = `#graphql
     "#5001 (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing selection; its open items end with it. Only the requester account, among those who may read every grant in it. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND (unknown and unreadable alike), SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningSelection(id: ID!): GrantSigningSelection!
     """
-    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (amalit_create_grant). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
+    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); a new row records that person, never a worker. Either way a new row is born pending and allows nothing until it is signed (#3649). If a pending grant for the same App, holder, action and values already exists, the call succeeds, writes nothing and returns that grant (the oldest) with its own terms and requester (hadron-server#8430, hrn:node:hadronmemory.com:specs:cor:acl:140:01); that grant may be someone else's ask (a manager, a worker, a run or an install): it keeps its recorded requester, and only that requester may withdraw it. The startsAt, expiresAt, maxUses and reason you send are checked as on any ask, but not compared or saved: compare the returned terms with what you sent. Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01), GRANT_LIMIT_REACHED (hadron-server#8391: the requester already has 50 live pending grants in this App, or the App has 500, grants an install wrote not counted; one fixed text that names no count and no other requester; a withdrawal, revocation, signature or expiry frees a slot; hrn:node:hadronmemory.com:specs:cor:acl:140:05). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (amalit_create_grant). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
     """
     createGrant(input: CreateGrantInput!): Grant!
     """
@@ -10449,7 +10567,7 @@ const restTypeDefs = `#graphql
     """
     #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door, Proposed) — record that you are about to use a grant for an act the server cannot see (an action whose level is HARNESS_INSTRUCTION, such as prod.read). Call it BEFORE you act; the harness honours the grant, this call keeps its count. Only a bound worker session in its own App may call it, and only for a grant that reaches it: the worker holds it, or its role agent does where the action's reach allows. values names EVERY parameter of the grant's action, each as one string, exactly as you are about to act (for prod.read: target and query-shape); the server judges them against the signed terms in the same transaction that spends the use, so a grant for target=logs does not cover target=database. For act.described (#6406) the one value, act, is the signed words exactly as the grant shows them (one other character is GRANT_NOT_COVERING), and detail says what you are about to do and to what: the server compares only the words, and the worker judges whether they cover the act. detail is your own words about the act: 1 to 500 characters, never a secret, with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. In one transaction the grant row is locked, one use is added and one USE event is written; two racing calls on a one-use grant record once, and the other reads GRANT_SPENT.
 
-    A record is your own account made before you act; it is not proof the act happened and not an execution log. Refusals, in this order, each writing nothing: BAD_USER_INPUT (values or detail malformed in shape); GRANT_NOT_FOUND (unknown, another App's, not held by or not reaching you, a person's, or called by anything but a worker session: one answer for all, so the call is no existence oracle); GRANT_NOT_RECORDABLE (a SERVER- or CREDENTIAL-enforced grant: only its own door spends it); GRANT_PENDING; GRANT_SPENT; GRANT_EXPIRED; GRANT_REVOKED; GRANT_WITHDRAWN; GRANT_HOLDER_GONE; GRANT_NOT_STARTED (signed, start time not yet come); then, for a grant that is live, BAD_USER_INPUT (values that do not name exactly the action's parameters, which the holder signed, so naming them discloses nothing) and GRANT_NOT_COVERING (a value outside the signed terms). The session is judged once more just before the use is spent, so one that ended or expired while the call waited answers GRANT_NOT_FOUND there, after the others.
+    A record is your own account made before you act; it is not proof the act happened and not an execution log. Refusals, in this order, each writing nothing: BAD_USER_INPUT (values or detail malformed in shape); GRANT_NOT_FOUND (unknown, another App's, not held by or not reaching you, a person's, or called by anything but a worker session: one answer for all, so the call is no existence oracle); GRANT_NOT_RECORDABLE (a SERVER- or CREDENTIAL-enforced grant: only its own door spends it); GRANT_PENDING; GRANT_SPENT; GRANT_EXPIRED; GRANT_REVOKED; GRANT_WITHDRAWN; GRANT_HOLDER_GONE; GRANT_SECRET_DELETED (the secret the grant names was deleted, #8528); GRANT_NOT_STARTED (signed, start time not yet come); then, for a grant that is live, BAD_USER_INPUT (values that do not name exactly the action's parameters, which the holder signed, so naming them discloses nothing) and GRANT_NOT_COVERING (a value outside the signed terms). The session is judged once more just before the use is spent, so one that ended or expired while the call waited answers GRANT_NOT_FOUND there, after the others.
     """
     recordGrantUse(grantRef: ID!, values: JSON!, detail: String!): GrantUseReceipt!
     """
@@ -10914,14 +11032,14 @@ const restTypeDefs = `#graphql
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
     that App. So does an administrator of the memory's organization (an ADMIN or OWNER member), for that organization's
     shared memories only (knowledge, group and app), never a personal or private memory, even one anchored in the
-    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). The App's manager has a say only over a link of that memory in that App; with none, they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The memory is judged first. A caller with authority over a link in a live App
     needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
     soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
     #5276: name the App with exactly one of 'appRef' and 'linkHandle' (a row's handle from Memory.appLinksPage, which detaches an
     App you may not see); both or neither is BAD_USER_INPUT. A handle that is not this memory's (edited, forged, or from another
-    memory) is answered as an unknown App is. A handle whose links are already gone is success.
+    memory) is answered as an unknown App is. A handle whose links are already gone is success for the owner and the organization administrator.
     """
     detachMemoryFromApp(memoryRef: ID!, appRef: ID, linkHandle: String): Boolean!
 
@@ -13046,6 +13164,9 @@ const restTypeDefs = `#graphql
     impersonated session is, before this door runs (this door's own FORBIDDEN for it is not reached today), whether or not passkey
     confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
+
+    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hadron-internal#127): where passkey confirmation is
+    off, a worker session or a run is refused FORBIDDEN and nothing is minted; where it is on, the refusal above answers them.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
 
@@ -13055,7 +13176,10 @@ const restTypeDefs = `#graphql
     roots and siblings stay live; unknown legacy parents are not inferred.
     Returns the named UserApiKey with its revokedAt. Idempotent for
     already-revoked keys. NOT_FOUND for both unknown and foreign keys;
-    UNAUTHENTICATED for AppKey-resolved callers.
+    UNAUTHENTICATED for AppKey-resolved callers. Only the key's own user, as
+    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12,
+    hadron-internal#127): FORBIDDEN from a worker session or a run, judged before
+    the key is looked up, so nothing is revoked.
     """
     revokeUserApiKey(id: ID!): UserApiKey!
 
@@ -13893,6 +14017,13 @@ const restTypeDefs = `#graphql
     nextCursor: String
   }
 
+  "#2212 A4 — one page of a chat's messages, oldest-first, counted over the whole chat. See chatHistoryPage for hasMore."
+  type ChatMessagePage {
+    items: [ChatMessage!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
   type ChatPage {
     items: [Chat!]!
@@ -13917,6 +14048,33 @@ const restTypeDefs = `#graphql
   "#2212 — one page of usage events in the caller's readable memories."
   type UsageEventPage {
     items: [UsageEvent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #2213 S5 — one page of the folders the provider tool returned for a mailbox, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  """
+  type ExchangeFolderPage {
+    items: [ExchangeFolder!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #2213 S5 — one page of the calendars the provider tool returned for an account, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  """
+  type CalendarInfoPage {
+    items: [CalendarInfo!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #2213 S5 — one page of the admissible tools an external MCP server advertises, by name. \`total\` counts the distinct admissible tool names for this request (allowlist, name grammar, length): a repeated name keeps the first and is dropped before counting. \`hasMore\` is whether rows remain past this page. Each request lists the tools once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  """
+  type McpServerToolPage {
+    items: [McpServerTool!]!
     total: Int!
     hasMore: Boolean!
   }
@@ -13956,6 +14114,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
     nextCursor: String
+  }
+
+  "#8375 (#2213 S4) — one page of the masked AI configs a chat context can resolve."
+  type AiServiceConfigPage {
+    items: [AiServiceConfig!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2213 — one page of the caller's own user API keys."

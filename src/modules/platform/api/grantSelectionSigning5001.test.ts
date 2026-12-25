@@ -918,3 +918,191 @@ describe('P13: completions lock their grants in ascending id, so overlapping one
     }, 30_000);
   }
 });
+
+// #8365 item 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:04): the selection completion judges each item's issuer rule under its
+// locks, and an owner-role App member is a manager, so it holds the signer's app_members row as well as the org_members one
+// (`lockAppManagerMemberships`). The signer here issues only through that row (appOwner), on an APP_MANAGER action.
+describe('#8365 item 3: the selection completion holds the signer\'s app_members row', () => {
+  const REMOVE_OWNER = 'DELETE FROM app_members WHERE app_id = $1 AND user_id = $2';
+
+  it('removed first: the completion waits on the owner-member row, then the item is not activated', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, appOwner);
+    expect(p.json.canSign).toBe(true);
+    const body = await signingBody(p, appOwner);
+    const b = await blockerConn();
+    try {
+      await b.c.query(REMOVE_OWNER, [appId, appOwner.id]);
+      const done = post(sel.id, 'complete', body, p.cookie);
+      await waitForLockWaitersBlockedBy(db, b.pid, 1);
+      await b.c.query('COMMIT');
+      const r = await done;
+      // One item, and it fails: the whole call is refused (R9), never a 200 with a per-item outcome.
+      expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).toBeNull();
+    expect(await activateEvents(g)).toBe(0);
+  });
+
+  it('completion first: a removal of the owner-member row waits until the activation commits', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, appOwner);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, appOwner), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const removed = b.c.query(REMOVE_OWNER, [appId, appOwner.id]);
+      removed.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await removed;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
+
+  // The org half of the same call (a surviving mutant at the first head: no selection pin held the org_members lock).
+  it('completion first: an org demotion of the signer waits until the activation commits', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const demoted = b.c.query(`UPDATE org_members SET role = 'CONTRIBUTOR' WHERE organization_id = $1 AND user_id = $2`, [orgId, admin.id]);
+      demoted.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await demoted;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
+});
+
+// #8417 item 1 (QAAV = A; Holger 2026-12-24): a decline is exempt from the membership locks, so nothing here requires the selection
+// decline to hold the signer's rows. It does, and only because it shares `lockPrefix` with completion; this pin says so, and the
+// decline of #8417 item 2 below holds none of the rows completion adds. The one-grant decline holds neither
+// (grantSigningCompletion8365.test.ts).
+describe('#8417 item 1: the selection decline holds the signer\'s memberships only through the shared lockPrefix', () => {
+  it('paused after its grant locks, a removal of the owner-member row and an org demotion each wait for it', async () => {
+    const g = await restartGrant();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, appOwner);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'decline', { ceremonyId: p.json.signing.ceremonyId, grantIds: p.json.offered }, p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const removed = b.c.query('DELETE FROM app_members WHERE app_id = $1 AND user_id = $2', [appId, appOwner.id]);
+      removed.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      const b2 = await blockerConn();
+      try {
+        const demoted = b2.c.query(`UPDATE org_members SET role = 'READER' WHERE organization_id = $1 AND user_id = $2`, [orgId, appOwner.id]);
+        demoted.catch(() => undefined);
+        await waitForLockWaitersBlockedBy(db, pid, 2);
+        pause.release();
+        expect((await done).status).toBe(200);
+        await demoted; await removed;
+        await b2.c.query('COMMIT'); await b.c.query('COMMIT');
+      } finally { await b2.c.query('ROLLBACK').catch(() => undefined); await b2.c.end(); }
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect(await selState(sel.id)).toBe('declined');
+  });
+});
+
+// #8417 item 2 (QAAX = all): the selection completion holds the rows the issuer rule reads beyond the App's own memberships (the
+// table is in issuerRuleRows.ts); the selection decline holds none of them.
+describe('#8417 item 2: the selection completion holds the issuer rule\'s other rows; the decline does not', () => {
+  let orgBId: string;
+  let memoryBId: string;
+  const memoryRead = async () => {
+    const id = generateId();
+    await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, grantee_app_id, action, action_values, reason, max_uses, created_at, updated_at)
+      VALUES ($1, $2, $2, 'memory.read', $3::jsonb, 'read the other memory', 3, ${now}, ${now})`, id, appId, JSON.stringify({ memory: memoryBId }));
+    return id;
+  };
+  const DEMOTE = `UPDATE org_members SET role = 'READER' WHERE organization_id = $1 AND user_id = $2`;
+
+  beforeEach(async () => {
+    const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'sel-orgb', graphName: 'selb' });
+    orgBId = org.id;
+    memoryBId = graph.id;
+    // The signer manages the named memory as an ADMIN of ITS organization, not the App's.
+    await db.orgMember.create({ data: { organizationId: orgBId, userId: admin.id, role: 'ADMIN' } });
+  });
+
+  it('completion first: a demotion of the signer in the named memory\'s organization waits until the activation commits', async () => {
+    const g = await memoryRead();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    expect(p.json.canSign).toBe(true);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    const pid = await held;
+    const b = await blockerConn();
+    try {
+      const demoted = b.c.query(DEMOTE, [orgBId, admin.id]);
+      demoted.catch(() => undefined);
+      await waitForLockWaitersBlockedBy(db, pid, 1);
+      pause.release();
+      const r = await done;
+      expect(r.status).toBe(200);
+      expect((await outcomesOf(r))[g]).toBe('ACTIVATED');
+      await demoted;
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).not.toBeNull();
+  });
+
+  it('removed first: the completion waits on the signer\'s row there, then the item is not activated', async () => {
+    const g = await memoryRead();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    const b = await blockerConn();
+    try {
+      await b.c.query('DELETE FROM org_members WHERE organization_id = $1 AND user_id = $2', [orgBId, admin.id]);
+      const done = post(sel.id, 'complete', body, p.cookie);
+      await waitForLockWaitersBlockedBy(db, b.pid, 1);
+      await b.c.query('COMMIT');
+      const r = await done;
+      expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    } finally { await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+    expect((await grantRow(g)).activated_at).toBeNull();
+  });
+
+  it('the decline holds none of them: a demotion there does not wait for a paused decline', async () => {
+    const g = await memoryRead();
+    const sel = await openSelection([g]);
+    const p = await prove(sel.id, admin);
+    const pause = pauseEachAfterFirstGrantLock();
+    const held = pause.nextHeld();
+    const done = post(sel.id, 'decline', { ceremonyId: p.json.signing.ceremonyId, grantIds: p.json.offered }, p.cookie);
+    await held;
+    const b = await blockerConn();
+    try {
+      await b.c.query(`SET LOCAL lock_timeout = '1500ms'`);
+      await b.c.query(DEMOTE, [orgBId, admin.id]);
+      pause.release();
+      expect((await done).status).toBe(200);
+      await b.c.query('COMMIT');
+    } finally { pause.release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+  });
+});

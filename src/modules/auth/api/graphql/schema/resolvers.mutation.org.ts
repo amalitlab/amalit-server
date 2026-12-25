@@ -9,6 +9,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/userRef.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { AmbiguousUserRefError, UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
@@ -21,7 +22,7 @@ import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import {
-  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair,
+  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, requestedMergePair, requireMergePerson,
 } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
@@ -294,10 +295,8 @@ export const orgMutations = {
      * that budget (and only while the class is ENFORCING), the same bound the sign-in paths carry.
      */
     beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      // #8292 BLIND F5: account merge is a person-only act (cor:api:010:02): the shared person gate also refuses a
-      // refused session binding, a worker credential, a bound or ambiguous MCP worker and a run principal.
-      await requirePersonAsThemselves(ctx, forbiddenError);
+      // #8394: the one gate of the three merge doors (person-only, cor:api:010:02; #8292 BLIND F5).
+      const userId = await requireMergePerson(ctx);
       const callerIsPlatformAdmin = isPlatformAdmin(ctx);
       const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
       if (!callerIsPlatformAdmin) await admitRate(ctx.db, 'CREDENTIALS', rateIdentity);
@@ -309,9 +308,9 @@ export const orgMutations = {
           e instanceof AmbiguousUserRefError)) throw e;
         throw forbiddenError();
       }
-      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id && !(await isMergeOrgSupport(ctx.db, ctx.userId, s.id, t.id)))
+      if (!callerIsPlatformAdmin && userId !== s.id && userId !== t.id && !(await isMergeOrgSupport(ctx.db, userId, s.id, t.id)))
         throw forbiddenError();
-      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, rateIdentity, { charged: !callerIsPlatformAdmin });
+      return beginUserMergeConsent(ctx.db, s.id, t.id, userId, rateIdentity, { charged: !callerIsPlatformAdmin });
     },
 
     approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
@@ -325,7 +324,8 @@ export const orgMutations = {
      * The proof is judged before any ref resolves: a caller who did not start this proof (no proof, an unknown one,
      * or another requester's) is refused MERGE_CONSENT_REQUIRED, the refusal a proof for a different requester always
      * got, and learns nothing about the refs it names. The starter naming a pair that is not the proof's gets the
-     * same refusal, whether or not the refs name accounts. `mergeUsers` then re-judges the starter's standing and
+     * same refusal, whether or not the refs name accounts or name one account twice (#8392: no answer tells two refs
+     * outside the proof apart, or carries an account id). `mergeUsers` then re-judges the starter's standing and
      * spends the proof under the account locks.
      */
     mergeUsers: async (
@@ -333,10 +333,9 @@ export const orgMutations = {
       { input }: { input: { source: string; target: string; consentProof?: string } },
       ctx: AuthRequest,
     ) => {
-      if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      await requirePersonAsThemselves(ctx, forbiddenError);
+      const userId = await requireMergePerson(ctx); // #8394: the one gate of the three merge doors
       if (!input.consentProof) throw new GraphQLError('Both accounts must consent before merging.', { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, ctx.userId);
+      const pair = await requestedMergePair(ctx.db, input.consentProof, userId);
       if (!pair) throw mergeConsentRequired();
       let sourceUserId: string, targetUserId: string;
       try {
@@ -349,16 +348,14 @@ export const orgMutations = {
           e instanceof AmbiguousUserRefError) throw mergeConsentRequired();
         throw e;
       }
-      if (sourceUserId === targetUserId) {
-        throw new GraphQLError('mergeUsers: source and target are the same user.', {
-          extensions: { code: 'MERGE_SOURCE_EQUALS_TARGET', userId: sourceUserId },
-        });
-      }
+      // #8392: the proof's pair is the first thing judged about the resolved refs, so a pair outside it (two refs to one
+      // account included) answers as an unknown ref does and carries no id. No proof names a same-account pair
+      // (`beginUserMergeConsent` refuses one), so no same-user check is needed here; the operation keeps its own.
       if (sourceUserId !== pair.sourceUserId || targetUserId !== pair.targetUserId) throw mergeConsentRequired();
       return mergeUsers(ctx.db, {
         sourceUserId,
         targetUserId,
-        actorUserId: ctx.userId ?? null,
+        actorUserId: userId,
         consentProof: input.consentProof,
       });
     },
@@ -382,6 +379,10 @@ export const orgMutations = {
           extensions: { code: 'UNAUTHENTICATED' },
         });
       }
+      // hadron-internal#29 (cor:aut:020:03, QXD = A): the FIRST gate, on both paths: a person on a fresh portal sign-in.
+      // Judged before the blank ref, the target, SOLE_ORG_OWNER, the cooling-off and staging; the passkey confirmation
+      // below stacks second when its switches are on. With them off, the fresh sign-in alone suffices.
+      await requireFreshPortalPerson(ctx);
       // #3016 (cor:aut:020:03): only an OMITTED (or null) userRef means "me".
       // A supplied ref that is empty after JS trim ('', spaces, a stray U+FEFF
       // BOM, an empty template variable) names nobody, so it is refused here,

@@ -100,7 +100,7 @@ import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, crede
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
-import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -1764,6 +1764,8 @@ export const appMutations = {
           { extensions: { code: 'UNAUTHENTICATED' } },
         );
       }
+      // hadron-internal#127: a person-only act, judged before anything is read, as deleteUserApiKey's own gate is.
+      await requirePersonOnlyAct(ctx, 'user-key.revoke', () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } }));
       // Revoke the owned key and every recorded descendant atomically.
       // Unknown legacy ancestry remains unknown; no prefix/provenance guess.
       const row = await withAuthorizedTx(

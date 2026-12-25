@@ -20,7 +20,7 @@ let chainMid: { id: string };
 let chainEnd: { id: string };
 let memory: { id: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) { return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message; }

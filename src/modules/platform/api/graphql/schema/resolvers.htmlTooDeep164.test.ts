@@ -74,7 +74,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'deep-org', urn: 'deep-org' } });
   const admin = await db.user.create({ data: { githubId: 16401, githubUsername: 'deep-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  ctx = { db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` };
+  ctx = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` };
   memoryId = (await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'deepmem' }, ctx)).id;
 });
 

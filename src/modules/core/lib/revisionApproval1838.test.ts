@@ -18,7 +18,7 @@ let admin: { id: string };
 let orgId: string;
 let memory: { id: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const mk = (loc: string) => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: `Title ${loc}`, abstract: `Abstract ${loc}`, content: 'v1' },
 });
@@ -260,7 +260,7 @@ describe('a hashless record authorizes nothing, on any surface (#1838)', () => {
       }
     }
 
-    const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
     const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:h:1` });
     expect(text).toContain('Approval: not approved');
@@ -282,7 +282,7 @@ describe('anonymous promotion ends approvals in its flip transaction (#1838, QA 
       anonymousExpiresAt: new Date(Date.now() + 86400000), class: 'app',
     } });
     const n = await db.node.create({ data: { id: generateId(), memoryId: anon.id, loc: 'a:1', name: 'T', abstract: 'A', content: 'one' } });
-    await resolvers.Mutation.approveNode(null, { nodeRef: n.id }, { db, appId: app.id, userId: admin.id, roles: [] } as Context)
+    await resolvers.Mutation.approveNode(null, { nodeRef: n.id }, { workerCredential: null, db, appId: app.id, userId: admin.id, roles: [] } as Context)
       .catch(async () => {
         // an anonymous App-scoped memory is not approvable through the user path: stamp a record directly
         const h = computeApprovalHash({ title: 'T', abstract: 'A', content: 'one' });

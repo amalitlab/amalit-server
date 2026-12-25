@@ -93,7 +93,7 @@ describe('#2309 read gate, through the GraphQL executor', () => {
     const member = await db.user.create({ data: { githubId: 230901, githubUsername: 'pu-member', roles: [] } });
     const outsider = await db.user.create({ data: { githubId: 230902, githubUsername: 'pu-outsider', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'ADMIN' } });
-    const as = (userId: string): Context => ({ db, userId, roles: [] });
+    const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
     const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'pu-mem' }, as(member.id)) as { id: string };
     const app = await db.app.create({ data: { name: 'PuApp', urn: 'pu-org.example:pu-app', organizationId: org.id } });
     const agent = await db.agent.create({ data: { id: generateId(), name: 'PuAgent', urn: 'pu-org.example:pu-agent', organizationId: org.id, visibility: 'ORGANIZATION' } });
@@ -105,11 +105,11 @@ describe('#2309 read gate, through the GraphQL executor', () => {
       expect(r.body.kind).toBe('single');
       return (r.body as { singleResult: Result }).singleResult;
     };
-    // The existing gates' own answers for a caller who cannot read, pinned exactly: memory(ref:) and agent(ref:) answer an
-    // explicit null with no error; app(ref:) refuses FORBIDDEN at its own path. Any other failure (a database error, an
+    // The existing gates' own answers for a caller who cannot read, pinned exactly: memory(ref:), agent(ref:) and, since hadron-internal#110,
+    // app(ref:) answer an explicit null with no error. Any other failure (a database error, an
     // internal error) fails the pin.
     const cases: Array<[string, string, string, 'null' | 'forbidden']> = [
-      ['memory', 'Memory', mem.id, 'null'], ['app', 'App', app.id, 'forbidden'], ['agent', 'Agent', agent.id, 'null'],
+      ['memory', 'Memory', mem.id, 'null'], ['app', 'App', app.id, 'null'], ['agent', 'Agent', agent.id, 'null'],
     ];
     try {
       for (const [q, kind, ref, denial] of cases) {

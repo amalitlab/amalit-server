@@ -19,7 +19,7 @@ const MEMORIES = 4;
 const LOCS = 6;
 let memIds: string[] = [];
 let reader: string;
-const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader, roles: ['READER'] });
 
 beforeAll(async () => {
   await cleanDb(db);

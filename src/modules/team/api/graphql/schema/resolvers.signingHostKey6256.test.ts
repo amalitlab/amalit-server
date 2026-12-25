@@ -36,10 +36,10 @@ async function mkKey(appId: string, label: string): Promise<string> {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return (await db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } })).id;
 }
-const keyCtx = (keyId: string): Context => ({ db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
-const userCtx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
-const keyMcp = (keyId: string) => createTestableMcpServer({ appId: w.appId, appKeyId: keyId, roles: [], clientId: `app:${w.appId}` });
-const userMcp = (userId: string) => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+const keyCtx = (keyId: string): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: keyId, organizationId: w.orgId, roles: [] }) as Context;
+const userCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] }) as Context;
+const keyMcp = (keyId: string) => createTestableMcpServer({ workerCredential: null, appId: w.appId, appKeyId: keyId, roles: [], clientId: `app:${w.appId}` });
+const userMcp = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 
 async function outcome(p: Promise<unknown>): Promise<{ code: string; message: string }> {
   try {

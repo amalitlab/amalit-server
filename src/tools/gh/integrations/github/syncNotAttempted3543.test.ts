@@ -22,14 +22,14 @@ let memory: MemoryWithOrg;
 let ownerId: string;
 let readerId: string;
 let before: unknown;
-const ctx = (userId = ownerId): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const snapshot = async () => ({ memory: await db.memory.findUniqueOrThrow({ where: { id: memory.id } }), nodes: await db.node.findMany({ where: { memoryId: memory.id } }) });
 const graphQL = async (userId = ownerId) => {
   const res = await server.executeOperation({ query: 'mutation($id:ID!){syncMemory(ref:$id){id syncStatus lastSyncReport}}', variables: { id: memory.id } }, { contextValue: ctx(userId) });
   if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
   return res.body.singleResult;
 };
-const mcp = (userId = ownerId) => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcp = (userId = ownerId) => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 beforeEach(async () => {
   await cleanDb(db);
   const created = await createDbOrgAndGraph(db, { orgName: 'not-attempted', graphName: 'fixture' });

@@ -23,7 +23,7 @@ import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js'
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const DIM = 768;
 const basis = (i: number) => Array.from({ length: DIM }, (_, k) => (k === i ? 1 : 0));

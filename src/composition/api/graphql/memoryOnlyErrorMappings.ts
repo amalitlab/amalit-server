@@ -1,10 +1,10 @@
 /**
  * The entries of the client-error register (#6871, cor:api:260:01) whose classes belong to `shared`, `auth`, `core` and the
  * composition: the errors a server of `auth` and `core` alone can meet. hadron-server#6899 (pull request 4): the memory-only
- * server fills `core`'s slot `clientErrorMappings` with {@link MEMORY_LAYER_CLIENT_ERROR_MAPPINGS}; the full server's list
+ * server fills `core`'s slot `clientErrorMappings` with {@link MEMORY_ONLY_CLIENT_ERROR_MAPPINGS}; the full server's list
  * (`clientErrorMappings.ts`) is built from these same entries, with the entries of the modules above `core` among them, in
  * the order the list had. So a refusal both servers can meet is answered by the same entry, and in the same order of
- * precedence, on both (`src/composition/test/memoryOnlyAnswers6899.test.ts` holds the two lists in step).
+ * precedence, on both (`src/composition/test/memoryOnlyImports6899.test.ts` holds the two lists in step).
  *
  * This file loads nothing of a module above `core` (`src/composition/test/memoryOnlyImports6899.test.ts`).
  */
@@ -16,6 +16,7 @@ import { AmbiguousLegacyUrnError, EncryptedVectorIndexNotAcknowledgedError, Inva
 import { EntityNotFoundError } from '../../../shared/lib/entityRef/entityNotFound.js';
 import { AssetUploadError } from '../../../modules/core/controller/operations/assetUploadError.js';
 import { QueryTooComplexError } from './queryTooComplexError.js';
+import { UrnTextBudgetError } from '../../../shared/lib/urnTextBudget.js';
 import { OwnerLimitReachedError } from '../../../modules/auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../../../modules/core/lib/nodeContentLimit.js';
 import { AuthStoreBusyError, authStoreBusyMessage, normalizeAuthStoreBusyReason } from '../../../modules/auth/lib/authStoreBusy.js';
@@ -73,9 +74,10 @@ export const encryptedVectorIndexNotAcknowledged: ClientErrorMapping = mapping(
 );
 
 // hadron-internal#3 L4: an over-limit operation is the caller's, not a fault. The refusal already carries its fixed
-// text and `extensions` (code, limit, max, http status), so nothing is added.
+// text and `extensions` (code, limit, max, http status), so nothing is added. hadron-internal#115 (QGK = A): a request
+// that makes the server read more URN text than its budget is refused with the same code, `limit: 'urn-text'`.
 export const queryTooComplex: ClientErrorMapping = mapping(
-  (err): err is QueryTooComplexError => err instanceof QueryTooComplexError,
+  (err): err is QueryTooComplexError | UrnTextBudgetError => err instanceof QueryTooComplexError || err instanceof UrnTextBudgetError,
   () => ({}),
   { silenceInSentry: true },
 );
@@ -205,7 +207,7 @@ export const entityNotFound: ClientErrorMapping = mapping(
 );
 
 /** The memory-only server's list: these entries in the order the full server's list has them. */
-export const MEMORY_LAYER_CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
+export const MEMORY_ONLY_CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   taskRoleNotRunnable,
   nodeContentTooLarge,
   ownerLimitReached,

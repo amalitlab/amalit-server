@@ -378,7 +378,7 @@ describe('#2755 a task-less alarm through the real acknowledge and merge paths',
     expect(alarm.episodeStart).toBeNull();
     expect(alarm.chain).toEqual([{ workerId: w.Ada.id }]);
     expect((alarm.chain as any[]).some((p) => p.userId === user.id)).toBe(false);
-    const ctx: Context = { db, userId: user.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
     const acked = await (resolvers.Mutation as any).acknowledgeAlarm({}, { eventId: alarm.id }, ctx);
     expect(acked).toMatchObject({ acknowledgedByUserId: user.id });
   });

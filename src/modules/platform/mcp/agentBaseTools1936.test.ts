@@ -28,8 +28,8 @@ import { formatGraphQLError } from '../../core/api/graphql/formatError.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
-const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const server = (userId: string) => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const server = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const call = async (userId: string, tool: string, args: Record<string, unknown>) => {
   const out = await server(userId).callTool(tool, args) as { isError?: boolean; content: Array<{ text: string }> };
   return { isError: out.isError === true, text: out.content.map((c) => c.text).join('\n') };

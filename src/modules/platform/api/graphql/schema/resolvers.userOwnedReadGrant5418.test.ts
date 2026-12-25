@@ -45,8 +45,8 @@ let app2: { id: string; urn: string };
 let keyId: string;
 let key2Id: string;
 
-const keyAuth = (appId = app.id, appKeyId = keyId): AuthContext => ({ appId, appKeyId, roles: [], clientId: `app:${appId}` } as AuthContext);
-const runAuth = (appId = app.id): AuthContext => ({ appId, roles: [], clientId: `run:r5418-${generateId().slice(-8)}` } as AuthContext);
+const keyAuth = (appId = app.id, appKeyId = keyId): AuthContext => ({ workerCredential: null, appId, appKeyId, roles: [], clientId: `app:${appId}` } as AuthContext);
+const runAuth = (appId = app.id): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: `run:r5418-${generateId().slice(-8)}` } as AuthContext);
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 
 async function gql(auth: AuthContext, query: string, variables: Record<string, unknown> = {}) {
@@ -233,9 +233,9 @@ describe('without a counting grant every surface gives the missing-memory answer
     const x = await userOwned('knowledge');
     await activeGrant({ memory: x.m.id });
     await grantScope(key2Id);
-    const bobAlone = { userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext;
-    const bobInApp = { userId: bob, roles: [], clientId: `user:${bob}`, appId: app.id } as AuthContext;
-    const userRun = { userId: bob, appId: app.id, roles: [], clientId: 'run:r5418-user' } as AuthContext;
+    const bobAlone = { workerCredential: null, userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext;
+    const bobInApp = { workerCredential: null, userId: bob, roles: [], clientId: `user:${bob}`, appId: app.id } as AuthContext;
+    const userRun = { workerCredential: null, userId: bob, appId: app.id, roles: [], clientId: 'run:r5418-user' } as AuthContext;
     for (const auth of [bobAlone, bobInApp, userRun, keyAuth(app2.id, key2Id), runAuth(app2.id)]) {
       expect(await surfaces(auth, x)).toEqual(NONE);
     }
@@ -282,7 +282,7 @@ describe('the restricted grants keep their limits on a user-owned memory (the FI
       db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind, triggerId, entryNodeUrn: ENTRY } });
     const [mine, other] = [await schedule(), await schedule()];
     const runOf = async (kind: 'SCHEDULE' | 'MANUAL', triggerId: string | null) =>
-      ({ appId: app.id, roles: [], clientId: `run:${(await run(kind, triggerId)).id}` } as AuthContext);
+      ({ workerCredential: null, appId: app.id, roles: [], clientId: `run:${(await run(kind, triggerId)).id}` } as AuthContext);
     await activeGrant({ memory: x.m.id, automation: mine.id });
 
     expect(await surfaces(await runOf('SCHEDULE', mine.id), x)).toEqual(ALL);
@@ -349,7 +349,7 @@ describe('carried from #5411\'s seats: the defense-in-depth guards, pinned', () 
     const row = (values: Record<string, unknown>): GrantRow => ({
       id: generateId(), app_id: app.id, user_id: null, agent_id: null, worker_id: null, grantee_app_id: app.id, action: 'memory.read',
       action_values: values, starts_at: null, expires_at: null, max_uses: null, reason: 'r', version: 1, activated_at: null, revoked_at: null,
-      holder_departed_at: null, requested_by_user_id: admin, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
+      holder_departed_at: null, secret_deleted_at: null, requested_by_user_id: admin, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
     });
     const sentence = (values: Record<string, unknown>) =>
       db.$transaction((tx) => summaryFor({ db, userId: admin, roles: [] } as never, tx, row(values), `hrn:app:${app.urn}`));

@@ -11353,6 +11353,10 @@ model Grant {
   /// deleted). A FACT, like `revokedAt`, never a state label: the live check reads it, and nothing names the ended state.
   /// Stamped once, and only on a grant not already ended (prisma/grant-invariants.sql); the holder id above stays.
   holderDepartedAt      DateTime? @map("holder_departed_at")
+  /// #8528 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): when the App secret the grant names was deleted; a FACT like `holderDepartedAt`, and the
+  /// derived state reads SECRET_DELETED. Stamped once by `deleteLockedAppSecret`, after the secret row is gone and in the same transaction, only on a
+  /// `secret.reveal` or `secret.use` grant not already ended (prisma/grant-invariants.sql); a stamped row takes no revoke or departure stamp.
+  secretDeletedAt       DateTime? @map("secret_deleted_at")
   /// #4180 (Holger R5, hrn:node:hadronmemory.com:specs:cor:acl:140:03): WHY the holder went, as a cause code with no wording
   /// (USER_ERASED, ORG_LEFT, ORG_REMOVED, WORKER_RETIRED, WORKER_DELETED, AGENT_DELETED, AGENT_UNINSTALLED,
   /// AGENT_IMPORTER_UNINSTALLED, AGENT_IMPORTER_DELETED, AGENT_IMPORT_REMOVED, AGENT_LICENSE_REVOKED, AGENT_LICENSE_EXPIRED, ORG_DELETED, APP_DELETED). Set in the statement that stamps
@@ -11827,6 +11831,8 @@ model WakeCeilingEpisode {
   event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@index([appId, endedAt])
+  /// #8438: `holdOne` judges `max(ended_at)` of a worker's CLOSED episodes; the partial unique `(worker_id) WHERE ended_at IS NULL` cannot serve it.
+  @@index([workerId, endedAt])
   @@map("wake_ceiling_episodes")
 }
 

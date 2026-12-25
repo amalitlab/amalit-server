@@ -81,7 +81,7 @@ beforeAll(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'R4994C', urn: `r4994-${generateId()}.test` } });
   const userId = (await db.user.create({ data: { handle: `r4994-${generateId()}` } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
-  const ctx = { db, userId, roles: [] } as Context;
+  const ctx = { workerCredential: null, db, userId, roles: [] } as Context;
   comments = (await (resolvers.Mutation as any).createMemory(null, { orgRef: org.id, name: 'r4994-com' }, ctx)).id;
   await db.memory.update({ where: { id: comments }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
   const vecAt = async (nodeId: string, rank: number) => {

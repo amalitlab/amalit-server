@@ -11,7 +11,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const W = resolvers.Worker as any;
 let app: { id: string }; let agent: { id: string }; let user: { id: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 const args = (choice: Record<string, unknown> = {}) => ({ appRef: app.id, agentRef: agent.id, name: 'Newcomer', ...choice });
 beforeEach(async () => {
   await cleanDb(db);

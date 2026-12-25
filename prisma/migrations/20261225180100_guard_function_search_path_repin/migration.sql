@@ -1,6 +1,6 @@
--- #8366: 20261224120000_grant_issuer_insert_refusal re-created every function of grant-invariants.sql, which resets each one's own
+-- #8366: 20261225180000_grant_issuer_insert_refusal re-created every function of grant-invariants.sql, which resets each one's own
 -- search_path setting. The canonical prisma/guard-search-path-invariants.sql follows verbatim, unchanged: the loop is the one
--- 20261220170100_guard_function_search_path_repin ran, idempotent, and touches no data.
+-- 20261225140100_guard_function_search_path_repin ran, idempotent, and touches no data.
 -- expand-safe: the previous image runs against this schema
 -- #5096 (same class as #5089): pin the schema search path of every guard function, so a session-local (pg_temp) table or function
 -- of the same name cannot stand in for the real one a guard reads. One source: the newest migration to carry it ends with it

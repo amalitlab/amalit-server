@@ -143,9 +143,16 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 # AMALIT_TEST_MAX_WORKERS=<positive int>. Unset keeps vitest's default; an
 # invalid value warns and keeps it too (src/shared/test/dbWorkers.ts testMaxWorkers).
 #
+# To read a flake after the fact (#8502), set AMALIT_TEST_KEEP_FAILED_CLONE=1: the FIRST failing file's worker
+# clone is kept for 24 hours (a database comment the orphan sweep honours). The failing worker reads the node_embeddings
+# vector_dims counts and the HNSW index size at the failure; the teardown prints that, then the same two as the run ended
+# (files that ran on the pool after the failing one kept writing), the files before and after it, and the
+# drop command: DROP DATABASE "<name>" WITH (FORCE) from the postgres database. Unset: every clone is dropped as
+# before. Hand check: scripts/test-harness/keep-failed-clone-check.sh. Train runs: merge-train.mjs test --keep-failed-clone.
+#
 # A WHOLE-SUITE `pnpm test` LEAVES OUT THE SLOW TESTS listed in
-# src/shared/test/slowTestList.ts (70 tests of 5-120 s each: rate windows, statement
-# timeouts, large fixtures, migration replays; rules in src/shared/test/slowTests.ts).
+# src/shared/test/slowTestList.ts (74 tests of 3.6-120 s each: rate windows, statement
+# timeouts, large fixtures, migration replays, inner vitest runs; rules in src/shared/test/slowTests.ts).
 # They are reported as skipped, so a green whole-suite run on your machine does
 # not cover them. They run:
 # - when the command names files or directories AS ARGUMENTS (`pnpm test

@@ -15,7 +15,7 @@ afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
 let org: any, foreign: any, app: any, agent: any;
 let admin: any, owner: any, member: any, revoked: any, outsider: any, participant: any;
-const ctx = (u?: string, extra: Partial<Context> = {}): Context => ({ db, userId: u, roles: [], ...extra });
+const ctx = (u?: string, extra: Partial<Context> = {}): Context => ({ db, userId: u, roles: [], workerCredential: null, ...extra });
 const create = (c = ctx(admin.id), args: any = {}) => {
   expect(M.createAppMemory, 'new creation operation must exist').toBeTypeOf('function');
   return M.createAppMemory({}, { appRef: app.id, name: 'App Notes', ...args }, c);
@@ -94,7 +94,7 @@ describe('#2661 new free-standing app memory', () => {
     await refused(ctx(admin.id), {}, 'AGENT_NOT_INSTALLED');
   });
   it('MCP preserves the no-Agent refusal for either tenant kind (#2843)', async () => {
-    const auth = { userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` };
+    const auth = { workerCredential: null, userId: admin.id, roles: [] as any[], clientId: `user:${admin.id}` };
     await db.appAgent.deleteMany({where:{appId:app.id}});
     expect(await createTestableMcpServer(auth).callToolText('amalit_create_app_memory', {app:app.id,name:'No Agent'})).toBe('Error: This App has no Agent installed.');
     const own = await db.app.create({data:{name:'Own',urn:'u2661:own',ownerUserId:admin.id}});
@@ -124,7 +124,7 @@ describe('#2661 new free-standing app memory', () => {
     expect((result.data as any).createAppMemory.class).toBe('app');
   });
   it('MCP delegates creation and preserves refusal text for all denied principals', async () => {
-    const server = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     expect(await server.callToolText('amalit_create_app_memory', { app: app.id, name: 'MCP Notes' })).toContain('Memory created:');
     for (const c of [ctx(member.id), ctx(revoked.id), ctx(outsider.id), ctx(admin.id,{sessionId:generateId()}),
       ctx(admin.id,{impersonation:{orgId:org.id} as any}), ctx(undefined,{appId:app.id}), ctx(admin.id,{clientId:'run:x',appId:app.id})]) {

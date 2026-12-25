@@ -8,7 +8,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 let memoryId: string, adminId: string;
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 beforeEach(async () => {
  await cleanDb(db);
  const org = await db.organization.create({ data: { id: generateId(), name: 'seq443', urn: 'seq443' } });

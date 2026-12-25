@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, orgId: string, appId: string, agentId: string, systemId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** Seed an Agent system memory whose conversation `flow` has stages [step, <own>] and a prompt naming the Agent. */
 async function seedScript(sysId: string, label: string, own: string) {
@@ -43,11 +43,14 @@ async function start(scope: 'private' | 'shared' = 'private') {
   return M.startChat({}, { agentRef: agentId, scope, conversationName: 'flow', appRef: appId }, ctx());
 }
 
-/** Turn the started chat's memory into a legacy one: no home pointers, agents linked by read-write items. */
+/**
+ * Turn the started chat's memory into a legacy one: no home pointers, agents linked by read-write items. The memory is the
+ * Agents' own organization's, so the links confer something (the legacy choice counts only a link its tenant reaches).
+ */
 async function makeLegacy(chatId: string, linked: string[]) {
   const root = await chatNodeByLocOrThrow(db, chatId);
   await db.memory.update({ where: { id: root.memoryId }, data: {
-    class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION',
+    class: 'knowledge', userId: null, organizationId: orgId, ownerUserId: null, visibility: 'ORGANIZATION',
     appId: null, userMemoryOfAgentId: null, sharedMemoryOfAgentId: null,
   } });
   for (const id of linked) await db.agentMemoryItem.create({ data: { agentId: id, memoryId: root.memoryId, role: 'read-write' } });

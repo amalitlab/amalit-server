@@ -200,7 +200,7 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
     });
     // A passwordless URL of its own: CI's TEST_DATABASE_URL carries a password, which the boundary refuses after the probe.
     // #8028's role check is answered as passed: this pin is about the probe's paths, not the database role.
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }),
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }),
       from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
@@ -254,7 +254,7 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
     // #8028's role check is answered as passed here and in `test` below: this pin is about the sandboxed commands, not the
     // database role, and the batch opens no database.
     const roleReach = () => ({ ok: true });
-    const fence = establishBoundary({ worktree, runDir, roleReach });
+    const fence = establishBoundary({ worktree, runDir, roleReach, loopbackLogins: roleReach });
     const slot = spawnSync('sh', ['-c', 'command -v tsc-slot']).status === 0;
     if (!fence.ok || !slot) {
       // As in merge-train5976-boundary.test.ts: a host without the boundary (or the typecheck slot) skips visibly; a train
@@ -283,7 +283,7 @@ echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
     };
     const out = vi.fn(), err = vi.fn();
     const trainStub = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: train.spawnRunner, checkTmpdir: vi.fn(), list: vi.fn(), build: vi.fn() };
-    const boundary = (o: Record<string, unknown>) => establishBoundary({ ...o, roleReach });
+    const boundary = (o: Record<string, unknown>) => establishBoundary({ ...o, roleReach, loopbackLogins: roleReach });
     const code = await testCommand({ worktree, tmpdir: runDir, train: trainStub, workers: 1, commandRunner, out, err, boundary });
     const state = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
     expect({ code, suite: state.suite, reason: state.reason, err: err.mock.calls }).toEqual({ code: 0, suite: 'PASS', reason: null, err: [] });
@@ -301,15 +301,23 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     const home = join(root, 'big-home');
     mkdirSync(home);
     for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
-    const fence = establishBoundary({ worktree, runDir, home, roleReach: () => ({ ok: true }) });
-    if (!fence.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(fence.reason)) throw new Error(fence.reason);
-    if (!fence.ok) {
+    const boundaryAt = (h: string) => establishBoundary({ worktree, runDir, home: h, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
+    // #8280 item 1: `probe did not run` is the very failure this pins (the probe could not start with the long list), so a host is judged
+    // by a control first: the same boundary with a small HOME. Only when the control fails too does the host lack the sandbox and the test skip.
+    const small = join(root, 'small-home');
+    mkdirSync(small);
+    writeFileSync(join(small, 'entry'), '');
+    const control = boundaryAt(small);
+    // Any other refusal of the control is a setup regression and fails here, as it did before the control.
+    if (!control.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(control.reason)) throw new Error(control.reason);
+    if (!control.ok) {
       // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
-      expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
+      expect(process.env.AMALIT_REQUIRE_BOUNDARY, control.reason).not.toBe('1');
       ctx.skip();
     }
+    const fence = boundaryAt(home);
     // With the list too long for one argument the probe would not start (E2BIG) and the boundary would refuse: ok is the proof.
-    expect(fence.ok).toBe(true);
+    expect(fence.ok, fence.ok ? '' : `the control passed but the big HOME did not: ${fence.reason}`).toBe(true);
   });
 
   it('item 5: the probe counts an entry visible when either spelling of it is, through the probe itself', () => {
@@ -333,7 +341,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
       input = JSON.parse(opts.input ?? 'null');
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
-    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }),
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }),
       from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
@@ -350,8 +358,10 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     // The bind is outside HOME and named through another link, so only its real path shows it is what `.cfg` leads to.
     const middle = join(root, 'middle');
     symlinkSync(join(root, 'elsewhere'), middle);
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle }, roleReach: () => ({ ok: true }) });
-    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle }, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
+    // #8280 item 4: the bound path is not itself a direct entry of HOME; a HOME entry (a link out) resolves to the same real path, and the reason says so.
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path resolves to the same real path as a direct entry of the operator's home directory/) });
+    expect(fence.reason).not.toMatch(/is the operator's home directory/);
   });
 
   it('item 9: a worktree under /tmp is refused with its own reason, not the user-namespace one', () => {
@@ -363,5 +373,22 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
       // A stand-in sandbox mounts nothing over /tmp, so it is not refused for it.
       expect(establishBoundary({ worktree: under, runDir: join(under, 'run'), bwrap: join(under, 'none') }).reason).toMatch(/bubblewrap is not installed/);
     } finally { rmSync(under, { recursive: true, force: true }); }
+  });
+
+  // #8280 item 2: the /tmp check judges the worktree in both spellings, as written and as its real path; each spelling alone must refuse.
+  it('#8280 item 2: a worktree that is a link into /tmp, and one that is a link out of /tmp, are both refused with the /tmp reason', () => {
+    const outside = mkdtempSync('/var/tmp/mt8280-');
+    const inside = mkdtempSync('/tmp/mt8280-');
+    try {
+      // The two spellings only differ if /var/tmp is not itself under /tmp on this host.
+      expect(realpathSync(outside).startsWith('/tmp/'), 'the outside directory must not resolve under /tmp').toBe(false);
+      const intoTmp = join(outside, 'into-tmp');   // written outside /tmp, its real path is under /tmp
+      symlinkSync(inside, intoTmp);
+      const outOfTmp = join(inside, 'out-of-tmp'); // written under /tmp, its real path is outside it
+      symlinkSync(outside, outOfTmp);
+      for (const worktree of [intoTmp, outOfTmp]) {
+        expect(establishBoundary({ worktree, runDir: join(outside, 'run') }), worktree).toEqual({ ok: false, reason: expect.stringMatching(/the worktree is under \/tmp/) });
+      }
+    } finally { rmSync(outside, { recursive: true, force: true }); rmSync(inside, { recursive: true, force: true }); }
   });
 });

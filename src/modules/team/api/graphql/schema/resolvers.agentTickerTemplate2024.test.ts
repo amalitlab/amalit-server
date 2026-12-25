@@ -19,7 +19,7 @@ let orgId: string;
 let appId: string;
 let agentId: string;
 
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -54,7 +54,6 @@ import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';
 import { dispatchRunCallback } from '../api/webhooks.js';
 import { currentRunToolName } from '../lib/runner/runToolNames.js';
 
-
 /** #8160 F4: each translated run-tool name, with the name the node declared for it (the first, when it declared both). */
 function declaredToolNames(declared: readonly string[]): Map<string, string> {
   const out = new Map<string, string>();
@@ -145,7 +144,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         if (names.length > 0) {
           // #5077: a run of an App a person owns refuses the organization-only tools here, before any model call.
           const refused = orgOnlyToolsRefused(requireOwnerRefOf(run), names);
-          if (refused.length > 0) throw new Error(orgOnlyToolsMessage(refused));
+          if (refused.length > 0) throw new Error(orgOnlyToolsMessage(refused.map((n) => unknownToolLabel(n, declaredAs))));
           // Unknown names fail the hop LOUD before any LLM call (D-TL-6).
           // `mcp__<slug>__<tool>` / `ha__<slug>__<op>` names resolve
           // against the run org's registries instead of the static
@@ -189,15 +188,17 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         }
         const name = currentRunToolName(call.tool); // #4534: the same one translation as `data.tools`
         // #5077: the same organization-only refusal for a script node's one tool.
+        // #8289: both refusals below name the tool as the author wrote it, then the current name when they differ.
+        const declaredAs = declaredToolNames([call.tool as string]);
         const refusedScript = orgOnlyToolsRefused(requireOwnerRefOf(run), [name]);
-        if (refusedScript.length > 0) throw new Error(orgOnlyToolsMessage(refusedScript));
+        if (refusedScript.length > 0) throw new Error(orgOnlyToolsMessage(refusedScript.map((n) => unknownToolLabel(n, declaredAs))));
         const unknown = isMcpRunToolName(name)
           ? await unknownMcpToolNames(db, requireOwnerRefOf(run), [name])
           : isHaRunToolName(name)
             ? await unknownHaToolNames(db, requireOwnerRefOf(run), [name])
             : (await platformNeeds.use('runTools')([name])).unknown;
         if (unknown.length > 0) {
-          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.map((n) => unknownToolLabel(n, declaredToolNames([call.tool as string]))).join(', ')}.`);
+          throw new Error(`Unknown tool(s) on "${nodeUrn}": ${unknown.map((n) => unknownToolLabel(n, declaredAs)).join(', ')}.`);
         }
         script = { tool: name, args: (call.args ?? {}) as Record<string, unknown> };
       }

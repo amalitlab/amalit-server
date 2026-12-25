@@ -21,7 +21,8 @@ import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { currentToolName, listedTools } from '../../shared/mcp/renamedToolNames.js';
+import { log } from '../../shared/lib/log/index.js';
+import { currentToolName, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
@@ -153,6 +154,7 @@ import {
   getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
+import { searchCredentialOwner } from '../../modules/platform/lib/global-search/credentialOwner.js';
 import {
   normalizeEntityTypes,
   normalizeFields,
@@ -230,7 +232,12 @@ import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadSta
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
 import {
   markOwnTeamChatRead,
-  maybeAdvanceOwnChannelRead,
+  reportOwnChannelRead,
+  describeReadMark,
+  READ_MARK_CHANNEL_CHANGED,
+  READ_MARK_FAILED,
+  READ_MARK_NOT_APPLICABLE,
+  type ReadMarkReport,
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
@@ -1027,8 +1034,14 @@ export function createMcpServerInstance(
     // them can answer the two names differently.
     const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
       const params = (sent as { params?: { name?: unknown } } | null)?.params;
-      const name = currentToolName(params?.name);
+      const translated = currentToolName(params?.name);
+      // #7861 item 2: a tool this deployment does not serve (signing off) stays under the name the caller sent, so its
+      // refusal names that name, as a switched-off tool's does; the code is the SDK's -32602 for both spellings.
+      const name = typeof translated === 'string' && Object.hasOwn(registeredTools, translated) ? translated : params?.name;
       const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
+      // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
+      // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
+      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
@@ -1045,8 +1058,7 @@ export function createMcpServerInstance(
       }
     });
     const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      const answer = await handler(request, ctx) as { tools: Array<{ name: string }> };
-      return { ...answer, tools: listedTools(answer.tools) };
+      return listedAnswer(await handler(request, ctx));
     };
     mcp.server.setRequestHandler = (method, handler) =>
       setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
@@ -1680,6 +1692,8 @@ export function createMcpServerInstance(
         leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
         // Same bound as the GraphQL surface: an impersonated session reads only its one org.
         impersonationOrgId: auth.impersonation?.orgId ?? null,
+        // hadron-internal#207: the same owner bound as the GraphQL surface for a worker session's credential.
+        credentialOwner: await searchCredentialOwner(db, auth),
       };
 
       const { hits, degraded } = await globalSearch(
@@ -3353,9 +3367,10 @@ export function createMcpServerInstance(
         { channelRef, replyToSeq: args.replyToSeq ?? null, sinceSeq: args.sinceSeq ?? null, beforeSeq: args.beforeSeq ?? null, mentionsRef: args.mentions ?? null, teamHeadRef: args.teamHeadRef ?? null, untagged: args.untagged ?? null, limit: args.limit ?? null, offset: args.offset ?? null, expectedIncarnation: args.expectedIncarnation ?? null },
         resolverCtx,
       );
+      let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
       if (captured && args.session) {
         try {
-          await maybeAdvanceOwnChannelRead(chatCtx(), {
+          readMark = await reportOwnChannelRead(chatCtx(), {
             channelId: captured.id,
             capturedHead: captured.lastSeq,
             sessionRef: args.session,
@@ -3377,10 +3392,12 @@ export function createMcpServerInstance(
           // is best-effort bookkeeping: never discard a successful read and
           // invite the caller to retry it because the follow-up write failed.
           console.warn('[amalit_channel_read] pilot read-state advance failed:', error);
+          readMark = READ_MARK_FAILED;
         }
       }
       // #2181: the envelope line a caller pins its next read or mark to (additive final line).
-      const envelope = page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
+      // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
+      const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
       if (page.total === 0) return textResult(`The Channel has no matching messages.${envelope}`);
       const lines = page.items.map((m) => {
         const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';
@@ -3943,9 +3960,12 @@ export function createMcpServerInstance(
         const stillServed = captured && pilotAppId
           ? (await locateTeamChatChannel(resolverCtx, pilotAppId))?.rootId === captured.rootId
           : false;
+        let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
+        // A root that changed mid-read is not "no own session": say the channel changed.
+        if (captured && session && !stillServed) readMark = READ_MARK_CHANNEL_CHANGED;
         if (captured && session && stillServed) {
           try {
-            await maybeAdvanceOwnChannelRead(chatCtx(), {
+            readMark = await reportOwnChannelRead(chatCtx(), {
               channelId: captured.channelId,
               capturedHead: captured.lastSeq,
               sessionRef: session,
@@ -3961,9 +3981,11 @@ export function createMcpServerInstance(
             });
           } catch (error) {
             console.warn('[amalit_team_chat_read] pilot read-state advance failed:', error);
+            readMark = READ_MARK_FAILED;
           }
         }
-        const envelope = page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
+        // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
+        const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
         if (page.total === 0) return textResult(`The team chat has no matching messages.${envelope}`);
         const lines = page.items.map((m) => {
           const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';

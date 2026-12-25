@@ -61,6 +61,15 @@ describe('amalit_create_grant (#3753)', () => {
     expect(await events()).toHaveLength(0);
   });
 
+  it('#8390: a second identical ask, from the same run or a fresh run of the same agent, answers the existing grant and writes nothing', async () => {
+    const run = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
+    const first = await ask(run);
+    expect((await ask(run, { reason: 'other wording' })).id).toBe(first.id);
+    const fresh = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
+    expect((await ask(fresh)).id).toBe(first.id);
+    expect(await rows()).toHaveLength(1);
+  });
+
   it('B18: the run column is append-only: the guard refuses changing or clearing it', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const { id } = await ask(run);
@@ -79,7 +88,7 @@ describe('amalit_create_grant (#3753)', () => {
     await ask(run);
     const [row] = await rows();
     expect(row.activated_at).toBeNull();
-    expect(isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at } as never, new Date())).toBe(false);
+    expect(isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at, secretDeletedAt: row.secret_deleted_at } as never, new Date())).toBe(false);
     const live = await db.$queryRawUnsafe<any[]>('SELECT id FROM grants g WHERE g.activated_at IS NOT NULL');
     expect(live).toHaveLength(0);
   });

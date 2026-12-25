@@ -1,4 +1,5 @@
-// memoryQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
+// memoryQueries — extracted from resolvers.ts Query (split step 3).
+import { GraphQLError } from 'graphql';
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -17,10 +18,13 @@ import {
   shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
+  resolveMemoryIdOrNull,
+  readableMemoryIdOrNull,
   resolveNodeReadableMemoryRef,
   isMemoryReadableCached,
   MEMORY_INCLUDE,
 } from './resolvers.helpers.js';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAccess.js';
@@ -81,6 +85,40 @@ export function clampGraphTake(limit?: number | null): number {
   if (limit == null) return GRAPH_PAGE_DEFAULT;
   return Math.min(GRAPH_PAGE_MAX, Math.max(0, limit));
 }
+
+const graphCursorRefusal = () => new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
+
+/**
+ * #471 / cor:api:120:05: the cursor window of one graph-view page, or null for an offset-only call (which is unchanged).
+ *
+ * `after` with ANY non-null `offset` (0 included) is refused before a single read; so is `after` with a limit of 0 or
+ * less (the built cursor lists refuse it too: a count-only page has nowhere to continue from). The cursor is the shared
+ * authenticated list cursor, bound to its list (`memoryNodes` or `memoryEdges`), its order and the memory's id, and a
+ * malformed, tampered or mismatched one gets the one refusal below, with no lookup of the row it names. The memory is
+ * resolved WITHOUT the read gate only to name that binding: a memory that is missing or unreadable binds to nothing a
+ * cursor could carry, so a bad cursor is refused the same for a readable, an unreadable and a missing memory and the
+ * refusal is no existence oracle. The read gate itself runs afterwards, on every page, and answers the empty page.
+ */
+async function graphCursorWindow(
+  ctx: Context,
+  list: 'memoryNodes' | 'memoryEdges',
+  memoryRef: string,
+  { limit, offset, after }: { limit?: number | null; offset?: number | null; after?: string | null },
+): Promise<{ window: ListWindow; memoryId: string | null } | null> {
+  if (after == null) return null;
+  if (offset != null || clampGraphTake(limit) < 1) throw graphCursorRefusal();
+  const memoryId = await resolveMemoryIdOrNull(ctx, memoryRef); // exactly the offset path's resolution, errors included
+  const window = listPageArgs({ first: clampGraphTake(limit), after }, `${list}:${memoryId ?? '-'}`, 'loc-asc-id-asc', GRAPH_PAGE_MAX);
+  return { window, memoryId };
+}
+
+/** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
+const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string, take: number, offset: number): ListWindow =>
+  ({ take, offset, after: null, scope: `${list}:${memoryId}`, order: 'loc-asc-id-asc' });
+
+/** The `loc, id` boundary after a cursor's last row; `loc` is unique per memory, the id makes the order total. */
+const afterGraphRow = (w: ListWindow | undefined) =>
+  w?.after ? { OR: [{ loc: { gt: w.after.loc! } }, { loc: w.after.loc!, id: { gt: w.after.id } }] } : {};
 
 export const memoryQueries = {
     /** #5736 — one node against its memory's schema; see `checkNodeSchemaForCaller`. */
@@ -682,25 +720,27 @@ export const memoryQueries = {
     // the payload is a fraction of the full node fragment.
     memoryNodes: async (
       _: unknown,
-      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      { memoryRef, limit, offset, after }: { memoryRef: string; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
       // #2990: graph view off (default). Before ANY read, so the cost is gone and readable, unreadable and missing
-      // memories answer the same page: the flag creates no existence oracle.
+      // memories answer the same page: the flag creates no existence oracle. A cursor is not looked at either (#471).
       if (graphViewDisabled()) return { nodes: [], total: 0 };
-      const resolvedId = await resolveReadableMemoryId(ctx, memoryRef);
+      const cursor = await graphCursorWindow(ctx, 'memoryNodes', memoryRef, { limit, offset, after });
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { nodes: [], total: 0 };
 
       const take = clampGraphTake(limit);
-      const skip = Math.max(0, offset ?? 0);
+      const skip = cursor ? 0 : Math.max(0, offset ?? 0);
       const where = { memoryId: resolvedId, deletedAt: null };
       const [total, rows] = await Promise.all([
         ctx.db.node.count({ where }),
-        ctx.db.node.findMany({
-          where,
-          orderBy: { loc: 'asc' }, // loc is unique per memory → stable paging
+        // One row past the page says whether another page remains (cor:api:120:05 point 3); a count-only page reads none.
+        take === 0 ? Promise.resolve([]) : ctx.db.node.findMany({
+          where: { AND: [where, afterGraphRow(cursor?.window)] },
+          orderBy: [{ loc: 'asc' }, { id: 'asc' }], // loc is unique per memory; the id last makes the order total (120:05)
           skip,
-          take,
+          take: take + 1,
           // #513: seq / isRunnable / description are small scalars the portal's
           // tree + graph render (sibling order, action dot, tooltip). Kept in
           // the slim projection — the heavy body (content/abstract/data) stays out.
@@ -716,15 +756,17 @@ export const memoryQueries = {
           },
         }),
       ]);
+      const page = listPage(rows, cursor?.window ?? graphOffsetWindow('memoryNodes', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));
       return {
         total,
+        nextCursor: page.nextCursor,
         // GraphNode is a distinct slim type (not Node), so it has no Node.tags
         // field resolver — deserialize the stored tags here. name/nodeType/tags
         // are NOT NULL columns (nodeType defaults to 'info'), so they're typed
         // non-null here to match GraphNode's String! / [String!]! — no null path.
         // seq/isRunnable/description are nullable columns → passed through as-is
         // (GraphQL Int / Boolean / String, all nullable).
-        nodes: rows.map(
+        nodes: page.items.map(
           (r: {
             id: string;
             loc: string;
@@ -802,16 +844,17 @@ export const memoryQueries = {
     // dropped client-side as a dangling endpoint.
     memoryEdges: async (
       _: unknown,
-      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      { memoryRef, limit, offset, after }: { memoryRef: string; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
       // #2990: graph view off (default); see memoryNodes.
       if (graphViewDisabled()) return { edges: [], total: 0 };
-      const resolvedId = await resolveReadableMemoryId(ctx, memoryRef);
+      const cursor = await graphCursorWindow(ctx, 'memoryEdges', memoryRef, { limit, offset, after });
+      const resolvedId = cursor ? (cursor.memoryId && await readableMemoryIdOrNull(ctx, cursor.memoryId)) : await resolveReadableMemoryId(ctx, memoryRef);
       if (!resolvedId) return { edges: [], total: 0 };
 
       const take = clampGraphTake(limit);
-      const skip = Math.max(0, offset ?? 0);
+      const skip = cursor ? 0 : Math.max(0, offset ?? 0);
       // Only edges whose BOTH endpoints are live nodes. deleteNode soft-deletes
       // just the node row and leaves its edges live (only `hard` cascades), so
       // an edge to/from a soft-deleted node would otherwise dangle — memoryNodes
@@ -836,14 +879,15 @@ export const memoryQueries = {
       };
       const [total, edges] = await Promise.all([
         ctx.db.edge.count({ where }),
-        ctx.db.edge.findMany({
-          where,
-          orderBy: { loc: 'asc' }, // edge loc is unique per memory → stable paging
+        take === 0 ? Promise.resolve([]) : ctx.db.edge.findMany({
+          where: { AND: [where, afterGraphRow(cursor?.window)] },
+          orderBy: [{ loc: 'asc' }, { id: 'asc' }], // edge loc is unique per memory; the id last makes the order total (120:05)
           skip,
-          take,
+          take: take + 1, // one past the page: whether another remains
           select: { id: true, loc: true, name: true, sourceId: true, targetId: true, governedKind: true },
         }),
       ]);
-      return { total, edges };
+      const page = listPage(edges, cursor?.window ?? graphOffsetWindow('memoryEdges', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));
+      return { total, edges: page.items, nextCursor: page.nextCursor };
     },
 };

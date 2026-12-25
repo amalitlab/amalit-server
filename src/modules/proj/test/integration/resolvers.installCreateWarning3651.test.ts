@@ -44,7 +44,7 @@ async function fixture(customised: boolean) {
     await db.node.create({ data: { memoryId, loc: 'source', name: 'Source', content: 'before' } });
     await db.node.create({ data: { memoryId, loc: 'control-target', name: 'Control', content: 'control' } });
   }
-  const context = (who = manager.id): Context => ({ db, userId: who, roles: ['READER'] });
+  const context = (who = manager.id): Context => ({ workerCredential: null, db, userId: who, roles: ['READER'] });
   const install = { appRef: app.id, agentRef: target.id };
   return { holder, manager, member, app, target, memoryId, context, install };
 }
@@ -110,7 +110,7 @@ describe('#3651 createNode(install:) delivers include.pin.unkept on the outer re
 });
 
 describe('#3651 amalit_create_node with install renders the warning', () => {
-  const mcpAuth = (userId: string, organizationId: string) => ({ userId, organizationId, roles: [], clientId: `user:${userId}` }) as AuthContext;
+  const mcpAuth = (userId: string, organizationId: string) => ({ workerCredential: null, userId, organizationId, roles: [], clientId: `user:${userId}` }) as AuthContext;
   it('install create text carries Warning [include.pin.unkept]; the plain-memory create and a no-pin create do not regress', async () => {
     const f = await fixture(true);
     const install = { app: f.app.id, agent: f.target.id };

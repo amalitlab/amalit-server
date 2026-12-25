@@ -84,7 +84,7 @@ describe('restoreAsset', () => {
     await seed();
     const result = await restoreAsset(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { assetId },
       isAdminFor,
     );
@@ -100,7 +100,7 @@ describe('restoreAsset', () => {
       memoryRef: memory.id, orgRef: nextOrg.id,
     }, { db, userId: admin.id, roles: ['ADMIN'] });
 
-    await expect(restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor))
+    await expect(restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(headObjectMock).not.toHaveBeenCalled();
     expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).deletedAt).toBeInstanceOf(Date);
@@ -118,7 +118,7 @@ describe('restoreAsset', () => {
       return { exists: true, contentLength: 1024, contentType: 'application/pdf' };
     });
 
-    await expect(restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor))
+    await expect(restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor))
       .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(headObjectMock).toHaveBeenCalledOnce();
     expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).deletedAt).toBeInstanceOf(Date);
@@ -139,14 +139,14 @@ describe('restoreAsset', () => {
       memoryRef: memory.id, orgRef: nextOrg.id,
     }, { db, userId: admin.id, roles: ['ADMIN'] });
 
-    const result = await restoreAsset(db, { userId: receiverAdmin.id }, { assetId }, isAdminFor);
+    const result = await restoreAsset(db, { workerCredential: null, userId: receiverAdmin.id }, { assetId }, isAdminFor);
     expect(result.deletedAt).toBeNull();
   });
 
   it('rejects with ASSET_NOT_DELETED when the asset is already live', async () => {
     await seed({ deletedAt: null });
     await expect(
-      restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor),
     ).rejects.toMatchObject({ code: 'ASSET_NOT_DELETED' });
   });
 
@@ -154,7 +154,7 @@ describe('restoreAsset', () => {
     const beyondWindow = new Date(Date.now() - (ASSET_RETENTION_WINDOW_MS + 5_000));
     await seed({ deletedAt: beyondWindow });
     await expect(
-      restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor),
     ).rejects.toMatchObject({ code: 'ASSET_BYTES_GONE' });
     // Expected, not an inconsistency (#1140): the bytes are meant to be gone.
     expect(captureMessage).not.toHaveBeenCalled();
@@ -165,7 +165,7 @@ describe('restoreAsset', () => {
     await seed();
     headObjectMock.mockResolvedValueOnce({ exists: false });
     await expect(
-      restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor),
     ).rejects.toMatchObject({
       code: 'ASSET_BYTES_GONE',
       message: expect.stringMatching(/missing from storage.*within its retention window/i),
@@ -178,7 +178,7 @@ describe('restoreAsset', () => {
 
   it('does not alarm when the object is present', async () => {
     await seed();
-    await restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor);
+    await restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor);
     expect(captureMessage).not.toHaveBeenCalled();
   });
 
@@ -186,7 +186,7 @@ describe('restoreAsset', () => {
     await seed();
     headObjectMock.mockRejectedValueOnce(new Error('503 store down'));
     await expect(
-      restoreAsset(db, { userId: user.id }, { assetId }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId }, isAdminFor),
     ).rejects.toThrow(/503/);
     expect(captureMessage).not.toHaveBeenCalled();
   });
@@ -194,7 +194,7 @@ describe('restoreAsset', () => {
   it('rejects non-uploader, non-admin callers with PERMISSION_DENIED', async () => {
     await seed({ uploadedBy: user.id });
     await expect(
-      restoreAsset(db, { userId: outsider.id }, { assetId }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: outsider.id }, { assetId }, isAdminFor),
     ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   });
 
@@ -202,7 +202,7 @@ describe('restoreAsset', () => {
     await seed({ uploadedBy: user.id });
     const result = await restoreAsset(
       db,
-      { userId: admin.id },
+      { workerCredential: null, userId: admin.id },
       { assetId },
       isAdminFor,
     );
@@ -211,7 +211,7 @@ describe('restoreAsset', () => {
 
   it('returns NOT_FOUND for unknown asset ids', async () => {
     await expect(
-      restoreAsset(db, { userId: user.id }, { assetId: 'nope' }, isAdminFor),
+      restoreAsset(db, { workerCredential: null, userId: user.id }, { assetId: 'nope' }, isAdminFor),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

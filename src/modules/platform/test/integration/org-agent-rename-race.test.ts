@@ -30,7 +30,7 @@ beforeEach(async () => {
   orgId = org.id;
   const admin = await db.user.create({ data: { githubId: 5_789_001, githubUsername: `race-${generateId()}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: admin.id, role: 'ADMIN' } });
-  ctx = { db, userId: admin.id, roles: ['READER'] };
+  ctx = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   const agent = await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'Agent', urn: `${OLD}:agent` } });
   agentId = agent.id;
 });

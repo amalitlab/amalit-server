@@ -407,7 +407,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: credential.id, sessionId, workerId: credential.workerId } } as unknown as Context;
     const ids = (apps: Array<{ id: string }>) => apps.map((a) => a.id).sort();
     expect(ids(await managedApps(ctx, [team.appId, away.appId]))).toEqual([team.appId]);
-    expect(ids(await managedApps({ ...ctx, workerCredential: undefined } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
+    expect(ids(await managedApps({ ...ctx, workerCredential: null } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
   }, 60_000);
 
   it('admitAppManagement asks the bound itself: a credential with no worker session behind it is refused on another owner\'s App', async () => {
@@ -419,7 +419,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const refuse = () => new Error('refused');
     await expect(admitAppManagement(ctx, await app(away.appId), refuse)).rejects.toThrow('refused');
     expect((await admitAppManagement(ctx, await app(team.appId), refuse)).kind).toBe('person');
-    expect((await admitAppManagement({ ...ctx, workerCredential: undefined } as Context, await app(away.appId), refuse)).kind).toBe('person');
+    expect((await admitAppManagement({ ...ctx, workerCredential: null } as Context, await app(away.appId), refuse)).kind).toBe('person');
   }, 60_000);
 
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
@@ -583,10 +583,10 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
 
   it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
     // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
-    // names `workerCredential`; one that does neither judges someone other than the caller, and is listed here with why.
-    const judgesAnother: Record<string, string> = {
-      'src/modules/platform/lib/auth/instructedAct.ts': 'the grant issuer\'s standing; the caller\'s own right is allowsHolder on ctx',
-    };
+    // names `workerCredential` (#8140: the field is required, so a context that judges someone other than the caller says
+    // `workerCredential: null`, as the grant issuer's standing does in instructedAct.ts: the caller's own right is
+    // allowsHolder on ctx). None is left that does neither.
+    const judgesAnother: Record<string, string> = {};
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const path = `${dir}/${e.name}`;
       if (e.isDirectory()) return e.name === 'generated' ? [] : files(path);
@@ -699,8 +699,8 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
 
   it('App.properties of an organization\'s App: the credential is refused as an outsider is, never served them; Leo\'s key reads them', async () => {
     for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
-    // The App read itself is bounded for the credential (hadron-internal#202): the denial an outsider gets on that App.
-    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('FORBIDDEN: Forbidden');
+    // The App read itself is bounded for the credential (hadron-internal#202): the answer an outsider gets on that App (a missing App, null, hadron-internal#110).
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('OK {"app":null}');
     expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
     expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
   }, 60_000);

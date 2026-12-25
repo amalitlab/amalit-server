@@ -53,7 +53,7 @@ async function mkTask(loc: string, data: unknown, content = 'Process {{file_path
   return composeNodeUrn(memoryUrn, loc);
 }
 
-const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const adminCtx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 
 async function flushUsage(): Promise<void> {
   await new Promise((r) => setTimeout(r, 50));
@@ -191,7 +191,7 @@ describe('#317 acceptance 2-5 — what is NOT refused', () => {
 describe('#317 — a run-kernel hop is not the door (LOCAL F1)', () => {
   it('runTask called as a run principal (the kernel\'s assemble, merged view as args) is not refused for a missing required argument', async () => {
     const urn = await mkTask('tasks:kernel-hop', { args: ARGS }, 'hop {{file_path}}');
-    const kernelCtx: Context = { db, roles: [], userId: adminId, clientId: `${RUN_CLIENT_PREFIX}run-317`, appId: app.id };
+    const kernelCtx: Context = { workerCredential: null, db, roles: [], userId: adminId, clientId: `${RUN_CLIENT_PREFIX}run-317`, appId: app.id };
     await expect(resolvers.Mutation.runTask({}, { nodeRef: urn, args: undefined }, kernelCtx)).resolves.toContain('hop ');
     // The same task through the caller's own door is still refused.
     await expect(resolvers.Mutation.runTask({}, { nodeRef: urn, args: {} }, adminCtx())).rejects.toMatchObject({
@@ -246,7 +246,7 @@ describe('#317 acceptance 7 — the refusal is judged after read access and disc
   it('a caller who cannot read the task gets the existing answer, never the argument refusal (render and execute)', async () => {
     const urn = await mkTask('tasks:private-schema', { args: ARGS });
     const outsider = await db.user.create({ data: { githubId: 3172, githubUsername: 'ta-outsider', roles: [] } });
-    const outsiderCtx: Context = { db, roles: [], userId: outsider.id, clientId: `user:${outsider.id}` };
+    const outsiderCtx: Context = { workerCredential: null, db, roles: [], userId: outsider.id, clientId: `user:${outsider.id}` };
 
     // The existing answer, with every argument supplied.
     const baseline = (await resolvers.Mutation.runTask(

@@ -17,9 +17,10 @@
  *
  * LOCK ORDER at completion (all locks before the ONE clock read): the authority anchors (App, org, owner; shared); the secret rows of
  * every `secret.reveal` item in ascending secret id, then the held workers FOR SHARE in ascending id; the App row; the ceremony; the
- * signer's org membership FOR SHARE; every offered item's GRANT FOR UPDATE in ASCENDING grant id, each its own statement (so a race pin
- * can pause between them); the selection; every offered item's request in ascending grant id; the signer's credential. Every other
- * writer that ends an item takes the grant rows first (ascending) and then the request or the selection, so no order cycles.
+ * signer's App and org memberships FOR SHARE (`lockAppManagerMemberships`, #8365); every offered item's GRANT FOR UPDATE in
+ * ASCENDING grant id, each its own statement (so a race pin can pause between them); the selection; every offered item's request
+ * in ascending grant id; the signer's credential. Every other writer that ends an item takes the grant rows first (ascending) and
+ * then the request or the selection, so no order cycles.
  */
 import { randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
@@ -40,11 +41,13 @@ import { effectiveRequestState } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal } from './grantRequests.js';
 import * as grantLocks from './grantActivationLocks.js';
 import { CeremonyRefused } from '../../../auth/lib/signing/signingCeremony.js';
+import { lockAppManagerMemberships } from '../auth/appManagement.js';
+import { issuerRuleOrgs, lockIssuerRuleRows, readsSecret, sameIssuerInputs } from './issuerRuleRows.js';
 import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
 import {
-  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue,
+  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, workerAskedForPerson,
   personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
@@ -180,7 +183,8 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
     for (const { item, g } of issuable) {
       const itemState = effectiveRequestState(item, now);
       const ended = itemState !== 'open' ? (itemState === 'expired' ? 'EXPIRED' : 'STALE') : grantEnded(g, item, now);
-      const summary = ended ? null : await summaryFor(ctx, tx, g, appUrn);
+      // hadron-internal#121: a grant no one may sign is shown without a sentence, never offered.
+      const summary = ended || workerAskedForPerson(g) ? null : await summaryFor(ctx, tx, g, appUrn);
       const holder = holderOf(g);
       const status = ended ? 'ENDED' as const : summary === null ? 'UNREADABLE' as const : 'OFFERED' as const;
       if (status === 'OFFERED') offered.push(item);
@@ -241,10 +245,12 @@ export async function currentGrantSelectionSigningChallenge(db: PrismaClient, a:
 interface Located {
   appId: string; anchors: AuthorityAnchor[]; app: { organizationId: string | null; ownerUserId: string | null }; signerId: string;
   ids: string[]; items: Map<string, ItemRow>; payloadVersion: string;
+  /** #8417: the organizations other than the App's that the offered grants' named memories and Agents lead to (completion only). */
+  issuerOrgs: string[];
 }
 
 /** The unlocked pre-read that NAMES the anchors and rows to lock. It authorizes nothing: everything is read again under the locks. */
-async function locate(db: PrismaClient, a: { selectionId: string; ceremonyId: string; grantIds: unknown }): Promise<Located> {
+async function locate(db: PrismaClient, a: { selectionId: string; ceremonyId: string; grantIds: unknown }, o: { issuerRows: boolean }): Promise<Located> {
   const ids = offeredIds(a.grantIds);
   if (!ids) throw new CeremonyRefused();
   const sel = await db.grantSigningSelection.findUnique({ where: { id: a.selectionId } });
@@ -256,16 +262,26 @@ async function locate(db: PrismaClient, a: { selectionId: string; ceremonyId: st
   const [peek] = await db.$queryRaw<Array<{ user_id: string | null }>>`
     SELECT user_id FROM passkey_ceremonies WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SELECTION_SIGN'`;
   if (!peek?.user_id) throw new CeremonyRefused();
+  // #8417: the issuer rule may read rows of another organization (a named memory's, an Agent's): anchor it as the App's own. A
+  // decline holds none of this (QAAV = A), so it names none.
+  const named = o.issuerRows ? await db.grant.findMany({ where: { id: { in: ids } }, select: { action: true, values: true } }) : [];
+  const issuerOrgs = await issuerRuleOrgs(db, named.map((g) => ({ action: g.action, action_values: g.values })), app.organizationId);
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: sel.appId },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...issuerOrgs.map((id) => ({ kind: 'org' as const, id })),
     ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
   ];
-  return { appId: sel.appId, anchors, app, signerId: peek.user_id, ids, items: new Map(rows.map((r) => [r.grantId, r])), payloadVersion: sel.payloadVersion };
+  return { appId: sel.appId, anchors, app, signerId: peek.user_id, ids, items: new Map(rows.map((r) => [r.grantId, r])), payloadVersion: sel.payloadVersion, issuerOrgs };
 }
 
-/** Lock the App-level rows and the ceremony, then every offered grant ascending (shared by completion and decline). */
-async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { ceremonyId: string }) {
+/**
+ * Lock the App-level rows and the ceremony, then every offered grant ascending (shared by completion and decline). The App and
+ * org membership rows are held on both paths, only because they are held here (#8404; a decline needs none, QAAV = A:
+ * grantSelectionSigning5001.test.ts pins it); `issuerRows` adds the other rows the issuer rule reads (#8417, QAAX = all),
+ * for a completion alone.
+ */
+async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { ceremonyId: string }, o: { issuerRows: boolean }) {
   // S4: secret rows (ascending secret id) and the held workers (ascending id) of every reveal item, before ceremony/grant/request/credential.
   const pre = new Map<string, GrantRow>();
   for (const id of loc.ids) {
@@ -274,7 +290,9 @@ async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { cerem
     pre.set(id, g);
   }
   const reveal = [...pre.values()].filter((g) => g.action === 'secret.reveal');
-  const secretIds = [...new Set(reveal.map((g) => (g.action_values as Record<string, unknown>).secret))];
+  // #8417: the read-client rule reads the secret row's writes, so a completion holds it for `secret.use` too.
+  const secretGrants = o.issuerRows ? [...pre.values()].filter((g) => readsSecret(g.action)) : reveal;
+  const secretIds = [...new Set(secretGrants.map((g) => (g.action_values as Record<string, unknown>).secret))];
   if (secretIds.some((s) => typeof s !== 'string')) throw new CeremonyRefused();
   for (const secretId of (secretIds as string[]).sort()) if (!(await lockSecretRow(tx, secretId))) throw new CeremonyRefused();
   for (const workerId of [...new Set(reveal.map((g) => g.worker_id).filter((w): w is string => w !== null))].sort()) {
@@ -287,9 +305,10 @@ async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { cerem
     SELECT challenge_hash, browser_nonce_hash, consumed_at, expires_at FROM passkey_ceremonies
      WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SELECTION_SIGN' AND user_id = ${loc.signerId} FOR UPDATE`;
   if (!cer) throw new CeremonyRefused();
-  if (loc.app.organizationId) {
-    await tx.$queryRaw`SELECT 1 FROM org_members WHERE organization_id = ${loc.app.organizationId} AND user_id = ${loc.signerId} FOR SHARE`;
-  }
+  // #8365: the signer's App and org memberships, as the one-grant completion (`lockAndJudge`, which says why) and the GraphQL
+  // manage doors hold them: an owner-role App member is a manager (cor:acl:140:04).
+  await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
+  if (o.issuerRows && !(await lockIssuerRuleRows(tx, loc.signerId, [...pre.values()], loc.app.organizationId, loc.issuerOrgs))) throw new CeremonyRefused();
   // Every grant FOR UPDATE, ascending, each its own statement, through the module export so a race pin can pause between them.
   for (const id of loc.ids) if (!(await grantLocks.lockGrantForSigning(tx, id, loc.appId))) throw new CeremonyRefused();
   const grants = new Map<string, GrantRow>();
@@ -303,7 +322,7 @@ async function lockPrefix(tx: Prisma.TransactionClient, loc: Located, a: { cerem
     }
     grants.set(id, g);
   }
-  return { cer, grants };
+  return { cer, grants, pre };
 }
 
 export interface GrantSelectionCompletion { outcomes: Array<{ grantId: string; outcome: SelectionItemOutcome }> }
@@ -327,11 +346,11 @@ function allFailedRefusal(first: { outcome: SelectionItemOutcome }): GrantSignin
 export async function completeGrantSelectionSigning(db: PrismaClient, a: {
   selectionId: string; ceremonyId: string; grantIds: unknown; browserNonceHash: string; credentialId: Buffer; assertion: AssertionParts;
 }): Promise<GrantSelectionCompletion> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: true });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   let outcomes: GrantSelectionCompletion['outcomes'] = [];
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
-    const { cer, grants } = await lockPrefix(tx, loc, a);
+    const { cer, grants, pre } = await lockPrefix(tx, loc, a, { issuerRows: true });
     await tx.$queryRaw`SELECT id FROM grant_signing_selections WHERE id = ${a.selectionId} FOR UPDATE`;
     const [sel] = await tx.$queryRaw<Array<{ id: string; app_id: string; payload_version: string; state: string; expires_at: Date }>>`
       SELECT id, app_id, payload_version, state, expires_at FROM grant_signing_selections WHERE id = ${a.selectionId}`;
@@ -376,7 +395,10 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
       let outcome: SelectionItemOutcome = 'ACTIVATED';
       const ended = itemState !== 'open' ? (itemState === 'expired' ? 'EXPIRED' as const : 'STALE' as const) : grantEnded(g, item, now);
       if (ended) outcome = ended;
+      // #8417: the issuer rows held were named from the grant as first read; one whose named inputs changed since is not covered by them.
+      else if (!sameIssuerInputs(pre.get(item.grantId)!, g)) outcome = 'STALE';
       else if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) outcome = 'SIGNER_NOT_ELIGIBLE';
+      else if (workerAskedForPerson(g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121
       else {
         try {
           if (g.action === 'secret.reveal') {
@@ -459,10 +481,10 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
 
 /** Decline (R10): the proven issuer's own signing ceremony turns the WHOLE selection down. Every grant stays pending. */
 export async function declineGrantSelectionSigning(db: PrismaClient, a: { selectionId: string; ceremonyId: string; grantIds: unknown; browserNonceHash: string }): Promise<void> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: false });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
-    const { cer, grants } = await lockPrefix(tx, loc, a);
+    const { cer, grants } = await lockPrefix(tx, loc, a, { issuerRows: false });
     await tx.$queryRaw`SELECT id FROM grant_signing_selections WHERE id = ${a.selectionId} FOR UPDATE`;
     const [sel] = await tx.$queryRaw<Array<{ id: string; app_id: string; payload_version: string; state: string; expires_at: Date }>>`
       SELECT id, app_id, payload_version, state, expires_at FROM grant_signing_selections WHERE id = ${a.selectionId}`;

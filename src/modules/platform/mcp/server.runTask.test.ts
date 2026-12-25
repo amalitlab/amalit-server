@@ -45,11 +45,11 @@ interface Fixture {
 let fx: Fixture;
 
 function adminAuth(): AuthContext {
-  return { userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
+  return { workerCredential: null, userId: fx.admin.id, roles: ['ADMIN'], clientId: `user:${fx.admin.id}` };
 }
 function viewerAuth(): AuthContext {
   // No roles, no AppMember, no org membership → empty access map.
-  return { userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
+  return { workerCredential: null, userId: fx.viewer.id, roles: [], clientId: `user:${fx.viewer.id}` };
 }
 
 // Memory URNs are stored single-colon (org:memory); node URNs are
@@ -95,7 +95,7 @@ beforeEach(async () => {
     data: { githubId: 7702, githubUsername: 'rt-viewer', roles: [] },
   });
 
-  const ctx: Context = { db, roles: ['ADMIN'], userId: admin.id };
+  const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
   // Re-read the canonical bare URN (org::memory) from the DB — the resolver's
   // returned object exposes a different `urn` shape than the stored row.
   const mkMem = async (name: string): Promise<Mem> => {
@@ -469,7 +469,7 @@ describe('isRunnable write path (amalit_create_node / amalit_update_node / Graph
     // createTaskNode is the door. Kept as a separate case from the MCP one
     // because the two are independent implementations (#206) — the MCP tool
     // delegates here, but a regression in either would otherwise hide.
-    const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
+    const ctx: Context = { workerCredential: null, db, roles: ['ADMIN'], userId: fx.admin.id };
     await (
       resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
     ).createTaskNode(

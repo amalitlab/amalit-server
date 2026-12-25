@@ -35,10 +35,10 @@ let shared: { id: string; urn: string };
 let probeId: string;
 
 const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra });
+  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], workerCredential: null, ...extra });
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 /** The context the server builds for the person, { db, userId, roles }, typed so a field the request layer needs cannot go missing unseen. */
-const serverBuilt = (userId: string, roles: NonNullable<AuthContext['roles']>): Context => ({ db, userId, roles });
+const serverBuilt = (userId: string, roles: NonNullable<AuthContext['roles']>): Context => ({ workerCredential: null, db, userId, roles });
 
 beforeEach(async () => {
   await cleanDb(db);

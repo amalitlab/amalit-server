@@ -148,10 +148,10 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
     const real = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://hadron_train@localhost:1/none' } });
     expect(real).toEqual({ ok: false, reason: expect.stringMatching(/^no execution boundary: cannot check the test database role/) });
     // A role that reaches nothing gets the boundary, with the checked URL and the empty template.
-    const fine = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: URL_OK }, roleReach: () => ({ ok: true }) });
+    const fine = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: URL_OK }, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
     expect(fine).toMatchObject({ ok: true, databaseUrl: URL_OK, emptyTemplate: 'hadron_train_empty' });
     // ...and refuses an empty template that is not a plain name, rather than handing it on.
-    const badTemplate = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: URL_OK, TEST_EMPTY_TEMPLATE: 'x"; DROP' }, roleReach: () => ({ ok: true }) });
+    const badTemplate = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: URL_OK, TEST_EMPTY_TEMPLATE: 'x"; DROP' }, roleReach: () => ({ ok: true }), loopbackLogins: () => ({ ok: true }) });
     expect(badTemplate).toEqual({ ok: false, reason: expect.stringMatching(/^no execution boundary: TEST_EMPTY_TEMPLATE is not a plain database name/) });
   });
 

@@ -90,22 +90,22 @@ describe('DY-2 (#1653): a usage event on a lapsed session is attribution, never 
     const liveOwn = await session({ idleMs: 1 * H, userId: holder.id });
     const lapsedOwn = await session({ idleMs: 30 * H, userId: holder.id });
     const appKeyLive = await session({ idleMs: 1 * H, userId: null });
-    expect(await usageEventCountsAsActivity(db as never, { userId: holder.id }, liveOwn.id)).toBe(true);
-    expect(await usageEventCountsAsActivity(db as never, { userId: holder.id }, lapsedOwn.id)).toBe(false);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, userId: holder.id }, liveOwn.id)).toBe(true);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, userId: holder.id }, lapsedOwn.id)).toBe(false);
     // Someone else's id (the client-supplied recordUsage case), and impersonation.
-    expect(await usageEventCountsAsActivity(db as never, { userId: other.id }, liveOwn.id)).toBe(false);
-    expect(await usageEventCountsAsActivity(db as never, { userId: holder.id, impersonation: {} }, liveOwn.id)).toBe(false);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, userId: other.id }, liveOwn.id)).toBe(false);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, userId: holder.id, impersonation: {} }, liveOwn.id)).toBe(false);
     // A pure App key: only its own App's person-less sessions.
-    expect(await usageEventCountsAsActivity(db as never, { appId: app.id }, appKeyLive.id)).toBe(true);
-    expect(await usageEventCountsAsActivity(db as never, { appId: otherApp.id }, appKeyLive.id)).toBe(false);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, appId: app.id }, appKeyLive.id)).toBe(true);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, appId: otherApp.id }, appKeyLive.id)).toBe(false);
     // bindSession's rule exactly: an App key owns every session of its App,
     // a user-bound (startAgentSession) one included (#1660 review, Baloo P2-1).
-    expect(await usageEventCountsAsActivity(db as never, { appId: app.id }, liveOwn.id)).toBe(true);
+    expect(await usageEventCountsAsActivity(db as never, { workerCredential: null, appId: app.id }, liveOwn.id)).toBe(true);
   });
 
   it('the #1653 repro: an attributed read on a lapsed session leaves it lapsed', async () => {
     const lapsed = await session({ idleMs: 30 * H, userId: holder.id });
-    recordNodeUsage(db, 'read', await aNode(), { userId: holder.id, sessionId: lapsed.id });
+    recordNodeUsage(db, 'read', await aNode(), { workerCredential: null, userId: holder.id, sessionId: lapsed.id });
     const [ev] = await eventsFor(lapsed.id);
     expect(ev.countsAsActivity).toBe(false);
     expect(await live(lapsed.id)).toBe(false);
@@ -113,7 +113,7 @@ describe('DY-2 (#1653): a usage event on a lapsed session is attribution, never 
 
   it('an attributed read on a LIVE session counts and keeps it live', async () => {
     const s = await session({ idleMs: 23.9 * H, userId: holder.id });
-    recordNodeUsage(db, 'read', await aNode(), { userId: holder.id, sessionId: s.id });
+    recordNodeUsage(db, 'read', await aNode(), { workerCredential: null, userId: holder.id, sessionId: s.id });
     const [ev] = await eventsFor(s.id);
     expect(ev.countsAsActivity).toBe(true);
     expect(await live(s.id)).toBe(true);
@@ -157,7 +157,7 @@ describe('#1660 review (local P2s): counting is atomic with what it counts', () 
         return typeof v === 'function' ? v.bind(target) : v;
       },
     });
-    recordNodeUsage(slow as never, 'read', await aNode(), { userId: holder.id, sessionId: s.id });
+    recordNodeUsage(slow as never, 'read', await aNode(), { workerCredential: null, userId: holder.id, sessionId: s.id });
     const [ev] = await eventsFor(s.id);
     expect(ev.countsAsActivity).toBe(true);
     expect(ev.createdAt.getTime()).toBeLessThanOrEqual(deadline);
@@ -166,7 +166,7 @@ describe('#1660 review (local P2s): counting is atomic with what it counts', () 
   it('P2-2: a resume earned inside the caller\'s transaction rolls back if that transaction fails', async () => {
     const s = await session({ idleMs: 30 * H, userId: null });
     await expect(db.$transaction(async (tx) => {
-      expect(await attributedRequestActivity(db, { appId: app.id }, s.id, { tx })).toBe(true);
+      expect(await attributedRequestActivity(db, { workerCredential: null, appId: app.id }, s.id, { tx })).toBe(true);
       throw new Error('the insert that would have recorded the act failed');
     })).rejects.toThrow('the insert');
     expect(await live(s.id)).toBe(false);
@@ -180,35 +180,35 @@ describe('#1660 review (local P2s): counting is atomic with what it counts', () 
 describe('DY-1: a pure App key resumes its OWN App\'s lapsed session by an attributed request', () => {
   it('resumes a person-less session of the key\'s App on an unheld worker', async () => {
     const s = await session({ idleMs: 30 * H, userId: null });
-    expect(await attributedRequestActivity(db, { appId: app.id }, s.id)).toBe(true);
+    expect(await attributedRequestActivity(db, { workerCredential: null, appId: app.id }, s.id)).toBe(true);
     expect(await live(s.id)).toBe(true);
   });
 
   it('refuses when the worker is HELD (a held name is a person\'s)', async () => {
     await db.worker.update({ where: { id: worker.id }, data: { heldByUserId: holder.id, heldAt: new Date() } });
     const s = await session({ idleMs: 30 * H, userId: null });
-    expect(await attributedRequestActivity(db, { appId: app.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, appId: app.id }, s.id)).toBe(false);
     expect(await live(s.id)).toBe(false);
   });
 
   it('refuses another App\'s key, and while another session on the worker is live', async () => {
     const s = await session({ idleMs: 30 * H, userId: null });
-    expect(await attributedRequestActivity(db, { appId: otherApp.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, appId: otherApp.id }, s.id)).toBe(false);
     await session({ idleMs: 1 * H, userId: null }); // another live stint
-    expect(await attributedRequestActivity(db, { appId: app.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, appId: app.id }, s.id)).toBe(false);
     expect(await live(s.id)).toBe(false);
   });
 
   it('a USER with that App selected (hybrid principal) never resumes the App\'s App-key session (#1660 review, Rook P3-1)', async () => {
     const s = await session({ idleMs: 30 * H, userId: null });
-    expect(await attributedRequestActivity(db, { userId: holder.id, appId: app.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, userId: holder.id, appId: app.id }, s.id)).toBe(false);
     expect(await live(s.id)).toBe(false);
   });
 
   it('a USER\'s attributed request never resumes (users resume by post, read or mark-read)', async () => {
     await db.worker.update({ where: { id: worker.id }, data: { heldByUserId: holder.id, heldAt: new Date() } });
     const s = await session({ idleMs: 30 * H, userId: holder.id });
-    expect(await attributedRequestActivity(db, { userId: holder.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, userId: holder.id }, s.id)).toBe(false);
     expect(await live(s.id)).toBe(false);
   });
 });
@@ -249,7 +249,7 @@ describe('DY-5: a DORMANT session is past every agent act', () => {
 
   it('an App key cannot resume a dormant session either', async () => {
     const s = await session({ idleMs: 91 * D, userId: null });
-    expect(await attributedRequestActivity(db, { appId: app.id }, s.id)).toBe(false);
+    expect(await attributedRequestActivity(db, { workerCredential: null, appId: app.id }, s.id)).toBe(false);
     expect(await live(s.id)).toBe(false);
   });
 

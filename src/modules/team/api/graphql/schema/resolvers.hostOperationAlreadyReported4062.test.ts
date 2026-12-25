@@ -36,7 +36,7 @@ let kit: { id: string };
 let orca1: { id: string };
 
 const keyCtx = (k: { id: string }): Context =>
-  ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+  ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const issue = () =>
   M.issueHostOperation({}, {
     input: {

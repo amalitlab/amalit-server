@@ -19,7 +19,7 @@ const CODE = 'content.resolution.oversize';
 let userId: string;
 let memoryId: string;
 let memoryUrn: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
 async function execute(query: string, variables: Record<string, unknown>) {
   const r = await server.executeOperation({ query, variables }, { contextValue: ctx() });
@@ -63,7 +63,7 @@ describe('#40 the oversize rule', () => {
       { code: CODE, text: 'ignored' }, { code: 'include.pin.unkept', text: 'ignored' }, { code: CODE, text: 'ignored' },
     ]);
     expect(text.match(/Warning \[/g)).toHaveLength(2);
-    expect(text).toContain(`Warning [${CODE}]: Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved may be refused; read it with raw: true to get the stored text.`);
+    expect(text).toContain(`Warning [${CODE}]: Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.`);
     expect(text).toContain('Warning [include.pin.unkept]: A pinned include revision');
     expect(text).not.toContain('ignored');
   });
@@ -101,7 +101,7 @@ describe('#40 GraphQL writes warn, never refuse', () => {
 
 describe('#40 MCP writes warn, never refuse', () => {
   it('amalit_create_node and amalit_update_node save and append the warning', async () => {
-    const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:mcp`;
     const big = '{{x}} ' + 'a'.repeat(40);
     const created = await client.callToolText('amalit_create_node', { urn, name: 'MCP', content: big });
@@ -114,7 +114,7 @@ describe('#40 MCP writes warn, never refuse', () => {
   });
 
   it('amalit_replace_text commits an edit that takes the text over the limit and appends the warning', async () => {
-    const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:rt`;
     await client.callToolText('amalit_create_node', { urn, name: 'RT', content: '{{x}} ok' });
     const replaced = await client.callToolText('amalit_replace_text', { nodeUrns: [urn], oldText: 'ok', newText: 'a'.repeat(40), fields: ['content'] });

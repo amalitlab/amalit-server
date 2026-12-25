@@ -40,8 +40,8 @@ let keyX: { id: string };
 let agentId: string;
 let anne: { id: string };
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
-const keyCtx = (): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
+const keyCtx = (): Context => ({ workerCredential: null, db, appId: appX.id, appKeyId: keyX.id, roles: [] });
 const mk = (app: { id: string }, title: string, u = alice) => M.createAgentTask({}, { input: { appRef: app.id, title } }, as(u));
 const user = (githubId: number) => db.user.create({ data: { id: generateId(), githubId, githubUsername: `u${githubId}-${generateId().slice(0, 6)}`, roles: ['READER'] }, select: { id: true } });
 

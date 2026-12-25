@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -52,7 +52,10 @@ describe('item 1: the memory total is always locked before an edge marker', () =
     await edge(db, source, a);
     const holding = gate();
     const release = gate();
+    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${memoryId} FOR UPDATE`;
       holding.open();
       await release.opened;
@@ -64,7 +67,7 @@ describe('item 1: the memory total is always locked before an edge marker', () =
       await tx.node.create({ data: { id: generateId(), memoryId, loc: 'late', name: 'late' } as never });
     }, { timeout: 30_000 });
     try {
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await expect(db.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${source} FOR UPDATE NOWAIT`).resolves.toHaveLength(1);
     } finally {
       release.open();
@@ -80,9 +83,10 @@ describe('item 1: the memory total is always locked before an edge marker', () =
       await tx.node.create({ data: { id: generateId(), memoryId, loc: 'n1', name: 'n1' } as never });
       await edge(tx, source, b);
       await tx.$executeRaw`SET CONSTRAINTS memory_node_pending_fold IMMEDIATE`;
+      const [{ pid: ownPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       totalHeld.open();
       // Until the other transaction is blocked (or has made this one's next step impossible).
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, ownPid);
       await tx.$executeRaw`SET CONSTRAINTS node_edge_mark_pending_fold IMMEDIATE`;
     }, { timeout: 30_000 });
     await totalHeld.opened;
@@ -102,13 +106,16 @@ describe('item 1: the totals the marker fold takes for itself', () => {
   async function holding(lock: (tx: Tx) => Promise<unknown>) {
     const held = gate();
     const release = gate();
+    let holderPid = 0;
     const done = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await lock(tx);
       held.open();
       await release.opened;
     }, { timeout: 30_000 });
     await held.opened;
-    return async () => { release.open(); await done; };
+    return Object.assign(async () => { release.open(); await done; }, { pid: holderPid });
   }
 
   it('takes them in memory order, whatever order the nodes were written in', async () => {
@@ -123,7 +130,7 @@ describe('item 1: the totals the marker fold takes for itself', () => {
       await tx.node.create({ data: { id: generateId(), memoryId: low, loc: 'l', name: 'l' } as never });
     }, { timeout: 30_000 });
     try {
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, release.pid);
       await expect(db.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${high} FOR UPDATE NOWAIT`).resolves.toHaveLength(1);
     } finally {
       await release();
@@ -140,7 +147,7 @@ describe('item 1: the totals the marker fold takes for itself', () => {
       await tx.node.create({ data: { id: generateId(), memoryId: fresh, loc: 'first', name: 'first' } as never });
     }, { timeout: 30_000 });
     try {
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, release.pid);
       // Waiting for the marker, the writer already holds the new memory's total: another first writer waits for it.
       await expect(db.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
@@ -163,7 +170,10 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     await edge(db, high, a);
     const holding = gate();
     const release = gate();
+    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${low} FOR UPDATE`;
       holding.open();
       await release.opened;
@@ -174,7 +184,7 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
       await edge(tx, low, b);
     }, { timeout: 30_000 });
     try {
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       // Waiting for the low marker, the fold holds nothing of the high one.
       await expect(db.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${high} FOR UPDATE NOWAIT`).resolves.toHaveLength(1);
     } finally {
@@ -193,7 +203,10 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     await edge(db, other, a);
     const held = gate();
     const release = gate();
+    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id IN (${source}, ${other}) FOR UPDATE`;
       held.open();
       await release.opened;
@@ -205,7 +218,7 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     }, { timeout: 30_000 });
     const writers = [writer(source, other), writer(other, source)];
     try {
-      await waitForLockWaiters(db, 2);
+      await waitForLockWaitersBlockedBy(db, holderPid, 2);
     } finally {
       release.open();
     }
@@ -360,7 +373,7 @@ describe('item 5: the re-read after the marker is the loaders\' query, batched',
   const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
   async function run(query: string, variables: Record<string, unknown>, client: unknown = db) {
-    const result = await server.executeOperation({ query, variables }, { contextValue: { db: client, userId, roles: [] } as Context });
+    const result = await server.executeOperation({ query, variables }, { contextValue: { workerCredential: null, db: client, userId, roles: [] } as Context });
     const single = (result.body as { singleResult: { data?: any; errors?: unknown } }).singleResult;
     expect(single.errors).toBeUndefined();
     return single.data;
@@ -432,7 +445,7 @@ describe('acceptance 7: the description counts transactions, not edge writes', (
     const server = new ApolloServer<Context>({ typeDefs, resolvers });
     const result = await server.executeOperation(
       { query: '{ __type(name: "Node") { fields { name description } } }' },
-      { contextValue: { db, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, roles: [] } as Context },
     );
     const single = (result.body as { singleResult: { data?: any } }).singleResult;
     const description: string = single.data.__type.fields.find((f: { name: string }) => f.name === 'edgeSetSeq').description;

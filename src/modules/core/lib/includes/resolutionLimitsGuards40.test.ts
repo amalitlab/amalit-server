@@ -20,7 +20,7 @@ import {
 
 let memoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
 
@@ -126,7 +126,9 @@ describe('#40 loaded text and lookups for a target', () => {
   it('a repeated target (a memo hit) charges its loaded text once', async () => {
     await mk('t', 'L'.repeat(10));
     await mk('p', '{{> t}}{{> t}}');
-    expect(await readUnder('p', { maxLoadedBytes: 10 })).toEqual({ content: 'L'.repeat(20), limit: null });
+    // The root (14) and the target once (10).
+    expect(await readUnder('p', { maxLoadedBytes: 24 })).toEqual({ content: 'L'.repeat(20), limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 23 })).toEqual({ content: null, limit: 'loaded' });
   });
 
   it('a pinned past revision costs one lookup and charges its own loaded text', async () => {
@@ -135,11 +137,11 @@ describe('#40 loaded text and lookups for a target', () => {
       id: generateId(), nodeId: t.id, memoryId, loc: 't', name: 't', content: 'R'.repeat(20), tags: [], revNo: 1,
     } });
     await mk('p', '{{> t rev=1}}');
-    // Lookups: the target, the revision, the default data node. Loaded: 'cur' (3) + the revision (20).
+    // Lookups: the target, the revision, the default data node. Loaded: the root (13), 'cur' (3) and the revision (20).
     expect(await readUnder('p', { maxLookups: 3 })).toEqual({ content: 'R'.repeat(20), limit: null });
     expect(await readUnder('p', { maxLookups: 2 })).toEqual({ content: null, limit: 'lookups' });
-    expect(await readUnder('p', { maxLoadedBytes: 23 })).toMatchObject({ limit: null });
-    expect(await readUnder('p', { maxLoadedBytes: 22 })).toEqual({ content: null, limit: 'loaded' });
+    expect(await readUnder('p', { maxLoadedBytes: 36 })).toMatchObject({ limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 35 })).toEqual({ content: null, limit: 'loaded' });
   });
 });
 
@@ -148,7 +150,7 @@ describe('#40 the template compile', () => {
     const data = { k: 'D'.repeat(50) };
     await mk('data', null, { data });
     await mk('p', '{{k}}');
-    const loaded = utf8Bytes(JSON.stringify(data));
+    const loaded = utf8Bytes('{{k}}') + utf8Bytes(JSON.stringify(data)); // the root and the data
     expect(await readUnder('p', { maxLoadedBytes: loaded })).toEqual({ content: 'D'.repeat(50), limit: null });
     expect(await readUnder('p', { maxLoadedBytes: loaded - 1 })).toEqual({ content: null, limit: 'loaded' });
   });
@@ -156,11 +158,11 @@ describe('#40 the template compile', () => {
   it('a reference node costs a lookup and charges its loaded text', async () => {
     await mk('r', 'R'.repeat(30));
     await mk('p', 'v={{r.x}}');
-    // Lookups: the default data node and r.
+    // Lookups: the default data node and r. Loaded: the root (9) and r (30).
     expect(await readUnder('p', { maxLookups: 2 })).toEqual({ content: 'v=', limit: null });
     expect(await readUnder('p', { maxLookups: 1 })).toEqual({ content: null, limit: 'lookups' });
-    expect(await readUnder('p', { maxLoadedBytes: 30 })).toMatchObject({ limit: null });
-    expect(await readUnder('p', { maxLoadedBytes: 29 })).toEqual({ content: null, limit: 'loaded' });
+    expect(await readUnder('p', { maxLoadedBytes: 39 })).toMatchObject({ limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 38 })).toEqual({ content: null, limit: 'loaded' });
   });
 
   it('a direct compile with no budget shares one budget between the splice and the render', async () => {

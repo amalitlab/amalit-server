@@ -47,7 +47,7 @@ let teamMemoryUrn: string;
 let childAgent: { id: string; urn: string };
 let childMemoryId: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const resolve = (c: Context, urn: string) => resolvers.Query.resolveUrn({}, { urn }, c);
 

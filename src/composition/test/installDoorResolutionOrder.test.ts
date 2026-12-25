@@ -22,7 +22,7 @@ import { formatGraphQLError as formatError } from '../../modules/core/api/graphq
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const Mutations = resolvers.Mutation as Record<string, (parent: unknown, args: unknown, ctx: Context) => Promise<unknown>>;
-const contextFor = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const contextFor = (userId?: string): Context => ({ db, userId, roles: ['READER'], workerCredential: null });
 
 const UNKNOWN_APP = 'APP_NOT_FOUND';
 const MISSING_APP_REF = 'mf-org.com:no-such-app';

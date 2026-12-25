@@ -20,7 +20,8 @@ import { appsTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { groupMemberMemoryWhere } from '../../../../core/lib/auth/groupMemberMemory.js';
 import { type Context, isMemoryReadableCached, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { deriveChatTitle } from './resolvers.helpers.chat.js';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -259,6 +260,199 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
   });
 }
 
+/**
+ * #8376 (#2212 A4): the ONE gate in front of a chat transcript, shared by `chatHistory` and `chatHistoryPage` so the two
+ * cannot drift (cor:acl:030:01). Refuses in this order: unauthenticated; Forbidden for an impersonated session (a
+ * worker's included); chat not found when no entitled chat node matches; Forbidden when the host memory's content is
+ * not readable. Answers the host memory's id.
+ */
+async function chatTranscriptHost(ctx: Context, chatId: string): Promise<string> {
+  if (!ctx.userId) throw unauthenticatedError();
+  // #876 (HIGH): same identity-scoped bypass as myChats above — chatLoc's
+  // filter is keyed on createdBy / the caller's AppMember rows with no org
+  // constraint, and the site gate admits on `mem.createdBy === ctx.userId`.
+  // Impersonated sessions do not read chat transcripts.
+  if (ctx.impersonation) throw forbiddenError();
+  // #829: narrow to chats this caller is entitled to BEFORE picking one.
+  // `loc` is unique per memory, so an attacker who learns a chat id could
+  // plant a node at that loc; filtering by entitlement first means it can
+  // neither be picked nor block the read. The site's own gate still runs.
+  const chatNode = pickChatNode(
+    await ctx.db.node.findMany({
+      where: await chatLocFilter(ctx.db, chatId, ctx),
+      select: { id: true, memoryId: true, createdBy: true },
+      // Oldest wins — a planted duplicate is always newer (#829).
+      orderBy: { createdAt: 'asc' as const },
+      take: 2,
+    }),
+    chatId,
+  );
+  if (!chatNode) throw chatNotFoundError();
+  // #1196 — the SHARED node-content gate, replacing a hand-rolled
+  // per-class one. `cor:acl:030:01`: a chat has no access layer of its own;
+  // read falls through the host memory's per-class rules. This resolver
+  // returns node CONTENT, so the gate is `isMemoryReadableCached`, not the
+  // record gate (`findings:record-vs-node-content-memory-gate` — the
+  // payload decides).
+  //
+  // What the replaced block got wrong, in the order it mattered:
+  //
+  //   1. **`let canRead = isAdmin` was an UNCONDITIONAL platform bypass**,
+  //      so an operator read a chat in anyone's `personal` or `private`
+  //      memory. `cor:acl:010:02` makes those two strict-owner: the
+  //      ADMIN/OWNER bypass does not reach them, and the shared gate's
+  //      admin branch encodes exactly that carve-out by returning an
+  //      explicit id list rather than "no filter".
+  //   2. The app-class arm keyed on the **AppMember row alone** — the
+  //      re-keying `cor:acl:010:01` names as invalidating. Participation
+  //      (org CONTRIBUTOR+, the user-owned App's owner) now admits through
+  //      the shared gate's App fold.
+  //   3. Every arm was a restatement of a clause the shared predicate
+  //      already carries — including the `userMemoryOfAgentId` one, which
+  //      IS `findings:chathistory-knowledge-class-auth-gap` folded into
+  //      `getAccessibleMemoryIds` as `{ userMemoryOfAgentId: { not: null },
+  //      createdBy: ctx.userId }`. The `createdBy` fallback for a
+  //      personal-class memory with no binding went with them: the shared
+  //      clause keys on the OWNER (`Memory.userId`), which
+  //      `chk_personal_visibility_user` makes NOT NULL for that class, so
+  //      the fallback guarded a row the database forbids.
+  if (!(await isMemoryReadableCached(ctx, chatNode.memoryId))) throw forbiddenError();
+  return chatNode.memoryId;
+}
+
+/** #8376: the messages of one chat, the scope both transcript readers read and `chatHistoryPage` counts. */
+function chatMessagesWhere(memoryId: string, chatId: string): Prisma.NodeWhereInput {
+  return { memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, deletedAt: null };
+}
+
+// #1116: `beforeSeq` is the backward mirror of `teamChatMessages`'
+// `sinceSeq` — strictly LESS THAN, so a client pages back by passing
+// the oldest seq it holds. It NARROWS the candidate set; the window
+// below then returns the newest `limit` of what remains, which is the
+// page immediately preceding the cursor. The two compose rather than
+// competing, so paging never changes which END a window comes from.
+//
+// A counterless message is included by every cursor, because it is
+// OLDER than every numbered one (cor:cht:050:02) — excluding it here
+// would make the oldest part of a legacy transcript the one part
+// paging could never reach.
+function beforeSeqWhere(beforeSeq: number | null | undefined): Prisma.NodeWhereInput {
+  return beforeSeq != null ? { OR: [{ seq: null }, { seq: { lt: beforeSeq } }] } : {};
+}
+
+// #1111: `limit` bounds the transcript to its MOST RECENT slice, so the
+// sort is inverted and the take reversed below. An ascending sort with
+// a plain `take` is a HEAD-take — it returned the oldest N, freezing a
+// long chat at its opening while every later message stayed invisible.
+//
+// Inverting all three keys (rather than `seq` alone) is what makes this
+// exactly the tail rather than an approximation of it: `loc` is unique
+// per memory, so (seq, createdAt, loc) is a TOTAL order, and the reverse
+// of a total order taken from the other end is precisely its last N.
+//
+// #919: that tiebreak also has to stay, and stay complete. `seq` is
+// allocated atomically now, but chats written before that hold
+// colliding values, and a tie left to the planner can order two
+// members' messages differently from one read to the next.
+//
+// `nulls: 'last'` is load-bearing and is NOT the Postgres default:
+// `Node.seq` is nullable, and PG sorts NULLs FIRST on DESC (it sorts
+// them last on ASC, which is why the old head-take never met them).
+// Left at the default, a chat holding enough null-seq rows would fill
+// the whole window with them and push out the numbered messages —
+// reproducing this very bug for legacy transcripts. A row with no
+// counter predates the counter, so it sorts as the OLDEST; within that
+// group `createdAt` still orders them. (Codex P2 on PR #1112.)
+const CHAT_TRANSCRIPT_ORDER = [
+  { seq: { sort: 'desc' as const, nulls: 'last' as const } },
+  { createdAt: 'desc' as const },
+  { loc: 'desc' as const },
+] satisfies Prisma.NodeOrderByWithRelationInput[];
+
+// `id` rides along for the #1061 usage attribution; the projection
+// below doesn't use it (a transcript entry is addressed by loc/seq).
+const CHAT_TRANSCRIPT_SELECT = {
+  id: true, loc: true, content: true, data: true, seq: true, createdAt: true, memoryId: true, nodeType: true,
+} as const satisfies Prisma.NodeSelect;
+
+type ChatTranscriptRow = Prisma.NodeGetPayload<{ select: typeof CHAT_TRANSCRIPT_SELECT }>;
+
+/**
+ * #8376: the rows of one window, newest first as read, to the messages a client gets, oldest first. Both readers
+ * return through here, so the decrypt, the #1061 usage record and the projection are one implementation.
+ */
+async function toChatMessages(ctx: Context, memoryId: string, rows: ChatTranscriptRow[]) {
+  // #1111: back to ascending. The window is the newest N; the ORDER a
+  // client renders is still oldest-first, so only the slice moved.
+  rows.reverse();
+  // Decrypt before reading `data.role` / returning `content` — for
+  // encrypted memories `data` is an opaque wrapper until decrypted, so
+  // role detection would otherwise always fall through to the loc
+  // suffix.
+  const memEncInfo = await getMemoryEncryptionInfo(ctx.db, memoryId);
+  if (memEncInfo.isEncrypted) {
+    for (const m of rows) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(m, memEncInfo));
+  }
+  // #1061 — a transcript read returns each message's content, so it is one
+  // read per message returned. Recorded here, AFTER the decrypt above: an
+  // encrypted chat with no live session key throws SESSION_EXPIRED out of
+  // `decryptNodeFields`, and the caller then receives no transcript at all
+  // (PR #1062 review — Codex P2, Copilot). Impersonated callers threw
+  // Forbidden further up, so nothing here can land in a support session.
+  nodesUsed(ctx.db, 'read', toNodeRefs(rows), ctx);
+  return rows.map((m) => {
+    // Agent-agnostic role detection (Constitution Invariant #14):
+    //   - Primary: data.role on the message node.
+    //   - Fallback: deterministic loc suffix from message creation —
+    //     assistant messages always end with `-assistant`. Summary
+    //     nodes (loc suffix `${NNN}a-summary`, created by
+    //     saveChatSummary) and anything else default to 'user',
+    //     matching the LLM-facing history builder in sendChatMessage.
+    const name = m.loc.split(':').pop() ?? '';
+    const data = (m.data as { role?: unknown } | null) ?? null;
+    const explicitRole = typeof data?.role === 'string' ? data.role : null;
+    const role: 'user' | 'assistant' =
+      explicitRole === 'assistant'
+        ? 'assistant'
+        : explicitRole === 'user'
+          ? 'user'
+          : name.endsWith('-assistant')
+            ? 'assistant'
+            : 'user';
+    return {
+      role,
+      content: m.content ?? '',
+      seq: m.seq,
+      createdAt: m.createdAt,
+      sentByApp: readSentByApp(m.data), // #7051
+    };
+  });
+}
+
+/**
+ * #8376 (Vera's FIT on #8376, delta 1; cor:cht:050:01): whether the cursor this page offers (`beforeSeq` = its lowest
+ * seq) would return at least one row the page did not. `extra` is the row read past the page (the `limit + 1` read).
+ * - Count-only (`take` 0): whether this cursor has rows at all.
+ * - An empty page, or one whose oldest row has no seq, offers no cursor: false, though older null-seq rows may exist
+ *   (they stay readable through `chatHistory` and are counted in `total`).
+ * - Otherwise the next call returns the rows below that seq and every null-seq row. The extra row decides, except for
+ *   a legacy row that shares the lowest seq (#992): the cursor excludes it, so ask once for a row below it.
+ */
+async function transcriptHasMore(
+  tx: Prisma.TransactionClient,
+  cursorWhere: Prisma.NodeWhereInput,
+  page: ChatTranscriptRow[],
+  extra: ChatTranscriptRow | undefined,
+  take: number,
+): Promise<boolean> {
+  if (take === 0) return extra !== undefined;
+  const lowest = page.at(-1)?.seq;
+  if (lowest == null || extra === undefined) return false;
+  if (extra.seq == null || extra.seq < lowest) return true;
+  const below = await tx.node.findFirst({ where: { AND: [cursorWhere, beforeSeqWhere(lowest)] }, select: { id: true } });
+  return below !== null;
+}
+
 export const chatQueries = {
     // #2862 (cor:agt:040:03): the record-only read by chat id, for the App manager the rule names. Self-authorizing and
     // concealing exactly as `Chat.servedPrompts` is, because it IS that implementation; never a refusal, never a Chat.
@@ -309,154 +503,41 @@ export const chatQueries = {
       { chatId, limit, beforeSeq }: { chatId: string; limit?: number; beforeSeq?: number | null },
       ctx: Context,
     ) => {
-      if (!ctx.userId) throw unauthenticatedError();
-      // #876 (HIGH): same identity-scoped bypass as myChats above — chatLoc's
-      // filter is keyed on createdBy / the caller's AppMember rows with no org
-      // constraint, and the site gate admits on `mem.createdBy === ctx.userId`.
-      // Impersonated sessions do not read chat transcripts.
-      if (ctx.impersonation) throw forbiddenError();
-      // #829: narrow to chats this caller is entitled to BEFORE picking one.
-      // `loc` is unique per memory, so an attacker who learns a chat id could
-      // plant a node at that loc; filtering by entitlement first means it can
-      // neither be picked nor block the read. The site's own gate still runs.
-      const chatNode = pickChatNode(
-        await ctx.db.node.findMany({
-          where: await chatLocFilter(ctx.db, chatId, ctx),
-          select: { id: true, memoryId: true, createdBy: true },
-          // Oldest wins — a planted duplicate is always newer (#829).
-          orderBy: { createdAt: 'asc' as const },
-          take: 2,
-        }),
-        chatId,
-      );
-      if (!chatNode) throw chatNotFoundError();
-      // #1196 — the SHARED node-content gate, replacing a hand-rolled
-      // per-class one. `cor:acl:030:01`: a chat has no access layer of its own;
-      // read falls through the host memory's per-class rules. This resolver
-      // returns node CONTENT, so the gate is `isMemoryReadableCached`, not the
-      // record gate (`findings:record-vs-node-content-memory-gate` — the
-      // payload decides).
-      //
-      // What the replaced block got wrong, in the order it mattered:
-      //
-      //   1. **`let canRead = isAdmin` was an UNCONDITIONAL platform bypass**,
-      //      so an operator read a chat in anyone's `personal` or `private`
-      //      memory. `cor:acl:010:02` makes those two strict-owner: the
-      //      ADMIN/OWNER bypass does not reach them, and the shared gate's
-      //      admin branch encodes exactly that carve-out by returning an
-      //      explicit id list rather than "no filter".
-      //   2. The app-class arm keyed on the **AppMember row alone** — the
-      //      re-keying `cor:acl:010:01` names as invalidating. Participation
-      //      (org CONTRIBUTOR+, the user-owned App's owner) now admits through
-      //      the shared gate's App fold.
-      //   3. Every arm was a restatement of a clause the shared predicate
-      //      already carries — including the `userMemoryOfAgentId` one, which
-      //      IS `findings:chathistory-knowledge-class-auth-gap` folded into
-      //      `getAccessibleMemoryIds` as `{ userMemoryOfAgentId: { not: null },
-      //      createdBy: ctx.userId }`. The `createdBy` fallback for a
-      //      personal-class memory with no binding went with them: the shared
-      //      clause keys on the OWNER (`Memory.userId`), which
-      //      `chk_personal_visibility_user` makes NOT NULL for that class, so
-      //      the fallback guarded a row the database forbids.
-      if (!(await isMemoryReadableCached(ctx, chatNode.memoryId))) throw forbiddenError();
+      const memoryId = await chatTranscriptHost(ctx, chatId);
       const rows = await ctx.db.node.findMany({
-        where: {
-          memoryId: chatNode.memoryId,
-          loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) },
-          deletedAt: null,
-          // #1116: `beforeSeq` is the backward mirror of `teamChatMessages`'
-          // `sinceSeq` — strictly LESS THAN, so a client pages back by passing
-          // the oldest seq it holds. It NARROWS the candidate set; the window
-          // below then returns the newest `limit` of what remains, which is the
-          // page immediately preceding the cursor. The two compose rather than
-          // competing, so paging never changes which END a window comes from.
-          //
-          // A counterless message is included by every cursor, because it is
-          // OLDER than every numbered one (cor:cht:050:02) — excluding it here
-          // would make the oldest part of a legacy transcript the one part
-          // paging could never reach.
-          ...(beforeSeq != null
-            ? { OR: [{ seq: null }, { seq: { lt: beforeSeq } }] }
-            : {}),
-        },
-        // #1111: `limit` bounds the transcript to its MOST RECENT slice, so the
-        // sort is inverted and the take reversed below. An ascending sort with
-        // a plain `take` is a HEAD-take — it returned the oldest N, freezing a
-        // long chat at its opening while every later message stayed invisible.
-        //
-        // Inverting all three keys (rather than `seq` alone) is what makes this
-        // exactly the tail rather than an approximation of it: `loc` is unique
-        // per memory, so (seq, createdAt, loc) is a TOTAL order, and the reverse
-        // of a total order taken from the other end is precisely its last N.
-        //
-        // #919: that tiebreak also has to stay, and stay complete. `seq` is
-        // allocated atomically now, but chats written before that hold
-        // colliding values, and a tie left to the planner can order two
-        // members' messages differently from one read to the next.
-        //
-        // `nulls: 'last'` is load-bearing and is NOT the Postgres default:
-        // `Node.seq` is nullable, and PG sorts NULLs FIRST on DESC (it sorts
-        // them last on ASC, which is why the old head-take never met them).
-        // Left at the default, a chat holding enough null-seq rows would fill
-        // the whole window with them and push out the numbered messages —
-        // reproducing this very bug for legacy transcripts. A row with no
-        // counter predates the counter, so it sorts as the OLDEST; within that
-        // group `createdAt` still orders them. (Codex P2 on PR #1112.)
-        orderBy: [
-          { seq: { sort: 'desc' as const, nulls: 'last' as const } },
-          { createdAt: 'desc' as const },
-          { loc: 'desc' as const },
-        ],
+        where: { ...chatMessagesWhere(memoryId, chatId), ...beforeSeqWhere(beforeSeq) },
+        orderBy: CHAT_TRANSCRIPT_ORDER,
+        // Uncapped, as before #8376; `chatHistoryPage` takes the shared page bounds.
         take: limit ?? 20,
-        // `id` rides along for the #1061 usage attribution; the projection
-        // below doesn't use it (a transcript entry is addressed by loc/seq).
-        select: { id: true, loc: true, content: true, data: true, seq: true, createdAt: true, memoryId: true, nodeType: true },
+        select: CHAT_TRANSCRIPT_SELECT,
       });
-      // #1111: back to ascending. The window is the newest N; the ORDER a
-      // client renders is still oldest-first, so only the slice moved.
-      rows.reverse();
-      // Decrypt before reading `data.role` / returning `content` — for
-      // encrypted memories `data` is an opaque wrapper until decrypted, so
-      // role detection would otherwise always fall through to the loc
-      // suffix.
-      const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
-      if (memEncInfo.isEncrypted) {
-        for (const m of rows) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(m, memEncInfo));
-      }
-      // #1061 — a transcript read returns each message's content, so it is one
-      // read per message returned. Recorded here, AFTER the decrypt above: an
-      // encrypted chat with no live session key throws SESSION_EXPIRED out of
-      // `decryptNodeFields`, and the caller then receives no transcript at all
-      // (PR #1062 review — Codex P2, Copilot). Impersonated callers threw
-      // Forbidden further up, so nothing here can land in a support session.
-      nodesUsed(ctx.db, 'read', toNodeRefs(rows), ctx);
-      return rows.map((m) => {
-        // Agent-agnostic role detection (Constitution Invariant #14):
-        //   - Primary: data.role on the message node.
-        //   - Fallback: deterministic loc suffix from message creation —
-        //     assistant messages always end with `-assistant`. Summary
-        //     nodes (loc suffix `${NNN}a-summary`, created by
-        //     saveChatSummary) and anything else default to 'user',
-        //     matching the LLM-facing history builder in sendChatMessage.
-        const name = m.loc.split(':').pop() ?? '';
-        const data = (m.data as { role?: unknown } | null) ?? null;
-        const explicitRole = typeof data?.role === 'string' ? data.role : null;
-        const role: 'user' | 'assistant' =
-          explicitRole === 'assistant'
-            ? 'assistant'
-            : explicitRole === 'user'
-              ? 'user'
-              : name.endsWith('-assistant')
-                ? 'assistant'
-                : 'user';
-        return {
-          role,
-          content: m.content ?? '',
-          seq: m.seq,
-          createdAt: m.createdAt,
-          sentByApp: readSentByApp(m.data), // #7051
-        };
-      });
+      return toChatMessages(ctx, memoryId, rows);
+    },
+
+    /**
+     * #8376 (#2212 A4, cor:api:120:04): `chatHistory` as a page. Same gate (`chatTranscriptHost`), window, order and
+     * messages (`toChatMessages`: the decrypt, SESSION_EXPIRED and one read usage record per message returned).
+     * `total` counts every message of the chat with the read's own filter, null-seq rows included and `beforeSeq`
+     * ignored (a position, not a filter). `hasMore` per `transcriptHasMore`. Sized by `pageTake` (default 20, over 200
+     * served as 200, 0 count-only). One repeatable-read transaction, so the count, the page and `hasMore` read one
+     * snapshot.
+     */
+    chatHistoryPage: async (
+      _: unknown,
+      { chatId, limit, beforeSeq }: { chatId: string; limit?: number | null; beforeSeq?: number | null },
+      ctx: Context,
+    ) => {
+      const take = pageTake(limit);
+      const memoryId = await chatTranscriptHost(ctx, chatId);
+      const chat = chatMessagesWhere(memoryId, chatId);
+      const cursorWhere = { ...chat, ...beforeSeqWhere(beforeSeq) };
+      const { total, rows, hasMore } = await ctx.db.$transaction(async (tx) => {
+        const total = await tx.node.count({ where: chat });
+        const read = await tx.node.findMany({ where: cursorWhere, orderBy: CHAT_TRANSCRIPT_ORDER, take: take + 1, select: CHAT_TRANSCRIPT_SELECT });
+        const rows = read.slice(0, take);
+        return { total, rows, hasMore: await transcriptHasMore(tx, cursorWhere, rows, read[take], take) };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      return { items: await toChatMessages(ctx, memoryId, rows), total, hasMore };
     },
 };
 

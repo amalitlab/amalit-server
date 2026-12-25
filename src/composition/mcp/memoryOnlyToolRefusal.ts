@@ -19,6 +19,6 @@ export function federatedUrnResult(error: unknown): ToolRefusalResult {
 }
 
 /** The memory-only server's slot `toolRefusal`: the federation refusal's answer, or null for any other error. */
-export function memoryLayerToolRefusal(error: unknown): ToolRefusalResult | null {
+export function memoryOnlyToolRefusal(error: unknown): ToolRefusalResult | null {
   return isFederationRefusal(error) ? federatedUrnResult(error) : null;
 }

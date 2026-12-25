@@ -113,7 +113,7 @@ describe('#5799 dueWakes by a host key', () => {
 
   it('a key that never held host:operate and a person record nothing', async () => {
     await due(keyCtx(w.plainKeyId));
-    await Q.dueWakes({}, { appRef: w.appId }, { db, roles: [], userId: w.userId, appId: w.appId } as Context);
+    await Q.dueWakes({}, { appRef: w.appId }, { workerCredential: null, db, roles: [], userId: w.userId, appId: w.appId } as Context);
     expect(await db.hostKeyUse.count()).toBe(0);
   });
 
@@ -217,7 +217,7 @@ describe('#5799 acknowledgeWakes by a host key', () => {
 
   it('a key that never held host:operate and a person record nothing', async () => {
     await ack(keyCtx(w.plainKeyId), []);
-    await ack({ db, roles: [], userId: w.userId } as Context, []);
+    await ack({ workerCredential: null, db, roles: [], userId: w.userId } as Context, []);
     expect(await db.hostKeyUse.count()).toBe(0);
   });
 

@@ -21,7 +21,7 @@ import {
 
 let memoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
 
@@ -107,17 +107,17 @@ describe('#40 loaded text', () => {
   it('a target with no qualifying approved revision still charges its loaded text, though only the notice is served', async () => {
     await target('t', 'L'.repeat(100), false);
     await mk('p', '{{> t approved}}');
-    // The target row (100), then the verdict's live row (1 + 100).
-    expect(await readUnder('p', { maxLoadedBytes: 201 })).toEqual({ content: BROKEN_INCLUDE_NOTICE, limit: null });
-    expect(await readUnder('p', { maxLoadedBytes: 200 })).toEqual({ content: null, limit: 'loaded' });
+    // The root (16), the target row (100), then the verdict's live row (1 + 100).
+    expect(await readUnder('p', { maxLoadedBytes: 217 })).toEqual({ content: BROKEN_INCLUDE_NOTICE, limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 216 })).toEqual({ content: null, limit: 'loaded' });
   });
 
   it('an approved revision served charges every row its approval reads load', async () => {
     await target('t', 'A'.repeat(50), true);
     await mk('p', '{{> t approved}}');
-    // The target row (50), the search's verdict on the live row (1 + 50), and the served verdict's (1 + 50).
-    expect(await readUnder('p', { maxLoadedBytes: 152 })).toEqual({ content: 'A'.repeat(50), limit: null });
-    expect(await readUnder('p', { maxLoadedBytes: 151 })).toEqual({ content: null, limit: 'loaded' });
+    // The root (16), the target row (50), the search's verdict on the live row (1 + 50), and the served verdict's (1 + 50).
+    expect(await readUnder('p', { maxLoadedBytes: 168 })).toEqual({ content: 'A'.repeat(50), limit: null });
+    expect(await readUnder('p', { maxLoadedBytes: 167 })).toEqual({ content: null, limit: 'loaded' });
   });
 });
 

@@ -146,7 +146,7 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
     expect(await canWriteToMemory(db, user, f.write.id)).toBe(false);
   });
   it('userless App key retains non-PUBLIC refusal and PUBLIC read-only', async () => {
-    const key = { appId: f.app.id, roles: [], clientId: 'app-key' };
+    const key = { workerCredential: null, appId: f.app.id, roles: [], clientId: 'app-key' };
     expect(await canReadMemory(db, key, f.write.id)).toBe(false);
     expect(await canReadMemory(db, key, f.publicMemory.id)).toBe(true);
     expect(await canWriteToMemory(db, key, f.publicMemory.id)).toBe(false);

@@ -33,7 +33,7 @@ function flaky(failures: number, error: () => Error = abort) {
       return typeof v === 'function' ? v.bind(target) : v;
     },
   });
-  return { state, ctx: (userId = adminId): Context => ({ db: proxy as typeof db, userId, roles: [] }) };
+  return { state, ctx: (userId = adminId): Context => ({ workerCredential: null, db: proxy as typeof db, userId, roles: [] }) };
 }
 
 /**
@@ -59,7 +59,7 @@ function abortAfterFirstRun(between: () => Promise<unknown>) {
       return typeof v === 'function' ? v.bind(target) : v;
     },
   });
-  return { state, ctx: (userId = adminId): Context => ({ db: proxy as typeof db, userId, roles: [] }) };
+  return { state, ctx: (userId = adminId): Context => ({ workerCredential: null, db: proxy as typeof db, userId, roles: [] }) };
 }
 
 beforeEach(async () => {
@@ -110,7 +110,7 @@ describe('#4065 signing reads retry a serialization abort', () => {
   // current and gets the SAME refusal a non-member gets on a first attempt, whichever attempt the refusal lands on.
   it.each([['preview', preview], ['status', status]] as const)('%s: a caller revoked between attempts is refused as a non-member is', async (_n, read) => {
     const strangerId = (await db.user.create({ data: { githubId: 406503, githubUsername: `stranger-${generateId().slice(0, 8).toLowerCase()}` } })).id;
-    const firstAttempt = await read({ db, userId: strangerId, roles: [] }).then(() => null, (e: any) => e);
+    const firstAttempt = await read({ workerCredential: null, db, userId: strangerId, roles: [] }).then(() => null, (e: any) => e);
     expect(firstAttempt).toMatchObject({ extensions: { code: 'FORBIDDEN' } });
 
     const f = abortAfterFirstRun(() => db.orgMember.updateMany({ where: { organizationId: orgId, userId: adminId }, data: { deletedAt: new Date() } }));

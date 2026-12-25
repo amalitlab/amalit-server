@@ -87,7 +87,7 @@ describe('#1140: both discovery points alarm instead', () => {
   it('restore refuses ASSET_BYTES_GONE and raises asset.bytes_missing when a row inside its window has no object', async () => {
     const gone = await asset({ deletedAt: new Date(), uploadedBy: userId });
     headObjectMock.mockResolvedValue({ exists: false });
-    await expect(restoreAsset(db, { userId }, { assetId: gone.id }, isOrgAdminForCaller({}))).rejects.toMatchObject({ code: 'ASSET_BYTES_GONE' });
+    await expect(restoreAsset(db, { workerCredential: null, userId }, { assetId: gone.id }, isOrgAdminForCaller({}))).rejects.toMatchObject({ code: 'ASSET_BYTES_GONE' });
     expectOneAlarm(gone.id, 'restore');
   });
 });

@@ -74,7 +74,12 @@ export async function erasePersonOwnedData(tx: Prisma.TransactionClient, userId:
   await tx.agent.deleteMany({ where: { ownerUserId: userId } });
   await erasePersonMemories(tx, userId);
 
-  return () => { void purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`); };
+  // Never an unhandled rejection: the erasure is committed, and a purge that rejects (it catches every object delete
+  // itself, so only its own audit line could) is logged, never rethrown.
+  return () => {
+    purgeCollectedAssetObjects(assetKeys, `deleteUserAccount(${userId})`)
+      .catch((err: unknown) => { console.error(`[after-commit] purge of the erased person's file objects failed (user ${userId}): ${err instanceof Error ? err.name : typeof err}`); });
+  };
 }
 
 /** `auth`'s slot `releasePersonHoldsAndSessions`. */

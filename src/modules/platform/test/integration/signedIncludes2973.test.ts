@@ -22,7 +22,7 @@ const ORIGIN = 'https://sign.example.test', RP = 'example.test';
 let orgId: string, memoryId: string, agentId: string, adminId: string, writerId: string, partId: string, sourceId: string;
 interface NodeResolvers { content(node: unknown, args: object, ctx: Context, info: object): Promise<string> }
 const nodeResolvers = (resolvers as unknown as { Node: NodeResolvers }).Node;
-const context = (): Context => ({ db, userId: adminId, roles: [] });
+const context = (): Context => ({ workerCredential: null, db, userId: adminId, roles: [] });
 
 beforeEach(async () => {
   await cleanDb(db);

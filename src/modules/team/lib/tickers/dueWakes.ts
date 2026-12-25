@@ -59,7 +59,7 @@ import { mayReadAppTasks } from '../../../proj/api/graphql/schema/resolvers.agen
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
-import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, WAKE_BUDGET_ALARM_HANDLE, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -164,6 +164,18 @@ function withoutTasks(wake: WorkerWake): WorkerWake | null {
   return reasons.length === 0 ? null : { ...wake, reasons };
 }
 
+/**
+ * #6571 (cor:agt:080:15 r17, S8): the daily budget alarm's own wake, alone. The alarm's task reason is the one the
+ * budget-alarm route writes (`WAKE_BUDGET_ALARM_HANDLE`, `ALARM`); `exempt` covers a whole wake, so the exemption is carried by a wake
+ * rebuilt from that reason ONLY: no channel, no tick, no other task, no stop. Whatever else the worker is due is not in it,
+ * is never delivered by it and stays due. Null when the wake holds no budget alarm.
+ */
+function budgetAlarmOnly(wake: WorkerWake): WorkerWake | null {
+  const alarm = wake.reasons.filter((r) => r.kind === 'TASK' && r.event === 'ALARM' && r.handle === WAKE_BUDGET_ALARM_HANDLE);
+  if (alarm.length === 0) return null;
+  return { reasons: alarm, channels: [], unread: 0, unreadMentions: 0, exempt: true, anchorAtMs: null };
+}
+
 const utcDay = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 /**
@@ -235,7 +247,8 @@ async function readableWorkers(
 async function holderParticipates(ctx: ContextBase, app: AppLike, holderId: string): Promise<{ id: string; roles: string[] } | null> {
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (!holder) return null;
-  const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
+  // The grant's HOLDER is judged, another person than the caller: no worker credential (#8140).
+  const actor: ContextBase = { workerCredential: null, db: ctx.db, userId: holder.id, roles: holder.roles };
   return (await isAppParticipant(actor, app)) ? holder : null;
 }
 
@@ -249,7 +262,8 @@ export async function holderAccess(
   let result: Set<string> | 'all' | null = null;
   const holder = await ctx.db.user.findFirst({ where: { id: holderId, deletedAt: null }, select: { id: true, roles: true } });
   if (holder) {
-    const actor: ContextBase = { db: ctx.db, userId: holder.id, roles: holder.roles };
+    // The HOLDER is judged, another person than the caller: no worker credential (#8140).
+    const actor: ContextBase = { workerCredential: null, db: ctx.db, userId: holder.id, roles: holder.roles };
     // The holder must still be an eligible driver of this App's workers (the register's attendee rule).
     if (await isAppParticipant(actor, app)) {
       const ids = await getAccessibleMemoryIds(actor);
@@ -1067,7 +1081,19 @@ export async function computeDueWakes(args: {
         }
         if (!i.exempt) {
           // #2022 (R89): a stop notice counts against the budget but is never withheld by it.
-          if (consumed >= budget && !hasStop(i.wake)) { withheld++; continue; }
+          if (consumed >= budget && !hasStop(i.wake)) {
+            // #6571: the budget alarm's own wake gets through the spent budget, alone and uncounted (no slot, no
+            // reservation); the rest of the bundle is withheld as ever. The cadence floor was applied above.
+            const alarmOnly = budgetAlarmOnly(i.wake);
+            if (alarmOnly) {
+              if (i.wake.reasons.length > alarmOnly.reasons.length || i.wake.channels.length > 0) withheld++;
+              i.wake = alarmOnly;
+              i.exempt = true;
+              i.proof = signFor(i.workerId, alarmOnly);
+              passes(i);
+            } else withheld++;
+            continue;
+          }
           consumed++;
           reserve.push({ workerId: i.workerId, key: wakeIdentity(identityOf(i.wake)), wake: i.wake });
         }

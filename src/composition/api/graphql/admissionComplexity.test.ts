@@ -67,10 +67,12 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.automationApprovals",
   "Query.automationTeamSnapshotGrants", // #3350: pageTake default20/cap200; common omitted100 is conservative.
   "Query.calendarEvents",
+  "Query.calendarsPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.channelMessageSearch", // #2299: default 20, cap 50, scan 1,000 (teamChatSearch.ts); under the shared 100 default.
   "Query.channelMessages",
   "Query.channels",
   "Query.chatHistory",
+  "Query.chatHistoryPage", // #8376 (#2212 A4): pageTake, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.chatServedPrompts", // #2862: default 20, cap 200 (the field's own paging); under the shared 100 default.
   "Query.commentThreads",
   "Query.compiledPromptProvenance",
@@ -84,6 +86,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.dueWakes",
   "Query.edges",
   "Query.exchangeConnectionsPage",
+  "Query.exchangeFoldersPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.exchangeMessages",
   "Query.findNodes",
   "Query.findObjects",
@@ -100,6 +103,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.marketplaceAgents",
   "Query.marketplaceMemories",
   "Query.marketplaceOrganizations",
+  "Query.mcpServerToolsPage", // #8378 (#2213 S5): pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.mcpServers",
   "Query.memories",
   "Query.memoryAssets",
@@ -129,6 +133,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.registerEntries",
   "Query.registerRoleCandidates", // #2608: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.resendSenders",
+  "Query.resolveAiServiceConfigsPage", // #8375 (#2213 S4): pageArgs, default 20, cap 200.
   "Query.scopes",
   "Query.secretEvents", // #3997: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.secrets",

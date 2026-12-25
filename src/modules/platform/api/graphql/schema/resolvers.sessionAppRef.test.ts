@@ -37,7 +37,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, appId, roles: ['READER'] };
 }
 
 async function expectCode(p: Promise<unknown>, code: string) {
@@ -245,7 +245,7 @@ describe('#943 — the App-membership gate, one case per principal shape', () =>
   });
 
   it('refuses an anonymous caller (no user, no App key) — concealed (#4836)', async () => {
-    await expectCode(startSession({ db }, { appRef: app.id }), 'APP_NOT_FOUND');
+    await expectCode(startSession({ workerCredential: null, db }, { appRef: app.id }), 'APP_NOT_FOUND');
   });
 
   it('admits the owner of a user-owned App, and only the owner', async () => {

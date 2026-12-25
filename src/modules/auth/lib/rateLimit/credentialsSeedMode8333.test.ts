@@ -13,7 +13,12 @@ const ring = { current: 'old', keys: { old: '1'.repeat(64) } };
 const row = (fieldClass: string) => db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass } });
 const fresh = async () => { await cleanDb(db); };
 
-beforeEach(async () => { vi.stubEnv('RATE_LIMIT_KEYRING', JSON.stringify(ring)); await fresh(); });
+// #8341: the "unset" case must not inherit a RATE_LIMIT_CREDENTIALS_MODE from the shell or CI; clear it (restored by unstubAllEnvs).
+beforeEach(async () => {
+  vi.stubEnv('RATE_LIMIT_KEYRING', JSON.stringify(ring));
+  vi.stubEnv('RATE_LIMIT_CREDENTIALS_MODE', undefined);
+  await fresh();
+});
 afterEach(() => vi.unstubAllEnvs());
 // #6357: the manifest written under this file's keyring must not outlive the file.
 afterAll(async () => { await cleanDb(db); });

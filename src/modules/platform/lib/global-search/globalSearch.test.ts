@@ -237,6 +237,7 @@ describe('globalSearch — smart-sniff', () => {
     }
     expect(ids((await globalSearch(db, { ...params, fields: ['urn'] }, adminP())).hits)).toEqual(new Set([hidden.id]));
     await resolvers.Mutation.createComment({}, { targetRef: fx.nodeA, body: 'A comment' }, {
+      workerCredential: null,
       db, userId: fx.viewer, roles: [],
     } as Context);
     const visible = await globalSearch(db, { query: 'org-a:alpha', fields: ['urn'], entityTypes: ['node'] }, viewerP());
@@ -540,7 +541,7 @@ describe('globalSearch — an admin finds every matching org (spec 048)', () => 
 });
 
 describe('globalSearch — GraphQL resolver wiring', () => {
-  const ctxFor = (userId: string, admin = false): Context => ({ db, userId, roles: admin ? ['ADMIN'] : [] });
+  const ctxFor = (userId: string, admin = false): Context => ({ workerCredential: null, db, userId, roles: admin ? ['ADMIN'] : [] });
 
   it('finds a partial node URN through the portal resolver without widening scope (#1586 resolver)', async () => {
     const params = { query: 'alpha:guide:intro', entityTypes: ['node'] as SearchEntityType[] };

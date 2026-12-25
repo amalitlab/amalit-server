@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const M = resolvers.Mutation as any;
 const R = resolvers as any;
 let userId: string, orgId: string, memoryId: string, a: any, b: any, c: any;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const row = (id: string) => db.edge.findUniqueOrThrow({ where: { id } });
 const revisions = (nodeId: string) => db.nodeRevision.count({ where: { nodeId } });
 const mark = async (node: { id: string }) => R.Node.edgeSetSeq(await db.node.findUniqueOrThrow({ where: { id: node.id } }), {}, ctx());

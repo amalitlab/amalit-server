@@ -17,7 +17,7 @@ let user: { id: string };
 let outsider: { id: string };
 
 function auth(userId = user.id): AuthContext {
-  return { userId, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` };
 }
 
 /** n sessions for `userId`, started one minute apart, OLDEST first in the array. */
@@ -62,7 +62,7 @@ describe('#1133 — amalit_whoami truncation disclosure', () => {
     const strict = await db.session.create({ data: { id: generateId(), appId: app.id, memoryId: memory.id } });
     const sibling = await db.session.create({ data: { id: generateId(), appId: app.id, memoryId: memory.id } });
     const foreign = await db.session.create({ data: { id: generateId(), appId: foreignApp.id } });
-    const appAuth: AuthContext = { appId: app.id, roles: [], clientId: 'app:privacy' };
+    const appAuth: AuthContext = { workerCredential: null, appId: app.id, roles: [], clientId: 'app:privacy' };
     const out = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { limit: 1 });
     expect(out).toContain('1 session(s):');
     expect(out).toContain(unbound.id);
@@ -229,7 +229,7 @@ describe('#1598 — caller-scoped whoami filters', () => {
     const own = await db.session.create({ data: { id: generateId(), appId: b.id } });
     const privateMemory = await db.memory.create({ data: { organizationId: b.organizationId, userId: user.id, class: 'private', name: 'Private', urn: 'whoami-filters.example:private' } });
     const hidden = await db.session.create({ data: { id: generateId(), appId: b.id, memoryId: privateMemory.id } });
-    const appAuth: AuthContext = { appId: b.id, roles: [], clientId: 'app:whoami-filter' };
+    const appAuth: AuthContext = { workerCredential: null, appId: b.id, roles: [], clientId: 'app:whoami-filter' };
     const appOnly = await createTestableMcpServer(appAuth).callToolText('amalit_whoami', { app: b.id, limit: 1 });
     expect(appOnly).toContain('1 session(s):');
     expect(appOnly).toContain(own.id);

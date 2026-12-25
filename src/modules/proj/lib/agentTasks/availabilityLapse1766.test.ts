@@ -35,7 +35,7 @@ beforeEach(async () => {
   const admin = await db.user.create({ data: { githubId: 610_000 + n, githubUsername: `lp-admin-${n}`, roles: ['READER'] } });
   mia = await db.user.create({ data: { githubId: 710_000 + n, githubUsername: `lp-mia-${n}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  const ctx: Context = { db, userId: admin.id, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx)).id;
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `lapse-${n}.example:team` }, select: { id: true } });
   await db.appMember.create({ data: { appId: app.id, userId: mia.id, role: 'member' } });
@@ -178,7 +178,7 @@ describe('cor:agt:060:02 — a passed until is recorded, exactly once', () => {
   it('a later manual set after a recorded lapse is unchanged: its own event, its own setter', async () => {
     await outOfTokens(baloo, at('18:00'));
     await taskMatcherTick(db, at('18:01'));
-    const ctx: Context = { db, userId: mia.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: mia.id, roles: ['READER'] };
     await M.setWorkerAvailability({}, { input: { worker: baloo.id, appRef: app.id, state: 'UNAVAILABLE', reason: 'OTHER' } }, ctx);
     const row = await db.workerAvailability.findUniqueOrThrow({ where: { workerId: baloo.id } });
     expect(row).toMatchObject({ state: 'unavailable', reason: 'other', until: null, setBy: 'holder', setByUserId: mia.id });
@@ -191,7 +191,7 @@ describe('cor:agt:060:02 — a passed until is recorded, exactly once', () => {
     await taskMatcherTick(db, at('18:01'));
     const row = await db.workerAvailability.findUniqueOrThrow({ where: { workerId: baloo.id } });
     const R = (resolvers as any).WorkerAvailability;
-    const ctx: Context = { db, userId: mia.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: mia.id, roles: ['READER'] };
     expect(R.setBy(row)).toBe('LAPSE');
     expect(await R.setByParty(row, {}, ctx)).toBeNull();
   });

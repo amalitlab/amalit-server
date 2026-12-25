@@ -22,7 +22,7 @@ let admin: { id: string };
 let src: { id: string; urn: string };
 let dst: { id: string; urn: string };
 
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const errorOf = async (p: Promise<unknown>): Promise<GraphQLError> => {
   try { await p; } catch (e) { return e as GraphQLError; }

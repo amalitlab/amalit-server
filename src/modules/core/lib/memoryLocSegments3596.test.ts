@@ -82,6 +82,12 @@ const skipOnly = {
     return db.$queryRawUnsafe(sql.text.replace('NOT EXISTS (', 'false AND NOT EXISTS ('), ...sql.values);
   },
 } as unknown as PrismaClient;
+/** The rows the plan's `CTE walk` recursive union produced. A plan with no such node is refused, not counted as 0 rows (#8284). */
+function walkRows(plan: any): number {
+  const walk = nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk');
+  expect(walk.length).toBeGreaterThan(0);
+  return walk.reduce((sum, n) => sum + n['Actual Rows'], 0);
+}
 function expectFlat(plan: any) {
   const all = nodes(plan.Plan);
   const walk = all.filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk');
@@ -237,8 +243,7 @@ describe('#3596 sibling-bounded hybrid', () => {
     expect(page.items.every(row => row.hasNode && row.memoryId === memoryId)).toBe(true);
     expect(page.hasMore).toBe(true);
     const plan = plans.at(-1);
-    const recursiveRows = nodes(plan.Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk').reduce((sum,n) => sum+n['Actual Rows'],0);
-    expect(recursiveRows).toBe(0);
+    expect(walkRows(plan)).toBe(0);
     const flatScans = nodes(plan.Plan).filter(n => /^flat_node(?:_\d+)?$/.test(n.Alias ?? ''));
     expect(flatScans.length).toBeGreaterThan(0);
     for (const scan of flatScans) {
@@ -277,8 +282,7 @@ describe('#3596 sibling-bounded hybrid', () => {
       expect(scans.length).toBeGreaterThan(0);
       for (const scan of scans) expect(scan['Index Name']).toBe(WHOLE_TABLE_INDEX);
       expect(scans.reduce((sum, scan) => sum + tupleVisits(scan), 0)).toBeLessThanOrEqual(110_000);
-      expect(nodes(plans.at(-1).Plan).filter(n => n['Node Type'] === 'Recursive Union' && n['Subplan Name'] === 'CTE walk')
-        .reduce((sum, n) => sum + n['Actual Rows'], 0)).toBe(0);
+      expect(walkRows(plans.at(-1))).toBe(0);
     });
   }, 120_000);
 
@@ -436,10 +440,33 @@ describe('#3596 sibling-bounded hybrid', () => {
     }
   });
 
+  // #3636: the chooser's `OFFSET 0` fence. Removing it does not change the node types, the index or the tuples visited, but the planner then
+  // pushes the outer `strpos(...) > 0` descendant test down into the ordered probe (`probe_node`) instead of leaving it on the subquery's
+  // output (`ordered_nodes`). With the fence the probe returns rows in key order and the descendant test runs above it, which is what
+  // bounds the chooser by siblings. This pins where the filter sits, not which index or scan the planner picks.
+  const hasStrpos = (n: any) => ['Filter', 'Index Cond', 'Recheck Cond'].some(key => /strpos/.test(n[key] ?? ''));
+  it.each(['deep', 'wide'])('the descendant test stays above the chooser\'s ordered probe, behind the OFFSET 0 fence (parent %s)', async parent => {
+    await read(parent);
+    const all = nodes(plans.at(-1).Plan);
+    expect(all.filter(n => /^ordered_nodes(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(true);
+    expect(all.filter(n => /^probe_node(?:_\d+)?$/.test(n.Alias ?? '')).some(hasStrpos)).toBe(false);
+  }, 120_000);
+
   it('the database refuses a second node at the same memory and loc', async () => {
     await expect(db.node.create({ data: { id: 'duplicate3596', memoryId, loc: 'filtered:live', name: 'duplicate' } }))
       .rejects.toMatchObject({ code: 'P2002' });
     expect(await db.node.count({ where: { memoryId, loc: 'filtered:live' } })).toBe(1);
   });
 
+});
+
+// #8284: a "no recursive rows" check that sums over the walk nodes passes with 0 when the plan has none, so it must refuse that.
+describe('#8284 walkRows is not vacuous', () => {
+  it('refuses a plan with no CTE walk node instead of reporting 0 rows', () => {
+    expect(() => walkRows({ Plan: { 'Node Type': 'Result', Plans: [{ 'Node Type': 'Seq Scan', 'Actual Rows': 5 }] } })).toThrow();
+  });
+  it('sums the rows of the walk nodes it finds', () => {
+    const walk = (rows: number) => ({ 'Node Type': 'Recursive Union', 'Subplan Name': 'CTE walk', 'Actual Rows': rows });
+    expect(walkRows({ Plan: { 'Node Type': 'Result', Plans: [walk(0), walk(3)] } })).toBe(3);
+  });
 });

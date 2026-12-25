@@ -29,11 +29,11 @@ let orgId: string;
 let memoryId: string;
 let memoryUrn: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
-const mcp = () => createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const readEvents = () => db.usageEvent.count({ where: { memoryId } });

@@ -29,7 +29,7 @@ const user: Record<string, string> = {};
 const mem: Record<string, string> = {};
 let alphaId: string;
 
-const ctx = (who: string): Context => ({ db, userId: user[who], roles: ['READER'] });
+const ctx = (who: string): Context => ({ workerCredential: null, db, userId: user[who], roles: ['READER'] });
 
 async function memory(key: string, data: { class?: string; visibility?: string | null; appId?: string; sharedMemoryOfAgentId?: string; isEncrypted?: boolean } = {}) {
   mem[key] = (await db.memory.create({

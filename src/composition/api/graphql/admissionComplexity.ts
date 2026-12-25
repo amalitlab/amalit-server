@@ -91,6 +91,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
   // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
+  // #8375 (#2213 S4): the same pageArgs cap (pinned in resolvers.aiServiceConfigsPage8375.test.ts and admissionComplexity.test.ts).
+  'Query.resolveAiServiceConfigsPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',
   'Query.agentSubscriptionsPage',
@@ -99,6 +101,10 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #8378 (#2213 S5): the same pageArgs cap on the three provider-tool siblings (pinned in resolvers.pagedSiblings2213S5.test.ts).
+  'Query.exchangeFoldersPage',
+  'Query.calendarsPage',
+  'Query.mcpServerToolsPage',
   // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
   'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',
@@ -115,6 +121,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'AgentTask.clones',
   // #3223 (#2212 A3): pinned in admissionMyChatsPage2212A3.test.ts.
   'Query.myChatsPage',
+  // #8376 (#2212 A4): chatHistoryPage takes pageTake (its limit + 1 read is the probe for hasMore, one row); pinned in
+  // resolvers.chatHistoryPage8376.test.ts and admissionChatHistoryPage8376.test.ts.
+  'Query.chatHistoryPage',
   // #2212 A3 remainder: agentTasksPage sizes only through pageArgs (no externalIds widening). The rows it reads are pinned in
   // resolvers.agentTasksPage2212.test.ts, and the charged cost by its admission drift guard.
   'Query.agentTasksPage',
@@ -157,7 +166,6 @@ export function withModuleEntries(
   }
   return out;
 }
-
 
 /**
  * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.

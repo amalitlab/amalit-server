@@ -42,7 +42,7 @@ describe('AppAgent post-subscription_type-drop parity (SC-005)', () => {
       const { app } = await createDbAppWithKey(db, `pd-app-${role}`, org.id);
       await createDbAppAgent(db, app.id, agent.id, { role });
       // #1376: the item caps a write for a request with a user behind it; a bare App key never writes through it.
-      const ctx: AuthContext = { appId: app.id, organizationId: org.id };
+      const ctx: AuthContext = { workerCredential: null, appId: app.id, organizationId: org.id };
       expect(await canWriteToMemory(db, ctx, memory.id)).toBe(false);
       const user = await db.user.create({ data: { id: generateId(), handle: `pd-${generateId()}`, githubUsername: `pd-${generateId()}` } });
       await createDbAppMember(db, app.id, user.id, 'member');
@@ -72,7 +72,7 @@ describe('AppAgent post-subscription_type-drop parity (SC-005)', () => {
     for (const role of ['OPERATE', 'DEVELOP'] as const) {
       const { app } = await createDbAppWithKey(db, `pd-app-${role}`, org.id);
       await createDbAppAgent(db, app.id, agent.id, { role });
-      const ctx: AuthContext = { appId: app.id, organizationId: org.id };
+      const ctx: AuthContext = { workerCredential: null, appId: app.id, organizationId: org.id };
       expect(await canWriteToMemory(db, ctx, memory.id)).toBe(false);
       // A real independent writer still cannot upgrade a read-only item.
       const user = await db.user.create({ data: { id: generateId(), handle: `pd-read-${generateId()}` } });
@@ -107,12 +107,12 @@ describe('AppAgent post-subscription_type-drop parity (SC-005)', () => {
 
     const { app: opApp } = await createDbAppWithKey(db, 'pd-op-app', org.id);
     await createDbAppAgent(db, opApp.id, agent.id, { role: 'OPERATE' });
-    const opCtx: AuthContext = { appId: opApp.id, organizationId: org.id };
+    const opCtx: AuthContext = { workerCredential: null, appId: opApp.id, organizationId: org.id };
     expect(await canWriteToMemory(db, opCtx, sysMemory.id)).toBe(false);
 
     const { app: devApp } = await createDbAppWithKey(db, 'pd-dev-app', org.id);
     await createDbAppAgent(db, devApp.id, agent.id, { role: 'DEVELOP' });
-    const devCtx: AuthContext = { appId: devApp.id, organizationId: org.id };
+    const devCtx: AuthContext = { workerCredential: null, appId: devApp.id, organizationId: org.id };
     expect(await canWriteToMemory(db, devCtx, sysMemory.id)).toBe(false);
   });
 });
