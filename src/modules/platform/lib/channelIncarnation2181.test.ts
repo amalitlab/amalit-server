@@ -9,7 +9,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { Client } from 'pg';
 import { advanceReadState } from './channelReadState.js';
-import { waitForLockWaiters } from '../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
@@ -181,13 +181,16 @@ async function holdChannelRowForUpdate() {
   const gate = new Promise<void>((r) => { release = r; });
   let locked!: () => void;
   const ready = new Promise<void>((r) => { locked = r; });
+  let holderPid = 0;
   const tx = db.$transaction(async (t) => {
+    const [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+    holderPid = pid;
     await t.$queryRaw`SELECT id FROM channels WHERE id = ${channel.id} FOR UPDATE`;
     locked();
     await gate;
   }, { timeout: 30_000 });
   await ready;
-  return { release, done: tx };
+  return { release, done: tx, pid: holderPid };
 }
 
 /** Hold the worker's read-state row (so a guarded effect blocks AFTER it took the Channel row lock). */
@@ -305,7 +308,7 @@ describe('#2181 the mark fence', () => {
     await post('one');
     const held = await holdChannelRowForUpdate();
     const marking = mark(1, 1).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, held.pid);
     await db.session.update({ where: { id: sessionId }, data: { endedAt: new Date() } });
     held.release();
     await held.done;
@@ -475,7 +478,7 @@ describe('#2181 the pinned read', () => {
     await post('one');
     const held = await holdChannelRowForUpdate();
     const reading = readPinned(1).then((v: unknown) => ({ v }), (e: unknown) => ({ e }));
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, held.pid);
     await db.session.update({ where: { id: sessionId }, data: { endedAt: new Date() } });
     held.release();
     await held.done;
