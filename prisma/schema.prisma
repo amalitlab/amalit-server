@@ -2094,6 +2094,10 @@ model Session {
   transcriptPath    String?           @map("transcript_path")
   /// #928: machine identifier the session ran on.
   host              String?
+  /// #8433: the host a resume of this open session last came from (a pass or a forced takeover that sent one), judged
+  /// against `host` when null. Never exposed: `host` and `transcriptPath` stay as the session started
+  /// (hrn:node:hadronmemory.com:specs:cor:dmo:070:05), and a refusal names this value as `drivenFrom` to the owner only.
+  lastDrivenFromHost String?          @map("last_driven_from_host")
   /// #928: the tool driving the session ("claude-code", "codex", ...).
   tool              String?
   /// #1707 — the model family this session runs as (hrn:node:hadronmemory.com:specs:cor:agt:060:04): given

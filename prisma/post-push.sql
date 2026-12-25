@@ -1005,6 +1005,13 @@ CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
 CREATE INDEX IF NOT EXISTS agent_team_events_counted_assignment_idx
   ON agent_team_events (actor_worker_id, app_id, created_at) WHERE type IN ('task.assigned', 'task.reassigned');
 
+-- #8599 (slice of #7093): the runnable-nodes read (`findNodes` / `appNodes` with `isRunnable: true`) by memory and loc, so a
+-- page of 20 is read from the top of the index instead of walking nodes_loc_idx past every node that is not runnable.
+-- Partial, so Prisma's schema language can't model it. Same definition as migration 20261225180000_nodes_runnable_idx,
+-- which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS nodes_runnable_memory_loc_idx
+  ON nodes (memory_id, loc) WHERE is_runnable AND deleted_at IS NULL;
+
 -- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
 -- Prisma's schema language can't model it. Same definition as migration
 -- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
