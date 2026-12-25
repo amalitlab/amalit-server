@@ -208,6 +208,13 @@ export async function getMemoryAccess(
     for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
   }
 
+  // hadron-internal#23 (cor:acl:100:03): ownership is the person's own, as `isOwnerOrOrgMember` judges it. Several arms
+  // above can carry a row the person owns, so the one test is here, after all of them. One more read, for that view alone.
+  if (auth.impersonation && auth.userId && access.size > 0) {
+    const theirs = await db.memory.findMany({ where: { id: { in: [...access.keys()] }, ownerUserId: auth.userId }, select: { id: true } });
+    for (const { id } of theirs) access.delete(id);
+  }
+
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
   // memory it may not read leaves the map, and one it may read but not write is read-only.
   if (access.size > 0 && credentialIsNarrowed(auth)) {
@@ -593,7 +600,7 @@ async function canWriteToMemoryRowAsHolder(
   // Worker's working memory also admits its current holder. The shared Worker
   // gate checks the live casting, row shape, and matching App tenant owner.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     const teamSpaceMember = opts.teamSpaceMemberIds
       ? opts.teamSpaceMemberIds.has(memoryId)
@@ -897,7 +904,7 @@ async function canReadMemoryRowAsHolder(
   // The only non-owner reach into a user-owned non-strict memory is the
   // current holder of a live Worker's working memory, and the grant arm above.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory })) return true;
     return memory.class === 'app' &&
