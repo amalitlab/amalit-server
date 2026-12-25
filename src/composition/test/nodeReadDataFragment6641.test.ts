@@ -461,11 +461,29 @@ describe('#8435 GraphQL: nodeBatch answers a #data ref exactly as node(ref:) doe
     expect(await batch([urn('amb')]).then(() => 'read', refusal)).toEqual(single);
   });
 
+  it('a literal row the caller cannot read is a miss: an ambiguous parent with a readable claimant refuses the whole batch, as the single read refuses the ref', async () => {
+    // The live row `amb#data` is in this memory, which the reader cannot read; the old address `amb` is recorded for two nodes
+    // in another organization's memory, which the reader does read. The literal resolves but the gate does not admit it, so it
+    // is a miss and the parent decides (cor:api:040:01, cor:api:040:03, cor:urn:030:02).
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other8435-${generateId()}.example` }, select: { id: true, urn: true } });
+    const reader = (await db.user.create({ data: { handle: `frag-reader-${generateId()}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: otherOrg.id, userId: reader, role: 'READER' } });
+    const theirs = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: otherOrg.id, name: 't', urn: `${otherOrg.urn}:t` } });
+    await ambiguousParent(theirs.id);
+    const literal = await node('amb#data', 'LITERAL');
+    const visible = await node('visible', 'VISIBLE', theirs.id);
+    expect((await read(urn('amb#data')))?.id).toBe(literal.id); // control: a caller who reads this memory gets the literal node
+    const single = await read(urn('amb#data'), ctx(reader)).then(() => 'read', refusal);
+    expect(single).toMatchObject({ code: 'AmbiguousLegacyUrnError', message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    expect(await batch([urn('amb#data')], ctx(reader)).then(() => 'read', refusal)).toEqual(single);
+    expect(await batch([urn('visible', theirs.urn), urn('amb#data')], ctx(reader)).then(() => 'read', refusal)).toEqual(single);
+  });
+
   it('a literal miss with a parent whose claimants the caller reads none of lists the caller\'s own #data string unavailable and returns the other refs', async () => {
     const member = (await db.user.create({ data: { handle: `frag-member-${generateId()}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'READER' } });
-    const other = await db.organization.create({ data: { name: 'Other', urn: `other8435-${generateId()}.example` }, select: { id: true, urn: true } });
-    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'f', urn: `${other.urn}:f` } });
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other8435-${generateId()}.example` }, select: { id: true, urn: true } });
+    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: otherOrg.id, name: 'f', urn: `${otherOrg.urn}:f` } });
     await ambiguousParent(foreign.id);
     const mine = await node('mine', 'MINE');
     expect(await read(urn('amb#data'), ctx(member))).toBeNull(); // the single read answers as a missing ref

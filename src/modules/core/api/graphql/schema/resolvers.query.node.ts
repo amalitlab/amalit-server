@@ -2436,16 +2436,16 @@ export const nodeQueries = {
         //     (an address ambiguous to this caller), exactly as `node(ref:)` refuses the ref. An error is never read as "no parent".
         // An error on the LITERAL lookup is not a miss: it fails the batch here, and the parent never rescues it.
         // Cost (#8234): a `#data` ref costs up to twice the lookups of a plain ref, run concurrently; any other ref costs what it did.
-        type Held = { id: string | null } | { error: unknown };
+        type ParentOutcome = { id: string | null } | { error: unknown };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             const parentRef = dataFragmentParentRef(ref);
-            const parentP: Promise<Held | null> = parentRef
+            const heldParentP: Promise<ParentOutcome | null> = parentRef
               ? resolveOne(parentRef).then((id) => ({ id }), (error: unknown) => ({ error }))
               : Promise.resolve(null);
-            const [id, parent] = await Promise.all([resolveOne(ref), parentP]);
+            const [literalId, parent] = await Promise.all([resolveOne(ref), heldParentP]);
             const parentId = parent && 'id' in parent ? parent.id : null;
-            return { ref, ids: [id, parentId].filter((x): x is string => x !== null), literal: id, parent };
+            return { ref, ids: [literalId, parentId].filter((x): x is string => x !== null), literalId, parent };
           }),
         );
         const candidateIds = [...new Set(resolved.flatMap((r) => r.ids))];
@@ -2469,8 +2469,9 @@ export const nodeQueries = {
         refByNodeId = new Map();
         // #8435: a ref whose literal misses takes its parent's outcome. A held parent error is the batch's answer, judged in caller
         // order before anything is returned, as the single read would throw it for that ref.
-        for (const { literal, parent } of resolved) {
-          if (literal !== null && byId.has(literal)) continue;
+        for (const { literalId, parent } of resolved) {
+          // A literal is a hit only when the gate admitted it: one that resolved but is unreadable is a miss, as on the single read.
+          if (literalId !== null && byId.has(literalId)) continue;
           if (parent && 'error' in parent) throw parent.error;
         }
         for (const { ref, ids } of resolved) {
