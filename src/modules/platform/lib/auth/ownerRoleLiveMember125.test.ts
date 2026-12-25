@@ -135,6 +135,17 @@ describe('the other readers of the owner role', () => {
     expect(ids).not.toContain(legacy);
   });
 
+  it('appManagerUserIds leaves out an owner whose organization membership is soft-deleted while the owner row remains', async () => {
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: member } }, data: { deletedAt: new Date() } });
+    expect(await appManagerUserIds(db, await appRow(appId))).not.toContain(member);
+  });
+
+  it('a partial App row never widens the manager list: a missing owner field admits no owner the whole row would refuse', async () => {
+    for (const partial of [{ id: appId, organizationId: orgId }, { id: appId }]) {
+      expect(await appManagerUserIds(db, partial as never)).not.toContain(legacy);
+    }
+  });
+
   it('control: appManagerUserIds of a user-owned App lists its owner-role member', async () => {
     expect(await appManagerUserIds(db, await appRow(userAppId))).toEqual(expect.arrayContaining([userOwner, stranger]));
   });

@@ -18,7 +18,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Gone', urn: `gone-${generateId()}.example` } });
   orgId = org.id;
   appId = (await db.app.create({ data: { name: 'Team', urn: `${org.urn}:team`, organizationId: orgId } })).id;
-  // // hadron-internal#125: an owner of an org App is a live member of it (a contributor, so only the owner-role row admits them as a manager).
+  // hadron-internal#125: an owner of an org App is a live member of it (a contributor, so only the owner-role row admits them as a manager).
   await db.orgMember.create({ data: { organizationId: orgId, userId: member, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId, userId: member, role: 'owner' } });
   await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: orgId } });

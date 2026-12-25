@@ -144,19 +144,23 @@ export const ownerRoleOfPerson = (userId: string): Prisma.AppMemberWhereInput =>
 });
 
 /**
- * The owner-role rows OF ONE APP that count (the manager list, the login candidates): the holder must be a live member
- * of the App's own organization. `app` is the row the caller already has.
+ * The owner-role rows OF ONE APP that count (the manager list, the login candidates): on an organization's App the holder
+ * must be a live member of that organization. `app` is the row the caller already has, and its claims are checked against
+ * the App row in the same query. It fails closed: only a user-owner id on it lifts the membership condition, and a row
+ * naming neither owner admits nobody.
  */
-export const ownerRolesOfApp = (app: { id: string; organizationId: string | null; ownerUserId: string | null }): Prisma.AppMemberWhereInput => ({
-  appId: app.id,
-  role: 'owner',
-  AND: [
-    { app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] } },
-    ...(app.ownerUserId === null && app.organizationId !== null
-      ? [{ user: { memberships: { some: { organizationId: app.organizationId, ...LIVE_ORG_MEMBERSHIP } } } }]
-      : []),
-  ],
-});
+export const ownerRolesOfApp = (app: { id: string; organizationId: string | null; ownerUserId: string | null }): Prisma.AppMemberWhereInput => {
+  const scope: Prisma.AppMemberWhereInput[] =
+    typeof app.ownerUserId === 'string'
+      ? [{ app: { ownerUserId: app.ownerUserId } }]
+      : typeof app.organizationId === 'string'
+        ? [
+            { app: { organizationId: app.organizationId, organization: { deletedAt: null } } },
+            { user: { memberships: { some: { organizationId: app.organizationId, ...LIVE_ORG_MEMBERSHIP } } } },
+          ]
+        : [{ userId: { in: [] } }];
+  return { appId: app.id, role: 'owner', AND: scope };
+};
 
 /**
  * #1734: does the platform role alone give this caller this act on a USER-owned App? Acting as themselves only: never
