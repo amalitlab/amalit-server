@@ -61,11 +61,15 @@ const reasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) =
   (page.wakes.find((w) => w.workerId === workerId)?.wake.reasons ?? []) as Array<{ kind: string; eventId?: string; event?: string; taskId?: string; chainIndex?: number }>;
 const alarmReasonsOf = (page: Awaited<ReturnType<typeof dueFor>>, workerId: string) => reasonsOf(page, workerId).filter((r) => r.kind === 'TASK' && r.event === 'ALARM');
 
+/** #6576: a ticker's name and slug are unique within its App; a short random slice of an id collided (1 in 65536 per pair), so they count instead. */
+let fixtureSeq = 0;
+
 /** A ticker whose only reasons are the given ones, past its first tick, with Liam subscribed from `since`. */
 async function subscribed(reasons: string[], opts: { worker?: { id: string }; since?: Date; enabled?: boolean; anchorAt?: Date } = {}) {
+  fixtureSeq += 1;
   const ticker = await db.ticker.create({
     data: {
-      id: generateId(), tickCode: 'tick.fixture', appId: app.id, ownerUserId: manager.id, name: `Alarms ${generateId().slice(-4)}`, slug: `alarms-${generateId().slice(-5)}`,
+      id: generateId(), tickCode: 'tick.fixture', appId: app.id, ownerUserId: manager.id, name: `Alarms ${fixtureSeq}`, slug: `alarms-${fixtureSeq}`,
       cadenceSeconds: 600, anchorAt: opts.anchorAt ?? new Date(Date.now() - 3600_000), reasons, enabled: opts.enabled ?? true,
     },
   });
