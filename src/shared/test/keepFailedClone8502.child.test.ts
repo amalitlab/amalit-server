@@ -153,3 +153,25 @@ describe('#8502 a child vitest run with the flag set', () => {
     expect(r.out).not.toContain('[keep-failed-clone]');
   }, 170_000);
 });
+
+/**
+ * #8603: a child killed at the spawn timeout is a keep-path bug only when the host was not the cause. The classification is driven by a
+ * MEASURED load (the host's 1-minute load average per core), never by the kill alone: on a loaded host the case is skipped with a note
+ * that names the load; on an idle host the same kill still throws, so a child that really hangs never passes silently.
+ */
+describe('#8603 a child killed at the spawn timeout', () => {
+  // A 1 s limit is far below a nested vitest run's start-up, so the child is always killed; `load` is the measured load per core.
+  it('on a loaded host (load per core at or above the threshold) is reported slow, naming the load, not thrown', () => {
+    const r = child('passing', undefined, {}, { timeoutMs: 1000, loadPerCore: () => 3.5 });
+    expect(r.slow, 'a kill on a loaded host is reported slow').toMatch(/load 3\.5 per core/);
+    expect(r.held).toBeNull();
+  }, 60_000);
+  it('on an idle host (load per core below the threshold) still fails: a hung child never passes silently', () => {
+    expect(() => child('passing', undefined, {}, { timeoutMs: 1000, loadPerCore: () => 0.2 })).toThrow(/killed at the spawn timeout on a host that was not loaded/);
+  }, 60_000);
+  it('a child that finishes inside the limit is not classified, whatever the load', () => {
+    const r = child('passing', undefined, { AMALIT_TEST_HOLD_FILE: undefined, TRAIN_QUIET_OVERRIDE: undefined }, { loadPerCore: () => 9 });
+    expect(r.slow).toBeNull();
+    expect(r.code).toBe(0);
+  }, 170_000);
+});
