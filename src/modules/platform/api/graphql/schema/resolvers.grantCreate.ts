@@ -1,7 +1,7 @@
 /**
  * #3690 PR 2 (Grants S2a create): `createGrant`, the one grant writer on GraphQL. A BOUND WORKER SESSION in its own App may
  * call it, for itself or its role agent (src/lib/grants/create.ts holds the rule); and (#3711, S2b) a PERSON who manages the App
- * may, naming it by `appRef`, for any worker of it or an agent installed in it, recorded as that person; the row is born pending. The caller gate is
+ * may, naming it by `appRef`, for any worker of it or an agent installed in it, recorded as that person; a new row is born pending (a repeat of a pending ask returns that grant, and once it has ended the same ask is a new one). The caller gate is
  * the one grant read gate (`resolveGrantReader`: a worker session driven by a person, not an App key, a run or an impersonated
  * session), re-run inside the transaction under the App, person and (for an agent holder) agent anchors. MCP: the person-manager arm
  * only (`amalit_create_grant`, ruling 0255 item 21); a worker never creates over MCP. Behind PASSKEY_SIGNING_ENABLED with the rest of signing: no grant can be
