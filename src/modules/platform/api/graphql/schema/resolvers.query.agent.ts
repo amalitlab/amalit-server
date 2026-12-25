@@ -478,7 +478,22 @@ export const agentQueries = {
                 take,
               }),
         ]);
-        return { items: configs.map(toGqlAiServiceConfig), total };
+        // The cross-owner view answers a personal-owned Agent's row as `Agent.aiApiKeyPreview` and the point query do: the key is
+        // set (`hasApiKey`), and no preview. One lookup for the page, not one per row. The filtered form already refuses staff on
+        // such an Agent. Rows of every other owner class are unchanged (QZE = B; user-owned Apps wait on cor:dmo:050:10).
+        const agentIds = filter ? [] : [...new Set(configs.flatMap((c) => (c.agentId ? [c.agentId] : [])))];
+        const personalAgentIds = new Set(
+          agentIds.length === 0
+            ? []
+            : (await ctx.db.agent.findMany({ where: { id: { in: agentIds }, ownerUserId: { not: null } }, select: { id: true } })).map((a) => a.id),
+        );
+        return {
+          items: configs.map((c) => {
+            const row = toGqlAiServiceConfig(c);
+            return c.agentId && personalAgentIds.has(c.agentId) ? { ...row, apiKeyPreview: null } : row;
+          }),
+          total,
+        };
       } catch (e) {
         rethrowAiConfigTyped(e);
       }
