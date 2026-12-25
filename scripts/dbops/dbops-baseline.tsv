@@ -73,8 +73,8 @@ event read	member-session	AgentTeamEventsPage	13	-
 team roster	platform-admin	TeamRoster	61	-
 team roster	member	TeamRoster	63	-
 team roster	member-session	TeamRoster	66	-
-wake poll	host-key	DueWakes	249	3.8
-wake poll	member-session	DueWakes	160	2
+wake poll	host-key	DueWakes	209	1
+wake poll	member-session	DueWakes	120	0.1
 delivery-batch read	host-key	DeliveryBatches	113	-
 delivery-batch read	member-session	DeliveryBatches	102	-
 acknowledgement	host-key	AcknowledgeDeliveryBatches	46	-
