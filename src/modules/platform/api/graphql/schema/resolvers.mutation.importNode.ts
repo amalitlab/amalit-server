@@ -159,7 +159,7 @@ export const importNodeMutations = {
           { extensions: { code: 'BAD_USER_INPUT' } },
         );
       }
-        const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, input.taskRef);
+        const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, input.taskRef, undefined, { concealUnreadable: false });
       const taskNode = await ctx.db.node.findUniqueOrThrow({
         where: { id: taskNodeId },
         select: { loc: true, isRunnable: true, memory: { select: { urn: true } } },

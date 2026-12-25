@@ -319,12 +319,14 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     const beforePlan = await specCorpusRenumberMutations.renumberSpec(
       null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as(),
     );
-    const hiddenNode = await db.node.create({ data: {
+    await db.node.create({ data: {
       id: generateId(), memoryId: holder.id, loc: 'pas:010', name: 'Private published node',
     } });
 
+    // hadron-internal#48: the hidden holder's node answers the caller as a missing one (it used to resolve and be filtered after);
+    // the assertions below are the corpus behaviour this test is about, unchanged.
     await expect(resolveNodeRefForCaller(as(), `hrn:node:${formerUrn}:pas:010`))
-      .resolves.toEqual({ id: hiddenNode.id });
+      .rejects.toMatchObject({ name: 'NodeNotFoundError' });
     const backlinks = await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as());
     expect(backlinks).toEqual(beforeBacklinks);
     expect(backlinks.filter((ref) => ref.kind === 'URN' && ref.sourceLoc === 'pas:020')).toEqual([]);
@@ -346,10 +348,11 @@ describe('former URNs use live-address precedence (@codex P2 on #1453)', () => {
     await db.node.update({ where: { id: other.id }, data: { content: `Foreign: ${citation}.` } });
     const args = { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true };
     const without = await specCorpusRenumberMutations.renumberSpec(null, args, as());
-    const hiddenNode = await db.node.create({ data: {
+    await db.node.create({ data: {
       id: generateId(), memoryId: holder.id, loc: 'pas:010:99', name: 'Private published child',
     } });
-    await expect(resolveNodeRefForCaller(as(), citation)).resolves.toEqual({ id: hiddenNode.id });
+    // hadron-internal#48: an unreadable node answers as a missing one; the corpus assertions below are unchanged.
+    await expect(resolveNodeRefForCaller(as(), citation)).rejects.toMatchObject({ name: 'NodeNotFoundError' });
     const withNode = await specCorpusRenumberMutations.renumberSpec(null, args, as());
     expect(withNode.rewrites).toEqual(without.rewrites);
     expect(withNode.rewrites.filter((row) => row.nodeId === other.id)).toEqual([]);
