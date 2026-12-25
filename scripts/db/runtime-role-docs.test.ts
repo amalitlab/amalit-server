@@ -45,7 +45,8 @@ describe('AGENTS.md', () => {
     for (const kept of ['scripts/docker-start.sh', 'runtime-role.sql', 'serve-role-smoke', 'MIGRATE_DATABASE_URL']) {
       expect(prod, kept).toContain(kept);
     }
-    expect(prod).toMatch(/register grant/i);
+    expect(prod).toMatch(/needs its own grant/i);
+    expect(prod).not.toMatch(new RegExp(['register', 'grant'].join(' '), 'i')); // #6408: the authorization register is retired
     expect(prod).toMatch(/never put the owner URL into `DATABASE_URL`/i);
     expect(prod).toMatch(/as the owner, never as the superuser/i);
   });

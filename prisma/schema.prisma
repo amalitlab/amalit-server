@@ -7393,7 +7393,7 @@ enum RegisterRole {
 /// Behaviour:
 /// - When both attendee columns are null, the entry means every attendee in the owner's context: the whole
 ///   organization for an organization's entry, the whole App for an App's entry.
-/// - `role` is WATCH, POST or BOTH and states intent, never permission. The register grants nothing: whether an
+/// - `role` is WATCH, POST or BOTH and states intent, never permission. The register never grants anything: whether an
 ///   attendee can read or post is decided by the channel's host memory when it is used.
 /// - A row never starts a run. `mentionOnly` limits what counts as new for the attendee to messages that mention it.
 /// - `installDefault` marks the row that installing an Agent created for the App's default channel

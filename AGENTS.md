@@ -96,7 +96,7 @@ What stays here, because it governs what you may do:
 
 - Do not run production queries, owner or DDL work, or any cutover step on the strength of this
   guide. Each cutover step (the second, catalog-only production read, and the window that moves
-  `DATABASE_URL` to the serve role) needs its own register grant.
+  `DATABASE_URL` to the serve role) needs its own grant.
 - Never put the owner URL into `DATABASE_URL` yourself. Restoring it after a cutover is the
   runbook's rollback and also needs a grant.
 - The server image boots through `scripts/docker-start.sh`: it runs `prisma generate`,

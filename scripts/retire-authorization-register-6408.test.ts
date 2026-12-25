@@ -3,7 +3,7 @@
  * ones the issue's acceptance names, over every tracked file outside the applied migrations (`prisma/migrations`, which are never edited):
  *  1. the phrase for what a production step needs: a grant, not a "register" one (the needles are built from pieces so this file does not
  *     contain them);
- *  2. the retired node itself: its URN and the words "authorizations register".
+ *  2. the retired node itself: its URN and its name in words (both built from pieces below).
  * The attendee register of Spec 049 (channels, `register_entries`) is a different register and is not searched.
  * ALLOWED holds the one line that names the node as history (a rename script's record of what it renamed); nothing else may.
  */

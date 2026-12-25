@@ -25,7 +25,7 @@
  *
  * Switches: the daily loop starts 10 minutes after boot. `DISABLE_USAGE_READ_FOLD=true` stops it; it is skipped under
  * `NODE_ENV=test`. It is a DRY RUN (counts only, nothing written) unless `USAGE_READ_FOLD_APPLY=true`. Production needs
- * a register grant for the first apply and a dump taken before it.
+ * a grant for the first apply and a dump taken before it.
  *
  * Hand-run (dry run unless --apply):
  *   pnpm tsx scripts/jobs/foldReadUsageEvents.ts [--apply]

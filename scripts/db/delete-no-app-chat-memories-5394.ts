@@ -14,7 +14,7 @@
  * Agent subscriptions and member rows stay behind the tombstoned memory, as for every deleteMemory. Not a migration, and no raw SQL
  * delete. The caller check the resolver makes (an org admin's `memory.delete`) is replaced by the predicate itself, re-judged on the row
  * under its `FOR UPDATE` lock: a row that left the predicate since the read (restored to an App, given an owner, already deleted) is
- * skipped, never deleted. The authority for the run is the production register row, not this file.
+ * skipped, never deleted. The authority for the run is the production grant, not this file.
  *
  * REFUSALS deleteMemory makes are kept, per memory, and the script reports and skips that memory (the others still run; exit 4):
  *   - `MEMORY_HOSTS_CHANNEL`: the memory hosts a live Channel;
@@ -23,10 +23,10 @@
  * The script never forces past one of these: a skipped memory goes back to whoever granted the run.
  *
  * CAP: `--apply` re-counts first and refuses outright (exit 3, nothing written) when more than MAX_APPLY_ROWS rows match: the production
- * register grant covers at most 4 rows (Hugo's count, #5394 comment 7239146699); more means stop and go back to Holger. It also never
+ * grant covers at most 4 rows (Hugo's count, #5394 comment 7239146699); more means stop and go back to Holger. It also never
  * deletes more than MAX_APPLY_ROWS in one run.
  *
- * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production database").
+ * NO production run, not even the dry run, is granted by this file: each needs its own grant (AGENTS.md, "Production database").
  * The output is counts and memory ids, never a name or content. Post only the count in public.
  *
  * Exit codes: 0 done; 1 failed; 2 usage; 3 over the cap (nothing applied); 4 applied, but one or more memories refused and were skipped.
@@ -43,7 +43,7 @@ import type { Context } from '../../src/modules/core/api/graphql/schema/resolver
 
 const TAG = 'db.delete_no_app_chat_memories_5394';
 
-/** The production register grant's cap (#5394, coordination:authorizations): at most 4 rows. */
+/** The production grant's cap (#5394): at most 4 rows. */
 export const MAX_APPLY_ROWS = 4;
 
 /** The #5394 PR 2 predicate, as a Prisma filter. */
