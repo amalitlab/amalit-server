@@ -562,16 +562,34 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     // pg_terminate_backend($1, 10000) returns false when the backend is still there after the wait. The release used to
     // ignore that and let the next test meet the lock. A pid no backend owns makes the real call answer false too.
     const fake = (ended: { n: number }) => ({ processID: 2147483647, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
-    const stuck = { n: 0 };
-    legacyClient = fake(stuck);
+    const stuckEnds = { n: 0 };
+    legacyClient = fake(stuckEnds);
     await expect(releaseLegacyTable(async () => false)).rejects.toThrow(/pg_terminate_backend.*2147483647/);
-    expect(stuck.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
+    expect(stuckEnds.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
     expect(legacyClient).toBeNull();
-    const gone = { n: 0 };
-    legacyClient = fake(gone);
+    const goneEnds = { n: 0 };
+    legacyClient = fake(goneEnds);
     await expect(releaseLegacyTable(async () => true)).resolves.toBeUndefined();
-    expect(gone.n).toBe(1);
+    expect(goneEnds.n).toBe(1);
     legacyClient = fake({ n: 0 });
-    await expect(releaseLegacyTable()).rejects.toThrow(/pg_terminate_backend/); // the real call, on a pid that is no backend
+    // The real call, on a pid that is no backend: false, whose message must say it may be no backend at all (#8472).
+    await expect(releaseLegacyTable()).rejects.toThrow(/did not end the backend.*or no such backend/);
+  });
+
+  it('(p) a rejected terminate still ends the client, and a client with no process id is refused, not read as released (#8472)', async () => {
+    const ended = { n: 0 };
+    const client = (pid: number | undefined) => ({ processID: pid, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    // A terminate that rejects (the pooled query failed) must not skip client.end().
+    legacyClient = client(2147483647);
+    await expect(releaseLegacyTable(async () => { throw new Error('terminate transport failure'); })).rejects.toThrow('terminate transport failure');
+    expect(ended.n).toBe(1);
+    expect(legacyClient).toBeNull();
+    // No process id: nothing to terminate, so the release cannot say the backend is gone. It ends the socket and says so.
+    legacyClient = client(undefined);
+    let asked = 0;
+    await expect(releaseLegacyTable(async () => { asked += 1; return true; })).rejects.toThrow(/no process id/);
+    expect(asked).toBe(0);
+    expect(ended.n).toBe(2);
+    expect(legacyClient).toBeNull();
   });
 });
