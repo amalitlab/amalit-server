@@ -474,6 +474,11 @@ const restTypeDefs = `#graphql
     or a fully-qualified URN. The Agent must be one the caller can read: an
     unreadable, deleted, unresolvable or nonexistent Agent yields an empty page,
     never a not-found or forbidden error. Combines with ownedByMe and orgRef.
+    The filtered list answers "this App runs this Agent" to the audience of
+    Agent.apps (hrn:node:hadronmemory.com:specs:cor:dmo:050:02,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:12): an App's owning user and a
+    current owner-role member see it, a plain member of the App does not, and
+    total counts the same rows.
     """
     agentRef: ID
   }
@@ -3210,14 +3215,18 @@ const restTypeDefs = `#graphql
     contains every App where THIS Agent is one of the installed ones.
     #551: these are OTHER tenants' App objects (whose keys/members are not
     re-gated at the field level), so — unlike the Agent's own fields — this is
-    NOT public on a PUBLIC agent. Scoped to Apps in orgs the CALLER belongs to
-    (platform ADMIN/OWNER: all); a non-member gets an empty list.
+    NOT public on a PUBLIC agent. Lists an App to the members of its owning
+    organization (platform ADMIN/OWNER: every organization's App), to its owning
+    user, and to a current owner-role member of the App
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); a plain member of the
+    App, a non-member and an impersonated session (on the owner and member
+    arms) get no row for it (hrn:node:hadronmemory.com:specs:cor:dmo:050:02).
     """
     apps: [App!]!
     """
     023-app-shape: the AppAgent join rows where this Agent is installed.
-    Use App.appAgents to get the join rows from the App side. #551: same
-    caller-org scope as apps — never exposes a foreign org's App.
+    Use App.appAgents to get the join rows from the App side. #551: the same
+    audience as apps, row for row — never exposes a foreign org's App.
     """
     appAgents: [AppAgent!]!
     """
@@ -14053,7 +14062,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #2213 S5 — one page of the folders the provider tool returned for a mailbox, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  #2213 S5 — one page of the folders the provider tool returned for a mailbox, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A limit or offset is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. A reply with a row that has no usable id (missing, null, empty, or neither a string nor a safe integer; a safe integer is read as its digits) cannot be paged and answers PAGE_ROW_KEY_INVALID on every page of it, \`limit: 0\` included. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
   """
   type ExchangeFolderPage {
     items: [ExchangeFolder!]!
@@ -14062,7 +14071,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #2213 S5 — one page of the calendars the provider tool returned for an account, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  #2213 S5 — one page of the calendars the provider tool returned for an account, by id. \`total\` counts the distinct ids the provider tool returned for this request: a repeated id keeps the first and is dropped before counting, so \`total\` and the pages agree. \`hasMore\` is whether rows remain past this page. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. A limit or offset is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. A reply with a row that has no usable id (missing, null, empty, or neither a string nor a safe integer; a safe integer is read as its digits) cannot be paged and answers PAGE_ROW_KEY_INVALID on every page of it, \`limit: 0\` included. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
   """
   type CalendarInfoPage {
     items: [CalendarInfo!]!
@@ -14071,7 +14080,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #2213 S5 — one page of the admissible tools an external MCP server advertises, by name. \`total\` counts the distinct admissible tool names for this request (allowlist, name grammar, length): a repeated name keeps the first and is dropped before counting. \`hasMore\` is whether rows remain past this page. Each request lists the tools once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. A page is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+  #2213 S5 — one page of the admissible tools an external MCP server advertises, by name. \`total\` counts the distinct admissible tool names for this request (allowlist, name grammar, length): a repeated name keeps the first and is dropped before counting. \`hasMore\` is whether distinct tools remain past this page, so it agrees with \`total\`. Each request lists the tools once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. A limit or offset is never a refusal: a limit over 200 is served as 200, 0 counts only (default 20), and a page past the end is empty. Offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
   """
   type McpServerToolPage {
     items: [McpServerTool!]!

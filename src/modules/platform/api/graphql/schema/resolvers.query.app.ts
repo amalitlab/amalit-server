@@ -26,7 +26,7 @@ import {
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
-import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
+import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere, userOwnedAppOwnerMemberWhere, orgAppOwnerMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -237,7 +237,11 @@ export const appQueries = {
             { ownerUserId: null },
             { ownerUserId: ctx.userId ?? '__none__' },
           ];
-          if (ctx.userId && !ctx.impersonation && f.agentRef == null) adminClauses.push(userOwnedAppMemberWhere(ctx.userId));
+          // hadron-internal#106 (cor:dmo:050:12): under an agent filter, the owner-role arm only, as `Agent.apps` (a plain
+          // member is withheld the install fact, cor:dmo:050:02); without one, a member of any role, as before.
+          if (ctx.userId && !ctx.impersonation) {
+            adminClauses.push(f.agentRef == null ? userOwnedAppMemberWhere(ctx.userId) : userOwnedAppOwnerMemberWhere(ctx.userId));
+          }
           where = { deletedAt: null, OR: adminClauses, ...agentClause };
         } else {
           // Org-scoped view. In the DEFAULT (no orgRef) view, also surface the
@@ -250,14 +254,16 @@ export const appQueries = {
           // so the leak did not depend on filter.ownedByMe.
           if (!scopedToOrg && ctx.userId && !ctx.impersonation) {
             ownerClauses.push({ ownerUserId: ctx.userId });
-            // #2089: user-owned Apps the caller manages as an owner-role
-            // member. In the `where` itself, so count and paging see them.
-            // Not under an agent filter: that would answer the install question
-            // App.agents WITHHOLDS from this reader (Riana's P3).
-            if (f.agentRef == null) ownerClauses.push(userOwnedAppMemberWhere(ctx.userId));
-            // #5761 (R1, cor:dmo:050:04): an organization's App the caller is a member of, in the organization or not. The
-            // same exclusion under an agent filter, for the same reason.
-            if (f.agentRef == null) ownerClauses.push(orgAppMemberWhere(ctx.userId));
+            // #2089: user-owned Apps the caller is a member of. In the `where` itself, so count and paging see them.
+            // #5761 (R1, cor:dmo:050:04): and an organization's App the caller is a member of, in the organization or not.
+            // hadron-internal#106 (cor:dmo:050:02, :12): under an agent filter these arms take the OWNER role only, the audience
+            // of `Agent.apps`: a plain member is withheld the install fact, an owner-role member holds the owner's
+            // right to it.
+            if (f.agentRef == null) {
+              ownerClauses.push(userOwnedAppMemberWhere(ctx.userId), orgAppMemberWhere(ctx.userId));
+            } else {
+              ownerClauses.push(userOwnedAppOwnerMemberWhere(ctx.userId), orgAppOwnerMemberWhere(ctx.userId));
+            }
           }
           where = { deletedAt: null, OR: ownerClauses, ...agentClause };
         }
