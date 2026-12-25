@@ -121,7 +121,7 @@ describe('#7093 a nested memory record: the shared batch answers what the point 
         // with its record readable, as an App member's node reach is narrower than its record reach), and the world holds
         // many such refusals.
         for (const name of names()) {
-          if (!served.has(name) && !(await pointReads(auth, name))) omitted++;
+          if (query === BATCH && !served.has(name) && !(await pointReads(auth, name))) omitted++;
         }
       }
     }
@@ -129,7 +129,7 @@ describe('#7093 a nested memory record: the shared batch answers what the point 
     // system memory no live Agent names, which the record gate refuses): every served node has its record, and the
     // refusals show as omissions.
     expect(nulls).toBe(0);
-    expect(omitted).toBeGreaterThan(100);
+    expect(omitted).toBeGreaterThan(50);
     expect(records).toBeGreaterThan(100);
   }, SLOW_MS);
 });

@@ -136,7 +136,7 @@ describe('#5839 dry run and apply', () => {
   // does not read the memory of a soft-deleted Agent; the purge is a write, and it still removes that memory.
   it('the purging platform admin does not read the tombstone\'s system memory, and the apply still removes it', async () => {
     const t = await tombstone();
-    expect(await (resolvers.Query as any).memory({}, { ref: t.systemMemoryId }, platformAdmin)).toBeNull();
+    expect(await (resolvers.Query as any).memory({}, { ref: `hrn:mem:${t.systemMemoryUrn}` }, platformAdmin)).toBeNull();
     const report = await purge([t.urn], true);
     expect(report.applied).toBe(true);
     expect(await db.memory.findUnique({ where: { id: t.systemMemoryId } })).toBeNull();

@@ -12,6 +12,7 @@ import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context } from './resolvers.helpers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
+import { memoryMutations } from './resolvers.mutation.memory.js';
 import { memoryQueries } from './resolvers.query.memory.js';
 import { nodeQueries } from './resolvers.query.node.js';
 import { scopeQueries } from './resolvers.scope.js';
@@ -23,8 +24,6 @@ let rows: { unnamed: string; deletedAgentsOwn: string; ordinary: string };
 let urns: Record<keyof typeof rows, string>;
 let scopeId: string;
 
-let role: 'ADMIN' | 'OWNER' = 'OWNER';
-const asAdmin = (): Context => ({ db, userId: admin.id, roles: [role] }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -52,7 +51,7 @@ beforeEach(async () => {
 const names = Object.keys({ unnamed: 0, deletedAgentsOwn: 0, ordinary: 0 }) as Array<'unnamed' | 'deletedAgentsOwn' | 'ordinary'>;
 
 describe.each(['ADMIN', 'OWNER'] as const)('hadron-internal#32: the %s accessible set agrees with the record gate', (platformRole) => {
-  beforeEach(() => { role = platformRole; });
+  const asAdmin = (): Context => ({ db, userId: admin.id, roles: [platformRole] }) as Context;
 
   it.each(names)('%s: the record gate, the accessible set and the scope lens answer alike', async (name) => {
     const record = await Q.memory({}, { ref: `hrn:mem:${urns[name]}` }, asAdmin());
@@ -69,5 +68,15 @@ describe.each(['ADMIN', 'OWNER'] as const)('hadron-internal#32: the %s accessibl
     expect(locs).toContain(`rg32:${rows.ordinary}`);
     expect(locs).not.toContain(`rg32:${rows.unnamed}`);
     expect(locs).not.toContain(`rg32:${rows.deletedAgentsOwn}`);
+  });
+
+  // The platform role keeps its write on such a row (the issue leaves the write unchanged): a delete as the admin is refused
+  // by the system-memory rule, not concealed as not found, and the memory stays.
+  it.each(['unnamed', 'deletedAgentsOwn'] as const)('the admin who does not read %s still reaches the write gate on a delete', async (name) => {
+    const memoryMutations_ = memoryMutations as any;
+    expect(await Q.memory({}, { ref: `hrn:mem:${urns[name]}` }, asAdmin())).toBeNull();
+    const err = await memoryMutations_.deleteMemory({}, { ref: `hrn:mem:${urns[name]}` }, asAdmin()).then(() => null, (e: any) => e);
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(await db.memory.findUnique({ where: { id: rows[name] } })).not.toBeNull();
   });
 });
