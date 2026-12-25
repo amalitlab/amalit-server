@@ -897,20 +897,21 @@ function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel |
 }
 
 /**
- * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
- * null is no report and leaves the recorded one as it was.
- */
-/**
  * #8433 (SECURITY seat P3-1): a resume now stores the caller's `host` in `lastDrivenFromHost` and echoes it back in the
- * refusal, so it is bounded once, before any claim is read or spent: no NUL or other character a text column cannot hold,
+ * refusal, so it is bounded once, before any claim is read or spent: no NUL or unpaired surrogate (what a text column
+ * cannot hold),
  * and at most 255 characters (a hostname's own limit). A blank host is not an error: it sends none.
  */
 function refuseUnstorableHost(host: string | null | undefined): void {
   if (host != null && (host.length > 255 || refHasUnstorableChars(host))) {
-    throw new GraphQLError('host must be at most 255 characters and hold no control characters.', { extensions: { code: 'BAD_USER_INPUT' } });
+    throw new GraphQLError('host must be at most 255 characters and hold no NUL or unpaired surrogate.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
 }
 
+/**
+ * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
+ * null is no report and leaves the recorded one as it was.
+ */
 function refuseBlankModel(llmModel: string | null | undefined): void {
   if (llmModel != null && llmModel.trim() === '') {
     throw new GraphQLError('llmModel must not be blank: omit it to leave the recorded model as it is.', { extensions: { code: 'BAD_USER_INPUT' } });
