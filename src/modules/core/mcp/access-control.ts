@@ -167,7 +167,13 @@ export async function getMemoryAccess(
   // in this set; their strict-owner path in canReadMemory / canWriteToMemory
   // is the sole gate and runs before this map is consulted.
   if (auth.userId) {
-    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId)) {
+    // hadron-internal#23 (cor:acl:100:03): rows the person owns are judged by the ownership rule below, not by this set.
+    let orgReadable = await getOrgReadableMemoryIds(db, auth.userId);
+    if (auth.impersonation && orgReadable.length > 0) {
+      const theirs = new Set((await db.memory.findMany({ where: { id: { in: orgReadable }, ownerUserId: auth.userId }, select: { id: true } })).map((m) => m.id));
+      orgReadable = orgReadable.filter((id) => !theirs.has(id));
+    }
+    for (const memoryId of orgReadable) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
@@ -189,8 +195,9 @@ export async function getMemoryAccess(
   // read reach are folded separately. App-key callers never match this write
   // arm. canReadMemory / canWriteToMemory
   // remain the canonical per-memory gates (no role-only admin bypass).
+  // Ownership is judged as `isOwnerOrOrgMember` judges it (cor:acl:100:03), here and in the two point gates.
   if (auth.userId) {
-    const owned = await db.memory.findMany({
+    const owned = auth.impersonation ? [] : await db.memory.findMany({
       where: {
         ownerUserId: auth.userId,
         class: { notIn: ['personal', 'private'] },
@@ -593,7 +600,7 @@ async function canWriteToMemoryRowAsHolder(
   // Worker's working memory also admits its current holder. The shared Worker
   // gate checks the live casting, row shape, and matching App tenant owner.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     const teamSpaceMember = opts.teamSpaceMemberIds
       ? opts.teamSpaceMemberIds.has(memoryId)
@@ -897,7 +904,7 @@ async function canReadMemoryRowAsHolder(
   // The only non-owner reach into a user-owned non-strict memory is the
   // current holder of a live Worker's working memory, and the grant arm above.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory })) return true;
     return memory.class === 'app' &&
