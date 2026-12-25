@@ -4,9 +4,9 @@ import { GraphQLError } from 'graphql';
 export const MEMORY_NAME_UNAVAILABLE = 'MEMORY_NAME_UNAVAILABLE';
 
 /**
- * The one refusal for a new memory whose address a memory already holds (hadron-internal#71): createMemory with a
- * supplied slug, cloneMemory and extractParentNodeToMemory, from each door's pre-check and from its insert when the holder
- * committed after that read. Every door builds it here, so the answer is byte-equal for every holder (the caller's own,
+ * The one refusal for a memory address that a memory already holds (hadron-internal#71): createMemory with a supplied
+ * slug, cloneMemory, extractParentNodeToMemory and (QACZ = A) the updateMemory rename, from each door's pre-check and
+ * from its write when the holder committed after that read. Every door builds it here, so the answer is byte-equal for every holder (the caller's own,
  * one they can read, one they cannot, a deleted one they may not reclaim) and whatever the timing.
  *
  * It names no URN, slug, holder or class, and not the slug the caller sent

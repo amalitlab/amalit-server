@@ -1175,7 +1175,8 @@ export const memoryMutations = {
         if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
           // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
           // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
-          // corpus); a live holder, or another user's personal tombstone, is one CONFLICT. Under the memory's row lock and
+          // corpus); any other holder is MEMORY_NAME_UNAVAILABLE (hadron-internal#71, QACZ = A), the refusal create, clone
+          // and extract give, naming no URN. Under the memory's row lock and
           // inside the rename's transaction, so the takeover and the rename commit or roll back together.
           const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
           if (holder && holder.id !== id) {
@@ -1184,7 +1185,7 @@ export const memoryMutations = {
               if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
               await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
-              throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+              throw memoryNameUnavailable();
             }
           }
         }
@@ -1245,10 +1246,9 @@ export const memoryMutations = {
         },
         include: MEMORY_INCLUDE,
         }).catch((e: unknown) => {
-          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create).
-          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) {
-            throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
-          }
+          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create;
+          // hadron-internal#71).
+          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) throw memoryNameUnavailable();
           throw e;
         });
         // #1349 (@codex, PR #1357) — inside the SAME transaction as the

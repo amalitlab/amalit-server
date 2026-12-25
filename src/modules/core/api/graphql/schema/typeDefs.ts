@@ -4705,6 +4705,8 @@ export const coreTypeDefs = `#graphql
     The refusal follows the access check, so a caller who may not manage the
     memory never receives it. Its display name (\`name\`) can still be changed.
 
+    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71, QACZ); a deleted holder the caller may reclaim is reclaimed instead.
+
     Spec 033 FR-026: enabling \`vectorIndexEnabled\` on an \`isEncrypted\` memory
     requires \`acknowledgeVectorInversionRisk: true\` in the same call. Without
     the flag, an \`EncryptedVectorIndexNotAcknowledgedError\` is thrown carrying

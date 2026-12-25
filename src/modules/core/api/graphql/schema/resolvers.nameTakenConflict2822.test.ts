@@ -2,6 +2,7 @@
  * #2822 (QIG, QIH, QII = A): three "name already held" answers are typed `CONFLICT`, never an internal error.
  * hrn:node:hadronmemory.com:specs:cor:api:260:01 (site 1), hrn:node:hadronmemory.com:specs:cor:dmo:010:04 (site 2),
  * hrn:node:hadronmemory.com:specs:cor:dmo:060:09 (site 3).
+ * Site 2 since hadron-internal#71 (QACZ = A): a rename onto a held address answers MEMORY_NAME_UNAVAILABLE, not CONFLICT.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -138,7 +139,7 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
     expect(await db.memory.count({ where: { id: dead } })).toBe(0);
   });
 
-  it('a holder that commits after the pre-check: the unique violation on the rename write answers the same CONFLICT', async () => {
+  it('a holder that commits after the pre-check: the unique violation on the rename write answers the same MEMORY_NAME_UNAVAILABLE (hadron-internal#71)', async () => {
     const mover = await memory('mover');
     // The pre-check reads the address as free; the write then loses to a holder that committed in between.
     const realHolderLookup = db.memory.findUnique.bind(db.memory);
@@ -165,8 +166,8 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
       },
     });
     const r = await refusal(M.updateMemory({}, { ref: mover, urn: 'free-looking' }, { db: racing, userId: adminId, roles: ['READER'] } as Context));
-    expect(r.code).toBe('CONFLICT');
-    expect(r.message).toBe('A memory with URN "org2822:free-looking" already exists');
+    expect(r.code).toBe('MEMORY_NAME_UNAVAILABLE');
+    expect(r.message).toBe('That name can\'t be used for a memory here. Choose another one.');
     expect(await urnOf(mover)).toBe('org2822:mover');
   });
 
@@ -208,22 +209,23 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
     expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).pendingEdgeCount, 'the source memory still counts the removed rows').toBe(0);
   });
 
-  it('a live holder answers CONFLICT', async () => {
+  it('a live holder answers MEMORY_NAME_UNAVAILABLE, naming no URN (hadron-internal#71, QACZ = A)', async () => {
     await memory('target');
     const mover = await memory('mover');
     const r = await refusal(rename(mover, 'target'));
-    expect(r.code).toBe('CONFLICT');
+    expect(r.code).toBe('MEMORY_NAME_UNAVAILABLE');
+    expect(r.message).not.toContain('target');
     expect(await urnOf(mover)).toBe('org2822:mover');
   });
 
-  it("another user's personal tombstone answers the same CONFLICT as a live holder", async () => {
+  it("another user's personal tombstone answers the same MEMORY_NAME_UNAVAILABLE as a live holder", async () => {
     await memory('live-holder');
     await memory('theirs', { class: 'personal', userId: outsider, deletedAt: new Date() });
     const liveRefusal = await refusal(rename(await memory('mover'), 'live-holder'));
     const mover = await memory('mover2');
     const r = await refusal(rename(mover, 'theirs'));
-    expect(r.code).toBe('CONFLICT');
-    expect(r.message.replace('theirs', 'live-holder')).toBe(liveRefusal.message);
+    expect(r.code).toBe('MEMORY_NAME_UNAVAILABLE');
+    expect(r.message).toBe(liveRefusal.message);
     expect(await urnOf(mover)).toBe('org2822:mover2');
     expect(await db.memory.count({ where: { urn: 'org2822:theirs' } })).toBe(1);
   });
