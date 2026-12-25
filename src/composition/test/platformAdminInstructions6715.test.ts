@@ -314,11 +314,13 @@ describe('#6715 acceptance 13: effectiveAccess agrees with the gates', () => {
   });
 });
 
-describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instructions; the platform role keeps it', () => {
+describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instructions; the platform role keeps the write, not the read', () => {
   // The rulings (QMT A, QMX A) are about an Agent's instructions. A system row that was never attached, or whose Agent
-  // was deleted, is outside them, and the platform role keeps the read and write it had (the issue's "Settled" 5 asks only
-  // that its purge still works). Each gate answers it apart from the Agent rows beside it in the same batch.
-  it('never attached, and left behind by a deleted Agent: Pat reads and writes it, on GraphQL and MCP', async () => {
+  // was deleted, is outside them, and the platform role keeps the write it had (the issue's "Settled" 5 asks only that its
+  // purge still works). hadron-internal#32 (cor:acl:120:01): the read follows the record gate, which opens a system row
+  // through a live Agent only, so the role no longer reads or lists such a row. Each gate answers it apart from the Agent
+  // rows beside it in the same batch.
+  it('never attached, and left behind by a deleted Agent: Pat writes it but does not read or list it, on GraphQL and MCP', async () => {
     const orphan = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'orphan', urn: `${acme.id.toLowerCase()}:orphan-6715`, organizationId: acme.id } });
     // An Agent row gone while its system memory stays live (the golden world's `sys:agentDel`; `deleteAgent` itself also
     // removes the memory, which then lists nowhere).
@@ -326,13 +328,13 @@ describe('#6715 limit: a `system` row no live Agent points at is nobody\'s instr
     for (const memoryId of [orphan.id, agentR.systemMemoryId]) {
       for (const ctx of [ctxOf(pat), ctxOf(pat, { appId: generateId() })]) await expect(requireMemoryWriteAccess(ctx, memoryId)).resolves.toBeUndefined();
       expect(await canWriteToMemory(db, authOf(pat), memoryId)).toBe(true);
-      expect(await canReadMemory(db, authOf(pat), memoryId)).toBe(true);
+      expect(await canReadMemory(db, authOf(pat), memoryId)).toBe(false);
     }
     const batch = await filterReadableMemoryIds(db, authOf(pat), [orphan.id, agentR.systemMemoryId, agentN.systemMemoryId, knowledge.id]);
-    expect([...batch].sort()).toEqual([orphan.id, agentR.systemMemoryId, knowledge.id].sort());
+    expect([...batch]).toEqual([knowledge.id]);
     const listed = await getAccessibleMemoryIds(db, authOf(pat));
-    expect(listed).toEqual(expect.arrayContaining([orphan.id, agentR.systemMemoryId]));
-    expect(listed).not.toContain(agentN.systemMemoryId);
+    expect(listed).toContain(knowledge.id);
+    for (const id of [orphan.id, agentR.systemMemoryId, agentN.systemMemoryId]) expect(listed).not.toContain(id);
   });
 });
 

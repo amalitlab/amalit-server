@@ -81,17 +81,17 @@ const createCode = (c: string, message: string) => new GraphQLError(message, { e
 
 /**
  * #3753 (Grants S2c; cor:acl:140:05 S5, rulings 0253 item 4 and 0255 item 21): `amalit_create_grant`, the run tool by which a headless run asks for a
- * grant held by its OWN agent in its OWN App. The grant is born PENDING and waits for a person to sign it: nothing here activates it, and a run cannot
+ * grant held by its OWN agent in its OWN App. A new grant is born PENDING and waits for a person to sign it: nothing here activates it, and a run cannot
  * request a signature. Authority comes from the run row, never from input: the holder and the App are not arguments, and a key naming one is refused
  * before any read with the holder refusal, so a holder that exists answers exactly like one that does not. The shared create core (src/lib/grants/create.ts)
  * does the writing; the GraphQL `createGrant` and MCP never reach this arm (a person's call stays the person's, S9). The row records the run
  * (`requested_by_run_id`), not the person it acts for. Cost 1, gated as `tool.amalit_create_grant`. Registered only where signing is on (resolveRunTools).
  * FLOW AUTHORS: where signing is off the tool does not exist, so a hop whose node declares `amalit_create_grant` fails as an unknown tool when it runs (validation is per hop, not at publish).
- * Duplicate-pending is Holger's open call (cor:acl:140:01): a run that asks twice makes two pending rows.
+ * Duplicate-pending (#8390, #8430; cor:acl:140:01): a run that asks again for the same holder, action and values gets the existing pending grant back, with its own terms, and nothing is written.
  */
 export const amalitCreateGrant: RunToolDef = {
   name: 'amalit_create_grant', cost: 1,
-  description: 'Ask for a grant for THIS agent in THIS App. The grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. ' +
+  description: 'Ask for a grant for THIS agent in THIS App. A new grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. A repeat for the same holder, action and values returns the existing pending grant with its own terms and writes nothing. ' +
     'Name the action, its values (exactly the action\'s declared parameters), and a reason that tells the signer why. Optionally give startsAt, expiresAt (ISO date-times) and maxUses. ' +
     'You cannot name another holder or App, nor ask for an act described in words (act.described: only a worker can use one). Never put a secret in values or reason. ' +
     'If this agent already has 50 pending grants from runs in this App, or the App has 500, the ask is refused GRANT_LIMIT_REACHED: withdraw one you no longer need first. Costs one action.',
