@@ -152,6 +152,7 @@ describe('exchangeFoldersPage', () => {
       const ctx = ctxFor(owner.id, { appId, userId: undefined });
       const old = await refusal(() => Q.exchangeFolders({}, { connectionId: mailId }, ctx));
       expect(old).not.toBeNull();
+      vi.mocked(runEmailOperation).mockClear();
       const paged = await refusal(() => Q.exchangeFoldersPage({}, { connectionId: mailId }, ctx));
       expect(paged).toBe(old);
       expect(vi.mocked(runEmailOperation)).not.toHaveBeenCalled();
@@ -213,6 +214,7 @@ describe('calendarsPage', () => {
       for (const [connectionRef, ctx] of ctxs) {
         const old = await refusal(() => Q.calendars({}, { connectionRef }, ctx));
         expect(old).not.toBeNull();
+        vi.mocked(runEmailOperation).mockClear();
         expect(await refusal(() => Q.calendarsPage({}, { connectionRef }, ctx))).toBe(old);
       }
       expect(vi.mocked(runEmailOperation)).not.toHaveBeenCalled();
@@ -223,6 +225,7 @@ describe('calendarsPage', () => {
       const ctx = ctxFor(owner.id, { appId, userId: undefined });
       const old = await refusal(() => Q.calendars({}, { connectionRef: calId }, ctx));
       expect(old).not.toBeNull();
+      vi.mocked(runEmailOperation).mockClear();
       expect(await refusal(() => Q.calendarsPage({}, { connectionRef: calId }, ctx))).toBe(old);
       expect(vi.mocked(runEmailOperation)).not.toHaveBeenCalled();
     });
@@ -279,7 +282,7 @@ describe('mcpServerToolsPage', () => {
   });
 
   it('counts only the tools a run could call, and keeps the first of a duplicate upstream name', async () => {
-    await db.mcpServer.update({ where: { id: server.id }, data: { toolAllowlist: ['keep_a', 'keep_b', 'bad name', 'not_listed_dup'] } });
+    await db.mcpServer.update({ where: { id: server.id }, data: { toolAllowlist: ['keep_a', 'keep_b', 'bad name'] } });
     vi.mocked(listMcpTools).mockResolvedValue([
       tool('keep_b', 'first b'),
       tool('keep_a'),

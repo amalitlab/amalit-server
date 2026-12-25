@@ -36,6 +36,7 @@ import {
   getAccessibleMemoryIds,
   recordedKeyRead,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageOfKeyedRows } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent, mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
@@ -370,14 +371,12 @@ async function readCalendars(ctx: Context, connectionRef: string): Promise<ToolC
 }
 
 /**
- * #8378 (#2213 S5, cor:api:120:02): a page of rows a provider tool returned. The tool's order can differ between two
- * calls and each page request makes a fresh call, so the page is ordered by the unique `id` (code-unit order, never a
- * locale collation) before it is sliced; `total` is the number of rows the tool returned for THIS request.
+ * #8378 (#2213 S5, cor:api:120:02): a page of rows a provider tool returned, ordered by `id` (unique by contract; a repeated
+ * id keeps the first and is dropped before `total` counts, #8411). The order is the id's, never the tool's, because the tool's
+ * order can differ between two calls and each page request makes a fresh one. See {@link pageOfKeyedRows}.
  */
 function pageOfToolRows<T extends { id: string }>(rows: T[], args: { limit?: number | null; offset?: number | null }) {
-  const { take, skip } = pageArgs(args);
-  const ordered = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return pageEnvelope(ordered.slice(skip, skip + take), ordered.length, skip);
+  return pageOfKeyedRows(rows, (r) => r.id, args);
 }
 
 export const sessionQueries = {
