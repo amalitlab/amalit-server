@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * The mapping of server versions to version notes (#8581): number -> note -> commit -> PR, from 0.138.0 up.
+ * The mapping of server versions to version notes (#8581): number -> note -> commit -> PR, from 0.143.0 up.
  *
- * Number N belongs to the note whose add commit is the (N - 140)th on the first-parent history of the given ref (default
+ * Number N belongs to the note whose add commit is the (N - 142)th on the first-parent history of the given ref (default
  * HEAD). A merge commit is read against its first parent, so a note brought in by a PR's merge counts at that merge, once;
  * several notes in one commit are numbered in PR-number order. This is the one place docs and findings read a number from.
  * The server's runtime count (the number of note files) must equal the last number here; a deleted or renamed note, which
@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const NOTES_DIR = 'src/composition/mcp/version-notes';
-export const LAST_HAND_SET_MINOR = 140;
+export const LAST_HAND_SET_MINOR = 142;
 const NOTE_FILE = /^[0-9]+\.md$/;
 
 /** Parse `git log --first-parent -m --reverse --name-status --format=...` of the notes directory. */

@@ -1,7 +1,7 @@
 /**
  * Server-version check (#7711, reworked by #8581), advisory.
  *
- * HADRON_SERVER_VERSION is derived from the note files in src/composition/mcp/version-notes (`0.<140 + notes>.0`;
+ * HADRON_SERVER_VERSION is derived from the note files in src/composition/mcp/version-notes (`0.<142 + notes>.0`;
  * src/composition/mcp/versionNotes.ts), so nobody claims a number any more: the open-PR claim search of #7711 is retired.
  * What is checked, between the base and the head of a PR (or of a merge group), by `git` alone (no network, no token):
  *
@@ -12,8 +12,8 @@
  *   4. THE DIRECTORY IS CLEAN: only `<pr number>.md` notes and the README; a stray file would make the runtime count and the
  *      mapping (scripts/server-version-map.mjs) disagree, and the server refuses to start on one.
  *   5. NOBODY SETS THE NUMBER: the version file declares HADRON_SERVER_VERSION once, as exactly the derived line at the head.
- *   6. A NOTE NEVER STATES ITS OWN NUMBER: an added note names no version above 0.140.0 (it is unknown before the merge). The
- *      pattern is any `0.<n>.0` with n above 140, so a note that quotes some other 0.<n>.0 (a dependency, say) is flagged too:
+ *   6. A NOTE NEVER STATES ITS OWN NUMBER: an added note names no version above 0.142.0 (it is unknown before the merge). The
+ *      pattern is any `0.<n>.0` with n above 142, so a note that quotes some other 0.<n>.0 (a dependency, say) is flagged too:
  *      reword it. Other shapes (0.n.m) are not read.
  *
  * A PR adds only its own note, `<pull_request.number>.md` (a merge group keeps the other rules). A base that still holds a
@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 export const VERSION_FILE = 'src/composition/mcp/deploymentInfo.ts';
 export const NOTES_DIR = 'src/composition/mcp/version-notes';
 // Pinned to versionNotes.ts by scripts/check-server-version-claim7711.test.ts.
-export const LAST_HAND_SET_MINOR = 140;
+export const LAST_HAND_SET_MINOR = 142;
 export const NOTE_FILE = /^[0-9]+\.md$/;
 export const NOTES_README = 'README.md';
 // The one allowed declaration, whole line. Anything else that declares or exports the name is a way to set it by hand.

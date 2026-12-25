@@ -426,24 +426,69 @@ describe('#8234 GraphQL: nodeBatch memory + locPrefix reads #data literally', ()
   });
 });
 
-describe('#8234 GraphQL: nodeBatch resolves both candidates of a #data ref', () => {
-  // The batch resolves the literal address and the parent address of a `#data` ref together, so an error on the parent
-  // lookup fails the batch even when the literal address names a readable node. The single read reads the parent only after
-  // the literal misses, so it returns the literal node. Whether that divergence is wanted is open: amalitlab/amalit-server#8435
-  // (a ruling there changes this pin). Here the parent address `amb` is an old address recorded for two
-  // live nodes the caller reads (cor:urn:030:02): resolving it refuses with the ambiguity.
-  it('an error on the parent lookup fails the batch; the single read returns the literal node', async () => {
-    const one = await node('one', 'ONE');
-    const two = await node('two', 'TWO');
+describe('#8435 GraphQL: nodeBatch answers a #data ref exactly as node(ref:) does (cor:api:040:01, cor:api:040:03, cor:urn:030:02)', () => {
+  // The parent address `amb` is an old address recorded for two live nodes (cor:urn:030:02). The literal address is read
+  // first, as the single read reads it; the parent decides only when the literal misses, and then its answer is the single
+  // read's answer at the batch level: a readable claimant refuses the whole batch, none readable lists the ref unavailable.
+  const ambiguousParent = async (memoryId = mem.id) => {
+    const one = await node('one', 'ONE', memoryId);
+    const two = await node('two', 'TWO', memoryId);
     for (const n of [one, two]) {
       await db.urnAlias.create({ data: { urn: `${mem.urn}:amb`, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
     }
+  };
+
+  it('a literal hit is returned whatever the parent lookup does: an ambiguous parent fails neither the batch nor its other refs', async () => {
+    await ambiguousParent();
     const literal = await node('amb#data', 'LITERAL');
-    expect((await read(urn('amb#data')))?.id).toBe(literal.id);
-    const out = await batch([urn('amb#data')]).then(() => 'read', refusal);
-    // The code names the refusal; the message is not pinned beyond saying so, since its wording is not the contract here.
-    expect(out).toMatchObject({ code: 'AmbiguousLegacyUrnError', message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    const other = await node('other', 'OTHER');
+    expect((await read(urn('amb#data')))?.id).toBe(literal.id); // the single read
+    const got = await batch([urn('amb#data'), urn('other')]);
+    expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([literal.id, other.id]);
+    expect(got.unavailable).toEqual([]);
+    // Control: the parent address alone is ambiguous to this caller.
+    expect(await batch([urn('amb')]).then(() => 'read', refusal)).toMatchObject({ code: 'AmbiguousLegacyUrnError' });
+  });
+
+  it('a literal miss with a parent ambiguous to a caller who reads a claimant refuses the whole batch, as the single read refuses the ref', async () => {
+    await ambiguousParent();
+    await node('other', 'OTHER');
+    const single = await read(urn('amb#data')).then(() => 'read', refusal);
+    expect(single).toMatchObject({ code: 'AmbiguousLegacyUrnError', message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    expect(await batch([urn('amb#data')]).then(() => 'read', refusal)).toEqual(single);
+    expect(await batch([urn('other'), urn('amb#data')]).then(() => 'read', refusal)).toEqual(single);
     // Control: the parent address alone refuses the same way.
-    expect(await batch([urn('amb')]).then(() => 'read', refusal)).toEqual(out);
+    expect(await batch([urn('amb')]).then(() => 'read', refusal)).toEqual(single);
+  });
+
+  it('a literal row the caller cannot read is a miss: an ambiguous parent with a readable claimant refuses the whole batch, as the single read refuses the ref', async () => {
+    // The live row `amb#data` is in this memory, which the reader cannot read; the old address `amb` is recorded for two nodes
+    // in another organization's memory, which the reader does read. The literal resolves but the gate does not admit it, so it
+    // is a miss and the parent decides (cor:api:040:01, cor:api:040:03, cor:urn:030:02).
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other8435-${generateId()}.example` }, select: { id: true, urn: true } });
+    const reader = (await db.user.create({ data: { handle: `frag-reader-${generateId()}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: otherOrg.id, userId: reader, role: 'READER' } });
+    const theirs = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: otherOrg.id, name: 't', urn: `${otherOrg.urn}:t` } });
+    await ambiguousParent(theirs.id);
+    const literal = await node('amb#data', 'LITERAL');
+    const visible = await node('visible', 'VISIBLE', theirs.id);
+    expect((await read(urn('amb#data')))?.id).toBe(literal.id); // control: a caller who reads this memory gets the literal node
+    const single = await read(urn('amb#data'), ctx(reader)).then(() => 'read', refusal);
+    expect(single).toMatchObject({ code: 'AmbiguousLegacyUrnError', message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    expect(await batch([urn('amb#data')], ctx(reader)).then(() => 'read', refusal)).toEqual(single);
+    expect(await batch([urn('visible', theirs.urn), urn('amb#data')], ctx(reader)).then(() => 'read', refusal)).toEqual(single);
+  });
+
+  it('a literal miss with a parent whose claimants the caller reads none of lists the caller\'s own #data string unavailable and returns the other refs', async () => {
+    const member = (await db.user.create({ data: { handle: `frag-member-${generateId()}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'READER' } });
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other8435-${generateId()}.example` }, select: { id: true, urn: true } });
+    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: otherOrg.id, name: 'f', urn: `${otherOrg.urn}:f` } });
+    await ambiguousParent(foreign.id);
+    const mine = await node('mine', 'MINE');
+    expect(await read(urn('amb#data'), ctx(member))).toBeNull(); // the single read answers as a missing ref
+    const got = await batch([urn('amb#data'), urn('mine')], ctx(member));
+    expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([mine.id]);
+    expect(got.unavailable).toEqual([urn('amb#data')]);
   });
 });

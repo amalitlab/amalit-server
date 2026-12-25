@@ -1,5 +1,5 @@
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261225140000_grant_secret_deleted) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261225180000_grant_issuer_insert_refusal) ends with it verbatim (pinned by src/modules/platform/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
@@ -169,6 +169,9 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.activated_at IS NOT NULL OR NEW.verification_kind IS NOT NULL OR NEW.verified_by IS NOT NULL
        OR NEW.signature_id IS NOT NULL OR NEW.revoked_by IS NOT NULL
+       -- #8366 (cor:acl:140:04): the issuer is the signer whose signature activates the grant, set by the activation below and never
+       -- named at insert; revoke and the boot-prompt spend read it as authority.
+       OR NEW.issuer_user_id IS NOT NULL
        -- (a personless revoked_at is refused by chk_grants_shape's end pairing)
        OR NEW.use_count <> 0 OR NEW.version <> 1 OR NEW.holder_departed_at IS NOT NULL OR NEW.withdrawn_at IS NOT NULL
        OR NEW.secret_deleted_at IS NOT NULL THEN

@@ -11,7 +11,7 @@ import { ApolloServer } from '@apollo/server';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { expectNodeTotalsExact } from '../../../test/nodeTotals.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
@@ -250,7 +250,7 @@ describe('#5434 pin 4: the user\'s limit key is the one taken, last, for a write
     const held = new Promise<number>((r) => { ready = r; });
     const done = db.$transaction(async (tx) => {
       await lockOwnerLimitKeys(tx, owner, ['nodes']);
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const pid = await backendPid(tx);
       ready(pid);
       await gate;
     }, { timeout: 30_000 });

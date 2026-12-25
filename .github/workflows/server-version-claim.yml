@@ -1,10 +1,10 @@
 name: Server Version Claim
 
 # amalit-server#7711, reworked by #8581 (advisory, not required): HADRON_SERVER_VERSION is derived from the note files in
-# src/composition/mcp/version-notes (0.<137 + number of notes>.0), so nobody claims a number and two PRs never edit one line.
+# src/composition/mcp/version-notes (0.<142 + number of notes>.0), so nobody claims a number and two PRs never edit one line.
 # This check compares the PR's head with its base (or a merge group's) by git alone and fails when the number would go down,
 # when an added note does not move it, when a note is deleted or renamed, when the directory holds a stray file, when the
-# version file sets the number by hand again, or when an added note states a version above 0.137.0. The logic is
+# version file sets the number by hand again, or when an added note states a version above 0.142.0. The logic is
 # scripts/check-server-version-claim.mjs; see its header.
 #
 # It reads the repository only: no GitHub API, no secrets, a read-only token. If it cannot read a commit it says so and fails:

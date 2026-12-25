@@ -767,10 +767,11 @@ import { loadServerVersion } from './versionNotes.js';
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-// 0.141.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
+// 0.143.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
 // are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
 /**
- * The server version, `0.<140 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * The server version, `0.<142 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
  * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
  */
 export const HADRON_SERVER_VERSION = loadServerVersion();

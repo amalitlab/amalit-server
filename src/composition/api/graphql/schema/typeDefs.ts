@@ -1156,7 +1156,13 @@ const restTypeDefs = `#graphql
     description: String
     "Recorded on a session the redemption starts. Never replaces the tool of a session it resumes."
     tool: String
-    "Recorded on a session the redemption starts only."
+    """
+    The machine this resume comes from. Recorded as the host of a session the redemption starts. On an OPEN session it
+    resumes, the host is compared with the one that last drove it (the value recorded by an earlier resume that sent a
+    host, else the host the session started on) and never replaces Session.host or its transcriptPath: a live session last
+    driven from another host refuses SESSION_DRIVEN_ELSEWHERE unless \`force\` (#8433). Omitted or blank: no comparison,
+    nothing recorded.
+    """
     host: String
     "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
@@ -1190,6 +1196,13 @@ const restTypeDefs = `#graphql
     URN (a name, a relative URN, another type): URN_NOT_QUALIFIED, before any read.
     """
     expectedWorkerRef: ID
+    """
+    #8433: the informed takeover of a live open session last driven from another host (#940's contract: you were shown
+    who drives it, and proceed). Without it, \`host\` differing from the driver's refuses SESSION_DRIVEN_ELSEWHERE; with it the
+    resume passes and records \`host\` as the new driver (Session.host and transcriptPath are never overwritten). A
+    stop-gap until the per-session credential is in effect, not fencing. Omitted or false: no takeover.
+    """
+    force: Boolean
   }
 
   type UsageEvent {
@@ -6158,10 +6171,10 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05): what a bound worker asks for. There is deliberately no field for activation, a verifier, a signature, a use count, a version or an issuer: a grant is born pending and only signing (#3649) can make it live.
+  #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05): what a caller asks for: a bound worker, or a person who manages the App. There is deliberately no field for activation, a verifier, a signature, a use count, a version or an issuer: a new grant is born pending and only signing (#3649) can make it live.
   """
   input CreateGrantInput {
-    "#3711: the App a PERSON who manages it creates the grant in (id or URN). A bound worker session omits it: the worker's own App is used and a value naming another is refused. Whoever manages an App creates for a worker of it, or an agent installed in it; the row is still born pending."
+    "#3711: the App a PERSON who manages it creates the grant in (id or URN). A bound worker session omits it: the worker's own App is used and a value naming another is refused. Whoever manages an App creates for a worker of it, or an agent installed in it (or, for the actions CreateGrantInput.holderKind allows, the App itself or a person); a new row is still born pending."
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
@@ -7836,6 +7849,9 @@ const restTypeDefs = `#graphql
 
     Access control is identical and unchanged (#802) — see usageEvents below.
     Deprecated for redundancy, NOT because this field is unsafe.
+
+    #8601: a limit over 200 is served as 200 (never a refusal); default 20, a negative limit is an empty list. To read
+    past 200, page with usageEventsPage(loc: <loc>), which has an offset, a total and hasMore.
 
     #5607 (hrn:node:hadronmemory.com:specs:cor:dmo:080:02): read events older than 90 days are folded into daily
     per-node counts and their rows deleted, so they are not listed here, also not in the caller's own activity:
@@ -10562,7 +10578,7 @@ const restTypeDefs = `#graphql
     "#5001 (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing selection; its open items end with it. Only the requester account, among those who may read every grant in it. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND (unknown and unreadable alike), SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningSelection(id: ID!): GrantSigningSelection!
     """
-    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); a new row records that person, never a worker. Either way a new row is born pending and allows nothing until it is signed (#3649). If a pending grant for the same App, holder, action and values already exists, the call succeeds, writes nothing and returns that grant (the oldest) with its own terms and requester (hadron-server#8430, hrn:node:hadronmemory.com:specs:cor:acl:140:01); that grant may be someone else's ask (a manager, a worker, a run or an install): it keeps its recorded requester, and only that requester may withdraw it. The startsAt, expiresAt, maxUses and reason you send are checked as on any ask, but not compared or saved: compare the returned terms with what you sent. Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01), GRANT_LIMIT_REACHED (hadron-server#8391: the requester already has 50 live pending grants in this App, or the App has 500, grants an install wrote not counted; one fixed text that names no count and no other requester; a withdrawal, revocation, signature or expiry frees a slot; hrn:node:hadronmemory.com:specs:cor:acl:140:05). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (amalit_create_grant). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
+    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); a new row records that person, never a worker. Either way a new row is born pending and allows nothing until it is signed (#3649). If a pending grant for the same App, holder, action and values already exists, the call succeeds, writes nothing and returns that grant (the oldest) with its own terms and requester (hadron-server#8430, hrn:node:hadronmemory.com:specs:cor:acl:140:01); that grant may be someone else's ask (a manager, a worker, a run or an install): it keeps its recorded requester, and only that requester may withdraw it. Once that grant is signed, has expired or has otherwise ended, the same ask is a new one. The startsAt, expiresAt, maxUses and reason you send are checked as on any ask, but not compared or saved: compare the returned terms with what you sent. Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01), GRANT_LIMIT_REACHED (hadron-server#8391: the requester already has 50 live pending grants in this App, or the App has 500, grants an install wrote not counted; one fixed text that names no count and no other requester; a withdrawal, revocation, signature or expiry frees a slot; hrn:node:hadronmemory.com:specs:cor:acl:140:05). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (amalit_create_grant). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
     """
     createGrant(input: CreateGrantInput!): Grant!
     """
@@ -10907,8 +10923,30 @@ const restTypeDefs = `#graphql
     the same lifecycle gate as any resume (you still hold the name and may drive
     its App, it is not past its hard expiry or dormant, no other session of the
     worker is live), else RESUME_REFUSED; starting the next one passes
-    startSession's. Either refusal spends the claim. More recently driven worker
+    startSession's. Either refusal spends the claim, except SESSION_DRIVEN_ELSEWHERE
+    (below), which leaves it unspent. More recently driven worker
     sessions than one scan holds refuses RESUME_AMBIGUOUS rather than guessing.
+
+    #8433 (hrn:node:hadronmemory.com:specs:cor:agt:020:03; the clause is Proposed): resuming an OPEN session from
+    \`input.host\` other than the host that last drove it (the last resume that sent a host, else the host the session
+    started on) while the session is LIVE refuses SESSION_DRIVEN_ELSEWHERE, with extensions drivenFrom (that host) and
+    lastSeenAt (the session's own derived activity), unless \`input.force\` is true. A claim redeemed from another host is
+    no waiver: it is refused too, left UNSPENT, so the retry with force redeems the same claim (a claim lives 60 seconds;
+    after that, force still resumes through the no-claim path while the session is live). The ways through are force, or a
+    new startSession; a session idle past its live window needs neither for the host (it resumes with its claim). Same
+    host, no recorded host, no host sent and an idle session pass unprompted. A passing resume records its host beside the
+    session's, and never overwrites Session.host or transcriptPath. The refusal tells only the session's own holder
+    anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
+    database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
+
+    This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
+    the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to
+    hrn:node:hadronmemory.com:specs:cor:agt:020's "No engagement lease or lock" (an exception the owner decided): derived from activity, no stored lease, always
+    overridable. Four failure modes: (a) a crashed driver host holds other hosts out for up to one live window, and force
+    is the way through; (b) the host is self-reported: copied state that copies the host value looks like the same host,
+    and this is not a security boundary; (c) not closed here: copied state with the same credentials, or two operators
+    sharing a token; (d) \`host\` and \`launchHostId\` can differ for a host-launched session, and the comparison never uses
+    launchHostId.
     """
     resumeSession(input: ResumeSessionInput): ResumeSessionResult!
 

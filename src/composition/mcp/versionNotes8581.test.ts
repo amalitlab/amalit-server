@@ -19,20 +19,20 @@ const notesDir = (root: string, files: Record<string, string>) => {
 };
 
 describe('the derived number', () => {
-  it('is 0.<140 + notes>.0, one minor per note', () => {
-    expect([0, 1, 2, 10].map(serverVersionForNoteCount)).toEqual(['0.140.0', '0.141.0', '0.142.0', '0.150.0']);
-    expect(LAST_HAND_SET_MINOR).toBe(140);
+  it('is 0.<142 + notes>.0, one minor per note', () => {
+    expect([0, 1, 2, 10].map(serverVersionForNoteCount)).toEqual(['0.142.0', '0.143.0', '0.144.0', '0.152.0']);
+    expect(LAST_HAND_SET_MINOR).toBe(142);
   });
   it('the served constant equals the count of the real notes, in the same string shape as before', () => {
     const notes = listVersionNotes(join(here, 'version-notes'));
     expect(notes.length).toBeGreaterThan(0);
-    expect(HADRON_SERVER_VERSION).toBe(`0.${140 + notes.length}.0`);
+    expect(HADRON_SERVER_VERSION).toBe(`0.${142 + notes.length}.0`);
     expect(HADRON_SERVER_VERSION).toMatch(/^0\.\d+\.0$/);
   });
-  it('no real note states a version above 0.140.0 (its own number is unknown before the merge)', () => {
+  it('no real note states a version above 0.142.0 (its own number is unknown before the merge)', () => {
     for (const n of listVersionNotes(join(here, 'version-notes'))) {
       const text = readFileSync(join(here, 'version-notes', n), 'utf8');
-      for (const m of text.matchAll(/\b0\.(\d+)\.0\b/g)) expect(Number(m[1]), `${n} names ${m[0]}`).toBeLessThanOrEqual(140);
+      for (const m of text.matchAll(/\b0\.(\d+)\.0\b/g)) expect(Number(m[1]), `${n} names ${m[0]}`).toBeLessThanOrEqual(142);
     }
   });
 });
@@ -41,7 +41,7 @@ describe('where the notes are read from', () => {
   it('next to the module (tests and tsx run from src/)', () => {
     const root = tmp();
     const d = notesDir(root, { '1.md': 'a', '2.md': 'b', 'README.md': 'r' });
-    expect(loadServerVersion([d])).toBe('0.142.0');
+    expect(loadServerVersion([d])).toBe('0.144.0');
   });
   it('from dist/: the compiled module has no notes beside it, so the same path under src/ is read', () => {
     const root = tmp();
@@ -49,7 +49,7 @@ describe('where the notes are read from', () => {
     notesDir(join(root, 'src', 'composition', 'mcp'), { '7.md': 'a' });
     const candidates = versionNotesCandidates(join(root, 'dist', 'composition', 'mcp'));
     expect(candidates[0]).toBe(join(root, 'dist', 'composition', 'mcp', 'version-notes'));
-    expect(loadServerVersion(candidates)).toBe('0.141.0');
+    expect(loadServerVersion(candidates)).toBe('0.143.0');
   });
   it('the real candidates, from the real module path and from its dist twin, both reach the real notes', () => {
     const fromSrc = versionNotesCandidates(here);
@@ -68,7 +68,7 @@ describe('it fails loudly and never falls back to a stale number', () => {
     expect(() => loadServerVersion([notesDir(tmp(), { 'README.md': 'r' })])).toThrow(/no note file found/);
   });
   it('a dotfile (.DS_Store, a swap file) is ignored and does not stop the server (#8586 F6)', () => {
-    expect(loadServerVersion([notesDir(tmp(), { '1.md': 'a', '.DS_Store': 'x', '.gitkeep': '' })])).toBe('0.141.0');
+    expect(loadServerVersion([notesDir(tmp(), { '1.md': 'a', '.DS_Store': 'x', '.gitkeep': '' })])).toBe('0.143.0');
   });
   it('a directory or a symlink named like a note is refused, not counted (#8586 F1)', () => {
     const asDir = notesDir(tmp(), { '1.md': 'a' });
@@ -83,6 +83,6 @@ describe('it fails loudly and never falls back to a stale number', () => {
     expect(() => loadServerVersion([notesDir(tmp(), { '1.md': 'a', 'feature.md': 'x' })])).toThrow(/not a note/);
   });
   it('an empty first candidate does not hide that the second is read', () => {
-    expect(loadServerVersion([notesDir(tmp(), {}), notesDir(tmp(), { '3.md': 'a' })])).toBe('0.141.0');
+    expect(loadServerVersion([notesDir(tmp(), {}), notesDir(tmp(), { '3.md': 'a' })])).toBe('0.143.0');
   });
 });

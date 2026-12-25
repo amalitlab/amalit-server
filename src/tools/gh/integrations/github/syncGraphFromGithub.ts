@@ -53,6 +53,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { serializeTags } from '../../../../shared/integrations/db/provider.js';
 import { getInstallationToken, toHttpsUrl } from './githubApp.js';
 import { execGit } from './execGit.js';
+import { execGitConfigWrite } from './gitConfigWrite.js';
 import { validateMemorySource } from '../../lib/gitSource.js';
 import { wakeEmbeddingQueue } from '../../../../modules/core/services/embedding/enqueue.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreateMany } from '../../../../modules/core/lib/nodeSubtreeLock.js';
@@ -2039,7 +2040,7 @@ const syncGraphFromGithubAsSystem = async (
 async function restoreReadRemote(localPath: string, source: string): Promise<void> {
   try {
     if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
-    await execGit(['remote', 'set-url', 'origin', source], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
+    await execGitConfigWrite(['remote', 'set-url', 'origin', source], { cwd: localPath, timeout: RESTORE_DEADLINE_MS, recover: true });
   } catch (error) {
     console.error(
       '[syncGraphFromGithub] Failed to restore the origin URL; the checkout may still hold an installation token until the next successful restore. A config.lock can block future restores; safe recovery requires proven ownership.',
@@ -2059,7 +2060,7 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
 
   if (checkoutPathExists(localPath, join(localPath, '.git'))) {
     // Update remote URL with fresh token before pulling
-    await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
+    await execGitConfigWrite(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath, recover: true });
     // A mirror may have left HEAD on the write branch. With no configured
     // readBranch, resolve the remote's CURRENT default rather than trusting
     // the checkout (or a possibly stale local origin/HEAD symbolic ref).
@@ -2105,7 +2106,7 @@ async function checkoutReadBranch(localPath: string, branch: string): Promise<vo
   // A failed checkout (dirty tree, lock, etc.) must not be misread as a
   // missing local ref and retried as `checkout -b`.
   if (localExists) await execGit(['checkout', branch], { cwd: localPath });
-  else await execGit(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
+  else await execGitConfigWrite(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
 }
 
 const extractOwnerRepo = ownerRepoOfSource;
