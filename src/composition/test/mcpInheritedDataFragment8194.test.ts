@@ -19,10 +19,12 @@
  *   9. The helper's child gate, pinned once for both tools: an unreadable child yields nothing.
  * #8469 (test polish after #8455): the helper runs through the client it is given (rows created in the transaction), and an
  *   ambiguous address no claimant of which the caller reads is concealed on the batch's inherited step.
+ * #8501: that covers the base lookup too (the Agents and their memories are created in the transaction, and rolled back).
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
+import { AmbiguousLegacyUrnError } from '../../shared/lib/entityRef/errors.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
@@ -36,8 +38,8 @@ let outsider: string;
 let appOnly: string;
 // #8235: a counter, not Math.random, so a failing run's names are the same on the next run.
 let seq = 0;
-let base: { id: string; mem: string; memUrn: string };
-let child: { id: string; mem: string; memUrn: string };
+let base: Awaited<ReturnType<typeof agent>>;
+let child: Awaited<ReturnType<typeof agent>>;
 
 // The notice `noteFragment` prepends when a `#data` read resolved to the node itself, built by `noteFragment` itself (#8235
 // item 5), so a change of its wording cannot leave the "absent" pins green on a stale copy.
@@ -52,13 +54,14 @@ async function node(loc: string, content: string, memoryId: string) {
   return db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'info', content } });
 }
 
-async function agent(slug: string, extendsId?: string) {
+async function agent(slug: string, extendsId?: string, client: Pick<typeof db, 'memory' | 'agent'> = db) {
   const memUrn = `${org.urn}:${slug}-system`;
-  const m = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: `${slug} system`, urn: memUrn } });
-  const a = await db.agent.create({
-    data: { organizationId: org.id, name: slug, urn: `${org.urn}:${slug}`, visibility: 'ORGANIZATION', systemMemoryId: m.id, extendsAgentId: extendsId ?? null },
+  const m = await client.memory.create({ data: { class: 'system', organizationId: org.id, name: `${slug} system`, urn: memUrn } });
+  const agentUrn = `${org.urn}:${slug}`;
+  const a = await client.agent.create({
+    data: { organizationId: org.id, name: slug, urn: agentUrn, visibility: 'ORGANIZATION', systemMemoryId: m.id, extendsAgentId: extendsId ?? null },
   });
-  return { id: a.id, mem: m.id, memUrn };
+  return { id: a.id, urn: agentUrn, mem: m.id, memUrn };
 }
 
 // Typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
@@ -145,8 +148,8 @@ describe('#8194 MCP: the inherited read\'s own access rule decides (Vera\'s FIT 
     expect(deniedMany).toContain('1 unavailable');
     expect(missingMany).toContain('1 unavailable');
     // The same answer, the caller's own ref aside.
-    expect(deniedMany.replace(`${childUrn('processes:release')}#data`, '<ref>'))
-      .toBe(missingMany.replace(`${childUrn('processes:never')}#data`, '<ref>'));
+    expect(deniedMany.replaceAll(`${childUrn('processes:release')}#data`, '<ref>'))
+      .toBe(missingMany.replaceAll(`${childUrn('processes:never')}#data`, '<ref>'));
   });
 
   it('a reader of the child gets nothing the base does not pass down: a missing base loc stays not found through #data', async () => {
@@ -206,11 +209,13 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
     expect(await inheritedNodeAtRef(db, null, dataRef)).toEqual({ effective: null, matchedLiteral: false });
     const viaParent = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, dataRef);
     expect(viaParent.effective?.id).toBe(parent.id);
-    expect(viaParent.effective?.inheritedFrom).toMatchObject({ agentId: base.id, agentUrn: `${org.urn}:engineer`, via: child.mem }); // #8288 F7, #8469 item 3: the base it comes from, and the memory asked about
+    expect(viaParent.effective?.memoryId).toBe(base.mem); // #8501 item 3: the row served is the base memory's
+    expect(viaParent.effective?.inheritedFrom).toEqual({ agentId: base.id, agentUrn: base.urn, via: child.mem }); // #8288 F7, #8469 item 3: the base it comes from, and the memory asked about
     expect(viaParent.matchedLiteral).toBe(false);
     const viaLiteral = await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, literalRef);
     expect(viaLiteral.effective?.id).toBe(literal.id);
-    expect(viaLiteral.effective?.inheritedFrom).toMatchObject({ agentId: base.id, agentUrn: `${org.urn}:engineer`, via: child.mem });
+    expect(viaLiteral.effective?.memoryId).toBe(base.mem);
+    expect(viaLiteral.effective?.inheritedFrom).toEqual({ agentId: base.id, agentUrn: base.urn, via: child.mem });
     expect(viaLiteral.matchedLiteral).toBe(true);
     // An unregistered fragment carries no literalLoc: a miss at the loc is a miss.
     expect((await inheritedNodeAtRef(db, { memoryId: child.mem, callerReadsWhole: true }, { loc: 'lit' })).effective).toBeNull();
@@ -224,18 +229,26 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
     expect(out.matchedLiteral).toBe(false);
   });
 
-  it('the helper takes the client it is given, so it runs inside a transaction (#8288 F2; #8469 item 1)', async () => {
-    // Both base nodes are created THROUGH the transaction: uncommitted, so invisible to the global `db`. A helper that
-    // ignored `client` and read through `db` would find neither, on the literal loc or on the parent-loc fallback.
-    await db.$transaction(async (tx) => {
-      const mk = (loc: string, content: string) => tx.node.create({ data: { id: generateId(), memoryId: base.mem, loc, name: loc, nodeType: 'info', content } });
+  it('the helper takes the client it is given, so it runs inside a transaction (#8288 F2; #8469 item 1; #8501 item 2)', async () => {
+    // Everything the lookup reads is created THROUGH the transaction: a base and a child Agent with their system
+    // memories, the inheritance link between them, and the nodes. None is committed, so a step that read through the
+    // global `db` (the child's chain of bases, or a node) would find nothing. The sentinel rolls all of it back.
+    const rollback = new Error('rollback #8501');
+    let childMem = '';
+    await expect(db.$transaction(async (tx) => {
+      const txBase = await agent('tx-engineer', undefined, tx);
+      const txChild = await agent('tx-backend-engineer', txBase.id, tx);
+      childMem = txChild.mem;
+      const mk = (loc: string, content: string) => tx.node.create({ data: { id: generateId(), memoryId: txBase.mem, loc, name: loc, nodeType: 'info', content } });
       const plain = await mk('tx:plain', 'TX-PLAIN');
       const literal = await mk('tx:lit#data', 'TX-LITERAL');
       const parent = await mk('tx:lit', 'TX-PARENT');
-      expect(await db.node.findFirst({ where: { id: plain.id } })).toBeNull(); // the control: `db` cannot see them
-      const gate = { memoryId: child.mem, callerReadsWhole: true };
+      // The controls: `db` sees neither the Agents nor the nodes.
+      expect(await db.agent.findFirst({ where: { id: txChild.id } })).toBeNull();
+      expect(await db.node.findFirst({ where: { id: plain.id } })).toBeNull();
+      const gate = { memoryId: txChild.mem, callerReadsWhole: true };
       const byLoc = await inheritedNodeAtRef(tx, gate, { loc: 'tx:plain' });
-      expect(byLoc.effective?.id).toBe(plain.id);
+      expect(byLoc.effective).toEqual({ id: plain.id, memoryId: txBase.mem, inheritedFrom: { agentId: txBase.id, agentUrn: txBase.urn, via: txChild.mem } });
       const byLiteral = await inheritedNodeAtRef(tx, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#data' });
       expect(byLiteral.effective?.id).toBe(literal.id);
       expect(byLiteral.matchedLiteral).toBe(true);
@@ -243,10 +256,13 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
       const viaParent = await inheritedNodeAtRef(tx, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#absent' });
       expect(viaParent.effective?.id).toBe(parent.id);
       expect(viaParent.matchedLiteral).toBe(false);
-      // And the same calls through the global client see nothing: the rows are not committed.
+      // And the same calls through the global client see nothing.
       expect((await inheritedNodeAtRef(db, gate, { loc: 'tx:plain' })).effective).toBeNull();
       expect((await inheritedNodeAtRef(db, gate, { loc: 'tx:lit', literalLoc: 'tx:lit#absent' })).effective).toBeNull();
-    });
+      throw rollback;
+    })).rejects.toBe(rollback);
+    expect(childMem).not.toBe('');
+    expect(await db.memory.findFirst({ where: { id: childMem } })).toBeNull();
   });
 });
 
@@ -288,7 +304,7 @@ describe('#8288 F4: the batch\'s child-memory lookup catches only the URN parse 
 
     it('the lookup refuses with the ambiguity when the caller reads a claimant (the main path would have refused the batch)', async () => {
       const [first] = await claimants();
-      await expect(resolveInheritedChildMemory(ADDRESS, async (id) => id === first.id)).rejects.toThrow(/AMBIGUOUS_LEGACY_URN/);
+      await expect(resolveInheritedChildMemory(ADDRESS, async (id) => id === first.id)).rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
     });
 
     it('through the batch: the ref reads as unavailable, exactly as a never-existing address', async () => {
@@ -296,7 +312,7 @@ describe('#8288 F4: the batch\'s child-memory lookup catches only the URN parse 
       const ambiguous = await getNodes([`hrn:node:${ADDRESS}:processes:release#data`]);
       const missing = await getNodes(['hrn:node:amb8469:never:processes:release#data']);
       expect(ambiguous).toContain('1 unavailable');
-      expect(ambiguous.replace(ADDRESS, '<address>')).toBe(missing.replace('amb8469:never', '<address>'));
+      expect(ambiguous.replaceAll(ADDRESS, '<address>')).toBe(missing.replaceAll('amb8469:never', '<address>'));
     });
   });
 
