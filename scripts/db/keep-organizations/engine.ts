@@ -603,7 +603,8 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
 
   await fillKeepSet(c, 'users', keepSetSelect('full_users'));
-  for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && cat.rules[x.table] !== 'none')) {
+  const toUsers = cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && cat.rules[x.table] !== 'none');
+  for (const r of toUsers) {
     await fillKeepSet(
       c,
       'users',
@@ -619,7 +620,11 @@ const linkName = (r: Ref) => `${r.table}.${r.column} > ${r.target}`;
 /** Nullable references from kept rows to rows that go. */
 export function losable(cat: Catalog): Ref[] {
   return cat.refs.filter(
-    (r) => cat.rules[r.table] !== 'none' && cat.rules[r.target] !== 'all' && (!r.notNull || r.array) && cat.key.has(r.target),
+    (r) =>
+      cat.rules[r.table] !== 'none' &&
+      cat.rules[r.target] !== 'all' &&
+      (!r.notNull || r.array) &&
+      cat.key.has(r.target),
   );
 }
 export function lostWhere(cat: Catalog, r: Ref): string {
@@ -647,10 +652,10 @@ const DETACHES = {
   when: "t.class IN ('personal', 'private')",
 };
 
-/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When any of them is lost,
- * the whole stamp goes and the signature stays (#8258, #8268 item 1): clearing one column alone would break the CHECK.
- * `apply` clears a stamp twice over: `removeTheRest` through `afterClearing` below, where a column of the group is lost,
- * and `switchOffKeptRows` in apply.ts, which clears every stamp with a key, as stamp keys are never kept
+/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When any of them is
+ * lost, the whole stamp goes and the signature stays (#8258, #8268 item 1): clearing one column alone would break the
+ * CHECK. `apply` clears a stamp twice over: `removeTheRest` through `afterClearing` below, where a column of the group
+ * is lost, and `clearEveryStamp` in apply.ts, which clears every stamp with a key, as stamp keys are never kept
  * (`stamp_signing_keys` is 'none', pinned in keep-organizations.test.ts). Both read this list (#8268 item 4). */
 export const STAMP_GROUP = {
   table: 'node_signatures',
@@ -659,8 +664,8 @@ export const STAMP_GROUP = {
   columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
 } as const;
 
-/** Column -> value after the clean-up, for the links one table loses. Exported for keep-organizations.test.ts only. */
-export function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
+/** Column -> value after the clean-up, for the links one table loses. */
+function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );

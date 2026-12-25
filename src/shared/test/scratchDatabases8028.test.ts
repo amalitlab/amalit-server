@@ -27,6 +27,7 @@ const OWN_NAMES: Record<string, string> = {
   'scripts/ops/restore-with-rebase.ts': 'an operations tool; its test runs it on private clusters it starts itself',
   'scripts/ops/restoreFixture.ts': 'the private-cluster fixture of restore-with-rebase.test.ts',
   'scripts/ops/restore-with-rebase.test.ts': 'runs on private clusters it starts itself (scripts/ops/privateCluster.ts), never the test cluster',
+  'scripts/ops/restore-with-rebase8419.test.ts': 'runs on a private cluster it starts itself (scripts/ops/privateCluster.ts), never the test cluster',
   'scripts/restore-db-from-remote.sh': 'a hand-run script that restores a dump into a local database of its own',
   'scripts/dev-from-prod-snapshot.sh': 'a hand-run script that builds a dev database from a snapshot',
   'scripts/db/serve-role-lane.sh': 'the serve-role-smoke CI lane, on the CI cluster with its own admin URL, not run by the suite',
