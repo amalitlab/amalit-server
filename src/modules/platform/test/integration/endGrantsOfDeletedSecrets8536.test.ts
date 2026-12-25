@@ -84,10 +84,10 @@ describe('migration 20261225180000: end the grants that name a deleted secret', 
     const before = new Date(Date.now() - 1000);
     await run();
     near(await stamp(g1), D); near(await stamp(g2), D);
-    expect(client3.endReason).toBe('SECRET_DELETED'); near(await stamp(g3Id(c3)), client3.endedAt!);
+    expect(client3.endReason).toBe('SECRET_DELETED'); near(await stamp(c3.grantId), client3.endedAt!);
     expect((await stamp(g4))!.getTime()).toBeGreaterThanOrEqual(before.getTime());
     near(await stamp(g5), created5);
-    for (const id of [g1, g2, g3Id(c3), g4, g5]) expect(await state(id), id).toBe('SECRET_DELETED');
+    for (const id of [g1, g2, c3.grantId, g4, g5]) expect(await state(id), id).toBe('SECRET_DELETED');
   });
 
   it('judges "already ended" at the deletion\'s time: expired or spent AFTER it is stamped at it; BEFORE it keeps its own end', async () => {
@@ -109,6 +109,64 @@ describe('migration 20261225180000: end the grants that name a deleted secret', 
     expect(await stamp(spentNoRecord)).toBeNull();
     expect(await state(expiredBefore)).toBe('EXPIRED'); expect(await state(spentBefore)).toBe('SPENT');
     expect(await state(expiredAfter)).toBe('SECRET_DELETED');
+  });
+
+  it('covers the other end branches: a pending grant past its expiry, the action\'s lifetime, the lower of the grant\'s and the action\'s limit, a spent use grant, events that do not count', async () => {
+    const D = hours(-3);
+    const mk = async (action: 'secret.reveal' | 'secret.use', opts: { over?: string; events?: Array<[Date, string, string]>; activate?: boolean; maxReads?: number }) => {
+      const s = await secret(action === 'secret.use' ? 'webfetch-auth' : 'generic'); const c = await withClient(s, action, opts.maxReads ?? 3);
+      await backdate(c.grantId, hours(-8)); if (opts.activate !== false) await activate(c.grantId);
+      if (opts.over) await setGrant(c.grantId, opts.over);
+      for (const [at, kind, outcome] of opts.events ?? []) await event(s, kind, at, c.clientId, outcome);
+      await event(s, 'DELETE', D); await gone(s); return c.grantId;
+    };
+    // A pending (never activated) grant: expired before D keeps EXPIRED, expiring after D is stamped at D.
+    const pendingExpBefore = await mk('secret.reveal', { activate: false, over: `starts_at = created_at, expires_at = '${hours(-4).toISOString()}'` });
+    const pendingExpAfter = await mk('secret.reveal', { activate: false, over: `starts_at = created_at, expires_at = '${hours(-1).toISOString()}'` });
+    // Spent use grant: the 2nd OK USE event is before D. The refused event and a REVEAL-kind-less kind do not count toward the limit.
+    const useSpentBefore = await mk('secret.use', { maxReads: 2, over: 'use_count = 2, max_uses = 2', events: [[hours(-7), 'USE', 'OK'], [hours(-6), 'USE', 'REFUSED'], [hours(-5), 'USE', 'OK']] });
+    // Same events, but the 2nd OK is AFTER D once the refused one is ignored: stamped.
+    const useSpentAfter = await mk('secret.use', { maxReads: 2, over: 'use_count = 2, max_uses = 2', events: [[hours(-7), 'USE', 'OK'], [hours(-4), 'USE', 'REFUSED'], [hours(-1), 'USE', 'OK']] });
+    // Events written in the opposite order of time: the limit-th by TIME, not by insertion, decides (the discriminating case).
+    const unordered = await mk('secret.reveal', { maxReads: 2, over: 'use_count = 2, max_uses = 2', events: [[hours(-1), 'REVEAL', 'OK'], [hours(-6), 'REVEAL', 'OK']] });
+    await run();
+    expect(await stamp(pendingExpBefore)).toBeNull(); near(await stamp(pendingExpAfter), D);
+    expect(await stamp(useSpentBefore)).toBeNull(); near(await stamp(useSpentAfter), D);
+    near(await stamp(unordered), D); // by time the 2nd OK is -1h (after D); by insertion it would be -6h (before D) and keep its end
+
+    // Phase 2: the ACTION's own limits. They are set after the grants exist (the issue door re-registers the platform actions, which
+    // resets them). The lower of the grant's and the action's use limit is the limit; the lifetime runs from activation.
+    const lowerAction = await mk('secret.reveal', { maxReads: 3, over: `use_count = 1, max_uses = 5, activated_at = '${hours(-3.2).toISOString()}'`, events: [[hours(-6), 'REVEAL', 'OK']] });
+    const lifetimeBefore = await mk('secret.reveal', { maxReads: 3, over: `activated_at = '${hours(-7.5).toISOString()}'` });
+    const lifetimeAfter = await mk('secret.reveal', { maxReads: 3, over: `activated_at = '${hours(-3.2).toISOString()}'` });
+    await db.action.update({ where: { name: 'secret.reveal' }, data: { maxUses: 1, lifetimeSeconds: 3600 } });
+    await run();
+    await db.action.update({ where: { name: 'secret.reveal' }, data: { maxUses: null, lifetimeSeconds: null } });
+    expect(await stamp(lowerAction)).toBeNull();     // limit 1 (the action's), reached by the one OK event at -6h, before D; activated recently, so the lifetime does not explain it
+    expect(await stamp(lifetimeBefore)).toBeNull();  // activated -7.5h + 1h lifetime ended before D
+    near(await stamp(lifetimeAfter), D);             // activated -3.2h + 1h lifetime ends after D: not yet ended at D
+  });
+
+  it('dates from the EARLIEST DELETE event of this App only, and a tie at the deletion\'s time keeps the grant\'s own end; a grant spent after the deletion still reads SPENT', async () => {
+    const D = new Date(hours(-3).getTime() - (hours(-3).getTime() % 1000)); // a whole second, so equal-time seeds compare exactly
+    const s = await secret(); const c = await withClient(s, 'secret.reveal', 2); await backdate(c.grantId, hours(-8)); await activate(c.grantId);
+    // Two DELETE events of the secret (the earlier is the deletion) and another App's event naming the same secret id, earlier still.
+    const other = await db.app.create({ data: { name: 'O', ownerUserId: ownerId, urn: `${generateId().toLowerCase()}:o8536` } });
+    await db.secretEvent.create({ data: { ownerType: 'app', ownerId: other.id, secretId: s, secretName: 'n', kind: 'DELETE', outcome: 'OK', at: hours(-7) } });
+    await event(s, 'DELETE', new Date(D.getTime() + 3_600_000)); await event(s, 'DELETE', D); await gone(s);
+    // Equal-time boundaries: expiry exactly at D, and the limit-th use exactly at D, had ended AT D: they keep their end.
+    const sx = await secret(); const cx = await withClient(sx); await backdate(cx.grantId, hours(-8)); await activate(cx.grantId);
+    await setGrant(cx.grantId, `starts_at = created_at, expires_at = '${D.toISOString()}'`); await event(sx, 'DELETE', D); await gone(sx);
+    const sy = await secret(); const cy = await withClient(sy, 'secret.reveal', 1); await backdate(cy.grantId, hours(-8)); await activate(cy.grantId);
+    await setGrant(cy.grantId, 'use_count = 1'); await event(sy, 'REVEAL', D, cy.clientId); await event(sy, 'DELETE', D); await gone(sy);
+    // Spent AFTER the deletion: stamped at D, and the state (SPENT first) still reads SPENT.
+    const sz = await secret(); const cz = await withClient(sz, 'secret.reveal', 1); await backdate(cz.grantId, hours(-8)); await activate(cz.grantId);
+    await setGrant(cz.grantId, 'use_count = 1'); await event(sz, 'REVEAL', new Date(D.getTime() + 60_000), cz.clientId); await event(sz, 'DELETE', D); await gone(sz);
+    await run();
+    near(await stamp(c.grantId), D);
+    expect(await stamp(cx.grantId)).toBeNull(); expect(await state(cx.grantId)).toBe('EXPIRED');
+    expect(await stamp(cy.grantId)).toBeNull(); expect(await state(cy.grantId)).toBe('SPENT');
+    near(await stamp(cz.grantId), D); expect(await state(cz.grantId)).toBe('SPENT');
   });
 
   it('leaves a revoked, withdrawn or holder-gone grant its own end; stamps a soft-deleted App\'s grant; leaves a live secret\'s grant alone', async () => {
@@ -146,6 +204,3 @@ describe('migration 20261225180000: end the grants that name a deleted secret', 
     expect(await stamp(gOk)).toBeNull(); expect(await stamp(gBad)).toBeNull();
   });
 });
-
-// grant id of a client issue result, named so the dating test reads in order
-function g3Id(c: { grantId: string }) { return c.grantId; }

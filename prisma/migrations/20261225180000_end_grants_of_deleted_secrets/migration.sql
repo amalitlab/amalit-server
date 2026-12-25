@@ -34,9 +34,13 @@
 -- after the deletion) is a separate step with its own register row, linked from the pull request.
 DO $backfill$
 DECLARE
-  mig_now timestamp(3) := (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
+  -- TRUNCATED to the millisecond, never rounded up: the guard's own db_now (clock_timestamp(), read later, in the trigger) must not be
+  -- earlier than a stamp taken here (#8528: a stamp later than db_now is refused).
+  mig_now timestamp(3) := date_trunc('milliseconds', clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3);
   future_n integer;
+  n1 integer; n2 integer; n3 integer; n_all integer;
 BEGIN
+  DROP TABLE IF EXISTS _secret_gone_grants;
   CREATE TEMP TABLE _secret_gone_grants ON COMMIT DROP AS
   WITH scope AS (
     SELECT g.id, g.created_at, g.expires_at, g.activated_at, g.use_count, g.max_uses, g.action,
@@ -51,8 +55,8 @@ BEGIN
     SELECT sc.*,
            (SELECT min(e.at) FROM secret_events e WHERE e.owner_type = 'app' AND e.owner_id = sc.app_id
                AND e.secret_id = sc.secret_id AND e.kind = 'DELETE')::timestamp(3) AS ev_at,
-           (SELECT c.ended_at FROM secret_read_clients c WHERE c.grant_id = sc.id AND c.end_reason = 'SECRET_DELETED')::timestamp(3) AS client_at,
-           (SELECT c.id FROM secret_read_clients c WHERE c.grant_id = sc.id) AS client_id,
+           (SELECT min(c.ended_at) FROM secret_read_clients c WHERE c.grant_id = sc.id AND c.end_reason = 'SECRET_DELETED')::timestamp(3) AS client_at,
+           (SELECT min(c.id) FROM secret_read_clients c WHERE c.grant_id = sc.id) AS client_id, -- one client per grant (grant_id is UNIQUE); min() keeps it total
            x.max_uses AS action_max_uses, x.lifetime_seconds
       FROM scope sc LEFT JOIN actions x ON x.name = sc.action
   ), withd AS (
@@ -62,10 +66,10 @@ BEGIN
                 ELSE LEAST(d.max_uses, d.action_max_uses) END AS use_limit
       FROM dated d
   ), spent AS (
-    SELECT w.*, CASE WHEN w.use_limit IS NOT NULL AND w.use_count >= w.use_limit AND w.client_id IS NOT NULL THEN
+    SELECT w.*, CASE WHEN w.use_limit IS NOT NULL AND w.use_limit >= 1 AND w.use_count >= w.use_limit AND w.client_id IS NOT NULL THEN
              (SELECT e.at FROM secret_events e WHERE e.client_id = w.client_id AND e.kind IN ('REVEAL', 'USE') AND e.outcome = 'OK'
                ORDER BY e.at, e.seq OFFSET (w.use_limit - 1) LIMIT 1)::timestamp(3) END AS spent_at,
-           (w.use_limit IS NOT NULL AND w.use_count >= w.use_limit) AS is_spent
+           (w.use_limit IS NOT NULL AND COALESCE(w.use_count, 0) >= w.use_limit) AS is_spent
       FROM withd w
   )
   SELECT id, dating_case, GREATEST(dd, created_at) AS stamp_at
@@ -79,6 +83,11 @@ BEGIN
     RAISE EXCEPTION '#8536: % grant(s) name a secret deleted at a time later than this migration (a future-dated event or client end); not stamped', future_n
       USING ERRCODE = 'HDPRF';
   END IF;
+
+  SELECT count(*), count(*) FILTER (WHERE dating_case = 1), count(*) FILTER (WHERE dating_case = 2), count(*) FILTER (WHERE dating_case = 3)
+    INTO n_all, n1, n2, n3 FROM _secret_gone_grants;
+  -- The migration's own record (the stamps carry no marker of their own): how many grants it ended, by dating case.
+  RAISE NOTICE '#8536: ending % grant(s) of deleted secrets (dated from the DELETE event: %, from the ended read client: %, from this migration: %)', n_all, n1, n2, n3;
 
   UPDATE grants g SET secret_deleted_at = t.stamp_at, updated_at = mig_now
     FROM _secret_gone_grants t
