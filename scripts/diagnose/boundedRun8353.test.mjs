@@ -47,7 +47,8 @@ test('a runner that dies before the command finishes throws, it is not an ordina
 
 // #8480: the runner's crash reason keeps the END of its stderr (the Error line), not the Node source preamble at the start.
 test('a runner that dies says why: the reason is in the message, not cut off after the preamble', () => {
-  expect(() => boundedRun('true', [], { dir: '/nonexistent/bounded8480' })).toThrow(/ENOENT/);
+  // Both ends mention ENOENT on some hosts, so the token that pins the END is Node's own last line of a crash, `Node.js v<version>`.
+  expect(() => boundedRun('true', [], { dir: '/nonexistent/bounded8480' })).toThrow(/ENOENT[\s\S]*Node\.js v\d/);
 });
 
 // #8480: a run that is stopped says by what. All three read `timedOut: true`; none is an ordinary exit.
@@ -66,8 +67,15 @@ test('the outer backstop is reported as the backstop, not as a failure to start'
 });
 
 test('a runner stopped from outside with TERM is reported as killed, and its group goes with it', () => {
-  const r = boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000, allowTimeout: true });
-  expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
+  const dir = mkdtempSync(join(tmpdir(), 'bounded8480t-'));
+  try {
+    const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; kill -TERM $PPID; sleep 30`], { timeout: 20_000, allowTimeout: true });
+    expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
+    const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(alive(), `background child ${pid} outlived the TERM to its runner`).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   expect(() => boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000 })).toThrow(/killed from outside \(SIGTERM\)/);
 });
 
