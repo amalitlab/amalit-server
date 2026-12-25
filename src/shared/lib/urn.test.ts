@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inCurrentForm } from './urnScheme.js';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -22,7 +23,7 @@ const __dirname = dirname(__filename);
 describe('parseUrnInput', () => {
   it('parses urn:memory: prefix', () => {
     expect(parseUrnInput('urn:memory:hadronmemory.com:core')).toEqual({
-      type: 'memory', value: 'hadronmemory.com:core',
+      type: 'memory', value: 'us.amalit.ai:core',
     });
   });
 
@@ -34,19 +35,19 @@ describe('parseUrnInput', () => {
 
   it('parses urn:org: prefix', () => {
     expect(parseUrnInput('urn:org:hadronmemory.com')).toEqual({
-      type: 'org', value: 'hadronmemory.com',
+      type: 'org', value: 'us.amalit.ai',
     });
   });
 
   it('parses urn:agent: prefix', () => {
     expect(parseUrnInput('urn:agent:hadronmemory.com:engineering')).toEqual({
-      type: 'agent', value: 'hadronmemory.com:engineering',
+      type: 'agent', value: 'us.amalit.ai:engineering',
     });
   });
 
   it('parses urn:app: prefix', () => {
     expect(parseUrnInput('urn:app:hadronmemory.com:dev-ws')).toEqual({
-      type: 'app', value: 'hadronmemory.com:dev-ws',
+      type: 'app', value: 'us.amalit.ai:dev-ws',
     });
   });
 
@@ -63,7 +64,7 @@ describe('parseUrnInput', () => {
 
   it('returns unknown for bare URN (backwards compat)', () => {
     expect(parseUrnInput('hadronmemory.com:core')).toEqual({
-      type: 'unknown', value: 'hadronmemory.com:core',
+      type: 'unknown', value: 'us.amalit.ai:core',
     });
   });
 
@@ -345,7 +346,7 @@ describe('parseUrn — golden-set parity', () => {
       }
       const result = parseUrn(c.input);
       expect(result.type).toBe(c.expectedType);
-      expect(result.parserCanonical).toBe(c.expectedParserCanonical);
+      expect(result.parserCanonical).toBe(inCurrentForm(c.expectedParserCanonical!)); // #8229: the corpus's former root is read as the current one
       // Rewrites: compare as sorted arrays (order within parserRewrites
       // is implementation-defined; the contract is that each fired
       // category appears once).
@@ -369,13 +370,13 @@ describe('parseUrn — golden-set parity', () => {
 describe('parseUrn — scheme prefix (issue #239)', () => {
   it('emits canonical hrn: scheme for an hrn: input (no rewrite)', () => {
     const r = parseUrn('hrn:agent:hadronmemory.com::coding-agent');
-    expect(r.parserCanonical).toBe('hrn:agent:hadronmemory.com::coding-agent');
+    expect(r.parserCanonical).toBe('hrn:agent:us.amalit.ai::coding-agent');
     expect(r.parserRewrites).toEqual([]);
   });
 
   it('rewrites a legacy urn: input to canonical hrn: and flags legacy-urn-scheme', () => {
     const r = parseUrn('urn:agent:hadronmemory.com::coding-agent');
-    expect(r.parserCanonical).toBe('hrn:agent:hadronmemory.com::coding-agent');
+    expect(r.parserCanonical).toBe('hrn:agent:us.amalit.ai::coding-agent');
     expect(r.parserRewrites).toContain('legacy-urn-scheme');
   });
 
@@ -384,7 +385,7 @@ describe('parseUrn — scheme prefix (issue #239)', () => {
       'urn:agent:micromentor.org::app:coding-app::agent:hadronmemory.com:coding-agent',
     );
     expect(r.parserCanonical).toBe(
-      'hrn:agent:micromentor.org::coding-app::hadronmemory.com:coding-agent',
+      'hrn:agent:micromentor.org::coding-app::us.amalit.ai:coding-agent', // #8229: the nested former root is read as the current one
     );
     expect([...r.parserRewrites].sort()).toEqual(
       ['legacy-urn-scheme', 'type-marker-optionality'].sort(),
@@ -471,7 +472,7 @@ describe('parseUrn — case sensitivity (D9)', () => {
 
   it('preserves slug case in parserCanonical', () => {
     const result = parseUrn('urn:agent:Hadronmemory.com::Coding-Agent');
-    expect(result.parserCanonical).toBe('hrn:agent:Hadronmemory.com::Coding-Agent');
+    expect(result.parserCanonical).toBe('hrn:agent:us.amalit.ai::Coding-Agent'); // #8229: the former root, in any case, is read as the current one; the slug keeps its case
   });
 });
 
@@ -706,7 +707,7 @@ describe('parse path is case-lenient for uppercase slugs (#575)', () => {
     expect(parseUrnInput('hrn:org:Acme')).toEqual({ type: 'org', value: 'Acme' });
     expect(parseUrnInput('urn:agent:hadronmemory.com:Flow-Lab')).toEqual({
       type: 'agent',
-      value: 'hadronmemory.com:Flow-Lab',
+      value: 'us.amalit.ai:Flow-Lab',
     });
   });
 });
@@ -801,7 +802,7 @@ describe('legacyMemoryUrnToCanonical — Memory.urn round-trip (#352)', () => {
 
       // …and the prefixed URN parses cleanly (the acceptance criterion).
       expect(() => parseUrn(prefixed)).not.toThrow();
-      expect(parseUrn(prefixed).parserCanonical).toBe(prefixed);
+      expect(parseUrn(prefixed).parserCanonical).toBe(inCurrentForm(prefixed)); // #8229;
     });
   }
 
@@ -1125,7 +1126,7 @@ describe('composeInstalledAgentUrn — US1 install URN provenance', () => {
     );
     const parsed = parseUrn(result);
     expect(parsed.type).toBe('agent');
-    expect(parsed.parserCanonical).toBe(result);
+    expect(parsed.parserCanonical).toBe(inCurrentForm(result)); // #8229: the installed Agent's former root is read as the current one
     expect(parsed.parserRewrites).toEqual([]);
   });
 
@@ -1165,7 +1166,7 @@ describe('parseUrn — node-leaf locs are NOT mangled by cat 4 strip', () => {
       'urn:node:micromentor.org::app:coding-app::agent:hadronmemory.com:coding-agent::system::review:sort-imports',
     );
     expect(result.parserCanonical).toBe(
-      'hrn:node:micromentor.org::coding-app::hadronmemory.com:coding-agent::system::review:sort-imports',
+      'hrn:node:micromentor.org::coding-app::us.amalit.ai:coding-agent::system::review:sort-imports', // #8229
     );
     expect(result.parserRewrites).toContain('type-marker-optionality');
   });

@@ -13,6 +13,15 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
+import { FORMER_ORG_ROOTS } from '../../../../shared/lib/urnScheme.js';
+
+/**
+ * The current root of each former root (hadron-server#8229, security F1 on #8274). Before the move has run, a server
+ * reads a former-root ref as this root; a principal minted under it by anyone else would then answer refs meant for
+ * the moving organization, another tenant's. So only the move itself may mint it (`forRootMove`); every ordinary door
+ * (create and rename organization, user handles, the availability probe) refuses it as taken.
+ */
+const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -32,6 +41,9 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // confusing enough to keep out. Blocks new mints only; an existing
   // principal with this name would be unaffected.
   'staging',
+  // A former organization root (hadron-server#8229, cor:urn:030:01): the parsers read it as its current root, so nothing
+  // minted under it could ever be addressed. Reserved forever. The move script releases the principal that held it.
+  ...FORMER_ORG_ROOTS.keys(),
 ]);
 
 /** The kind of principal a root name belongs to. */
@@ -173,7 +185,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (RESERVED_ROOT_NAMES.has(lower)) return 'taken';
+  if (RESERVED_ROOT_NAMES.has(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
   // `name` is a plain @unique and always stored lowercased, so this findUnique
   // is index-backed (no seq scan) and spans every status (a tombstone counts).
   const existing = await db.principal.findUnique({
@@ -194,7 +206,12 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
  */
 export async function mintPrincipal(
   db: PrincipalDb,
-  opts: { kind: PrincipalKind; name: string },
+  opts: {
+    kind: PrincipalKind;
+    name: string;
+    /** Only `scripts/rename/move-org-root.ts`: the move mints the current root of a former root, which no other door may. */
+    forRootMove?: true;
+  },
 ): Promise<{ id: string }> {
   const name = opts.name.toLowerCase();
   // #4481 (#4415): refuse a name outside the root-name rule BEFORE the insert
@@ -203,6 +220,7 @@ export async function mintPrincipal(
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (RESERVED_ROOT_NAMES.has(name)) throw new RootNameTakenError(name);
+  if (CURRENT_ROOTS_OF_MOVES.has(name) && opts.forRootMove !== true) throw new RootNameTakenError(name);
   try {
     const principal = await db.principal.create({
       data: { name, kind: opts.kind, status: 'active' },

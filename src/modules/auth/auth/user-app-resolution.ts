@@ -38,7 +38,7 @@
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
-import { anyUrnPrefixes } from '../../../shared/lib/urnScheme.js';
+import { anyUrnPrefixes, inCurrentForm } from '../../../shared/lib/urnScheme.js';
 
 /** Minimal App shape needed to populate the auth context downstream. */
 export interface ResolvedUserApp {
@@ -278,7 +278,8 @@ export async function resolveAppIdentifier(
   // pattern: prefer the active row; fall back to history rows only to
   // distinguish 'not-found' from 'unavailable'.
   if (isUrnForm(trimmed)) {
-    const bare = stripUrnPrefix(trimmed);
+    // #8229 (cor:urn:030:01): a former organization root is read as the current one, as every URN parser reads it.
+    const bare = inCurrentForm(stripUrnPrefix(trimmed));
 
     const active = await db.app.findFirst({
       where: { urn: bare, uninstalledAt: null, deletedAt: null },

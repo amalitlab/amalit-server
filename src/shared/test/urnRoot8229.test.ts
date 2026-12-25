@@ -1,0 +1,128 @@
+/**
+ * hadron-server#8229 (cor:urn:030:01): the organization URN root `hadronmemory.com` is read as `us.amalit.ai`, by one fixed
+ * rule, wherever a client hands the server a URN; and the move script's text matcher shares that rule. Each URN kind and
+ * the bare forms resolve the old root to the new one, near-misses are never mapped, and the server never writes the old
+ * root.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  assertFullyQualifiedUrn, normalizeUrnForLookup, parseDisplayUrn, parseNodeRevUrnV2, parseSecretUrnV2, parseUrn,
+  parseUrnInput, parseUrnV2, splitEdgeUrn, splitNodeUrn,
+} from '../lib/urn.js';
+import {
+  CURRENT_ORG_ROOT, FORMER_ORG_ROOTS, inCurrentForm, isFormerOrgRoot, mentionsFormerRoot, rewriteFormerRootsInText,
+} from '../lib/urnScheme.js';
+
+const OLD = [...FORMER_ORG_ROOTS.keys()][0]!;
+const NEW = CURRENT_ORG_ROOT;
+
+describe('#8229 the root rule on input (inCurrentForm)', () => {
+  it.each([
+    [`hrn:node:${OLD}:dev:preflight`, `hrn:node:${NEW}:dev:preflight`],
+    [`ama:mem:${OLD}:dev`, `ama:mem:${NEW}:dev`],
+    [`urn:org:${OLD}`, `urn:org:${NEW}`],
+    [`hrn:${OLD}:dev`, `hrn:${NEW}:dev`],
+    [`${OLD}:dev`, `${NEW}:dev`],
+    [`${OLD}::dev`, `${NEW}::dev`],
+    [OLD, NEW],
+    ['HadronMemory.COM:dev', `${NEW}:dev`],
+    [`HRN:NODE:${OLD}:dev:x`, `HRN:NODE:${NEW}:dev:x`],
+    [`hrn:node:${OLD}:dev:x#data`, `hrn:node:${NEW}:dev:x#data`],
+    [`hrn:org:${OLD}#frag`, `hrn:org:${NEW}#frag`],
+    [`hrn:agent:org-a::app-x::${OLD}:coder`, `hrn:agent:org-a::app-x::${NEW}:coder`],
+    [`urn:agent:org-a::app:app-x::agent:${OLD}:coder`, `urn:agent:org-a::app:app-x::agent:${NEW}:coder`],
+    [`hrn:memory:${OLD}::${OLD}:coder::system`, `hrn:memory:${NEW}::${NEW}:coder::system`],
+  ])('%s is read as %s', (input, expected) => {
+    expect(inCurrentForm(input)).toBe(expected);
+  });
+
+  it.each([
+    'hadronmemory.community', 'x.hadronmemory.com', 'hadronmemory.com.x', `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`,
+    `a@${OLD}`, `https://${OLD}/app`, `hrn:org:${OLD}x`, `${NEW}:dev`, 'org-a:dev', '',
+  ])('a near-miss or another root is left alone: %s', (input) => {
+    expect(inCurrentForm(input)).toBe(input);
+  });
+
+  it('the former root is reserved, the current one is not', () => {
+    expect(isFormerOrgRoot(OLD)).toBe(true);
+    expect(isFormerOrgRoot(OLD.toUpperCase())).toBe(true);
+    expect(isFormerOrgRoot(NEW)).toBe(false);
+  });
+});
+
+describe('#8229 every parse wrapper in urn.ts applies the rule', () => {
+  it('the structured parsers return the current root', () => {
+    expect(parseUrn(`hrn:node:${OLD}:dev:preflight`).pathSegments[0]).toBe(NEW);
+    expect(parseUrnV2(`hrn:node:${OLD}:dev:preflight`)).toMatchObject({ root: NEW });
+    expect(parseUrnV2(`hrn:org:${OLD}`)).toMatchObject({ root: NEW });
+    expect(JSON.stringify(parseUrnInput(`hrn:mem:${OLD}:dev`))).not.toContain(OLD);
+    expect(JSON.stringify(parseDisplayUrn(`hrn:node:${OLD}:dev:preflight`))).not.toContain(OLD);
+    expect(splitNodeUrn(`hrn:node:${OLD}:dev:preflight`).memoryUrn).not.toContain(OLD);
+    expect(JSON.stringify(splitEdgeUrn(`hrn:edge:${OLD}:dev:a:rel:b`))).not.toContain(OLD);
+    expect(JSON.stringify(parseSecretUrnV2(`hrn:secret:${OLD}:k`))).not.toContain(OLD);
+    expect(JSON.stringify(parseNodeRevUrnV2(`hrn:noderev:${OLD}:dev:x:3`))).not.toContain(OLD);
+  });
+
+  it('the lookup normalizer is left alone: it also reads stored values, and a client ref reaches it through parseUrnInput', () => {
+    expect(normalizeUrnForLookup(`${OLD}:dev`)).toContain(OLD);
+    expect(normalizeUrnForLookup(parseUrnInput(`${OLD}:dev`).value)).toBe(normalizeUrnForLookup(`${NEW}:dev`));
+    expect(normalizeUrnForLookup(parseUrnInput(`hrn:mem:${OLD}::dev`).value)).toBe(normalizeUrnForLookup(`${NEW}:dev`));
+  });
+
+  it('an old-root URN parses exactly as its new-root twin, for every kind', () => {
+    for (const tail of ['org:R', 'mem:R:dev', 'node:R:dev:preflight', 'agent:R:a', 'app:R:a', 'worker:R:a:w', 'apprun:R:a:01a2', 'grant:R:a:01a2']) {
+      const [kind, ...rest] = tail.split(':');
+      const old = `hrn:${kind}:${rest.join(':').replace('R', OLD)}`;
+      const now = `hrn:${kind}:${rest.join(':').replace('R', NEW)}`;
+      let parsedNow: unknown;
+      try {
+        parsedNow = parseUrnV2(now);
+      } catch (err) {
+        expect(() => parseUrnV2(old)).toThrow((err as Error).constructor as never);
+        continue;
+      }
+      expect(parseUrnV2(old)).toEqual(parsedNow);
+    }
+  });
+
+  it('a refusal echoes the URN as the client sent it', () => {
+    expect(() => parseUrnV2(`hrn:bogus:${OLD}:x`)).toThrow(OLD);
+    expect(() => assertFullyQualifiedUrn(`${OLD}`, 'memory')).toThrow(OLD);
+  });
+});
+
+describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
+  it('rewrites URNs in any scheme, a portal link URN and the listed bare form, and counts them', () => {
+    const text = [
+      `see hrn:org:${OLD}. and https://${OLD}/app/u/hrn:node:${OLD}:dev:preflight,`,
+      `"ama:mem:${OLD}:dev" (urn:node:${OLD}:dev:x#data) ${OLD}:dev ${OLD}::dev`,
+    ].join('\n');
+    const out = rewriteFormerRootsInText(text, new Set(['dev']));
+    expect(out.text).toBe([
+      `see hrn:org:${NEW}. and https://${OLD}/app/u/hrn:node:${NEW}:dev:preflight,`,
+      `"ama:mem:${NEW}:dev" (urn:node:${NEW}:dev:x#data) ${NEW}:dev ${NEW}::dev`,
+    ].join('\n'));
+    expect(out.count).toBe(6);
+  });
+
+  it.each([
+    `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:hadronmemory.community`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
+    `${OLD}:other`, `https://${OLD}:443/x`, `a::${OLD}::b`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`, `${OLD}:dev`,
+  ])('leaves a near-miss alone: %s', (text) => {
+    const bare = text === `${OLD}:dev` ? new Set<string>() : new Set(['dev']);
+    expect(rewriteFormerRootsInText(text, bare)).toEqual({ text, count: 0 });
+  });
+
+  it('agrees with the parser rule on a whole URN', () => {
+    for (const urn of [`hrn:node:${OLD}:dev:x`, `ama:org:${OLD}`, `urn:mem:${OLD}::dev`]) {
+      expect(rewriteFormerRootsInText(urn).text).toBe(inCurrentForm(urn));
+    }
+  });
+
+  it('a rerun rewrites nothing, and residue is still seen', () => {
+    const once = rewriteFormerRootsInText(`hrn:node:${OLD}:dev:x`).text;
+    expect(rewriteFormerRootsInText(once)).toEqual({ text: once, count: 0 });
+    expect(mentionsFormerRoot(once)).toBe(false);
+    expect(mentionsFormerRoot(`mail a@${OLD}`)).toBe(true);
+  });
+});
