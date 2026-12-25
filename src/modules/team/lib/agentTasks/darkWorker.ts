@@ -25,19 +25,25 @@
  * ACTIVE SESSION (#2813, Proposed with the rule): the unacknowledged-wake trigger is also exempt for a worker whose live
  * session shows activity inside the window (`activeInsideWindow`). The deliverer types a wake only into an idle composer,
  * so a worker in one long turn ages its wake past the window while working; "doesn't respond" reads as "shows no
- * activity". The OVERDUE trigger is not touched. ACCEPTED LIMIT: a worker that stays continuously active while its
+ * activity". Activity does not touch the OVERDUE trigger. ACCEPTED LIMIT: a worker that stays continuously active while its
  * deliverer never types its wake is not alarmed by this trigger; that is a stuck delivery (cor:agt:050:26, not built,
  * hadron-server#2021), which this alarm does not claim to cover.
+ *
+ * WAITING (#8598, Proposed): the OVERDUE trigger is exempt for a worker that is only waiting (`waitingOnly`): it has an
+ * open task, every open task is blocked or carries a waiting mark in effect, and no wake delivered to it goes unanswered.
+ * A worker that was reached and did not respond is alarmed whatever its tasks (R158, ruling 0185), so this exempts only
+ * the settings timer's OVERDUE. The unacknowledged-wake trigger is not touched.
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
+import { loadWorkerCheckStatuses, OVERDUE_SLACK_MS, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
 import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
+import { waitingInEffect } from '../../../proj/lib/agentTasks/stall.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
@@ -88,17 +94,45 @@ async function darkWorkersOf(
   }
   if (eligible.size === 0) return out;
   const wakeAges = await unackedWakeAges(db, app, new Map([...eligible].map(([id, s]) => [id, s.resumedAt])), app.deliveryDarkAlarmWindowSeconds, now);
+  const waiting = await waitingOnly(db, app.id, new Map([...eligible].filter(([, s]) => s.status === 'OVERDUE' && !s.overdueByDeliveredWake)), now);
+  const overdue = (id: string, s: WorkerCheckStatus) => s.status === 'OVERDUE' && !waiting.has(id);
   // Only a worker that would be dark by the wake alone needs its activity read; OVERDUE is decided without it.
   const active = await activeInsideWindow(
     db,
-    [...eligible].filter(([id, s]) => s.status !== 'OVERDUE' && wakeAges.has(id)).map(([id]) => id),
+    [...eligible].filter(([id, s]) => !overdue(id, s) && wakeAges.has(id)).map(([id]) => id),
     app.deliveryDarkAlarmWindowSeconds,
     now,
   );
   for (const [workerId, status] of eligible) {
     const oldestWakeAgeSeconds = wakeAges.get(workerId) ?? null;
-    if (status.status === 'OVERDUE') out.set(workerId, { workerId, reason: 'overdue', status, oldestWakeAgeSeconds });
+    if (overdue(workerId, status)) out.set(workerId, { workerId, reason: 'overdue', status, oldestWakeAgeSeconds });
     else if (oldestWakeAgeSeconds !== null && !active.has(workerId)) out.set(workerId, { workerId, reason: 'wake-unacked', status, oldestWakeAgeSeconds });
+  }
+  return out;
+}
+
+/**
+ * #8598: the workers among these timer-OVERDUE ones that are only waiting. Each has at least one open task, every open
+ * task is blocked or has a waiting mark in effect, and no wake delivered to it (a `WorkerWakeAck`) since its clock was
+ * last restarted is older than the slack with no channel check at or after it. A worker with no open task is not waiting.
+ */
+async function waitingOnly(db: DbClient, appId: string, statuses: Map<string, WorkerCheckStatus>, now: Date): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (statuses.size === 0) return out;
+  const tasks = await db.agentTask.findMany({
+    where: { appId, assigneeWorkerId: { in: [...statuses.keys()] }, status: { in: ['pending', 'started'] } },
+    select: { assigneeWorkerId: true, blocked: true, waitingReason: true, waitingUntil: true },
+  });
+  for (const [workerId, status] of statuses) {
+    const open = tasks.filter((t) => t.assigneeWorkerId === workerId);
+    if (open.length === 0 || !open.every((t) => t.blocked || waitingInEffect(t, now))) continue;
+    const check = await db.channelReadState.aggregate({ where: { workerId }, _max: { lastCheckedAt: true } });
+    const since = new Date(Math.max(check._max.lastCheckedAt?.getTime() ?? 0, status.resumedAt?.getTime() ?? 0));
+    const unanswered = await db.workerWakeAck.findFirst({
+      where: { workerId, ackedAt: { gt: since, lt: new Date(now.getTime() - OVERDUE_SLACK_MS) } },
+      select: { wakeKey: true },
+    });
+    if (!unanswered) out.add(workerId);
   }
   return out;
 }

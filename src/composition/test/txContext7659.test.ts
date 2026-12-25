@@ -8,8 +8,9 @@
  * `main`, where the call type-checks, and holds with the change. The second block pins the run-time shape of the
  * context, and the third the two places a transaction context used to be built by a cast.
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { withoutRequestCaches, type AuthRequest, type TxContext } from '../../modules/auth/lib/auth/authRequest.js';
@@ -152,14 +153,29 @@ describe('#8360 item 3: the two requireTransaction call sites refuse a full-clie
   });
 });
 
-/** Every non-test source file under src/, as [path, text]. */
-function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
+const SRC_ROOT = join(__dirname, '..', '..');
+
+/**
+ * Every non-test source file under a `src/` directory, as [path relative to that directory's parent, text], so
+ * `src/modules/…`. The paths are relative on purpose (#7856 item 8): the `test/` exemption below reads them, and an
+ * absolute path would exempt every file of a checkout that sits under a folder named `test`.
+ */
+function sources(srcRoot = SRC_ROOT, dir = srcRoot): Array<[string, string]> {
   return readdirSync(dir).flatMap((name) => {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) return name === 'generated' ? [] : sources(p);
-    return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [[p, readFileSync(p, 'utf8')] as [string, string]] : [];
+    if (statSync(p).isDirectory()) return name === 'generated' ? [] : sources(srcRoot, p);
+    return /\.ts$/.test(name) && !/\.test\.ts$/.test(name)
+      ? [[join('src', relative(srcRoot, p)).split(sep).join('/'), readFileSync(p, 'utf8')] as [string, string]]
+      : [];
   });
 }
+
+/** The production files: `sources` minus the test doubles under a `test/` folder (a plain object posing as a client). The folder is looked for in the path relative to src/ (#7856 item 8). */
+function productionSources(srcRoot = SRC_ROOT): Array<[string, string]> {
+  return sources(srcRoot).filter(([relativePath]) => !/\/test\//.test(relativePath));
+}
+
+const CAST_TO_PRISMA_CLIENT = /\bas\s+(unknown\s+as\s+)?PrismaClient\b/;
 
 /** Files that still hold a rebuilt context, and the most sites each may hold (see the test below). Filled from the repository at the time of #8360. Lower a number when a site goes; delete the entry when the last one goes. */
 const KNOWN_REBUILT: Record<string, number> = {
@@ -181,14 +197,29 @@ const KNOWN_REBUILT: Record<string, number> = {
 
 describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   it('only the extended client definition in db/client.ts casts to PrismaClient (a cast split over two lines counts too)', () => {
-    // Test doubles under a `test/` folder (a plain object posing as a client) are not production code.
-    const casts = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && /\bas\s+(unknown\s+as\s+)?PrismaClient\b/.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    const casts = productionSources().flatMap(([p, text]) => (CAST_TO_PRISMA_CLIENT.test(text) ? [p] : []));
     expect(casts).toEqual(['src/shared/integrations/db/client.ts']);
+  });
+
+  it('the `test/` exemption reads the path relative to src/: a checkout under a folder named test exempts nothing (#7856 item 8)', () => {
+    const base = mkdtempSync(join(tmpdir(), 'pin7856-'));
+    try {
+      // The checkout itself sits under a folder named `test`; src/ holds one production file and one real test double.
+      const srcRoot = join(base, 'test', 'checkout', 'src');
+      mkdirSync(join(srcRoot, 'modules', 'x', 'test'), { recursive: true });
+      writeFileSync(join(srcRoot, 'modules', 'x', 'prod.ts'), 'export const c = db as PrismaClient;\n');
+      writeFileSync(join(srcRoot, 'modules', 'x', 'test', 'double.ts'), 'export const d = db as PrismaClient;\n');
+      expect(sources(srcRoot).map(([p]) => p).sort()).toEqual(['src/modules/x/prod.ts', 'src/modules/x/test/double.ts']);
+      const flagged = productionSources(srcRoot).flatMap(([p, text]) => (CAST_TO_PRISMA_CLIENT.test(text) ? [p] : []));
+      expect(flagged).toEqual(['src/modules/x/prod.ts']);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it('no transaction context is hidden behind a cast to Context (#7856 item 2): `txCtx as Context` and `liveTxContext(..) as Context` are gone', () => {
     const hidden = /\btxCtx\s+as\s+(?:unknown\s+as\s+)?Context\b|liveTxContext\([^)]*\)\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/;
-    const sites = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && hidden.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
+    const sites = productionSources().flatMap(([p, text]) => (hidden.test(text) ? [p] : []));
     expect(sites).toEqual([]);
   });
 
@@ -196,15 +227,20 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
     // A best-effort regex (a nested paren or another variable name than tx/lockedTx escapes it); `no-restricted-syntax` would be firmer.
     const rebuilt = /db:\s*(?:tx|lockedTx)\s*(?:,[^}]*)?\}\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/g;
     const found: Record<string, number> = {};
-    for (const [p, text] of sources()) {
-      if (/\/test\//.test(p)) continue;
+    for (const [p, text] of productionSources()) {
       const n = text.match(rebuilt)?.length ?? 0;
-      if (n > 0) found[p.replace(/^.*\/src\//, 'src/')] = n;
+      if (n > 0) found[p] = n;
     }
     expect(Object.keys(found).filter((f) => !(f in KNOWN_REBUILT)), 'a file with a rebuilt context that is not on the list').toEqual([]);
     expect(Object.entries(found).filter(([f, n]) => n > (KNOWN_REBUILT[f] ?? 0)).map(([f, n]) => `${f}: ${n} > ${KNOWN_REBUILT[f] ?? 0}`), 'a file holds more rebuilt contexts than before').toEqual([]);
     expect(Object.keys(KNOWN_REBUILT).filter((f) => !(f in found)), 'a stale entry: the file no longer holds one, delete it from the list').toEqual([]);
   });
+
+  it('the GraphQL field advanceChannelReadState is the very function the monitor acknowledgement calls: if the field gets a wrapper, this fails and the MCP site must go through it (#7856 item 11)', async () => {
+    const { resolvers } = await import('../api/graphql/schema/resolvers.js');
+    const { readStateMutations } = await import('../../modules/team/api/graphql/schema/resolvers.register.js');
+    expect((resolvers as { Mutation: Record<string, unknown> }).Mutation.advanceChannelReadState).toBe(readStateMutations.advanceChannelReadState);
+  }, 60_000);
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {
     const text = readFileSync(join(__dirname, '..', 'mcp', 'server.ts'), 'utf8');

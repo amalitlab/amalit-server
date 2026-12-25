@@ -528,7 +528,7 @@ describe('detachMemoryFromApp', () => {
     expect(await links(m.id)).toHaveLength(2);
     expect(await detach(asUser(bob), m.id, orgApp.id)).toBe(true);
     expect(await links(m.id)).toEqual([]);
-    // no link left: the App's manager has no link to remove, and reads the memory in their own right, so FORBIDDEN (#221)
+    // no link left: the App's manager has no link to remove, and reads the memory in their own right, so FORBIDDEN
     expect(await refusal(detach(asUser(bob), m.id, orgApp.id))).toMatchObject({ code: 'FORBIDDEN' });
     expect(await links(m.id)).toEqual([]);
   });

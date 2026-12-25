@@ -125,7 +125,7 @@ describe('#5446 3. the four tables, their functions and their Prisma delegates a
       .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p));
     expect(production.length).toBeGreaterThan(500); // CONTROL
     for (const p of production) {
-      // Code only: the version notes in deploymentInfo.ts keep their history in comments.
+      // Code only: the version log in deploymentInfo.ts keeps its history in comments (its notes, src/composition/mcp/version-notes/*.md, are not .ts).
       const src = readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
       expect(src, p).not.toMatch(/\bDOOR_RETIRED\b|resolvers\.retiredGrantDoors|automationReadGrantTools/);
     }
