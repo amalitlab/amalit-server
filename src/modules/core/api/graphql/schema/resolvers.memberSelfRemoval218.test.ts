@@ -98,6 +98,8 @@ describe('removeMemoryMember by the caller naming themself', () => {
     ['a bare handle', 'someone'],
     ['a relative URN', 'user:someone'],
     ['a name with a NUL', 'some\u0000one'],
+    ['an email-shaped name with a NUL', 'some\u0000one@example.test'],
+    ['an email-shaped name with a lone surrogate', 'some\ud800one@example.test'],
   ])('%s userRef answers once, on a live, a deleted, an unknown and a deleted-organization memory', async (_name, userRef) => {
     const gone = await group((await org()).id, owner.id, new Date());
     const inGone = await group((await org(new Date())).id, owner.id);
