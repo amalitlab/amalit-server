@@ -75,6 +75,7 @@ beforeEach(async () => {
   await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId, attendeeWorkerId: liam.id, role: 'BOTH' } });
   mem = { memory, made };
 });
+
 /** A message mentioning Liam, by a manager or not. */
 async function mention(managerPost: boolean) {
   const enc = await getMemoryEncryptionInfo(db, mem.memory.id);
