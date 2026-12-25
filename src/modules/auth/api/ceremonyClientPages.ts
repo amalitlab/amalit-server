@@ -176,9 +176,8 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
   // amalit-server#8640 UX 1: a message that asks for an action carries the button that does it.
   var say = function (id, msg, action) {
     var s = $(id); if (!s) return;
-    s.textContent = msg;
+    s.textContent = action ? msg + ' ' : msg;
     if (action) {
-      s.appendChild(document.createTextNode(' '));
       var b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
       b.onclick = function () { s.textContent = ''; action.run(); };
       s.appendChild(b);
