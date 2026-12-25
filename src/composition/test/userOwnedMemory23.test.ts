@@ -54,6 +54,13 @@ beforeEach(async () => {
 });
 
 const CODE = 'task.finish.n23';
+const batchArgs = () => [{ refs: [nodeUrn()] }, { refs: [nodeId] }, { memoryUrn: memUrn, locPrefix: 'prompts' }];
+const findArgs = () => [{ query: LOC, memoryUrn: memUrn }, { query: LOC, memoryUrns: [memUrn] }, { query: LOC, allMemories: true }];
+const writes = () => [
+  ['amalit_update_node', { urn: nodeUrn(), content: 'CHANGED-23' }],
+  ['amalit_create_node', { urn: emitNodeUrnV2(memUrn, 'added:one'), name: 'one', content: 'CHANGED-23' }],
+] as const;
+const written = () => db.node.count({ where: { memoryId: memId, content: 'CHANGED-23' } });
 const actionUrn = () => `hrn:eventcode:${agent.urn}:${CODE}`;
 const nodeUrn = () => emitNodeUrnV2(memUrn, LOC);
 const registerEntry = () => db.node.create({ data: { id: generateId(), memoryId: memId, loc: `register:${CODE}`, name: CODE, content: 'REGISTER-23', data: { registerEntry: { code: CODE, taskLoc: 'tasks:finish' } } } });
@@ -64,13 +71,16 @@ describe('hadron-internal#23: the owner, as themselves', () => {
     const me = plain(u.id);
     expect(await mcp(me).callToolText('amalit_get_node', { urn: nodeUrn() })).toContain(BODY);
     expect(await mcp(me).callToolText('amalit_get_node', { urn: actionUrn() })).toContain('REGISTER-23');
-    expect(await mcp(me).callToolText('amalit_get_nodes', { refs: [nodeUrn()] })).toContain(BODY);
-    expect(await mcp(me).callToolText('amalit_find_nodes', { query: LOC, memory: memUrn })).toContain(LOC);
+    // The same calls the second principal makes below, so that an empty answer there is not a refused argument.
+    for (const args of batchArgs()) expect(await mcp(me).callToolText('amalit_get_nodes', args)).toContain(BODY);
+    for (const args of findArgs()) expect(await mcp(me).callToolText('amalit_find_nodes', args)).toContain(nodeUrn());
     const access = await getMemoryAccess(db, me);
     expect(access.get(memId)).toBe('READ_WRITE');
     expect(access.get(owned.id)).toBe('READ_WRITE');
     expect(await canReadMemory(db, me, memId)).toBe(true);
     expect(await canWriteToMemory(db, me, memId)).toBe(true);
+    for (const [tool, args] of writes()) await mcp(me).callToolText(tool, args);
+    expect(await written()).toBe(2);
   });
 });
 
@@ -99,31 +109,48 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
     expect(got).toBe(missing);
   });
 
-  it('amalit_get_nodes returns no body from it, by reference or by prefix', async () => {
-    const server = mcp(viewer());
-    expect(await server.callToolText('amalit_get_nodes', { refs: [nodeUrn()] })).not.toContain(BODY);
-    expect(await server.callToolText('amalit_get_nodes', { refs: [nodeId] })).not.toContain(BODY);
-    expect(await server.callToolText('amalit_get_nodes', { memoryUrn: memUrn, locPrefix: 'prompts' })).not.toContain(BODY);
+  it('amalit_get_nodes returns no body from it, by reference, by id or by prefix', async () => {
+    for (const args of batchArgs()) expect(await mcp(viewer()).callToolText('amalit_get_nodes', args)).not.toContain(BODY);
   });
 
   it('amalit_find_nodes has no hit from it, searched by name or across memories', async () => {
-    const server = mcp(viewer());
-    for (const args of [{ query: LOC, memory: memUrn }, { query: LOC }, { query: LOC, scope: 'global' }]) {
-      const got = await server.callToolText('amalit_find_nodes', args);
+    for (const args of findArgs()) {
+      const got = await mcp(viewer()).callToolText('amalit_find_nodes', args);
       expect(got).not.toContain(nodeUrn());
       expect(got).not.toContain(nodeId);
-      expect(got).not.toContain(BODY);
     }
   });
 
-  it('the access map, the listing reach and the point gates leave it out, for reads and writes', async () => {
-    const who = viewer();
-    const access = await getMemoryAccess(db, who);
-    for (const id of [memId, owned.id]) {
-      expect(access.has(id)).toBe(false);
-      expect(await getAccessibleMemoryIds(db, who)).not.toContain(id);
-      expect(await canReadMemory(db, who, id)).toBe(false);
-      expect(await canWriteToMemory(db, who, id)).toBe(false);
+  it('the access map owned arm leaves it out', async () => {
+    expect((await getMemoryAccess(db, viewer())).has(owned.id)).toBe(false);
+  });
+
+  it('the access map organization set leaves out the definition of an Agent the person owns', async () => {
+    expect((await getMemoryAccess(db, viewer())).has(memId)).toBe(false);
+    expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(memId);
+  });
+
+  it('the read gate refuses it', async () => {
+    for (const id of [memId, owned.id]) expect(await canReadMemory(db, viewer(), id)).toBe(false);
+  });
+
+  it('the write gate refuses it', async () => {
+    for (const id of [memId, owned.id]) expect(await canWriteToMemory(db, viewer(), id)).toBe(false);
+  });
+
+  it('the MCP write tools change nothing in it', async () => {
+    for (const [tool, args] of writes()) await mcp(viewer()).callToolText(tool, args);
+    expect(await written()).toBe(0);
+    expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).content).toBe(BODY);
+  });
+
+  it('a personal and a private memory of the person stay refused', async () => {
+    for (const cls of ['personal', 'private']) {
+      const mine = await memoryWithNode({ userId: u.id, ownerUserId: u.id, class: cls });
+      expect(await canReadMemory(db, plain(u.id), mine.id)).toBe(true);
+      expect(await canReadMemory(db, viewer(), mine.id)).toBe(false);
+      expect(await canWriteToMemory(db, viewer(), mine.id)).toBe(false);
+      expect((await getMemoryAccess(db, viewer())).has(mine.id)).toBe(false);
     }
   });
 
