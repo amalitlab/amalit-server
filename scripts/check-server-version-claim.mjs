@@ -1,158 +1,101 @@
 /**
- * Server-version claim check (#7711), advisory.
+ * Server-version check (#7711, reworked by #8581), advisory.
  *
- * Each contract PR takes the next HADRON_SERVER_VERSION after main's (src/composition/mcp/deploymentInfo.ts) when it is
- * written, and nothing reserves the number, so two open PRs can claim one (#7530 with #7457; #7629 with #7641). This
- * check reads GitHub and fails a PR that changes the constant when
+ * HADRON_SERVER_VERSION is derived from the note files in src/composition/mcp/version-notes (`0.<137 + notes>.0`;
+ * src/composition/mcp/versionNotes.ts), so nobody claims a number any more: the open-PR claim search of #7711 is retired.
+ * What is checked, between the base and the head of a PR (or of a merge group), by `git` alone (no network, no token):
  *
- *   - its number is not above the one on the PR's base branch (it names the next free number), or
- *   - another open PR claims the same number (it names that PR).
+ *   1. NEVER LOWER: the number the head derives is not below the base's.
+ *   2. A NOTE MOVES THE NUMBER: a head that adds a note derives a number above the base's.
+ *   3. NEVER DELETE OR RENAME: every note at the base is still at the head under the same name.
+ *   4. THE DIRECTORY IS CLEAN: only `<pr number>.md` notes and the README; a stray file would make the runtime count and the
+ *      mapping (scripts/server-version-map.mjs) disagree, and the server refuses to start on one.
+ *   5. NOBODY SETS THE NUMBER: the version file declares no string literal for HADRON_SERVER_VERSION at the head.
+ *   6. A NOTE NEVER STATES ITS OWN NUMBER: an added note names no version above 0.137.0 (it is unknown before the merge).
  *
- * A PR that does not change the constant is not affected. A claim is an ADDED `export const HADRON_SERVER_VERSION`
- * line in a PR's patch of the file: the same reading as the finding
- * hrn:node:hadronmemory.com:hadron-server:findings:two-prs-claim-one-server-version, done in one place and paged.
- *
- * On `merge_group` there is no PR number, so the other-PR search is skipped: the group's head is compared with the
- * group's base only (a lower number fails; an unchanged or higher one passes).
- *
- * If GitHub cannot be read (an API error, a file entry with no patch, an unreadable constant) it says so and exits 1:
- * never a pass it did not earn.
- *
- * Needs a read token (GITHUB_TOKEN with contents: read and pull-requests: read) and no other privilege. Usage, from the
- * workflow: node scripts/check-server-version-claim.mjs. Exit: 0 pass, 1 a finding or an unreadable GitHub.
+ * Usage, from the workflow: node scripts/check-server-version-claim.mjs  (reads GITHUB_EVENT_PATH; needs the base and head
+ * commits, so the checkout is full-depth). Exit: 0 pass, 1 a finding or an unreadable repository: never a pass it did not earn.
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const VERSION_FILE = 'src/composition/mcp/deploymentInfo.ts';
-// Anchored to the start of a line (the `m` flag, for a whole file): a comment or string that quotes the declaration is not it.
-const CONST = /^export const HADRON_SERVER_VERSION = '(\d+\.\d+\.\d+)'/m;
-const PAGE = 100;
-const MAX_PAGES = 30;
+export const NOTES_DIR = 'src/composition/mcp/version-notes';
+// Pinned to versionNotes.ts by scripts/check-server-version-claim7711.test.ts.
+export const LAST_HAND_SET_MINOR = 137;
+export const NOTE_FILE = /^[0-9]+\.md$/;
+export const NOTES_README = 'README.md';
+const LITERAL = /^export const HADRON_SERVER_VERSION\s*=\s*['"`]/m;
+const VERSION_IN_TEXT = /\b0\.(\d+)\.0\b/g;
 
-export const versionFromSource = (text) => CONST.exec(String(text ?? ''))?.[1] ?? null;
-
-/** The version a patch ADDS (a `+` line), or null. Context and removed lines are not claims. */
-export function claimFromPatch(patch) {
-  for (const l of String(patch ?? '').split('\n')) {
-    if (l.startsWith('+') && !l.startsWith('+++')) {
-      const v = CONST.exec(l.slice(1))?.[1];
-      if (v) return v;
-    }
-  }
-  return null;
-}
-
-export function compareVersions(a, b) {
-  const x = a.split('.').map(Number);
-  const y = b.split('.').map(Number);
-  for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i];
-  return 0;
-}
-
-/** One minor above the highest of main's number and the open claims. */
-export function nextFreeVersion(mainVersion, claims) {
-  const top = [mainVersion, ...claims].reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
-  const [maj, min] = top.split('.').map(Number);
-  return `${maj}.${min + 1}.0`;
-}
+export const versionForCount = (n) => `0.${LAST_HAND_SET_MINOR + n}.0`;
 
 /**
- * The decision, with no I/O. `claim` is this PR's added number (null: it does not change the constant); `others` are the
- * other open PRs' claims; `mainVersion` is the number on the base branch (or the merge group's base).
+ * The decision, with no I/O. `base` and `head` are the file names in the notes directory; `headVersionFile` is the version
+ * file's text at the head; `addedNoteTexts` maps each added note's name to its text.
  */
-export function evaluate({ event, self, claim, mainVersion, others }) {
-  if (claim === null) {
-    return { ok: true, lines: ['This change does not change HADRON_SERVER_VERSION: nothing to check.'] };
+export function evaluate({ base, head, headVersionFile, addedNoteTexts = {} }) {
+  const lines = [];
+  const notes = (names) => names.filter((n) => NOTE_FILE.test(n));
+  const baseNotes = notes(base);
+  const headNotes = notes(head);
+  const headSet = new Set(head);
+  for (const n of baseNotes) if (!headSet.has(n)) lines.push(`Note ${n} is gone from the head: a note is never deleted or renamed (a revert adds a new note).`);
+  for (const n of head) if (n !== NOTES_README && !NOTE_FILE.test(n)) lines.push(`${NOTES_DIR}/${n} is not a note (<pr number>.md) nor the README.`);
+  const added = headNotes.filter((n) => !base.includes(n));
+  if (headNotes.length < baseNotes.length) lines.push(`The head derives ${versionForCount(headNotes.length)}, below the base's ${versionForCount(baseNotes.length)}: the number never goes down.`);
+  else if (added.length > 0 && headNotes.length <= baseNotes.length) lines.push(`The head adds ${added.join(', ')} but its number does not move.`);
+  if (LITERAL.test(headVersionFile ?? '')) lines.push(`${VERSION_FILE} sets HADRON_SERVER_VERSION to a string: it is derived from the notes (#8581) and nobody sets it.`);
+  for (const [name, text] of Object.entries(addedNoteTexts)) {
+    const bad = [...String(text).matchAll(VERSION_IN_TEXT)].filter((m) => Number(m[1]) > LAST_HAND_SET_MINOR).map((m) => m[0]);
+    if (bad.length) lines.push(`Note ${name} names ${[...new Set(bad)].join(', ')}: a note never states a version above 0.${LAST_HAND_SET_MINOR}.0 (its own is unknown before the merge). Name a PR instead.`);
   }
-  if (compareVersions(claim, mainVersion) < 0 || (event !== 'merge_group' && compareVersions(claim, mainVersion) === 0)) {
-    const next = nextFreeVersion(mainVersion, event === 'merge_group' ? [] : others.map((o) => o.claim).filter(Boolean));
-    return { ok: false, lines: [`HADRON_SERVER_VERSION ${claim} is not above main's ${mainVersion}. Next free number: ${next}.`] };
-  }
-  if (event === 'merge_group') {
-    return { ok: true, lines: [`HADRON_SERVER_VERSION ${claim} is above main's ${mainVersion}. (Merge group: no other-PR search.)`] };
-  }
-  const clash = others.filter((o) => o.number !== self && o.claim === claim);
-  if (clash.length) {
-    const next = nextFreeVersion(mainVersion, [claim, ...others.map((o) => o.claim).filter(Boolean)]);
-    return {
-      ok: false,
-      lines: [`HADRON_SERVER_VERSION ${claim} is also claimed by open ${clash.map((o) => `#${o.number}`).join(', ')}. Next free number: ${next}.`],
-    };
-  }
-  return { ok: true, lines: [`HADRON_SERVER_VERSION ${claim} is above main's ${mainVersion} and no other open PR claims it.`] };
+  if (lines.length) return { ok: false, lines };
+  const moved = added.length ? `adds ${added.length} note${added.length > 1 ? 's' : ''}: ${versionForCount(baseNotes.length)} to ${versionForCount(headNotes.length)}` : `adds no note: stays ${versionForCount(headNotes.length)}`;
+  return { ok: true, lines: [`The version notes are in order: this change ${moved}.`] };
 }
 
-class Unreadable extends Error {}
+/** `git` in `cwd`, as text. Throws (never returns a partial answer) if it fails. */
+export const gitIn = (cwd) => (args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
-/** A PR's claim: every page of its files, the patch of the version file. A missing patch is unreadable, not "no claim". */
-async function claimOfPr(api, repo, number) {
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const files = await api(`/repos/${repo}/pulls/${number}/files?per_page=${PAGE}&page=${page}`);
-    for (const f of files) {
-      if (f.filename !== VERSION_FILE) continue;
-      if (typeof f.patch !== 'string') throw new Unreadable(`PR #${number} lists ${VERSION_FILE} without its patch`);
-      return claimFromPatch(f.patch);
-    }
-    if (files.length < PAGE) return null;
-  }
-  throw new Unreadable(`PR #${number} has more than ${MAX_PAGES * PAGE} files`);
+/** The names in the notes directory at a commit; an absent directory is an empty list, a missing commit throws. */
+export function notesAt(git, sha) {
+  git(['cat-file', '-e', `${sha}^{commit}`]);
+  const out = git(['ls-tree', '--name-only', `${sha}:${NOTES_DIR.slice(0, NOTES_DIR.lastIndexOf('/'))}`]).split('\n').filter(Boolean);
+  if (!out.includes('version-notes')) return [];
+  return git(['ls-tree', '--name-only', `${sha}:${NOTES_DIR}`]).split('\n').filter(Boolean);
 }
 
-async function mainVersionAt(api, repo, ref) {
-  const text = await api(`/repos/${repo}/contents/${VERSION_FILE}?ref=${encodeURIComponent(ref)}`);
-  const v = versionFromSource(text);
-  if (!v) throw new Unreadable(`no HADRON_SERVER_VERSION in ${VERSION_FILE} at ${ref}`);
-  return v;
+/** The whole check between two commits. */
+export function checkBetween(git, baseSha, headSha) {
+  const base = notesAt(git, baseSha);
+  const head = notesAt(git, headSha);
+  const added = head.filter((n) => NOTE_FILE.test(n) && !base.includes(n));
+  const addedNoteTexts = Object.fromEntries(added.map((n) => [n, git(['show', `${headSha}:${NOTES_DIR}/${n}`])]));
+  return evaluate({ base, head, headVersionFile: git(['show', `${headSha}:${VERSION_FILE}`]), addedNoteTexts });
 }
 
-/** The GitHub read and the decision. `api(path)` returns parsed JSON, or the raw file text for a contents path. */
-export async function run({ env, payload, api }) {
-  const repo = env.GITHUB_REPOSITORY;
-  const event = env.GITHUB_EVENT_NAME;
+/** The two commits from the event: a PR's base and head, or a merge group's. */
+export function commitsOf(event, payload) {
+  if (event === 'merge_group') return { baseSha: payload.merge_group.base_sha, headSha: payload.merge_group.head_sha };
+  return { baseSha: payload.pull_request.base.sha, headSha: payload.pull_request.head.sha };
+}
+
+export function run({ env, payload, git }) {
   try {
-    if (event === 'merge_group') {
-      const { base_sha: baseSha, head_sha: headSha } = payload.merge_group;
-      const mainVersion = await mainVersionAt(api, repo, baseSha);
-      const headVersion = await mainVersionAt(api, repo, headSha);
-      return evaluate({ event, self: null, claim: headVersion === mainVersion ? null : headVersion, mainVersion, others: [] });
-    }
-    const { number, base } = payload.pull_request;
-    const claim = await claimOfPr(api, repo, number);
-    if (claim === null) return evaluate({ event, self: number, claim, mainVersion: '0.0.0', others: [] });
-    const mainVersion = await mainVersionAt(api, repo, base.ref);
-    const others = [];
-    for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const open = await api(`/repos/${repo}/pulls?state=open&per_page=${PAGE}&page=${page}`);
-      for (const p of open) if (p.number !== number) others.push({ number: p.number, claim: await claimOfPr(api, repo, p.number) });
-      if (open.length < PAGE) break;
-    }
-    return evaluate({ event, self: number, claim, mainVersion, others });
+    const { baseSha, headSha } = commitsOf(env.GITHUB_EVENT_NAME, payload);
+    return checkBetween(git, baseSha, headSha);
   } catch (e) {
-    return { ok: false, lines: [`cannot read GitHub, so this check cannot pass: ${e instanceof Error ? e.message : String(e)}`] };
+    return { ok: false, lines: [`cannot read the repository, so this check cannot pass: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`] };
   }
-}
-
-function githubApi(token) {
-  return async (path) => {
-    const raw = path.startsWith(`/repos/`) && path.includes('/contents/');
-    const res = await fetch(`https://api.github.com${path}`, {
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-      },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${path.split('?')[0]}`);
-    return raw ? res.text() : res.json();
-  };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const { GITHUB_TOKEN: token, GITHUB_EVENT_PATH: eventPath } = process.env;
-  const result = !token || !eventPath
-    ? { ok: false, lines: ['cannot read GitHub, so this check cannot pass: GITHUB_TOKEN or GITHUB_EVENT_PATH is missing'] }
-    : await run({ env: process.env, payload: JSON.parse(readFileSync(eventPath, 'utf8')), api: githubApi(token) });
+  const { GITHUB_EVENT_PATH: eventPath } = process.env;
+  const result = !eventPath
+    ? { ok: false, lines: ['cannot read the repository, so this check cannot pass: GITHUB_EVENT_PATH is missing'] }
+    : run({ env: process.env, payload: JSON.parse(readFileSync(eventPath, 'utf8')), git: gitIn(process.cwd()) });
   for (const l of result.lines) console.log(result.ok ? l : `::error::${l}`);
   process.exit(result.ok ? 0 : 1);
 }

@@ -56,8 +56,8 @@ describe('#4534 the run tools are amalit_*', () => {
       }
     };
     walk(join(root, 'src'));
-    // The version log says what a version shipped, under the names it had then.
-    expect(hits.filter((h) => !h.startsWith('src/composition/mcp/deploymentInfo.ts:'))).toEqual([]);
+    // The version log says what a version shipped, under the names it had then; so do its notes (#8581, .md, outside this .ts walk).
+    expect(hits.filter((h) => !h.startsWith('src/composition/mcp/deploymentInfo.ts:') && !h.startsWith('src/composition/mcp/version-notes/'))).toEqual([]);
   });
 
   it('the rename script has no run-tool context left to keep a former name in', () => {

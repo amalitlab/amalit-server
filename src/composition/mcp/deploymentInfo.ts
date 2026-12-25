@@ -1,5 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
+import { loadServerVersion } from './versionNotes.js';
 
 /**
  * Server-identity / deployment-info surface — answers "which hadron-server
@@ -19,10 +20,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
- * Bump when the MCP/API surface changes in a way callers should be
+ * Moves when the MCP/API surface changes in a way callers should be
  * able to detect: new tool/query added, tool removed or renamed, response-
  * shape break, semantics change that would surprise a previously-
- * working caller.
+ * working caller. A change that does so ADDS one note file under
+ * `version-notes/` (see versionNotes.ts); nobody edits the number.
  *
  * Intentionally NOT tied to `package.json`'s version — that tracks the
  * repo's release identity (deploy / npm-publish cadence), and the two
@@ -758,7 +760,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.137.0';
+// 0.138.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
+/**
+ * The server version, `0.<137 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
+ */
+export const HADRON_SERVER_VERSION = loadServerVersion();
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

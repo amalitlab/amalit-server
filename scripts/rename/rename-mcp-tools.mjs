@@ -93,8 +93,9 @@ const SKIP_PATH = [
   /(?:toolRenameFollowups|renameMcpTools)7861\.test\.ts$/, // call and store the former names on purpose (#7861)
   /taskIntakeRetired4085\.test\.ts$/, // pins that retired names are gone under both prefixes
   /toolSurface2260\.json$/, // generated
+  /^src\/composition\/mcp\/version-notes\//, // the version notes say what a version shipped, under the names of the time (#8581)
 ];
-/** The version log says what a version shipped, under the names it had then. */
+/** The version log says what a version shipped, under the names it had then (its notes directory is in SKIP_PATH, #8581). */
 const VERSION_LOG = 'src/composition/mcp/deploymentInfo.ts';
 /** A version-log comment line (#7861): `//`, or the start of a plain block comment (`/*`, not the `/**` of a doc). */
 const isVersionLogLine = (line) => /^\s*(?:\/\/|\/\*(?!\*))/.test(line);
