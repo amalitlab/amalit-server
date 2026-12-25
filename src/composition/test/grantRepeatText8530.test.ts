@@ -33,7 +33,8 @@ function mcpCreateGrant(): string {
   }
 }
 
-const REPEAT = /repeat[^.]*same holder, action and values[^.]*existing pending grant[^.]*own terms/i;
+// #8533 widened the wording: the GraphQL text now says "If a pending grant for the same App, holder, action and values already exists, ... returns that grant ... with its own terms".
+const REPEAT = /(repeat[^.]*same holder|same (App, )?holder), action and values[^.]*(existing pending grant|already exists)[^.]*own terms/i;
 
 describe('#8530: a repeat of a pending ask returns the existing grant, and the texts say so', () => {
   it.each([

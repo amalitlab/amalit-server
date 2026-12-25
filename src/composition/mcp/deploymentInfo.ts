@@ -753,6 +753,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
 // 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
 // `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
+// 0.137.0 — ANSWER CHANGE (GraphQL) (hadron-internal#127, cor:dmo:050:12; QABC, QABM): `createUserApiKey` and `revokeUserApiKey`
+// are person-only acts, as `deleteUserApiKey` already is. A worker session (a published worker actor, a worker session row, an
+// ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
+// where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
+// acting as themselves is unchanged. No migration, no MCP change.
 // 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
 // alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.138.0';
