@@ -494,6 +494,23 @@ it.each(['walk','clone'] as const)('sync filesystem errors at %s never reach eit
  expect(diagnosticText).not.toContain('checkout-fixture-org/fixture/d');
 });
 
+it('a sync that fails on a checkout filesystem error reports it once, as checkout I/O', async () => {
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ publishFixture(seed=>{mkdirSync(join(seed,'d'));writeFileSync(join(seed,'d','x.md'),'---\nname: x\n---\nordinary');});
+ const real=checkoutIO.readdirSync;let injected=false;
+ vi.spyOn(checkoutIO,'readdirSync').mockImplementation((...args:Parameters<typeof checkoutIO.readdirSync>)=>{
+  if(String(args[0])===join(checkout(),'d')){injected=true;throw Object.assign(new Error('EACCES scandir '+String(args[0])),{code:'EACCES',syscall:'scandir'});}
+  return real(...args);
+ });
+ const result=await syncGraphFromGithub(await memory());
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"')||String(call[0]).includes('Failed to sync'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE',providerCode:'EACCES'});
+});
+
 it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{
  const error=kind==='git'?new gitCommands.GitCommandError('synthetic Git refusal'):Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'});
  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(error);

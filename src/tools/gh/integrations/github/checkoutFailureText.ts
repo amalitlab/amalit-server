@@ -1,17 +1,45 @@
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 
 const CHECKOUT_IO_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EIO', 'EMFILE', 'ENFILE', 'EROFS', 'ENAMETOOLONG', 'EBUSY', 'EEXIST', 'ENOTEMPTY', 'ELOOP', 'EINVAL', 'EDQUOT', 'ESTALE', 'EFBIG']);
+// The calls Node's file system API reports an errno from. Any other syscall (a spawn, a socket connect) names another origin.
+const FILESYSTEM_SYSCALLS = new Set(['open', 'close', 'read', 'write', 'fstat', 'lstat', 'stat', 'statfs', 'mkdir', 'mkdtemp', 'rmdir', 'rm', 'unlink', 'rename', 'copyfile', 'cp', 'scandir', 'opendir', 'readlink', 'realpath', 'symlink', 'link', 'chmod', 'fchmod', 'chown', 'fchown', 'lchown', 'utime', 'futime', 'lutime', 'access', 'truncate', 'ftruncate', 'fsync', 'fdatasync']);
 
-export function isCheckoutFilesystemFailure(error: unknown): boolean {
-  const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+function ownValue(error: unknown, key: string): unknown {
+  return error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, key)?.value : undefined;
+}
+/** A native errno from the finite set, whatever raised it. */
+function isNativeErrno(error: unknown): boolean {
+  const code = ownValue(error, 'code');
   return typeof code === 'string' && CHECKOUT_IO_CODES.has(code);
 }
 
-/** Preserve ordinary failures, but never publish native filesystem paths. */
+/**
+ * Checkout I/O is a file system errno that the file system raised: the code is in the finite set and the error does not name
+ * another origin. A spawn (`syscall: 'spawn git'`) or a socket connect to the database (`syscall: 'connect'`, or an address
+ * or port) shares codes such as ENOENT and EACCES with the file system and is not checkout I/O. An error with no origin
+ * field at all keeps the code classification.
+ */
+export function isCheckoutFilesystemFailure(error: unknown): boolean {
+  if (!isNativeErrno(error)) return false;
+  const syscall = ownValue(error, 'syscall');
+  if (syscall !== undefined) return typeof syscall === 'string' && FILESYSTEM_SYSCALLS.has(syscall);
+  return ownValue(error, 'address') === undefined && ownValue(error, 'port') === undefined;
+}
+
+/** Preserve ordinary failures, but never publish native filesystem paths or the text of another origin's native error. */
 export function checkoutFailureText(error: unknown, otherwise: string): string {
-  if (isCheckoutFilesystemFailure(error)) {
-    console.error('[gitCheckout] Checkout IO failed', mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
-    return 'Git checkout operation failed';
-  }
+  if (isCheckoutFilesystemFailure(error)) return 'Git checkout operation failed';
+  // Its message can carry a socket path or the command line: say only that the operation failed.
+  if (isNativeErrno(error)) return 'Git operation failed';
   return otherwise;
+}
+
+/**
+ * The one diagnostic of a checkout filesystem failure. Returns whether it reported, so a caller that logs its own line
+ * for every other failure logs exactly one line per failure. Bounded fields only: no path, no message.
+ */
+export function reportCheckoutFilesystemFailure(error: unknown): boolean {
+  if (!isCheckoutFilesystemFailure(error)) return false;
+  console.error('[gitCheckout] Checkout IO failed', mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
+  return true;
 }

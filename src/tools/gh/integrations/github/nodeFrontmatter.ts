@@ -1,4 +1,4 @@
-import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
+import { checkoutPathExists, isUnsafeCheckoutPathError, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { join, dirname } from 'path';
 import { parse, stringify } from 'yaml';
 import { slugRootLoc } from './rootPages.js';
@@ -121,8 +121,8 @@ export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): 
       return typeof id === 'string' ? id : null;
     }
   } catch (err) {
-    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
-    // Malformed frontmatter — we cannot claim the file, so we don't.
+    if (isUnsafeCheckoutPathError(err)) throw err;
+    // Malformed frontmatter, or a file that cannot be read — we cannot claim the file, so we don't.
   }
   return null;
 }
@@ -138,8 +138,16 @@ export function preserveUnmanagedFrontmatter(
   checkoutRoot = dirname(mdPath),
 ): void {
   if (!checkoutPathExists(checkoutRoot, mdPath)) return;
+  // A read that fails is an I/O error and is raised: only malformed content is nothing to preserve. A file that is
+  // gone by the read is absent, as above.
+  let existing: string;
   try {
-    const existing = readCheckoutFile(checkoutRoot, mdPath);
+    existing = readCheckoutFile(checkoutRoot, mdPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw err;
+  }
+  try {
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return;
@@ -154,8 +162,7 @@ export function preserveUnmanagedFrontmatter(
         }
       }
     }
-  } catch (err) {
-    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
+  } catch {
     // Malformed existing frontmatter — nothing to preserve.
   }
 }
