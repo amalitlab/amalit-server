@@ -2582,5 +2582,18 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
         checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: ['gone.test', ''], handles: [] }, []),
       ).rejects.toThrow('an empty URN');
     });
+
+    // #8459 item 3 (Xan's gate): an empty handle builds `^(hrn:[a-z]+:)?():`, which every value starting with `:`
+    // matches, and an empty id matches every empty value or empty JSON string. Neither comes from the engine today; both
+    // are refused loudly, like the empty URN. A whitespace-only value is not guarded: that would change what hits.
+    it('an empty removed handle or id is refused, not scanned', async () => {
+      await cut();
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['eve', ''] }, []),
+      ).rejects.toThrow('an empty handle');
+      await expect(
+        checked(url, INPUT, SAFE, broken, undefined, { ids: ['org-gone', ''], urns: [], handles: [] }, []),
+      ).rejects.toThrow('an empty id');
+    });
   });
 });
