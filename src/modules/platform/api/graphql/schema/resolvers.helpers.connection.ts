@@ -64,7 +64,7 @@ export async function requireEmailConnection(
   // calendar, or Drive belonging to one person. The interactive-owner branch
   // below authorizes on `ctx.userId === connection.userId`, and its own
   // comment records the intended boundary: "org admins included → denied".
-  // Under impersonation ctx.userId IS the owner, which would inverted that
+  // Under impersonation ctx.userId IS the owner, which would invert that
   // denial into permission across eleven read surfaces (exchangeMessages,
   // exchangeFolders, calendars, calendarEvents, calendarEvent,
   // calendarSchedule, driveFiles, driveFile, driveFileExport, and the two Page siblings that read through the same gate,

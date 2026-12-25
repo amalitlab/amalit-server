@@ -789,15 +789,17 @@ async function advanceOwnChannelReadFenced(
   args: ReadArgs,
   expected: number,
 ): Promise<ReadMarkReason> {
-  // The pinned path excludes only a reply window, as before #1616: the report must describe what it does, not change it.
-  if (args.advanceReadState !== false && args.replyToSeq == null && args.mentionsRef) {
+  // #8565 (cor:dmo:090:06, cor:agt:080:16, cor:agt:080:04): a pinned read refuses every filtered window exactly as the unpinned path does,
+  // on the mentions branch too: a filtered window moves no read position and no delivered-through, and the read still counts as a check
+  // (the fenced transaction below keeps the revive and the stamp).
+  if (args.advanceReadState !== false && !isFilteredWindow(args) && args.mentionsRef) {
     return advanceOwnMentionsRead(ctx, session, args, { expected });
   }
   const out = await ctx.db.$transaction(async (tx) => {
     const effects = await fencedCheckEffects(ctx, tx, session, args.channelId, expected);
     if (effects.refused) return { effects, reason: 'NOT_APPLICABLE' as ReadMarkReason };
     if (args.advanceReadState === false) return { effects, reason: 'DEFERRED' as ReadMarkReason };
-    if (args.replyToSeq != null) return { effects, reason: 'FILTERED' as ReadMarkReason };
+    if (isFilteredWindow(args)) return { effects, reason: 'FILTERED' as ReadMarkReason };
     const refused = windowRefusal(args, { needsSince: false });
     return { effects, reason: refused ?? await advanceUnfilteredRead(ctx, tx as never, session.workerId, args) };
   });
