@@ -52,7 +52,10 @@ async function refusal(field: 'resolveAiServiceConfigs' | 'resolveAiServiceConfi
   const errors = res.body.singleResult.errors;
   if (!errors) return null;
   // Exactly one error: a second one would be hidden by reading only the first.
-  if (errors.length !== 1) throw new Error(`expected exactly one error, got ${errors.length}: ${JSON.stringify(errors.map((e) => e.message))}`);
+  if (errors.length !== 1) {
+    const seen = errors.map((e) => ({ message: e.message, code: e.extensions?.code }));
+    throw new Error(`expected exactly one error, got ${errors.length}: ${JSON.stringify(seen)}`);
+  }
   const error = errors[0];
   const { requestId: _request, stacktrace: _stack, ...extensions } = error.extensions ?? {};
   return { message: error.message, ...extensions } as { message: string; code?: unknown } & Record<string, unknown>;
@@ -170,7 +173,7 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
     const ref = agentUrn('other'), nobody = agentUrn('nobody');
     const [old, page] = await both({ appRef: app.id, agentRef: ref }, ctx(member.id));
     const unknown = await refusal('resolveAiServiceConfigsPage', { appRef: app.id, agentRef: nobody }, ctx(member.id));
-    const scrubbed = (a: typeof page, r: string) => a && { ...a, message: a.message.split(r).join('<ref>') };
+    const scrubbed = (result: typeof page, ref: string) => result && { ...result, message: result.message.split(ref).join('<ref>') };
     expect(unknown?.code).toBe('AGENT_NOT_FOUND');
     expect(scrubbed(page, ref)).toEqual(scrubbed(unknown, nobody));
     expect(page).toEqual(old);
@@ -193,14 +196,17 @@ describe('resolveAiServiceConfigsPage: gate parity (one test per refusal path)',
     await seedAgentConfigs(30);
     // Counted per model, over every operation: a per-row check through any other operation on these models fails too.
     const reads: Record<string, number> = {};
-    const counting = db.$extends({ query: { $allModels: { $allOperations({ model, args, query }) {
+    const operations: Record<string, number> = {};
+    const counting = db.$extends({ query: { $allModels: { $allOperations({ model, operation, args, query }) {
       reads[model] = (reads[model] ?? 0) + 1;
+      operations[`${model}.${operation}`] = (operations[`${model}.${operation}`] ?? 0) + 1;
       return query(args);
     } } } });
     const page = await Q.resolveAiServiceConfigsPage({}, { appRef: app.id, agentRef: agent.id, limit: 30 }, { ...ctx(member.id), db: counting as unknown as Context['db'] });
     expect(page.items).toHaveLength(30);
     // `AppMember` is the membership check; `AppAgent` (the installation) and `AgentOrgGrant` (the licence) are the installed check.
-    expect([reads['AppMember'], reads['AppAgent'], reads['AgentOrgGrant']]).toEqual([1, 1, 1]);
+    // The failure message carries every model.operation count, so a stray read names its operation.
+    expect([reads['AppMember'], reads['AppAgent'], reads['AgentOrgGrant']], JSON.stringify(operations)).toEqual([1, 1, 1]);
   });
 });
 
