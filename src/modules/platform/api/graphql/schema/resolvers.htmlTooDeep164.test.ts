@@ -107,6 +107,8 @@ describe('convertHtmlToMarkdown: the converter answer', () => {
     expect(codeOf(err)).toBe('HTML_TOO_DEEP');
     expect((err as { extensions: { max: number } }).extensions.max).toBe(1000);
     expect((err as Error).message).toMatch(/nested/i);
+    // The helper cannot know what a caller stored, so the text does not say.
+    expect((err as Error).message).not.toMatch(/stored/i);
   });
 
   it('carries nothing of the converter answer: no text, no stack, no detail; a bad max falls back to the server limit', async () => {
