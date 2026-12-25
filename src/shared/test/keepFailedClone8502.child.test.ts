@@ -84,7 +84,7 @@ function child(probe: string, flag: string | undefined, extraEnv: Record<string,
       ? `the child was killed at the spawn timeout on a host that was not shown to be loaded (load ${perCore(load)} per core on ${cores} cores; a load of ${LOADED_PER_CORE} per core on at least ${MIN_CORES} cores is needed to call it slow), so it hung or is broken, not slow (status ${r.status}, signal ${r.signal}): ${out.slice(-1200)}`
       : `the child never ran its probe (status ${r.status}, signal ${r.signal}, not held by a hold): ${out.slice(-1200)}`);
   }
-  return { code: r.status, out, held, slow, killed };
+  return { code: r.status, signal: r.signal, out, held, slow, killed };
 }
 
 /** A case whose child was killed on a loaded host is skipped with the measured load named; it never reads as a keep-path failure. */
@@ -213,7 +213,8 @@ describe('#8603 a child killed at the spawn timeout', () => {
   it('on a loaded host (load per core at or above the threshold) is reported slow, naming the load, not thrown', () => {
     const r = killedAt(() => 3.5);
     expect(r.killed, 'the child was killed at the spawn timeout').toBe(true);
-    expect(r.code, 'killed, so no exit status of its own').toBeNull();
+    // spawnSync kills with SIGTERM; the nested vitest may die by the signal (status null) or catch it and exit 143 (as on CI): either is a kill.
+    expect([null, 143], `status ${r.code}, signal ${r.signal}`).toContain(r.code);
     expect(r.slow, 'a kill on a loaded host is reported slow').toMatch(/load 3\.5 per core on 32 cores/);
     expect(r.held).toBeNull();
   }, 60_000);
