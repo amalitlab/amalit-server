@@ -263,12 +263,24 @@ async function holdBatch(db: PrismaClient, appId: string, workerIds: string[], n
     if (!live.length) return [];
     // One pass at a time per worker: two passes cannot both find "no open episode" and then stitch their separate runs into one.
     await lockWorkers(tx, live);
+    // #6671 — the cutoff: an observation older than one quiet window before the DATABASE clock records nothing, for the whole
+    // batch (one pass has one `now`). An empty sweep that found no episode leaves no ordering fact, so a first observation
+    // delayed past the quiet window between its clock read and these locks could otherwise start and extend an episode dated
+    // before that sweep and raise a backdated alarm. Read HERE, after every wait above, with `clock_timestamp()` (`now()` is the
+    // transaction's start, before the waits), on the database's clock so a skewed app host cannot move it. Bounds backdating to
+    // one quiet window (Ada's ruling A, chat #204450); a dropped observation is re-observed by the next pass. It is read in the
+    // SAME statement as the watermark below (one row per live worker, via the left join), so the hold gains no database
+    // operation (#7101 budget).
     // A durable per-worker watermark: an observation not newer than a CLOSED episode's end (its last skip plus the quiet window) is a late pass that arrived after
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
-    const closed = await tx.$queryRaw<{ workerId: string; last: Date }[]>`
-      SELECT worker_id AS "workerId", max(ended_at) AS last FROM wake_ceiling_episodes
-      WHERE worker_id = ANY (${live}::text[]) AND ended_at IS NOT NULL GROUP BY worker_id`;
-    const tooLate = new Set(closed.filter((c) => c.last.getTime() > now.getTime()).map((c) => c.workerId));
+    const closed = await tx.$queryRaw<{ workerId: string; last: Date | null; stale: boolean }[]>`
+      SELECT w.id AS "workerId", max(e.ended_at) AS last,
+             ${nowNaive}::timestamp < ((clock_timestamp() AT TIME ZONE 'UTC') - (${quietMs}::double precision * interval '1 millisecond')) AS stale
+      FROM unnest(${live}::text[]) AS w(id)
+      LEFT JOIN wake_ceiling_episodes e ON e.worker_id = w.id AND e.ended_at IS NOT NULL
+      GROUP BY w.id`;
+    if (closed.length === 0 || closed.some((c) => c.stale !== false)) return [];
+    const tooLate = new Set(closed.filter((c) => c.last && c.last.getTime() > now.getTime()).map((c) => c.workerId));
     const ids = live.filter((id) => !tooLate.has(id));
     if (!ids.length) return [];
     // Ended here too, under each worker's own row, so a concurrent pass cannot extend an episode this one found over.
