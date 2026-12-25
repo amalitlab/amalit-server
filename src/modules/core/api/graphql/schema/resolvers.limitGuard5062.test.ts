@@ -71,13 +71,15 @@ describe.each(FIELDS)('%s limit guard (#5062)', (_name, overCeiling, run) => {
     expect(await run(LIST_PAGE_MAX)).toHaveLength(LIST_PAGE_MAX);
     expect(await run(LIST_PAGE_MAX - 1)).toHaveLength(LIST_PAGE_MAX - 1);
   });
-  it('a capped list is newest first: the newest row leads, the last row is the ceiling-th newest and the oldest five are absent (#8601)', async () => {
+  it('a capped list is newest first: the newest row leads, the last row is the ceiling-th newest and the oldest rows over the ceiling are absent where capped (#8601)', async () => {
     const rows = (await run(100000)) as Array<{ createdAt: Date }>;
     const times = rows.map((r) => r.createdAt.getTime());
     expect(times).toEqual([...times].sort((a, b) => b - a));
     expect(times[0]).toBe(T0 + (ROWS - 1) * 1000);
     expect(times.at(-1)).toBe(T0 + (ROWS - overCeiling) * 1000); // row index ROWS - overCeiling is the last of the newest `overCeiling`
-    expect(Math.min(...times)).toBeGreaterThanOrEqual(T0 + (ROWS - overCeiling) * 1000); // the five oldest (index 0-4) are cut off where capped
+  });
+  it('the ceiling is 200 (a change of LIST_PAGE_MAX is a decision, not a side effect of this file)', () => {
+    expect(LIST_PAGE_MAX).toBe(200);
   });
   it('the default is 20, and an explicit 20 or smaller limit is honoured', async () => {
     expect(await run()).toHaveLength(20);

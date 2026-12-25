@@ -1,7 +1,7 @@
 /**
  * #8616: `nodeRevisions` (the list) cuts at `limit` in a TOTAL order and reads only snapshots the caller may read.
  * - the order ends in `id desc` (as `nodeRevisionsPage` and `nodeEdgeRemovals` do), so a cut inside equal timestamps is the same on
- *   every call and a limit-sized walk never repeats or skips a snapshot;
+ *   every call (the list has no offset; paging through ties is `nodeRevisionsPage`'s, which shares the order);
  * - the per-snapshot memory gate is in the `where`, before `take`, so a node whose newest snapshots were captured in a memory the
  *   caller cannot read still returns `limit` readable ones, not fewer.
  */
@@ -14,6 +14,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 const Q = resolvers.Query as any;
 
 let memoryA: string; // the caller reads it; the node lives here now
+let memoryA2: string; // a second memory of the caller's organization, also readable: history captured there is the caller's to read
 let memoryB: string; // another organization's: the caller is no member, so cannot read it
 let nodeId: string;
 let reader: Context;
@@ -27,6 +28,7 @@ beforeEach(async () => {
   const user = await db.user.create({ data: { githubId: 86160, githubUsername: 'rv-reader', roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: orgA.id, userId: user.id, role: 'READER' } });
   memoryA = (await db.memory.create({ data: { id: generateId(), organizationId: orgA.id, urn: `${orgA.urn}:mem`, name: 'a', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
+  memoryA2 = (await db.memory.create({ data: { id: generateId(), organizationId: orgA.id, urn: `${orgA.urn}:mem2`, name: 'a2', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
   memoryB = (await db.memory.create({ data: { id: generateId(), organizationId: orgB.id, urn: `${orgB.urn}:mem`, name: 'b', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
   nodeId = (await db.node.create({ data: { id: generateId(), memoryId: memoryA, loc: 'guide', name: 'Guide' } })).id;
   reader = { db, roles: ['READER'], userId: user.id } as Context;
@@ -54,7 +56,9 @@ describe('nodeRevisions: a total order (#8616 item 1)', () => {
     const ids = ['a', 'b', 'c', 'd'].map((s) => `rv8616-${s}-${generateId()}`);
     await db.nodeRevision.createMany({ data: ids.map((id, k) => rev(`t${k}`, memoryA, 5, id)) });
     const page = await Q.nodeRevisionsPage(null, { nodeRef: nodeId, limit: 100, offset: 0 }, reader);
-    expect((await list(100)).map((r) => r.id)).toEqual(page.items.map((r: { id: string }) => r.id));
+    const expected = [...ids].sort().reverse();
+    expect((await list(100)).map((r) => r.id)).toEqual(expected);
+    expect(page.items.map((r: { id: string }) => r.id)).toEqual(expected);
   });
 });
 
@@ -78,6 +82,14 @@ describe('nodeRevisions: the memory gate is before the cut (#8616 item 2)', () =
       expect((await list(limit)).some((r) => r.name.startsWith('hidden'))).toBe(false);
     }
     expect((await list(100)).map((r) => r.name)).toEqual(['mine3', 'mine2', 'mine1', 'mine0']);
+  });
+
+  it('snapshots from another memory the caller CAN read are returned, in order (the gate is the accessible set, not the current memory)', async () => {
+    await db.nodeRevision.createMany({ data: [
+      rev('cur0', memoryA, 1), rev('other1', memoryA2, 2), rev('hidden', memoryB, 3), rev('other2', memoryA2, 4), rev('cur1', memoryA, 5),
+    ] });
+    expect((await list(100)).map((r) => r.name)).toEqual(['cur1', 'other2', 'other1', 'cur0']);
+    expect((await list(3)).map((r) => r.name)).toEqual(['cur1', 'other2', 'other1']);
   });
 
   it('a legacy snapshot (no memory) still reads as the node\'s own, in order', async () => {
