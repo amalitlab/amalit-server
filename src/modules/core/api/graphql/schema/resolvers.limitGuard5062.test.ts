@@ -3,8 +3,11 @@
  * `clampListTake`, `pageArgs` and every `<field>Page` sibling. Before, the value went to `take` as given and Prisma read a
  * negative `take` from the far end of the order, so `limit: -1` returned the OLDEST row.
  *
- * The gate says NO ceiling lands on any of the three (a cap needs client companions and, on nodeUsage, a `...Page` sibling,
- * cor:api:120:04), so `limit: 100000` still returns every row, and the default stays 20. Access answers are unchanged.
+ * #8601 (a slice of #2212, cor:api:120:04): `nodeUsage` and `nodeRevisions` now stop at LIST_PAGE_MAX (200), the ceiling of
+ * every list (a limit over it is served as 200, never a refusal); their page answers are `usageEventsPage(loc:)` and
+ * `nodeRevisionsPage`. `nodeEdgeRemovals` keeps NO ceiling: the CLI's `node edge-removals --limit` documents "no upper bound"
+ * and the field has no page sibling or offset, so a cap would silently shorten that caller's result with no way to read the
+ * rest (the gate's pre-check clause). The default stays 20. Access answers are unchanged.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -13,7 +16,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
-const ROWS = 205; // past the default of 20 and past the 200 a clamp would pick, so a ceiling would show
+const ROWS = 205; // past the default of 20 and past the 200 the clamp picks, so a ceiling shows
+const CAPPED = new Set(['nodeUsage', 'nodeRevisions']);
 const adminCtx = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-user' }) as Context;
 
 let nodeId: string;
@@ -56,8 +60,20 @@ describe.each(FIELDS)('%s limit guard (#5062)', (_name, run) => {
   it('limit 0 is an empty list', async () => {
     expect(await run(0)).toEqual([]);
   });
-  it('no ceiling lands: limit 100000 returns every row', async () => {
-    expect(await run(100000)).toHaveLength(ROWS);
+  it('a limit over the ceiling: nodeUsage and nodeRevisions return 200, nodeEdgeRemovals every row (#8601)', async () => {
+    const want = CAPPED.has(_name) ? 200 : ROWS;
+    expect(await run(100000)).toHaveLength(want);
+    expect(await run(201)).toHaveLength(want === 200 ? 200 : 201);
+  });
+  it('the ceiling itself and the rows just under it are served as asked (#8601)', async () => {
+    expect(await run(200)).toHaveLength(200);
+    expect(await run(199)).toHaveLength(199);
+  });
+  it('a capped list is still newest first and its 200 are the newest 200 (#8601)', async () => {
+    const rows = (await run(100000)) as Array<{ createdAt: Date }>;
+    const times = rows.map((r) => r.createdAt.getTime());
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(times[0]).toBe(Date.UTC(2026, 0, 1) + (ROWS - 1) * 1000);
   });
   it('the default is 20, and an explicit 20 or smaller limit is honoured', async () => {
     expect(await run()).toHaveLength(20);

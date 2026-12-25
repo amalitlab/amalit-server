@@ -192,18 +192,19 @@ describe('#2089 list admission — Query.apps', () => {
     expect(page.items.map((a: { id: string }) => a.id)).not.toContain(app.id);
   });
 
-  it('does not let filter.agentId answer the install question the withheld fields refuse', async () => {
-    // The owner-role arm of the LIST is membership-only and #3765 does not widen it (the ruling admits the App's roster FIELDS, not
-    // a filter on them); the filter stays an owner-only answer.
+  it('lets filter.agentRef answer the install question to the owner role only, never to a plain member', async () => {
+    // hadron-internal#106 (cor:dmo:050:12, cor:dmo:050:02): the filtered list has the audience of `Agent.apps`. An owner-role
+    // member holds the owner's right to the install fact (a platform ADMIN through that membership too, never through the
+    // admin bypass); a plain member is withheld it, as `App.agents` withholds it from them.
     const filter = { agentRef: agentId };
-    for (const ctx of [as(boss.id), as(adminBoss.id, { roles: ['ADMIN'] })]) {
+    for (const ctx of [as(owner.id), as(boss.id), as(adminBoss.id, { roles: ['ADMIN'] })]) {
       const page = await Q.apps({}, { filter }, ctx);
-      expect(page.total).toBe(0);
-      expect(page.items).toEqual([]);
+      expect(page.items.map((a: { id: string }) => a.id)).toEqual([app.id]);
+      expect(page.total).toBe(1);
     }
-    // the true owner still finds it
-    const mine = await Q.apps({}, { filter }, as(owner.id));
-    expect(mine.items.map((a: { id: string }) => a.id)).toEqual([app.id]);
+    const plain = await Q.apps({}, { filter }, as(cook.id));
+    expect(plain.total).toBe(0);
+    expect(plain.items).toEqual([]);
   });
 
   it('adds the arm for a platform admin only through membership', async () => {

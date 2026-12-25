@@ -31,6 +31,7 @@ import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { closeOrganization } from '../../../lib/auth/closedOrganization.js';
+import { attachOrganizationMembers } from '../../../lib/auth/userOrganizationMemberships.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 
 const forbidden = () =>
@@ -346,17 +347,19 @@ export const impersonationTypeResolvers = {
     // readable"; any other error (a database fault) propagates. One extra gate read and one row read per session on a list.
     // `adminUser` and `targetUser` below are User rows, governed field by field by cor:acl:070 (not by this rule); whether they meet
     // it for a caller who has left the organization is checked separately (hadron-internal#180).
+    // #8588: a reader gets the roster, attached after the gate passed; the closed projection lists none (`Organization.members`).
+    // A deleted organization, which `organization(ref:)` does not resolve and a platform admin passes the role gate for, answers
+    // with the closed projection too: the field is non-null, so it cannot be null as the nested doors are.
     organization: async (s: { organizationId: string }, _: unknown, ctx: AuthRequest) => {
       try {
         await requireOrgRole(ctx, s.organizationId, 'READER');
+        const row = await ctx.db.organization.findUnique({ where: { id: s.organizationId } });
+        if (row && row.deletedAt === null) return attachOrganizationMembers(ctx, row);
       } catch (error) {
-        if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
-          // The marker lives on this row: a layer that copies the row drops it (see Organization.agents).
-          return closeOrganization(await ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true, createdAt: true, updatedAt: true, listedOnMarketplace: true } }));
-        }
-        throw error;
+        if (!(error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN')) throw error;
       }
-      return ctx.db.organization.findUnique({ where: { id: s.organizationId } });
+      // The marker lives on this row: a layer that copies the row drops it (see Organization.agents).
+      return closeOrganization(await ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true, createdAt: true, updatedAt: true, listedOnMarketplace: true } }));
     },
     isActive: (s: { endedAt: Date | null; expiresAt: Date }) => isActive(s),
   },
