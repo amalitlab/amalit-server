@@ -5,13 +5,13 @@
  * hrn:node:hadronmemory.com:specs:cor:api:140:02, cor:api:140:03.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 let n = 0;
 
 const user = (h: string) => db.user.create({ data: { id: generateId(), githubId: 8_218_000 + ++n, githubUsername: `${h}s218`, handle: `${h}-s218` } });
