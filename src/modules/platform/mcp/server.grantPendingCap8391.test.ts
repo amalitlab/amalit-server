@@ -85,8 +85,8 @@ type Requester =
 /**
  * Insert `n` grants in this App through the insert guard (or, for a state no create can make, with the guard off for this transaction
  * only). Each names `seeded`, so none is identical to an ask. `state`: pending (default), withdrawn, revoked, expired, active, departed;
- * and the pending terms #8449 pins: startsLater (a start in the future), expiresLater (an expiry an hour ahead), expiredJustNow (an
- * expiry one second past).
+ * and the terms #8449 pins: startsLater (a start in the future) and expiresLater (an expiry an hour ahead), both still pending, and
+ * expiredJustNow (an expiry one second past), which is no longer pending.
  *
  * SERIAL-RUN ASSUMPTION (#8449): a non-pending state runs `ALTER TABLE grants DISABLE TRIGGER grants_guard`, which takes an ACCESS
  * EXCLUSIVE lock on `grants` until the transaction ends. That is safe only because each test file runs in its own cloned database and
@@ -366,14 +366,18 @@ describe('who counts, and in what order the refusals come (#8449)', () => {
     expect(await runAsk()).toEqual({});
   });
 
-  it('a run-made row does not count against a person\'s cap: 50 run-made pending leave the manager free to ask', async () => {
+  it('a run-made row carries no user id, so it cannot count against a person\'s cap: 50 run-made pending leave the manager free to ask', async () => {
+    // The real writer's row: a run's ask stores the run and no user, which is what the seeded rows below copy (a person's count keys on the user id).
+    expect(await runAsk()).toEqual({});
+    const real = await db.$queryRawUnsafe<Array<{ u: string | null; r: string | null }>>('SELECT requested_by_user_id AS u, requested_by_run_id AS r FROM grants');
+    expect(real).toEqual([{ u: null, r: expect.any(String) }]);
     const earlier = await mintRun('COMPLETED');
     await seed(PER_REQUESTER, { run: earlier.id });
     const r = await managerAsk();
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
   });
 
-  it('at the cap, an ask that is also invalid gets the OTHER refusal: the cap is judged last', async () => {
+  it('at the cap, an ask that is also invalid gets the OTHER refusal: the cap is judged after the terms checks', async () => {
     await seed(PER_REQUESTER, { person: managerId });
     const r = await managerAsk({ maxUses: 0 });
     expect(gqlCode(r)).toBe('GRANT_TERMS_INVALID');
@@ -407,24 +411,28 @@ describe('the cap lock is exclusive and per App (#8449)', () => {
     await side.query('BEGIN');
     const fn = mode === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
     await side.query(`SELECT ${fn}(hashtext('${PENDING_GRANT_CAP_LOCK}'), hashtext($1))`, [appId]);
-    return { release: async () => { await side.query('ROLLBACK').catch(() => undefined); await side.end(); } };
+    let released = false;
+    return { release: async () => { if (released) return; released = true; await side.query('ROLLBACK').catch(() => undefined); await side.end(); } };
   }
 
   it('an ask is blocked by a SHARED hold of its App\'s key (it takes the lock exclusively), and completes once that is released', async () => {
     const held = await holdLock(w.appId, 'shared');
+    let pending: Promise<any> | undefined;
     try {
-      const pending = workerAsk();
+      pending = workerAsk();
       await waitUntilBlocked();
       await held.release();
       const r = await pending;
       expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
-    } finally { await held.release(); }
+    } finally { await held.release(); await pending?.catch(() => undefined); }
   });
 
   it('the lock is per App: another App\'s key held exclusively does not block an ask here', async () => {
     const held = await holdLock(w.app2Id, 'exclusive');
     try {
-      const r = await Promise.race([workerAsk(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('the ask was blocked by another App\'s cap lock')), 10_000))]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stuck = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('the ask was blocked by another App\'s cap lock')), 5_000); });
+      const r = await Promise.race([workerAsk(), stuck]).finally(() => clearTimeout(timer));
       expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     } finally { await held.release(); }
   });
@@ -437,7 +445,11 @@ describe('issueSecretReadClient over GraphQL goes through the cap, and a dead re
     const res = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ query, variables }) });
     return res.json();
   }
-  beforeAll(() => { vi.stubEnv('AMALIT_ENCRYPTION_KEY', '11'.repeat(32)); vi.stubEnv('SECRET_ROOT_KEY', '22'.repeat(32)); });
+  // Only these two keys, restored after: `vi.unstubAllEnvs` would also undo the file's PASSKEY_SIGNING_ENABLED stub.
+  const keys = { AMALIT_ENCRYPTION_KEY: '11'.repeat(32), SECRET_ROOT_KEY: '22'.repeat(32) };
+  const before: Record<string, string | undefined> = {};
+  beforeAll(() => { for (const [k, v] of Object.entries(keys)) { before[k] = process.env[k]; process.env[k] = v; } });
+  afterAll(() => { for (const k of Object.keys(keys)) { if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k]; } });
   const mkSecret = (name: string) => resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: w.appId, name, kind: 'generic', value: 'v1' }, { db, userId: managerId, roles: [] } as unknown as Context);
   const issue = (secretRef: string) => post(managerKey, ISSUE, { i: { secretRef, holderKind: 'WORKER', holderRef: holderWorkerId, autoDelete: false, reason: 'read it' } });
 
@@ -448,7 +460,7 @@ describe('issueSecretReadClient over GraphQL goes through the cap, and a dead re
     expect(gqlCode(refused)).toBe('GRANT_LIMIT_REACHED');
     expect(refused.errors[0].message).toBe(LIMIT_TEXT);
     expect(await count()).toBe(PER_REQUESTER);
-    expect(await db.secretReadClient.count()).toBe(0);
+    expect(await db.secretReadClient.count({ where: { secretId: secret.id } })).toBe(0);
   });
 
   it('at 49 the same issue is admitted: one pending grant and one client', async () => {
@@ -456,15 +468,15 @@ describe('issueSecretReadClient over GraphQL goes through the cap, and a dead re
     await seed(PER_REQUESTER - 1, { person: managerId });
     const ok = await issue(secret.id);
     expect(ok.errors, JSON.stringify(ok.errors)).toBeUndefined();
-    expect(await db.secretReadClient.count()).toBe(1);
+    expect(await db.secretReadClient.count({ where: { secretId: secret.id } })).toBe(1);
     expect(await count()).toBe(PER_REQUESTER);
   });
 
   /**
    * CURRENT BEHAVIOUR, not a rule (#8449): the cap counts PENDING grants and does not look at the secret, so a pending `secret.reveal`
    * grant whose secret was deleted keeps its slot until it is withdrawn or expires. hrn:node:hadronmemory.com:specs:cor:acl:140:03
-   * proposes that deleting a secret ends its grants (end state on QACO); when that is built, the first assertion here flips to
-   * "admitted" and this pin is rewritten with it.
+   * proposes that deleting a secret ends its grants (end state on QACO); when that is built, the assertion that the next ask is
+   * refused (GRANT_LIMIT_REACHED, after the delete) flips to "admitted" and this pin is rewritten with it.
    */
   it('CURRENT BEHAVIOUR (cor:acl:140:03, QACO): a PENDING secret.reveal grant whose secret was deleted still holds its slot; withdrawing it admits the next ask', async () => {
     const secret = await mkSecret('cap-b');
