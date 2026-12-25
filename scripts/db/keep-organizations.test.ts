@@ -411,6 +411,20 @@ describe('keep-organizations: the wipe', () => {
       expect(p.lostLinks['node_signatures.stamp_key_id > stamp_signing_keys']).toBe(1);
     });
 
+    it('plan clears the whole stamp when a grouped column other than the key is lost: the memory goes, the key stays', async () => {
+      await sql(url, STAMPED);
+      // The stamped signature's capture memory is one that goes; its key is kept (#8268 item 1). Clearing
+      // stamp_memory_id alone would break chk_node_signature_stamp, and plan would refuse.
+      await sql(url, `BEGIN; SET LOCAL session_replication_role = replica;
+        UPDATE node_signatures SET stamp_memory_id = 'k-gone' WHERE id = 'ns-stamped';
+        COMMIT`);
+      const planned = plan(url, INPUT, SAFE, { ...RULES, stamp_signing_keys: 'all' });
+      await expect(planned).resolves.toBeDefined();
+      const p = await planned;
+      expect(p.lostLinks['node_signatures.stamp_memory_id > memories']).toBe(1);
+      expect(p.lostLinks[`${STAMP_GROUP.link} > stamp_signing_keys`]).toBeUndefined();
+    });
+
     it("pins the plan's stamp group to apply's own clear of the stamp, so the two cannot drift", () => {
       const source = readFileSync(join(ROOT, 'scripts/db/keep-organizations/apply.ts'), 'utf8');
       const set = /UPDATE node_signatures\s+SET ([^`]*?)\s+WHERE stamp_key_id IS NOT NULL/.exec(source);
