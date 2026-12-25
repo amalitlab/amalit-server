@@ -146,9 +146,12 @@ describe('#249 GraphQL Agent lists (gatedAgent) under a scoped session', () => {
     await expect(Q.agentTaskList({}, { ref: agentB.id }, gql(scoped()))).rejects.toMatchObject({ code });
   });
 
-  it('scoped to A: agentProcessList and agentInstructions for B\'s Agent are refused the same way', async () => {
+  it('scoped to A: agentProcessList for B\'s Agent is refused the same way', async () => {
     await expect(Q.agentProcessList({}, { ref: agentB.id }, gql(scoped()))).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
-    await expect(Q.agentInstructions({}, { ref: agentB.id }, gql(scoped()))).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
+  });
+
+  it('scoped to A: agentInstructions for B\'s Agent is refused the same way', async () => {
+    await expect(Q.agentInstructions({}, { agentRef: agentB.id, phrase: 'do it' }, gql(scoped()))).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND' });
   });
 
   it('stays: the scoped session lists A\'s Agent; the person without a scope lists both', async () => {
