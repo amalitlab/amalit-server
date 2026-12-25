@@ -211,11 +211,21 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
   it('the next pass picks up the unreached held workers first, in order: every worker is reached, none skipped forever', async () => {
     workers = await mkWorkers(40);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { store } = slowStore(db, 15);
+    // #8512: the machine's speed no longer decides how far a pass gets. A loaded runner: each of the first seven passes is past its
+    // deadline after its first read, so it does one sweep batch and one hold batch; then one pass with time to spare, which holds
+    // every worker (the last unreached batch, then the ones reached before). A slow store made this depend on CI's load.
+    const loaded = () => { let reads = 0; return () => (reads++ === 0 ? 0 : 10_000); };
+    const spare = () => 0;
+    // #8512: every pass lies inside ONE quiet window (2 x the floor) of the first. A worker reached early and not again until a later
+    // pass has spare time keeps its open episode, as a continuous hold does; one minute a pass (as before) put pass 5 past the 4 min
+    // window, so the early episodes ended and their re-hold opened a second episode each (45 or 55 rows for 40 workers).
+    const step = floorMs / 8;
+    const passAt = (p: number) => new Date(at(0).getTime() + p * step);
+    expect(11 * step, 'the last pass is inside the quiet window of the first').toBeLessThan(2 * floorMs);
     let previous: string[] = [];
     let passes = 0;
     for (; passes < 12; passes++) {
-      await recordCeilingHolds(store, appId, workers, at(passes), floorMs, { batchSize: 5, deadlineMs: 300 });
+      await recordCeilingHolds(db, appId, workers, passAt(passes), floorMs, { batchSize: 5, deadlineMs: 300, clockMs: passes < 7 ? loaded() : spare });
       const now = await episodesOf();
       // Each pass reaches a contiguous run of the sorted list right after what the previous passes reached: in the same order.
       expect(now).toEqual(workers.slice(0, now.length));
@@ -225,6 +235,7 @@ describe('#8439 the pass deadline and the carry rule (a slow store: each stateme
       previous = now;
       if (now.length === 40) break;
     }
+    expect(passLog(warn).length, 'the loaded passes each ended at the deadline').toBe(7);
     expect(previous).toEqual(workers);
     expect(passes).toBeLessThan(12);
   });
