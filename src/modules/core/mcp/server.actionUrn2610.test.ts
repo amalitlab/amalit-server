@@ -343,10 +343,8 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
     const byAction = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: actionUrn(teamAgent.urn, CODE) });
     expect(byAction).toBe('Node not found.');
-    // hadron-internal#249 (cor:acl:100:03): the node address is refused too, exactly as a node in a memory that does
-    // not exist is. The memory gate's organization fold holds the session to its one shared organization, so the
-    // Agent's instructions in another organization are not in its reach by either address. (This assertion recorded
-    // the opposite until #249 tightened the fold, deliberately.)
+    // hadron-internal#249 (cor:acl:100:03): the node address is refused as a node in a memory that does not exist is.
+    // The memory gate's organization fold holds the session to its one shared organization, by either address.
     const byNode = await createTestableMcpServer(impersonated)
       .callToolText('amalit_get_node', { urn: emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`) });
     const nowhere = await createTestableMcpServer(impersonated)

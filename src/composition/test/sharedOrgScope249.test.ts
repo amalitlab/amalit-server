@@ -15,6 +15,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { canReadMemory, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
+import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -225,5 +226,68 @@ describe('#249 the App fold under a scoped session holds only the shared organiz
     expect(await segment(scoped(), 'teamB')).toBe(NOTICE);
     expect(await segment(scoped(), 'teamA')).toBe('TEAMA-TEXT');
     expect(await segment(own(), 'teamB')).toBe('TEAMB-TEXT');
+  });
+});
+
+describe('#249 BLIND P2s: the person\'s own App and memory, and the list and search doors, under a scoped session', () => {
+  let ownApp: { id: string };
+  let ownTeam: { id: string; urn: string };
+  let ownMemory: { id: string; urn: string };
+
+  beforeEach(async () => {
+    const n = generateId().slice(-8).toLowerCase();
+    // A person's own App has no organization (cor:acl:100:03: "Agents and apps the target owns personally").
+    ownApp = await db.app.create({ data: { ownerUserId: personId, name: 'Own App', urn: `scope249own-${n}.test:own-app` } as never, select: { id: true } });
+    await db.appMember.create({ data: { appId: ownApp.id, userId: personId, role: 'owner' } as never });
+    ownTeam = await db.memory.create({
+      data: { id: generateId(), name: 'OwnTeam', urn: `scope249own-${n}.test:own-team`, class: 'app', appId: ownApp.id, ownerUserId: personId } as never,
+      select: { id: true, urn: true },
+    });
+    ownMemory = await db.memory.create({
+      data: { id: generateId(), name: 'OwnKnow', urn: `scope249own-${n}.test:own-know`, class: 'knowledge', visibility: 'ORGANIZATION', ownerUserId: personId } as never,
+      select: { id: true, urn: true },
+    });
+    await mkNode(ownTeam.id, 'snippet', 'OWNTEAM-TEXT');
+    await mkNode(ownMemory.id, 'snippet', 'OWNKNOW-TEXT');
+  });
+
+  it('without a scope the person reads their own App\'s team space and their own memory (the baseline)', async () => {
+    const access = await getMemoryAccess(db, own());
+    expect([access.has(ownTeam.id), access.has(ownMemory.id)]).toEqual([true, true]);
+    expect([await canReadMemory(db, own(), ownTeam.id), await canReadMemory(db, own(), ownMemory.id)]).toEqual([true, true]);
+  });
+
+  it('scoped to A: the person\'s own App (no organization) does not fold, unselected or selected, and their own memory is out of the map and the point gate', async () => {
+    const unselected = await getMemoryAccess(db, scoped());
+    const selected = await getMemoryAccess(db, { ...scoped(), appId: ownApp.id });
+    expect({
+      unselectedTeam: unselected.has(ownTeam.id), selectedTeam: selected.has(ownTeam.id), ownMemory: unselected.has(ownMemory.id),
+      readTeam: await canReadMemory(db, scoped(), ownTeam.id), readOwn: await canReadMemory(db, scoped(), ownMemory.id),
+    }).toEqual({ unselectedTeam: false, selectedTeam: false, ownMemory: false, readTeam: false, readOwn: false });
+  });
+
+  it('scoped to A: the App fold itself holds no row of the person\'s own App, unselected or selected (judged before the owner filter that follows every arm)', async () => {
+    const fold = (caller: AuthContext) => memoryAccessRules().appIdReach.reach({ db, caller });
+    const [unscoped, unselected, selected] = await Promise.all([fold(own()), fold(scoped()), fold({ ...scoped(), appId: ownApp.id })]);
+    expect({ unscoped: unscoped.has(ownTeam.id), unselected: unselected.has(ownTeam.id), selected: selected.has(ownTeam.id) })
+      .toEqual({ unscoped: true, unselected: false, selected: false });
+  });
+
+  it('scoped to A: amalit_list_memories lists A\'s and PUBLIC memories and none of B\'s or the person\'s own', async () => {
+    const listed = await createTestableMcpServer(scoped()).callToolText('amalit_list_memories', {});
+    expect(listed).toContain(mem.knowA.urn);
+    expect(listed).toContain(mem.publicB.urn);
+    for (const m of [mem.knowB, mem.groupB, ownTeam, ownMemory]) expect(listed, m.urn).not.toContain(m.urn);
+    const unscoped = await createTestableMcpServer(own()).callToolText('amalit_list_memories', {});
+    for (const m of [mem.knowB, mem.groupB, ownMemory]) expect(unscoped, m.urn).toContain(m.urn);
+  });
+
+  it('scoped to A: amalit_find_nodes in a memory of B answers as in a memory that does not exist; in A it finds', async () => {
+    const mcp = createTestableMcpServer(scoped());
+    const inB = await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn: mem.knowB.urn });
+    const nowhere = await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn: `${orgB.urn}:no-such-memory` });
+    expect(inB).not.toContain('snippet');
+    expect(inB.replaceAll(mem.knowB.urn, '<urn>')).toBe(nowhere.replaceAll(`${orgB.urn}:no-such-memory`, '<urn>'));
+    expect(await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn: mem.knowA.urn })).toContain('snippet');
   });
 });
