@@ -22,6 +22,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { log, redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { CeremonyRefused } from '../lib/signing/grantCeremony.js';
+import { SignatureVerificationError, verifyAssertionOverChallenge } from '../../auth/lib/signing/verify.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
 import { CEREMONY_ROUTE_FAILED } from './grantSigningCeremonyRoutes.js';
 
@@ -205,6 +206,7 @@ describe('#8474: each logging route writes its line for an outage-class failure,
       await res.arrayBuffer();
       const line = logged.find((l) => l.event === LINE);
       expect(line, 'the failure line was written').toBeDefined();
+      // A leak guard only: it passes with no requestId (today's behaviour) and with the minted one, never with a caller's.
       // The server mints one UUID per request and returns it as X-Request-Id. Today these routes do not enter the request
       // context (bindRequestId is mounted on /mcp only), so the line carries no requestId; if a later change binds it, the line
       // may carry exactly the minted one and nothing a caller sent.
@@ -220,6 +222,7 @@ describe('#8474: each logging route writes its line for an outage-class failure,
 describe('#8474 item 3 (won\'t-fix, pinned): a failure whose constructor is overwritten still gets the uniform 403', () => {
   // ceremonyFailureClass reads `e.constructor.name`; with `constructor` overwritten that throws inside refuseAndLog's own try,
   // so the line is lost and the answer is untouched. Making the line survive would change production behaviour: not in this PR.
+  // This pins today's defective behaviour on purpose: it turning red when `e.constructor?.name` lands is the intended signal.
   for (const { route, body, cookie } of LOGGING_ROUTES) {
     it(`${route}: the uniform 403, and the failed classification writes nothing`, async () => {
       const spies = failDatabaseWith(() => Object.defineProperty(new Error('x'), 'constructor', { value: undefined }));
@@ -244,12 +247,27 @@ describe('#8474 item 2: a malformed assertion that reaches the verifier is a ref
     });
   });
 
-  it.each([1, 3, 36, 37, 60])('authenticatorData of %i bytes: the uniform 403, the verifier was reached, nothing logged', async (bytes) => {
+  // Valid client data (type, challenge, origin), so the verifier gets past it and reads the authenticator data.
+  const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: 'AA', origin: ORIGIN })).toString('base64url');
+  const b64 = (n: number) => Buffer.alloc(n, 1).toString('base64url');
+
+  it.each([1, 3, 36, 37, 60])('authenticatorData of %i bytes: the verifier itself refuses it (SignatureVerificationError, past the client data)', async (bytes) => {
+    const err = await verifyAssertionOverChallenge({
+      assertion: { authenticatorData: Buffer.alloc(bytes, 1), clientDataJson: Buffer.from(clientData, 'base64url'), signature: Buffer.alloc(8, 1) },
+      credential: { credentialId, publicKey: Buffer.alloc(77), counter: 0n },
+      challenge: Buffer.from([0]), rpId: 'example.test', origins: [ORIGIN],
+    }).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SignatureVerificationError);
+    // It got past the client data: the reason is about the authenticator data (or what follows it), never the client JSON.
+    expect((err as SignatureVerificationError).reason).not.toMatch(/client ?data|JSON|origin|challenge/i);
+    if (bytes < 37) expect((err as SignatureVerificationError).reason).toMatch(/Authenticator data was \d+ bytes/);
+  });
+
+  it.each([1, 3, 36, 37, 60])('authenticatorData of %i bytes through /proof: the uniform 403, the verifier stage was reached, nothing logged', async (bytes) => {
     const txn = vi.spyOn(db, '$transaction');
     const credentialLookup = vi.spyOn(db, '$queryRaw');
-    const b64 = (n: number) => Buffer.alloc(n, 1).toString('base64url');
     const res = await post('proof', {
-      ...assertion, credentialId: credentialId.toString('base64url'), authenticatorData: b64(bytes), clientDataJson: b64(40), signature: b64(8),
+      ...assertion, credentialId: credentialId.toString('base64url'), authenticatorData: b64(bytes), clientDataJson: clientData, signature: b64(8),
     }, COOKIE);
     expect(res.status).toBe(403);
     expect(await res.text()).toBe(FORBIDDEN);
