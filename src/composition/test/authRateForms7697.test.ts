@@ -4,21 +4,21 @@
  *
  * `buildAuthRateAdmission(db, { protocol, credential, form })` (authRate.ts): a `page` route answers a refusal with the
  * HTML page when the request names text/html; a `json` route never does, whatever Accept says. The expectation is
- * observed over HTTP on the real server with the real limiter, the same harness as authRateHtml4675.test.ts, with a
+ * observed over HTTP on the real server with the real limiter, the same harness as src/modules/auth/auth/authRateHtml4675.test.ts, with a
  * browser Accept on every route (the one request where the two forms differ).
  *
  * Left out on purpose: the mailbox connect routes (`/auth/<provider>/start`, `/auth/<provider>` and its callback for
  * microsoft, gmail, google-cal and google-drive) build their admissions in `src/modules/platform/integrations/mailboxConnect.ts`
  * (both `json`); that is a platform module, so this auth-module pin does not state them (authRateHtml4675.test.ts drives
- * them). The send limiters on POST /auth/email and the other oauth.ts routes (/oauth/register, /oauth/authorize/email*)
+ * them). It lives in src/composition/test/ because it needs the assembled server (scripts/modules/README.md). The send limiters on POST /auth/email and the other oauth.ts routes (/oauth/register, /oauth/authorize/email*)
  * use their own limiters, not `buildAuthRateAdmission`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { db } from '../../../shared/integrations/db/client.js';
-import { createServerOnCleanDb, closeServerIfStarted } from '../../../composition/test/startServerFixture.js';
-import { withinOneRateWindow, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../shared/test/rateWindow.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { createServerOnCleanDb, closeServerIfStarted } from './startServerFixture.js';
+import { withinOneRateWindow, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../shared/test/rateWindow.js';
 
 type Form = 'page' | 'json';
 /** [method, path, the form its admission is built with, where it is mounted]. The table is the stated expectation. */
