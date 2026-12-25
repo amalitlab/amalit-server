@@ -71,8 +71,9 @@ describe.each(['ADMIN', 'OWNER'] as const)('hadron-internal#32: the %s accessibl
 
   // The platform role keeps its write on such a row (the issue leaves the write unchanged): the admin who does not read the
   // memory still edits it, a delete is refused by the system-memory rule itself (its own text, not a concealed not-found),
-  // and the memory stays. The edit is the write the platform role
-  // keeps, shown end to end.
+  // and the memory stays. The edit is the write the platform role keeps, shown end to end. The row is addressed by its ref:
+  // the test above shows it is absent from the accessible set and the scope lens, so a ref the caller already holds is the
+  // only way to it.
   it.each(['unnamed', 'deletedAgentsOwn'] as const)('the admin who does not read %s still writes it; a delete is refused by the system-memory rule', async (name) => {
     const ref = `hrn:mem:${urns[name]}`;
     expect(await Q.memory({}, { ref }, asAdmin())).toBeNull();
