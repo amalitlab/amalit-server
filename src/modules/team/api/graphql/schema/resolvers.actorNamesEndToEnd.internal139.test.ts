@@ -2,7 +2,8 @@
  * hadron-internal#139 — the same rule (cor:acl:070:01) read end to end, through the executed schema as a stranger:
  * a comment's author comes back with the handle and a null name, and no error (the ticker fields are pinned on the field
  * resolvers in resolvers.tickerActorName.internal139.test.ts: a stranger cannot read a team App's ticker through the schema).
- * The MCP ticker line names a subscriber by its worker, never by the creator's name (or the word null).
+ * A render check of the MCP ticker line (`renderTicker`, not the tool handler): it names a subscriber by its worker, never
+ * by the creator's name (or the word null).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
@@ -16,6 +17,7 @@ import { teamChatMutations } from '../../../../platform/api/graphql/schema/resol
 import { renderTicker } from '../../../mcp/tickerTools.js';
 
 const M = resolvers.Mutation as any;
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 let n = 0;
 let author: { id: string; handle: string };
@@ -64,8 +66,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await api.stop();
+  // Mocks first, and `?.`: a setup that failed before the server started must neither hide its error nor leak the spy.
   vi.restoreAllMocks();
+  await api?.stop();
 });
 
 describe('hadron-internal#139: end to end, as a stranger', () => {
@@ -76,18 +79,20 @@ describe('hadron-internal#139: end to end, as a stranger', () => {
     const asStranger = await run(q, ctx(stranger.id), { t: target.id });
     expect(asStranger.errors).toBeUndefined();
     const item = (asStranger.data as any).commentThreads.items.find((i: any) => i.root.id === made.id);
+    expect(item, 'the stranger is served the comment thread').toBeDefined();
+    expect(item.root.author.kind).toBe('USER');
     expect(item.root.author.user).toEqual({ id: author.id, handle: author.handle, name: null });
     const asAuthor = await run(q, ctx(author.id), { t: target.id });
     expect(asAuthor.errors).toBeUndefined();
     expect((asAuthor.data as any).commentThreads.items.find((i: any) => i.root.id === made.id).root.author.user.name).toBe('Ada Author');
   });
 
-  it('the MCP ticker line names the subscriber by its worker, not by the creator, and never as null', async () => {
+  it('the rendered MCP ticker line names the subscriber by its worker, not by the creator, and never as null', async () => {
     const row = await db.ticker.findUniqueOrThrow({ where: { id: tickerId } });
     const line = await renderTicker(row as never, ctx(stranger.id));
     expect(line).toMatch(/subscribers: Ada Worker\b/);
     expect(line).not.toContain('Ada Author');
     expect(line).not.toMatch(/\bnull\b/);
-    expect(line).toMatch(new RegExp(`owner hrn:user:${author.handle}\\b`));
+    expect(line).toMatch(new RegExp(`owner hrn:user:${escapeRegExp(author.handle)}\\b`));
   });
 });

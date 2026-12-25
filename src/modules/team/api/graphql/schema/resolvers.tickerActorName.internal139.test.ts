@@ -13,6 +13,7 @@ import { teamChatMutations } from '../../../../platform/api/graphql/schema/resol
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { renderTicker } from '../../../mcp/tickerTools.js';
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 const T = tickerFieldResolvers as any;
 let n = 0;
@@ -85,7 +86,7 @@ describe('hadron-internal#139: the ticker actor surfaces', () => {
     const made = await (resolvers.Mutation as any).createTicker({}, { appRef: app.id, input: { name: 'Owned', cadenceSeconds: 600 } }, ctx(owner.id));
     const row = await db.ticker.findUniqueOrThrow({ where: { id: made.id } });
     const asStranger = await renderTicker(row as never, ctx(stranger.id));
-    expect(asStranger).toMatch(new RegExp(`owner hrn:user:${owner.handle}\\b`));
+    expect(asStranger).toMatch(new RegExp(`owner hrn:user:${escapeRegExp(owner.handle)}\\b`));
     expect(asStranger).not.toMatch(/owner null/);
     expect(asStranger).not.toContain('Olga Owner');
     expect(await renderTicker(row as never, ctx(coMember.id))).toMatch(/owner Olga Owner\b/);
