@@ -23,7 +23,8 @@ let rows: { unnamed: string; deletedAgentsOwn: string; ordinary: string };
 let urns: Record<keyof typeof rows, string>;
 let scopeId: string;
 
-const asAdmin = (): Context => ({ db, userId: admin.id, roles: ['OWNER'] }) as Context;
+let role: 'ADMIN' | 'OWNER' = 'OWNER';
+const asAdmin = (): Context => ({ db, userId: admin.id, roles: [role] }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -50,7 +51,9 @@ beforeEach(async () => {
 
 const names = Object.keys({ unnamed: 0, deletedAgentsOwn: 0, ordinary: 0 }) as Array<'unnamed' | 'deletedAgentsOwn' | 'ordinary'>;
 
-describe('hadron-internal#32: the admin accessible set agrees with the record gate', () => {
+describe.each(['ADMIN', 'OWNER'] as const)('hadron-internal#32: the %s accessible set agrees with the record gate', (platformRole) => {
+  beforeEach(() => { role = platformRole; });
+
   it.each(names)('%s: the record gate, the accessible set and the scope lens answer alike', async (name) => {
     const record = await Q.memory({}, { ref: `hrn:mem:${urns[name]}` }, asAdmin());
     const listed = (await getAccessibleMemoryIds(asAdmin())).includes(rows[name]);

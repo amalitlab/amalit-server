@@ -101,6 +101,7 @@ describe('#7093 a nested memory record: the shared batch answers what the point 
     const memoryIds = names().map((name) => memories[name]!.id);
     let nulls = 0;
     let records = 0;
+    let omitted = 0;
     for (const caller of Object.keys(callers).sort()) {
       const auth = callers[caller]!;
       for (const [query, variables] of [[BATCH, { refs }], [FIND, { memories: memoryIds }]] as const) {
@@ -109,17 +110,26 @@ describe('#7093 a nested memory record: the shared batch answers what the point 
         expect([caller, withBatch]).toEqual([caller, withPointGate]);
         const nodes: Array<{ id: string; memory: { id: string } | null }> =
           ((withBatch.data as any)?.nodeBatch?.nodes ?? (withBatch.data as any)?.findNodes?.hits.map((h: { node: unknown }) => h.node) ?? []);
+        const served = new Set<string>();
         for (const node of nodes) {
           const name = names().find((n) => nodeOf[n] === node.id)!;
+          served.add(name);
           expect([caller, name, node.memory !== null]).toEqual([caller, name, await pointReads(auth, name)]);
           if (node.memory === null) nulls++; else records++;
         }
+        // The denial path: a node whose memory the caller may not read is left out of the answer (a node may also be left out
+        // with its record readable, as an App member's node reach is narrower than its record reach), and the world holds
+        // many such refusals.
+        for (const name of names()) {
+          if (!served.has(name) && !(await pointReads(auth, name))) omitted++;
+        }
       }
     }
-    // A node whose memory record the caller may not open would be served with a null memory. hadron-internal#32 closed the
-    // one way this world reached that (a platform admin's node reach of a system memory no live Agent names, which the
-    // record gate refuses), so no caller of this world meets a null now: every served node has its record.
+    // hadron-internal#32 closed the one way this world served a node with a null memory (a platform admin's node reach of a
+    // system memory no live Agent names, which the record gate refuses): every served node has its record, and the
+    // refusals show as omissions.
     expect(nulls).toBe(0);
+    expect(omitted).toBeGreaterThan(100);
     expect(records).toBeGreaterThan(100);
   }, SLOW_MS);
 });

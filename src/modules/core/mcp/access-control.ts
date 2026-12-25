@@ -927,7 +927,7 @@ async function canReadMemoryRowAsHolder(
   // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts).
   // hadron-internal#32 (cor:acl:120:01): a `system` row opens through a live Agent, as the record gate
   // (`systemMemoryReadGrants`) has it, so the role shortcut is for every other class and the rows below reach the map.
-  let platformAdminOnDefinition = false;
+  let platformAdminOnSystemRow = false;
   if (isPlatformAdmin(auth)) {
     if (memory.class !== 'system') return true;
     // A `system` row, which the role does not open. The commonest way a platform admin still reads one is managing
@@ -937,14 +937,14 @@ async function canReadMemoryRowAsHolder(
     if (opts.managedDefinitionIds?.has(memory.id)) return true;
     if (!opts.access && !opts.managedDefinitionIds &&
       await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId: memory.id })) return true;
-    platformAdminOnDefinition = true;
+    platformAdminOnSystemRow = true;
   }
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
   // #6715 fix forward: for the case #6826 added (a platform admin on an Agent's instructions), one map per MCP tool call
   // (memoryAccessMemo.ts), so a tool that reads several Agents' instructions builds it once.
-  const access = opts.access ?? (platformAdminOnDefinition
+  const access = opts.access ?? (platformAdminOnSystemRow
     ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
     : await getMemoryAccess(db, auth));
   if (access.has(memory.id)) return true;

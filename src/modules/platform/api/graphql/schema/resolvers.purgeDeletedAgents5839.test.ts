@@ -132,6 +132,17 @@ describe('#5839 dry run and apply', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  // hadron-internal#32 (cor:acl:120:01): a platform admin's read of a system memory follows the record gate, so the admin
+  // does not read the memory of a soft-deleted Agent; the purge is a write, and it still removes that memory.
+  it('the purging platform admin does not read the tombstone\'s system memory, and the apply still removes it', async () => {
+    const t = await tombstone();
+    expect(await (resolvers.Query as any).memory({}, { ref: t.systemMemoryId }, platformAdmin)).toBeNull();
+    const report = await purge([t.urn], true);
+    expect(report.applied).toBe(true);
+    expect(await db.memory.findUnique({ where: { id: t.systemMemoryId } })).toBeNull();
+    expect(await db.agent.findUnique({ where: { id: t.id } })).toBeNull();
+  });
+
   it('an apply removes the Agent and its system memory; the slug is free again for a create and for a rename', async () => {
     const t = await tombstone();
     const u = await tombstone();
