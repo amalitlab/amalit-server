@@ -9,7 +9,8 @@ import { assertSecretUseHeader, assertUrlWithinPrefix } from '../runner/secrets.
  *
  * WHO. Two callers, both judged by the caller's gate (resolvers.grantCreate.ts) and re-judged here under the locks it took, BEFORE
  * the first write. A bound worker, in its own App, for ITSELF or its ROLE AGENT (`Worker.agentId`), and no one else (item 6: this
- * refusal is the rule). And (#3711) a PERSON who manages the App, for any live worker of it or an agent installed in it; the row
+ * refusal is the rule; hadron-internal#121: a person holder included). And (#3711) a PERSON who manages the App, for any live worker of it, an
+ * agent installed in it or, for secret.reveal, a live person; the row
  * records that person as requester and no worker or session. The other callers rulings 0253 and 0255 allow (an installed
  * agent's headless run or session) are a later slice; their absence here is an omission, not the rule.
  *
@@ -339,6 +340,9 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
   } else if (holder.kind === 'user' && args.action === SECRET_REVEAL_ACTION) {
     // #3998: a PERSON holds a secret.reveal grant (the one action that reads its secret on a server-hosted passkey page). Live,
     // locked FOR SHARE so an erasure that comes next waits and ends the new row through endHeldGrants. No other action has a person holder.
+    // hadron-internal#121 (cor:acl:140:05): a person holder is named only by a person who manages the App; a worker session asks for
+    // itself or its role agent, and gets the one holder refusal here, before the person row is read.
+    if (me) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
     const people = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
     if (people.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else {
