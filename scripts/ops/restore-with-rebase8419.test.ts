@@ -16,8 +16,7 @@ import { Client } from 'pg';
 import { randomInt } from 'node:crypto';
 import { startPrivateCluster, pgBinDir, type PrivateCluster } from './privateCluster.js';
 import * as F from './restoreFixture.js';
-import { reconcileCreate } from './restore-with-rebase.js';
-const WORKING_CONNECTION_LIMIT = 4; // the tool's own constant; exported by the fix commit
+import { reconcileCreate, WORKING_CONNECTION_LIMIT } from './restore-with-rebase.js';
 
 const enabled = pgBinDir() !== null;
 let B: PrivateCluster;
