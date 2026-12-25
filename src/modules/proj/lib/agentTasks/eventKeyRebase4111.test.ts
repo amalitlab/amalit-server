@@ -42,7 +42,7 @@ let apps: any[];
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 
 /** #8569: every read below is the shared checked read (settle, read, confirm no other database's transaction ended). */
-useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
+useTeamEventHorizonTimeout(); // 60 s per test
 
 type Served = { cursor: string; kind: string; externalId: string };
 /** Every change the read serves for an App, paging with `limit`, from `after`. */

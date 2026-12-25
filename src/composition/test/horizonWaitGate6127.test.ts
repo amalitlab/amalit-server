@@ -1,5 +1,6 @@
 /**
- * #6127: a test file that waits on the team-event horizon by hand is outside the #6101 gate.
+ * #6127: a test file that waits on the team-event horizon by hand is outside the #6101 gate. (#8569 retired that gate;
+ * the scan for hand-written waits stays, and the two checks that such a file held the gate went with it.)
  *
  * `resolvers.taskIntake4084.test.ts` kept its own `settle()`: the `pg_snapshot_xmin(pg_current_snapshot())` wait of
  * `settleTeamEventHorizon`, with a 10 s budget, no holder report and no gate. The horizon was instance-wide then
@@ -40,12 +41,9 @@ const read = (path: string) => readFileSync(path, 'utf8');
  */
 const handWritten = (text: string) =>
   /pg_snapshot_xmin\s*\(\s*pg_current_snapshot\s*\(\s*\)\s*\)\s*>/.test(text) || /\$\{\s*thisDatabaseEventHorizon\s*\(\s*\)\s*\}\s*>/.test(text);
-/** A forward feed read in a file that also polls; source text can't tell whether the poll is of the feed. */
-const pollsFeed = (text: string) => /\b(agentTaskExternalIdChanges|agentTeamEvents(Page)?)\b/.test(text) && /\bwaitFor\s*\(/.test(text);
-const holdsGate = (text: string) => /\buseTeamEventHorizon(Timeout|Gate)\(\)/.test(text);
 
 /**
- * The files allowed their own wait, each with the reason the shared helper does not fit. Each must still hold the gate.
+ * The files allowed their own wait, each with the reason the shared helper does not fit.
  * - eventTaskAppMatch4202: its wait takes an injected visibility predicate and a bounded attempt count, and #4315
  *   item 7 pins that a miss throws its own descriptive error; the shared helper has neither seam.
  * - teamEventHorizonPerDatabase8569: compares the horizon with a holder's xid once, under a role, and does not wait.
@@ -64,16 +62,7 @@ describe('#6127 a test file that waits on the horizon by hand', () => {
     expect(byHand.filter((f) => !OWN_WAIT.has(f))).toEqual([]);
   });
 
-  it('holds the horizon gate when it is named', () => {
-    expect(byHand.filter((f) => !holdsGate(read(join(root, f))))).toEqual([]);
-  });
-
   it('names only files that still wait by hand (a stale entry is removed, not kept)', () => {
     expect([...OWN_WAIT].filter((f) => !byHand.includes(f))).toEqual([]);
-  });
-
-  it('holds the horizon gate when it reads a forward feed and polls', () => {
-    const self = relative(root, import.meta.filename);
-    expect(files.filter((f) => pollsFeed(read(f)) && !holdsGate(read(f))).map((f) => relative(root, f)).filter((f) => f !== self)).toEqual([]);
   });
 });

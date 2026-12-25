@@ -10,6 +10,7 @@
  * - a transaction in the snapshot but missing from pg_stat_activity still holds (driven with a literal snapshot);
  * - it works under a role with the serve grants only;
  * - one expression: no source outside it writes the instance-wide horizon, and the standby fallback is there;
+ * - the retired #6101 horizon gate does not come back (Xabat's addendum, issuecomment-8071180265);
  * - the checked read (Victor's contract, issuecomment-8069408741): an other-database transaction that ends during the
  *   read makes it read again, a long one does not.
  * #4098 and #4084 keep every assertion; their settled reads are the checked read.
@@ -29,7 +30,7 @@ import { checkedTeamEventRead, settleTeamEventHorizon, useTeamEventHorizonTimeou
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { agentTaskQueries, type TeamEventsArgs } from './resolvers.agentTask.js';
 
-useTeamEventHorizonTimeout(); // this file waits on the horizon (#6101 / #6127): it holds the gate shared.
+useTeamEventHorizonTimeout(); // this file waits on the horizon (#4316: its 60 s timeout)
 const caps = await suiteRoleCapabilities();
 
 let appId: string;
@@ -188,6 +189,20 @@ describe('#8569 one expression', () => {
     const shared = 'shared/integrations/db/eventHorizon.ts'; // its comment names the old form; its SQL takes `snap`
     expect(files.map((f) => relative(src, f)).filter((f) => f !== shared && old.test(readFileSync(join(src, f), 'utf8')))).toEqual([]);
     expect(files.map((f) => relative(src, f))).toContain(shared);
+  });
+
+  it('the retired #6101 horizon gate does not come back: no file names it (Xabat condition 3, issuecomment-8071180265)', () => {
+    const all: string[] = [];
+    const walkAll = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) { if (name !== 'generated') walkAll(path); } else if (name.endsWith('.ts')) all.push(path);
+      }
+    };
+    walkAll(src);
+    const gate = /\b(withLongTransactionGate|useTeamEventHorizonGate|acquireTeamEventHorizonGate|LONG_TRANSACTION_GATE_WAIT_MS|HORIZON_GATE_WAIT_MS)\b/;
+    const self = relative(src, import.meta.filename);
+    expect(all.map((f) => relative(src, f)).filter((f) => f !== self && gate.test(readFileSync(join(src, f), 'utf8')))).toEqual([]);
   });
 
   it('the three product reads use it', () => {

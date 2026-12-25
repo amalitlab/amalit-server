@@ -16,13 +16,11 @@ import { endedAlarmEpisodeInstants, effectiveWindows, loadStallInputs, STALL_EVE
 import { pendingTaskWakes } from './taskWakes.js';
 import { loadTeamRoster } from './roster.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { useTeamEventHorizonGate } from '../../../../shared/test/teamEventHorizon.js';
 import { thisDatabaseEventHorizon } from '../../../../shared/integrations/db/eventHorizon.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-// #6127: the feed helper below waits on the horizon by hand, so the file holds the #6101 gate (no long transaction
-// anywhere on the instance while it runs).
-useTeamEventHorizonGate();
+// #6127: the feed helper below waits on the horizon by hand. It held the #6101 gate; #8569 retired the gate, since
+// another database's long transaction no longer holds this database's horizon.
 
 const MIN = 60_000;
 const now = new Date();

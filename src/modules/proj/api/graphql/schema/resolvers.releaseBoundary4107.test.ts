@@ -28,10 +28,10 @@ const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 /**
  * The settled read: every transaction that began before this call has ended, and no other database's transaction
- * ended during the read (#8569: the shared checked read, which keeps the #6101 gate, the 20 s budget and the holder
+ * ended during the read (#8569: the shared checked read, which keeps the 20 s budget and the holder
  * report of #6127).
  */
-useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
+useTeamEventHorizonTimeout(); // 60 s per test
 const changes = (args: Record<string, unknown> = {}) =>
   checkedTeamEventRead<any>(db, () => Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx()));
 const served = (page: any) => page.changes.map((ch: any) => [ch.kind, ch.externalId]);

@@ -44,11 +44,11 @@ const create = (input: Record<string, unknown>, userId: string = owner.id, appRe
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));
 const list = (args: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   Q.agentTasks(null, { appRef, ...args }, ctx(userId));
-useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
+useTeamEventHorizonTimeout(); // 60 s per test
 /**
  * The settled read: every transaction that began before this call has ended, and the read was not made under a
- * horizon lowered by another database's transaction ending meanwhile (#8569: the shared checked read, which keeps the
- * #6101 gate, the 20 s budget and the holder report of #6127).
+ * horizon lowered by another database's transaction ending meanwhile (#8569: the shared checked read, which keeps
+ * the 20 s budget and the holder report of #6127).
  */
 const changes = (args: Record<string, unknown> = {}, userId: string = owner.id, appRef: string = app.id) =>
   checkedTeamEventRead<any>(db, () => Q.agentTaskExternalIdChanges(null, { appRef, ...args }, ctx(userId)));
