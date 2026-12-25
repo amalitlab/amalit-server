@@ -91,6 +91,38 @@ describe('removeMemoryMember by the caller naming themself', () => {
     }
   });
 
+  // A malformed target reference is judged on its text alone, so it answers the same whatever the memory is.
+  it.each([
+    ['a blank', ''],
+    ['a whitespace', '   '],
+    ['a bare handle', 'someone'],
+    ['a relative URN', 'user:someone'],
+    ['a name with a NUL', 'some\u0000one'],
+  ])('%s userRef answers once, on a live, a deleted, an unknown and a deleted-organization memory', async (_name, userRef) => {
+    const gone = await group((await org()).id, owner.id, new Date());
+    const inGone = await group((await org(new Date())).id, owner.id);
+    const answers = new Set<string>();
+    for (const memoryRef of [live.id, gone.id, generateId(), inGone.id]) {
+      const e = await refusal(M.removeMemoryMember({}, { memoryRef, userRef }, ctx(stranger.id)));
+      answers.add(JSON.stringify([e?.extensions.code ?? 'SUCCEEDED', e?.message]));
+    }
+    expect([...answers]).toHaveLength(1);
+    expect(JSON.parse([...answers][0]!)[0]).not.toBe('FORBIDDEN');
+  });
+
+  it('a member of a deleted memory, or of a memory in a deleted organization, naming themself gets the same FORBIDDEN', async () => {
+    const member = await user('member');
+    const gone = await group((await org()).id, owner.id, new Date());
+    const inGone = await group((await org(new Date())).id, owner.id);
+    for (const m of [gone, inGone]) {
+      await db.memoryMember.create({ data: { memoryId: m.id, userId: member.id, role: 'writer' } });
+      const e = await refusal(remove(m.id, member));
+      expect(e?.extensions.code).toBe('FORBIDDEN');
+      expect(e?.message).toBe(wording);
+      expect(await db.memoryMember.count({ where: { memoryId: m.id, userId: member.id } })).toBe(1);
+    }
+  });
+
   it('a member removing themself still succeeds', async () => {
     const member = await user('member');
     await db.memoryMember.create({ data: { memoryId: live.id, userId: member.id, role: 'writer' } });
