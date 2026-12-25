@@ -78,6 +78,12 @@ describe('hadron-internal#106 apps(filter: {agentRef}) has the audience of Agent
     expect(await filtered(as(cook.id))).toEqual({ ids: [], total: 0 });
   });
 
+  it('a platform admin who is a plain member of another user\'s App gets no row for it, and total does not count it', async () => {
+    const got = await filtered(admin(cook.id));
+    expect(got.ids).not.toContain(app.id);
+    expect(got.total).toBe(got.ids.length);
+  });
+
   it('the owning user and a member of the owning organization keep what they saw', async () => {
     expect((await filtered(as(owner.id))).ids).toEqual([app.id]);
     expect((await filtered(as(solo.id))).ids).toEqual([soloApp.id]);
