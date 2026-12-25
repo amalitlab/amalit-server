@@ -1,14 +1,33 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config, Runner } from '../orca-attention-router/router.js';
 import { buildSchema, parse, validate } from 'graphql';
-import { typeDefs } from '../../src/api/graphql/schema/typeDefs.js';
-import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync } from './ticker-wake.js';
+import { typeDefs } from '../../src/composition/api/graphql/schema/typeDefs.js';
+import { pass, main, acquireLock, proofCoverage, nudgeText, QUERY, ACK, WORKER_CHECK, TASK_STATE, SUBSCRIBERS, SUBSCRIBERS_PAGE, CURRENT_SESSION, ALARM_EVENT, DELIVERY_POOL, SUBMIT_PROBE_S, runCommandAsync, holdOf, retainNeedsPerson, NEEDS_PERSON_CAP_PER_WORKER, needsPersonSkipTotals, resetNeedsPersonSkips } from './ticker-wake.js';
 import type { RunResult } from '../orca-attention-router/router.js';
+
+/**
+ * #5863 item 3: a directory-fsync fault armed by the next rename onto needs-person.json, so the rename commits and the
+ * directory sync that follows it fails (the uncertain-write window). Disarmed by default; every other call is the real fs.
+ */
+const fsFault = vi.hoisted(() => ({ armOnNeedsPersonRename: false, directoryFsync: false, fired: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs,
+    renameSync: (from: Parameters<typeof fs.renameSync>[0], to: Parameters<typeof fs.renameSync>[1]) => {
+      fs.renameSync(from, to);
+      if (fsFault.armOnNeedsPersonRename && String(to).endsWith('needs-person.json')) { fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = true; }
+    },
+    fsyncSync: (fd: number) => {
+      if (fsFault.directoryFsync && fs.fstatSync(fd).isDirectory()) { fsFault.directoryFsync = false; fsFault.fired += 1; throw new Error('injected directory fsync failure'); }
+      return fs.fsyncSync(fd);
+    },
+  };
+});
 
 const RULE = '─'.repeat(112);
 // A finished Claude Code 2.1.303 turn over an empty composer (shapes from the cli#907 captures): the
@@ -54,7 +73,7 @@ interface Fake {
   retryReply: (() => string) | null;
   /** The worker's checkStatus.lastCheckedAt as the server reports it; null = never checked. */
   lastCheckedAt: string | null;
-  /** agentTask(id) replies, by task id. */
+  /** agentTask(ref) replies, by task id. */
   tasks: Record<string, unknown>;
   evidenceQueries: string[];
   /** When set, the worker check-status read answers this GraphQL error. */
@@ -72,11 +91,41 @@ interface Fake {
   sessions: Record<string, Array<{ id: string; workerId: string; appId: string; endedAt: string | null }>>;
   sessionsError: string | null;
   sessionQueries: string[];
-  /** #1704: agentTeamEvents(taskId, alarmsOnly) replies, by task id. */
+  /** #1704: agentTeamEvents(taskRef, alarmsOnly) replies, by task id. */
   alarms: Record<string, unknown[]>;
   /** When set, the alarm read answers this GraphQL error. */
   alarmError: string | null;
   alarmQueries: string[];
+  /** #2613: agentTasks rows by worker id (the open-task read), the reads seen, and a failure switch. */
+  openTasks: Record<string, unknown[]>;
+  openTaskReads: string[][];
+  openTasksError: boolean;
+  /** #2613: the order of the open-task read, screen reads and sends. */
+  order: string[];
+  /** #2613: runs when the open-task read is served (a test clock advances here). */
+  onCount: (() => void) | null;
+  /** #5579: the reporting line this Fake answers, by worker id — the head row, or null for no line; `retired` says that head is retired. */
+  heads: Record<string, { id: string; name: string; retired?: boolean } | null>;
+  /** When set, the reporting-line read answers this GraphQL error. */
+  headError: string | null;
+  /** The worker ids whose reporting line was read. */
+  headQueries: string[];
+  /** #5579 (local F9): the App-member roster the Fake answers for the manager leg (organizationId arms the org read). */
+  managers: { organizationId: string | null; members: Array<{ role: string; user: { id: string; name: string; handle: string } }> };
+  /** When set, the App-member read answers this GraphQL error. */
+  managersError: string | null;
+  /** The org-admin roster the Fake answers once the manager leg reads the org arm, and that read's failure switch. */
+  orgManagers: Array<{ role: string; user: { id: string; name: string; handle: string } }>;
+  orgManagersError: string | null;
+  /** The manager reads made: 'app' for the member roster, 'org' for the admin roster. */
+  managerQueries: string[];
+  /** #5579 (local F1): f.sent snapshotted at each escalation post — the send must already have gone out. */
+  postSent: string[][];
+  /** #5579: the escalation posts made — argv plus the posting directory they ran in. */
+  posts: Array<{ argv: string[]; cwd: string }>;
+  postReply: (() => RunResult) | null;
+  /** The fake escalation-post runner injected into pass(); records and succeeds unless postReply answers. */
+  runPost: (argv: string[], cwd: string) => Promise<RunResult>;
 }
 
 let dir: string;
@@ -90,7 +139,9 @@ function fake(): Fake {
     incarnation: 'inc-1', retries: [], retryReply: null, run: undefined as any,
     lastCheckedAt: null, tasks: {}, evidenceQueries: [], checkError: null, enters: [], enterReply: null,
     tickers: [], subscribersError: null, extraTerminals: [], sessions: {}, sessionsError: null, sessionQueries: [],
-    alarms: {}, alarmError: null, alarmQueries: [],
+    alarms: {}, alarmError: null, alarmQueries: [], openTasks: {}, openTaskReads: [], openTasksError: false, order: [], onCount: null,
+    heads: {}, headError: null, headQueries: [], managers: { organizationId: null, members: [] }, managersError: null,
+    orgManagers: [], orgManagersError: null, managerQueries: [], postSent: [], posts: [], postReply: null, runPost: undefined as any,
   };
   const subPage = (t: { pages: Array<Array<{ id: string; name: string }>> }, i: number) => ({
     items: (t.pages[i] ?? []).map((w) => ({ worker: w })), hasNextPage: i + 1 < t.pages.length, endCursor: i + 1 < t.pages.length ? `p${i + 1}` : null,
@@ -98,7 +149,7 @@ function fake(): Fake {
   const fArg = (argv: string[], k: string): string | undefined => argv.find((a, i) => argv[i - 1] === '-F' && a.startsWith(`${k}=`))?.slice(k.length + 1);
   f.run = (argv) => {
     const out = (o: unknown) => ({ code: 0, stdout: JSON.stringify(o), stderr: '' });
-    if (argv[0] === 'hadron') {
+    if (argv[0] === 'amalit') {
       const q = argv[2];
       if (q.includes('acknowledgeWakes')) {
         if (f.ackReply) return out(f.ackReply());
@@ -120,6 +171,23 @@ function fake(): Fake {
         if (f.sessionsError) return out({ errors: [{ message: f.sessionsError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
         return out({ data: { sessions: (f.sessions[w] ?? []).slice(0, 1) } });
       }
+      if (q.includes('reportsTo')) {
+        const w = fArg(argv, 'w') as string;
+        f.headQueries.push(w);
+        if (f.headError) return out({ errors: [{ message: f.headError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
+        const h = f.heads[w] ?? null;
+        return out({ data: { worker: { id: w, reportsTo: h ? { id: h.id, name: h.name } : null, reportsToRetired: Boolean(h?.retired) } } });
+      }
+      if (q.includes('organizationId')) { // #5579 local F9: the App-member arm of the manager leg
+        f.managerQueries.push('app');
+        if (f.managersError) return out({ errors: [{ message: f.managersError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
+        return out({ data: { app: { organizationId: f.managers.organizationId, members: f.managers.members } } });
+      }
+      if (q.includes('organization{members')) { // #5579 local F9: the org-admin arm (an org-admin-only read)
+        f.managerQueries.push('org');
+        if (f.orgManagersError) return out({ errors: [{ message: f.orgManagersError, extensions: { code: 'FORBIDDEN' } }] });
+        return out({ data: { app: { organization: { members: f.orgManagers } } } });
+      }
       if (q.includes('checkStatus')) {
         f.evidenceQueries.push(`worker ${fArg(argv, 'w')}`);
         if (f.checkError) return out({ errors: [{ message: f.checkError, extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
@@ -134,6 +202,14 @@ function fake(): Fake {
         const after = fArg(argv, 'p');
         const from = after === undefined ? 0 : all.findIndex((e) => e.id === after) + 1;
         return out({ data: { agentTeamEvents: all.slice(from, from + 200) } });
+      }
+      if (q.includes('agentTasks(')) {
+        f.order.push('count');
+        f.onCount?.();
+        f.openTaskReads.push([fArg(argv, 'a') as string, fArg(argv, 'w') as string, fArg(argv, 'o') as string]);
+        if (f.openTasksError) return out({ errors: [{ message: 'tasks down', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] });
+        const o = Number(fArg(argv, 'o'));
+        return out({ data: { agentTasks: (f.openTasks[fArg(argv, 'w') as string] ?? []).slice(o, o + 200) } });
       }
       if (q.includes('agentTask(')) {
         const t = fArg(argv, 't') as string;
@@ -153,6 +229,7 @@ function fake(): Fake {
         return out({ ok: true, result: { hostScope: { hostIds: ['local'], omittedHostIds: [] }, terminals: [{ handle: 'term_a', incarnationId: f.incarnation, worktreePath: dir, connected: true, writable: true, agentIdentity: 'claude' }, ...f.extraTerminals] } });
       }
       if (argv[2] === 'wait') return out({ ok: f.idle, result: { wait: { satisfied: f.idle } }, error: f.idle ? undefined : { code: 'timeout' } });
+      if (argv[2] === 'read') f.order.push('read');
       if (argv[2] === 'read') return out({ ok: true, result: { terminal: f.screen } });
       if (argv[2] === 'send' && !argv.includes('--text')) {
         f.enters.push(argv[argv.indexOf('--terminal') + 1]);
@@ -163,6 +240,7 @@ function fake(): Fake {
         return { code: 0, stdout: f.retryReply ? f.retryReply() : JSON.stringify(ACCEPTED_ONLY), stderr: '' };
       }
       if (argv[2] === 'send') {
+        f.order.push('send');
         f.sent.push(argv[argv.indexOf('--text') + 1]);
         if (f.sendReply) return { code: 0, stdout: f.sendReply(), stderr: '' };
         return out(CONFIRMED);
@@ -170,26 +248,33 @@ function fake(): Fake {
     }
     throw new Error(`unexpected call ${JSON.stringify(argv)}`);
   };
+  f.runPost = (argv, cwd) => {
+    f.posts.push({ argv, cwd });
+    f.postSent.push(f.sent.slice()); // local F1: what had already been sent when the post ran
+    return Promise.resolve(f.postReply ? f.postReply() : { code: 0, stdout: '{"ok":true}', stderr: '' });
+  };
   return f;
 }
 
 // Server-owned timing (R63): by default past the floor, busy deadline still ahead.
 const iso = (ms: number): string => new Date(ms).toISOString();
-const wake = (id: string, name: string, reasons: any[], p = proof(['T:1']), channels: any[] = [], timing?: { anchorAt: string; deliverAfter: string; busyDeadline: string }) => ({
+const wake = (id: string, name: string, reasons: any[], p = proof(['T:1']), channels: any[] = [], timing?: { anchorAt: string; deliverAfter: string; busyDeadline: string }, tickText?: string | null) => ({
   worker: { id, name }, reasons, channels, proof: p,
+  // #2754: absent (not null) when the caller passes nothing, like a reply recorded before the server wrote a tick line.
+  ...(tickText === undefined ? {} : { tickText }),
   ...(timing ?? { anchorAt: iso(Date.now() - 600_000), deliverAfter: iso(Date.now() - 300_000), busyDeadline: iso(Date.now() + 3_600_000) }),
 });
 const cfg = (): Config => ({
-  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'hadron', orcaCli: 'orca', stateDir: dir,
+  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'amalit', orcaCli: 'orca', stateDir: dir,
   roster: [{ worker: 'w-ada', name: 'Ada', worktree: dir, terminal: 'term_a' }],
   busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
 } as Config);
-const go = (opts: { dry?: boolean; now?: () => number } = {}) => pass(cfg(), f.run, opts, (l) => lines.push(l));
+const go = (opts: { dry?: boolean; now?: () => number } = {}) => pass(cfg(), f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
 const log = () => lines.join('\n');
 const receiptsFile = () => join(dir, 'ticker-wake', 'receipts.json');
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-')); f = fake(); lines = []; });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { resetNeedsPersonSkips(); fsFault.armOnNeedsPersonRename = false; fsFault.directoryFsync = false; fsFault.fired = 0; rmSync(dir, { recursive: true, force: true }); });
 
 describe('selection and delivery', () => {
   it('delivers a TICK-only wake and acks it by its own proof', async () => {
@@ -322,9 +407,9 @@ describe('selection and delivery', () => {
 
 describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
   /** The reads and the mark-read a nudge must name (Yuri #26114; George's #2156 P2: a cursorless read is the newest page only). */
-  const PROBE = '`hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
-  const FULL = '`hadron team chat read --mentions-me --since C --all`';
-  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `hadron team chat mark-read --through H` with the H that read printed";
+  const PROBE = '`amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
+  const FULL = '`amalit team chat read --mentions-me --since C --all`';
+  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `amalit team chat mark-read --through H` with the H that read printed";
   const CHECK = `run ${PROBE}, then ${FULL} and act on the tagged messages it returns; ${MARK}`;
 
   /**
@@ -341,7 +426,7 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     tool: { shows?: number; canReadRest?: boolean } = {}) => {
     const toldSeeAll = nudge.includes('you saw all of its output');
     let sawAll = true;
-    const cmds = [...nudge.matchAll(/`(hadron team chat [^`]+)`/g)].map((m) => m[1].split(/\s+/).slice(3));
+    const cmds = [...nudge.matchAll(/`(amalit team chat [^`]+)`/g)].map((m) => m[1].split(/\s+/).slice(3));
     const seen = new Set<number>();
     let printed: { cursor: number; head: number } | null = null;
     let lastOk = false;
@@ -413,14 +498,14 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
   it('a tick nudge names the exact commands, in order, on one line (pinned text): the coordinator-tick runs the base tick', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK])];
     await go();
-    expect(f.sent).toEqual([`Hadron ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
+    expect(f.sent).toEqual([`Amalit ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
     expect(f.sent[0]).not.toContain('\n');
   });
 
   it('#2138: a team-tick nudge keeps today\'s text; a wake carrying both tickers is the coordinator\'s (pinned texts)', () => {
-    expect(nudgeText(['team-tick'], [])).toBe(`Hadron ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
+    expect(nudgeText(['team-tick'], [])).toBe(`Amalit ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
     expect(nudgeText(['coordinator-tick', 'team-tick'], [])).toBe(
-      `Hadron ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
+      `Amalit ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['team-tick', 'coordinator-tick'], [])).toContain(BASE);
     for (const t of [nudgeText(['team-tick'], []), nudgeText(['coordinator-tick'], [])]) expect(t).not.toContain('\n');
@@ -435,12 +520,12 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
 
   it('a task nudge names the same reads and mark, then the task, on one line (pinned text)', () => {
     expect(nudgeText(['team-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`hadron team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['coordinator-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`hadron team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
-    expect(nudgeText([], ['t1', 't2'])).toContain('(`hadron team task list`)');
+    expect(nudgeText([], ['t1', 't2'])).toContain('(`amalit team task list`)');
     for (const t of [nudgeText(['a'], []), nudgeText([], ['t1']), nudgeText(['a'], ['t1', 't2'])]) expect(t).not.toContain('\n');
   });
 
@@ -457,9 +542,9 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     f.wakes = [wake('w-ada', 'Ada', [task('t42', event)], p)];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]).toContain('Hadron task assigned (t42)');
-    expect(f.sent[0]).toContain('hadron team task get t42');
-    expect(f.sent[0]).toContain('hadron team chat mark-read --through');
+    expect(f.sent[0]).toContain('Amalit task assigned (t42)');
+    expect(f.sent[0]).toContain('amalit team task get t42');
+    expect(f.sent[0]).toContain('amalit team chat mark-read --through');
     expect(f.sent[0]).toContain('No unfiltered chat catch-up');
     expect(f.acked).toEqual([p]);
     expect(JSON.parse(readFileSync(receiptsFile(), 'utf8'))).toEqual({});
@@ -471,7 +556,7 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     await go();
     expect(f.sent).toHaveLength(1);
     expect(f.sent[0]).toContain('(t1, t2)');
-    expect(f.sent[0]).toContain('hadron team task list');
+    expect(f.sent[0]).toContain('amalit team task list');
     expect(f.acked).toEqual([p]);
   });
 
@@ -959,18 +1044,139 @@ describe('CLI entry and single instance', () => {
     expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false); // released
   });
 
-  it('refuses to start while another live ticker-wake holds the lock', async () => {
-    const holder = spawn('node', ['-e', 'setTimeout(() => {}, 20000)', 'ticker-wake'], { stdio: 'ignore' });
+  // #4297 (UNCONFIRMED hosted sighting: the next assertion received exit 0, expected 1): the holder is a SYNTHETIC process with
+  // verifiable identity, confirmed ready before the lock decision, and its PID / start time / cmdline / state are snapshotted
+  // before and after `main` runs. A failure message carries both snapshots, so a recurrence says whether the holder was
+  // alive and recognizable at the decision (a product lock-semantics question) or not (a setup/timing question).
+  type HolderSnapshot = { pid: number | undefined; alive: boolean; state: string; startTicks: string; cmdline: string };
+  const snapshotOf = (pid: number | undefined): HolderSnapshot => {
+    if (!pid) return { pid, alive: false, state: 'no-pid', startTicks: '', cmdline: '' };
+    let cmdline = ''; let state = 'unreadable'; let startTicks = '';
+    try { cmdline = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim(); } catch (e) { cmdline = `ERR ${(e as NodeJS.ErrnoException).code}`; }
     try {
-      const stateDir = join(dir, 'ticker-wake');
-      mkdirSync(stateDir, { recursive: true });
-      writeFileSync(join(stateDir, 'lock'), String(holder.pid));
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const after = stat.slice(stat.lastIndexOf(')') + 2).split(' '); // fields from 3 on; field 3 is the state, field 22 the start time
+      state = after[0] ?? 'unreadable'; startTicks = after[19] ?? '';
+    } catch { /* gone */ }
+    return { pid, alive: state !== 'unreadable' && state !== 'Z' && state !== 'X', state, startTicks, cmdline };
+  };
+  /** A nested contender's own pid: above PID_MAX_LIMIT (2^22), so it is never a live process and never the holder's pid. */
+  const NOT_A_PID = 4_194_305;
+  // #4297 (2026-11-23 merge-queue sighting, the takeover-race sibling): a pid from `spawn` is not yet a recognizable
+  // ticker-wake. libuv resumes the parent when the child's exec begins (the close-on-exec pipe closes, or the vfork parent
+  // is released), and the kernel fills in the new /proc cmdline only later in the same exec, so under load a contender can
+  // read an empty cmdline and judge a live holder gone. This holder models that window deterministically and wider: a
+  // shell that sleeps, then execs the ticker-wake holder, with the marker in the environment so the shell's own cmdline
+  // does not carry it. Through startLockHolder the race is judged against a recognizable holder; with the pid used the
+  // moment spawn returns (the takeover tests before #4297) the nested contender is told "left behind".
+  const spawnLateIdentity = (): ChildProcess => spawn('sh', ['-c',
+    `sleep 0.5; exec node -e "process.stdout.write('ready\\n'); setTimeout(() => {}, 20000)" "$HOLDER_MARKER"`,
+  ], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, HOLDER_MARKER: 'ticker-wake' } });
+  /** An error that carries the holder's snapshot as a field, so a test reads it instead of parsing the message. */
+  class HolderError extends Error {
+    constructor(message: string, readonly snapshot: HolderSnapshot) { super(`${message}: ${JSON.stringify(snapshot)}`); }
+  }
+  /**
+   * A synthetic live holder, handed out only once it is RECOGNIZABLE: it reported ready (its exec finished and it runs),
+   * and /proc shows it alive with `marker` in its cmdline. A pid from spawn() alone is not enough (#4297: see the
+   * late-identity pin below), so every lock test takes its holder from here. `launch` replaces the default holder
+   * process; it must pipe stdout and print a line on it once it runs. A holder that never qualifies is killed, not leaked.
+   * `readyTimeoutMs` (default 3 s) and `stopBoundMs` (default 1 s) are injectable; the worst case is 3 s ready wait + 1 s
+   * SIGTERM grace + 0.5 s after SIGKILL, under Vitest's 5 s test timeout, so the diagnostics below stay reachable.
+   * `stop()` sends SIGTERM and resolves once the holder has exited; past `stopBoundMs` it sends SIGKILL, and it throws
+   * if the holder still has not exited, so a stuck holder can neither hang a test nor leak silently.
+   */
+  async function startLockHolder(
+    marker: string, launch?: () => ChildProcess, readyTimeoutMs = 3_000, stopBoundMs = 1_000,
+  ): Promise<{ pid: number; stop: () => Promise<void> }> {
+    const holder = launch ? launch()
+      : spawn('node', ['-e', "process.stdout.write('ready\\n'); setTimeout(() => {}, 20000)", marker], { stdio: ['ignore', 'pipe', 'ignore'] });
+    // A failed spawn emits 'error' and never 'exit', so 'error' settles `exited` as well.
+    const exited = new Promise<void>((resolve) => {
+      if (holder.exitCode !== null || holder.signalCode !== null) resolve();
+      else { holder.once('exit', () => resolve()); holder.once('error', () => resolve()); }
+    });
+    const waitFor = async (ms: number): Promise<boolean> => {
+      let t: NodeJS.Timeout | undefined;
+      const won = await Promise.race([exited.then(() => true), new Promise<boolean>((resolve) => { t = setTimeout(() => resolve(false), ms); })]);
+      clearTimeout(t);
+      return won;
+    };
+    const stop = async (): Promise<void> => {
+      holder.kill();
+      if (await waitFor(stopBoundMs)) return;
+      holder.kill('SIGKILL');
+      if (!(await waitFor(500))) throw new Error(`startLockHolder: the holder (pid ${holder.pid}) did not exit after SIGKILL`);
+    };
+    try {
+      const out = holder.stdout;
+      if (!out) throw new Error('startLockHolder contract: the launcher must pipe stdout (stdio[1] = "pipe")');
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(() => reject(new HolderError('holder never reported ready', snapshotOf(holder.pid))), readyTimeoutMs);
+        holder.once('error', (e) => { clearTimeout(t); reject(e); });
+        out.once('data', () => { clearTimeout(t); resolve(); });
+      });
+      const snap = snapshotOf(holder.pid);
+      if (!snap.alive || !snap.cmdline.includes(marker)) throw new HolderError(`holder ready but not recognizable as ${marker}`, snap);
+    } catch (e) { await stop(); throw e; }
+    return { pid: holder.pid!, stop };
+  }
+  const holderPid = (e: unknown): number => (e as HolderError).snapshot.pid!;
+  const writeLockFor = (pid: number): void => {
+    const stateDir = join(dir, 'ticker-wake');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(join(stateDir, 'lock'), String(pid));
+  };
+
+  it('refuses to start while another live ticker-wake holds the lock', async () => {
+    const holder = await startLockHolder('ticker-wake');
+    try {
+      writeLockFor(holder.pid);
       f.wakes = [wake('w-ada', 'Ada', [TICK])];
-      expect(await main(['once'], deps())).toBe(1);
+      const before = snapshotOf(holder.pid);
+      // the fixture itself is verified: a live, recognizable ticker-wake process with a start time
+      expect(before.alive, JSON.stringify(before)).toBe(true);
+      expect(before.cmdline, JSON.stringify(before)).toContain('ticker-wake');
+      expect(before.startTicks, JSON.stringify(before)).toMatch(/^\d+$/);
+      const code = await main(['once'], deps());
+      const after = snapshotOf(holder.pid);
+      const where = `holder before=${JSON.stringify(before)} after=${JSON.stringify(after)}`;
+      expect(code, where).toBe(1);
+      // the same process, still alive, at the decision. `state` is excluded on purpose: R (running) vs S (sleeping) flips
+      // under load (hosted CI saw it, run 44871947484), while pid, start ticks and cmdline are the process's identity.
+      const identity = (h: HolderSnapshot) => ({ pid: h.pid, alive: h.alive, startTicks: h.startTicks, cmdline: h.cmdline });
+      expect(identity(after), where).toEqual(identity(before));
       expect(log()).toContain('holds');
       expect(f.sent).toEqual([]);
       expect(f.pages).toBe(0);
-    } finally { holder.kill(); }
+    } finally { await holder.stop(); }
+  });
+
+  it('refuses every time: ten fresh live holders in a row, none reads as stale', async () => {
+    for (let i = 0; i < 10; i++) {
+      const holder = await startLockHolder('ticker-wake');
+      try {
+        writeLockFor(holder.pid);
+        const before = snapshotOf(holder.pid);
+        const code = await main(['once'], deps());
+        expect(code, `attempt ${i}: ${JSON.stringify(before)}`).toBe(1);
+      } finally { await holder.stop(); rmSync(join(dir, 'ticker-wake', 'lock'), { force: true }); }
+    }
+    expect(f.sent).toEqual([]);
+    expect(f.pages).toBe(0);
+  });
+
+  it('a live process that is NOT a ticker-wake (a reused pid) does not hold the lock', async () => {
+    const other = await startLockHolder('some-other-tool');
+    try {
+      writeLockFor(other.pid);
+      f.wakes = [];
+      const snap = snapshotOf(other.pid);
+      expect(snap.alive, JSON.stringify(snap)).toBe(true);
+      expect(snap.cmdline, JSON.stringify(snap)).not.toContain('ticker-wake');
+      expect(await main(['once'], deps())).toBe(0); // recognized by cmdline only: an unrelated live pid is stale
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false); // taken over and released
+    } finally { await other.stop(); }
   });
 
   it('a stale lock (dead pid) is taken over and released', async () => {
@@ -983,38 +1189,116 @@ describe('CLI entry and single instance', () => {
     expect(existsSync(join(stateDir, 'lock'))).toBe(false);
   });
 
-  it('stale-lock takeover race: a second contender during the takeover is refused, exactly one proceeds', async () => {
+  // One body for both takeover-race tests: a stale lock, a recognizable first contender, and a nested contender that
+  // arrives at the decision. `launch` picks the holder's process.
+  async function takeoverRace(launch?: () => ChildProcess): Promise<void> {
     const stateDir = join(dir, 'ticker-wake');
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, 'lock'), '999999999');
-    // The first contender is a live process named ticker-wake (liveness is judged from /proc cmdline).
-    const first = spawn('node', ['-e', 'setTimeout(() => {}, 20000)', 'ticker-wake'], { stdio: 'ignore' });
+    // The first contender is a live process named ticker-wake (liveness is judged from /proc cmdline), handed out only
+    // once /proc recognizes it (#4297); the nested contender's own pid can never be the holder's (NOT_A_PID).
+    const first = await startLockHolder('ticker-wake', launch);
     try {
       let nested = '';
-      const release = acquireLock(stateDir, first.pid!, {
+      let atDecision: HolderSnapshot | undefined;
+      const release = acquireLock(stateDir, first.pid, {
         beforeUnlink: () => {
-          try { acquireLock(stateDir, process.pid + 1); nested = 'GOT'; } catch (e) { nested = (e as Error).message; }
+          atDecision = snapshotOf(first.pid);
+          try { acquireLock(stateDir, NOT_A_PID); nested = 'GOT'; } catch (e) { nested = (e as Error).message; }
         },
       });
-      expect(nested).toContain('taking over');
+      expect(nested, `takeover owner at the nested decision: ${JSON.stringify(atDecision)}`).toContain('taking over');
       expect(readFileSync(join(stateDir, 'lock'), 'utf8')).toBe(String(first.pid));
       release();
       expect(existsSync(join(stateDir, 'lock.takeover'))).toBe(false);
-    } finally { first.kill(); }
+    } finally { await first.stop(); }
+  }
+
+  it('stale-lock takeover race: a second contender during the takeover is refused, exactly one proceeds', () => takeoverRace());
+
+  it('stale-lock takeover race with a holder whose identity appears after spawn returns: the nested contender is told "taking over" (#4297)',
+    () => takeoverRace(spawnLateIdentity));
+
+  it('the holder fixture refuses a holder that runs but is not recognizable, and kills it (#4297)', async () => {
+    const err = await startLockHolder('ticker-wake', () => spawn('node', ['-e', "process.stdout.write('ready\\n'); setTimeout(() => {}, 20000)", 'some-other-tool'],
+      { stdio: ['ignore', 'pipe', 'ignore'] })).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('not recognizable as ticker-wake');
+    const pid = holderPid(err);
+    expect(pid).toBeGreaterThan(0);
+    for (let i = 0; i < 50 && snapshotOf(pid).alive; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(snapshotOf(pid).alive).toBe(false); // not leaked
+  });
+
+  // A holder that survives SIGTERM for a while, as a real daemon draining its work does. Without the ready-path stop()
+  // awaiting the exit, the old pin saw the holder dead only by luck of timing (7 of 15 runs failed once the await was
+  // removed); with a 300 ms exit delay the missing await is caught every time.
+  const slowToExit = (ready: boolean): string =>
+    `process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); ${ready ? "process.stdout.write('ready\\n'); " : ''}setTimeout(() => {}, 20000)`;
+
+  it('the holder fixture kills a holder that never reports ready, with the ready diagnostic, and waits for it to exit', async () => {
+    const t0 = Date.now();
+    const err = await startLockHolder('ticker-wake', () => spawn('node', ['-e', slowToExit(false), 'ticker-wake'],
+      { stdio: ['ignore', 'pipe', 'ignore'] }), 600).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('holder never reported ready');
+    expect(Date.now() - t0, 'the injected 600 ms ready timeout is used, not the 3 s default').toBeLessThan(2_000);
+    expect(holderPid(err)).toBeGreaterThan(0);
+    // stop() awaited the exit (the holder takes ~300 ms to leave after SIGTERM): killed, not leaked, no polling needed
+    expect(snapshotOf(holderPid(err)).alive).toBe(false);
+  });
+
+  it('the ready timeout is the injected value: a holder that reports ready after 400 ms passes a 2 s timeout and fails a 150 ms one', async () => {
+    const late = (): ChildProcess => spawn('node', ['-e', "setTimeout(() => process.stdout.write('ready\\n'), 400); setTimeout(() => {}, 20000)", 'ticker-wake'],
+      { stdio: ['ignore', 'pipe', 'ignore'] });
+    const ok = await startLockHolder('ticker-wake', late, 2_000);
+    await ok.stop();
+    const t0 = Date.now();
+    const err = await startLockHolder('ticker-wake', late, 150).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('holder never reported ready');
+    expect(Date.now() - t0).toBeLessThan(1_500);
+  });
+
+  it('stop() escalates to SIGKILL when the holder ignores SIGTERM past the stop bound', async () => {
+    const stubborn = (): ChildProcess => spawn('node', ['-e', "process.on('SIGTERM', () => {}); process.stdout.write('ready\\n'); setTimeout(() => {}, 20000)", 'ticker-wake'],
+      { stdio: ['ignore', 'pipe', 'ignore'] });
+    const h = await startLockHolder('ticker-wake', stubborn, 3_000, 300);
+    const t0 = Date.now();
+    await h.stop();
+    expect(snapshotOf(h.pid).alive, 'killed by SIGKILL after the bound').toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2_000);
+  });
+
+  it('the holder fixture fails fast with a contract message when the launcher does not pipe stdout, and kills the holder', async () => {
+    let pid: number | undefined;
+    const err = await startLockHolder('ticker-wake', () => {
+      const c = spawn('node', ['-e', 'setTimeout(() => {}, 20000)', 'ticker-wake'], { stdio: ['ignore', 'ignore', 'ignore'] });
+      pid = c.pid;
+      return c;
+    }).then(() => null, (e: Error) => e);
+    expect(err?.message).toContain('must pipe stdout');
+    expect(pid).toBeGreaterThan(0);
+    expect(snapshotOf(pid!).alive, 'the holder behind a broken launcher is killed, not leaked').toBe(false);
+  });
+
+  it('a holder that fails to spawn rejects with the spawn error and stop() does not wait out its bound', async () => {
+    const t0 = Date.now();
+    const err = await startLockHolder('ticker-wake', () => spawn('/nonexistent/ticker-wake-holder', [], { stdio: ['ignore', 'pipe', 'ignore'] }),
+      3_000, 1_500).then(() => null, (e: Error) => e);
+    expect((err as NodeJS.ErrnoException | null)?.code).toBe('ENOENT');
+    expect(Date.now() - t0, 'spawn failure emits error and never exit; stop() must settle on error too').toBeLessThan(1_000);
   });
 
   it('stale-lock takeover never unlinks a live replacement owner that arrived after the stale judgment', async () => {
     const stateDir = join(dir, 'ticker-wake');
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(join(stateDir, 'lock'), '999999999');
-    const holder = spawn('node', ['-e', 'setTimeout(() => {}, 20000)', 'ticker-wake'], { stdio: 'ignore' });
+    const holder = await startLockHolder('ticker-wake'); // recognizable before the replacement arrives (#4297)
     try {
       expect(() => acquireLock(stateDir, process.pid, {
         afterJudgedStale: () => { writeFileSync(join(stateDir, 'lock'), String(holder.pid)); }, // replacement arrives
       })).toThrow('holds');
       expect(readFileSync(join(stateDir, 'lock'), 'utf8')).toBe(String(holder.pid)); // left intact
       expect(existsSync(join(stateDir, 'lock.takeover'))).toBe(false);
-    } finally { holder.kill(); }
+    } finally { await holder.stop(); }
   });
 
   it('a takeover file left behind by a dead process fails closed for operator cleanup, and is not removed', async () => {
@@ -1059,6 +1343,11 @@ describe('GraphQL contract with the server SDL (#2102 / R63)', () => {
   it('the dueWakes query validates and asks for the timing fields the loop consumes', async () => {
     expect(validate(schema, parse(QUERY)).map((e) => e.message)).toEqual([]);
     for (const f of ['anchorAt', 'deliverAfter', 'busyDeadline']) expect(QUERY).toContain(f);
+  });
+  it('#2754: the dueWakes query selects the server tick line and each reason\'s action state, and validates', async () => {
+    expect(validate(schema, parse(QUERY)).map((e) => e.message)).toEqual([]);
+    expect(QUERY).toContain('tickText');
+    expect(QUERY).toMatch(/action\s*\{\s*state\s*\}/);
   });
   it('the acknowledgeWakes mutation validates', async () => {
     expect(validate(schema, parse(ACK)).map((e) => e.message)).toEqual([]);
@@ -1121,6 +1410,21 @@ describe('diagnostics never carry a proof, typed text or a server message (P2-2)
     expect(everything).not.toContain(TEXT_SENTINEL);
   };
 
+  it('#2754: a tick line holding a sentinel reaches the typed text and never the log or the receipt', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']), [], undefined, `tick coordinator-tick: run hrn:node:hadronmemory.com:x:${TEXT_SENTINEL}`)];
+    await go();
+    expect(f.sent[0]).toContain(TEXT_SENTINEL);
+    clean();
+  });
+
+  it('#2754: an untypeable tick line holding a sentinel is dropped, and the sentinel never reaches the log, the receipt or the terminal', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']), [], undefined, `tick coordinator-tick: ${TEXT_SENTINEL}\u0007`)];
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).not.toContain(TEXT_SENTINEL);
+    clean();
+  });
+
   it('a failed ack logs its server error CODE but not the server message', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
     f.ackReply = () => ({ errors: [{ message: `stale ${PROOF_SENTINEL} ${TEXT_SENTINEL}`, extensions: { code: 'WAKE_PROOF_STALE' } }] });
@@ -1132,7 +1436,7 @@ describe('diagnostics never carry a proof, typed text or a server message (P2-2)
   it('an unparsable hadron reply does not log its stderr', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
     const run = f.run;
-    f.run = (argv) => (argv[0] === 'hadron' && String(argv[2]).includes('acknowledgeWakes')
+    f.run = (argv) => (argv[0] === 'amalit' && String(argv[2]).includes('acknowledgeWakes')
       ? { code: 1, stdout: 'not json', stderr: `boom ${PROOF_SENTINEL} ${TEXT_SENTINEL}` }
       : run(argv));
     await go();
@@ -1369,7 +1673,7 @@ describe('#2138 experiment: a pass must fit inside one cadence', () => {
       return { data: { acknowledgeWakes: { acknowledged: 1, unchanged: 0 } } };
     };
     const acks: string[] = [];
-    const run: Runner = (argv) => { if (argv[0] === 'hadron' && argv[2].includes('acknowledgeWakes')) acks.push(JSON.parse(argv[argv.indexOf('-F') + 1].slice(2))[0]); return f.run(argv); };
+    const run: Runner = (argv) => { if (argv[0] === 'amalit' && argv[2].includes('acknowledgeWakes')) acks.push(JSON.parse(argv[argv.indexOf('-F') + 1].slice(2))[0]); return f.run(argv); };
     await pass(cfg(), run, {}, (l) => lines.push(l));
     expect(f.sent).toHaveLength(1);
     expect(acks).toHaveLength(2);
@@ -1746,6 +2050,31 @@ describe('#2138: a stranded draft is detected and listed for a person, never sub
     noInput();
     expect(log()).toMatch(/stranded draft, 60s \(not recorded: \w+\); .*needs a person/);
     expect(receipt().strandedAt).toBeUndefined();
+  });
+
+  describe('#2746 the hold file names a mature stranded draft', () => {
+    const holdsPath = () => join(dir, 'ticker-wake', 'holds.log');
+    const lastHold = () => readFileSync(holdsPath(), 'utf8').split('\n').filter(Boolean).at(-1) ?? '';
+
+    it('before 60 s, at first detection, on a later pass and when not recorded, the file says stranded-draft', async () => {
+      await stranded();
+      await go(at(T0 + 30_000));
+      expect(lastHold()).toMatch(/ Ada w-ada stranded-draft$/);
+      await go(at(T0 + 61_000)); // first detection: `stranded draft, 61s; ... needs a person`
+      expect(log()).toContain('stranded draft, 61s');
+      expect(lastHold()).toMatch(/ Ada w-ada stranded-draft$/);
+      await go(at(T0 + 180_000)); // later pass: `(first seen ...)`
+      expect(log()).toContain('first seen');
+      expect(lastHold()).toMatch(/ Ada w-ada stranded-draft$/);
+    });
+
+    it('a draft whose strandedAt cannot be recorded is still stranded-draft in the file', async () => {
+      await stranded();
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`);
+      try { await go(at(T0 + 60_000)); } finally { rmSync(`${receiptsFile()}.${process.pid}.tmp`, { recursive: true, force: true }); }
+      expect(log()).toMatch(/not recorded/);
+      expect(lastHold()).toMatch(/ Ada w-ada stranded-draft$/);
+    });
   });
 
   it('dry run is a no-op', async () => {
@@ -2139,9 +2468,9 @@ describe('#2138: the roster comes from the ticker\'s subscribers and this host\'
 });
 
 describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and named; END_SESSION is left alone', () => {
-  const PROBE = '`hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
-  const FULL = '`hadron team chat read --mentions-me --since C --all`';
-  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `hadron team chat mark-read --through H` with the H that read printed";
+  const PROBE = '`amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
+  const FULL = '`amalit team chat read --mentions-me --since C --all`';
+  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `amalit team chat mark-read --through H` with the H that read printed";
   const CHECK = `run ${PROBE}, then ${FULL} and act on the tagged messages it returns; ${MARK}`;
   /** An alarm on task `t` as agentTeamEvents returns it. */
   const alarm = (t: string, id = `e-${t}`, type = 'stall.not-started', acknowledgedAt: string | null = null) => ({ id, type, acknowledgedAt });
@@ -2153,8 +2482,8 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM', 'a1', 1)], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`hadron team task get t1\`), `
-      + 'then acknowledge its alarm with `hadron team alarm ack a1` (this message is not an acknowledgement). No unfiltered chat catch-up.',
+      `Amalit task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`amalit team task get t1\`), `
+      + 'then acknowledge its alarm with `amalit team alarm ack a1` (this message is not an acknowledgement). No unfiltered chat catch-up.',
     ]);
     expect(f.alarmQueries).toEqual(['hrn:app:test:team t1']);
     expect(f.acked).toEqual([p]);
@@ -2166,7 +2495,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('c1', 'CHILD_FINISHED')], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`hadron team task get c1\`). No unfiltered chat catch-up.`,
+      `Amalit task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`amalit team task get c1\`). No unfiltered chat catch-up.`,
     ]);
     expect(f.alarmQueries).toEqual([]);
     expect(f.acked).toEqual([p]);
@@ -2179,15 +2508,15 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     await go();
     expect(f.sent).toHaveLength(1);
     const t = f.sent[0];
-    expect(t).toMatch(/^Hadron task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
-    for (const c of ['`hadron team task get t1`', '`hadron team alarm ack a2`', '`hadron team task get c3`', 'hadron team chat mark-read --through H']) expect(t).toContain(c);
+    expect(t).toMatch(/^Amalit task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
+    for (const c of ['`amalit team task get t1`', '`amalit team alarm ack a2`', '`amalit team task get c3`', 'amalit team chat mark-read --through H']) expect(t).toContain(c);
     expect(t).not.toContain('\n');
     expect(f.acked).toEqual([p]);
   });
 
   it('nudgeText keeps the assignment-only text unchanged', () => {
     expect(nudgeText(['coordinator-tick'], [{ id: 't1', event: 'ASSIGNED' }])).toBe(nudgeText(['coordinator-tick'], ['t1']));
-    expect(nudgeText([], ['t1'])).toMatch(/^Hadron task assigned \(t1\): /);
+    expect(nudgeText([], ['t1'])).toMatch(/^Amalit task assigned \(t1\): /);
   });
 
   it.each([
@@ -2213,7 +2542,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [TICK, task('t1', 'ALARM', 'new201')], proof(['T:1'], 'x', [taskEntry('t1', 'new201')]))];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]).toContain('`hadron team alarm ack new201`');
+    expect(f.sent[0]).toContain('`amalit team alarm ack new201`');
     expect(f.alarmQueries).toHaveLength(2);
     expect(f.acked).toHaveLength(1);
   });
@@ -2232,7 +2561,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.alarms = { t1: [...Array.from({ length: 200 }, (_, i) => alarm('t1', `old${i}`)), alarm('t1', 'new201')] };
     const run = f.run;
     let n = 0;
-    f.run = (argv) => (argv[0] === 'hadron' && argv[2]?.includes('agentTeamEvents(') && ++n === 2
+    f.run = (argv) => (argv[0] === 'amalit' && argv[2]?.includes('agentTeamEvents(') && ++n === 2
       ? { code: 0, stdout: JSON.stringify({ errors: [{ message: 'x', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] }), stderr: '' } : run(argv));
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM', 'new201')], proof([], 'x', [taskEntry('t1', 'new201')]))];
     await go();
@@ -2266,7 +2595,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM')], proof([], 'x', [taskEntry('t1')]))];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(calls.filter((a) => a[0] === 'hadron' && /mutation/.test(a[2] ?? '')).map((a) => a[2])).toEqual([ACK]);
+    expect(calls.filter((a) => a[0] === 'amalit' && /mutation/.test(a[2] ?? '')).map((a) => a[2])).toEqual([ACK]);
   });
 
   describe('an ambiguous alarm or child send resolves on the channel check alone (its receiver need not be the assignee)', () => {
@@ -2338,6 +2667,16 @@ describe('#2138 — fresh ticks after two unreconciled cadences', () => {
     expect(f.acked).toEqual([]);
     await go(at(T0 + 1_200_001));
     expect(f.sent).toHaveLength(2); // restart/re-offer is not another fresh request
+  });
+  it('#2746: a hold logged earlier in a delivery is cleared when the same delivery then succeeds', async () => {
+    await stuck();
+    const holdsPath = join(dir, 'ticker-wake', 'holds.log');
+    expect(readFileSync(holdsPath, 'utf8').trim().split('\n')).toHaveLength(1); // pass one: send accepted but unconfirmed
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await go(at(T0 + 1_200_000));
+    expect(f.acked).toHaveLength(1);
+    expect(log()).toContain('earlier request still unreconciled'); // a hold line was logged before the fresh request succeeded
+    expect(readFileSync(holdsPath, 'utf8').trim().split('\n')).toHaveLength(1); // pass two delivered: no new hold line
   });
   it('a confirmed replacement acks only its newer proof; the old entry survives the ack', async () => {
     await stuck();
@@ -2485,6 +2824,36 @@ describe('#2275 dead-receiver replacement', () => {
     await go();
     expect(f.sent).toHaveLength(1); expect(f.acked).toEqual([]);
     expect(stored()['w-ada'].receiver).toBe('term_a#inc-1');
+  });
+  // #2362: the producer contract for re-handling an incarnation is not established by source or owner evidence, so a listed row
+  // naming the old incarnation under ANY handle keeps the receipt held; only a complete census of known, different identities proves absence.
+  it('holds when the old incarnation is listed under a different handle (alias)', async () => {
+    const prior = seed();
+    f.extraTerminals = [{ handle: 'term_alias', incarnationId: 'inc-old', worktreePath: dir, connected: false, writable: false }];
+    await go();
+    expect(f.sent).toEqual([]); expect(f.retries).toEqual([]); expect(f.acked).toEqual([]);
+    expect(stored()['w-ada']).toEqual(prior);
+  });
+  it('holds a reused handle when the old incarnation is also listed under another handle', async () => {
+    const prior = seed({ ...old(), handle: 'term_a', receiver: 'term_a#inc-old' });
+    f.extraTerminals = [{ handle: 'term_alias', incarnationId: 'inc-old', worktreePath: dir, connected: true, writable: true }];
+    await go();
+    expect(f.sent).toEqual([]); expect(f.acked).toEqual([]);
+    expect(stored()['w-ada']).toEqual(prior);
+  });
+  it('holds when another handle lists a row whose incarnation is unknown', async () => {
+    const prior = seed();
+    f.extraTerminals = [{ handle: 'term_x', worktreePath: dir, connected: true, writable: true }];
+    await go();
+    expect(f.sent).toEqual([]); expect(f.acked).toEqual([]);
+    expect(stored()['w-ada']).toEqual(prior);
+  });
+  it('still replaces when every other listed row has a known, different incarnation (exact absence)', async () => {
+    seed();
+    f.extraTerminals = [{ handle: 'term_x', incarnationId: 'inc-other', worktreePath: dir, connected: true, writable: true }];
+    await go();
+    expect(f.sent).toHaveLength(1); expect(f.acked).toEqual([]);
+    expect(stored()['w-ada']).toMatchObject({ receiver: 'term_a#inc-1' });
   });
   for (const kind of ['failed', 'partial', 'unknown-old', 'unknown-current', 'unknown-row'] as const) {
     it(`holds replacement on ${kind} inventory/identity`, async () => {
@@ -2653,6 +3022,52 @@ describe('#2275 same-receiver never-accepted recovery', () => {
       expect(stored()['w-ada']).toEqual(prior);
     });
   }
+  it('the SAME already-retained entry met on several passes is counted every time but logged ONCE (gate amendment 6413701804)', async () => {
+    resetNeedsPersonSkips();
+    const prior = seed();
+    const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+    writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+    mkdirSync(`${receiptsFile()}.${process.pid}.tmp`); // the send intent cannot be recorded, so every pass meets the same old request
+    for (let n = 0; n < 3; n++) await go(at(T0 + 1_200_000 + n));
+    expect(log().match(/needs-person entry already retained; duplicate skipped/g)).toHaveLength(1);
+    expect(log().match(/send intent could not be recorded/g)).toHaveLength(3);
+    expect(needsPersonSkipTotals()).toEqual({ skipped: 3, entries: 1 });
+    expect(archived()).toHaveLength(1);
+    resetNeedsPersonSkips();
+  });
+  describe('the run-end skip total is per RUN, from the run\'s own passes', () => {
+    const runLoop = (passes: number) => main(['loop', '--interval', '10'], {
+      load: cfg, run: f.run, log: (l: string) => lines.push(l), sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: passes,
+    });
+    it('three passes meeting the same retained entry: one entry line, one total line (3 across 1 entry), lock released', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`); // the send intent cannot be recorded, so every pass meets the same old request
+      expect(await runLoop(3)).toBe(0);
+      expect(log().match(/needs-person entry already retained; duplicate skipped/g)).toHaveLength(1);
+      expect(log().match(/needs-person duplicates skipped this run: 3 across 1 entry/g)).toHaveLength(1);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
+    it('a count left over from before the run (or from an earlier run in this process) never shows in its summary', async () => {
+      const np: Record<string, any> = {};
+      const e = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'h#1', at: 1, detail: 'd', text: 't', handle: 'h' };
+      mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+      for (let i = 0; i < 3; i++) retainNeedsPerson(join(dir, 'ticker-wake'), np, e, 'w-ada', 'h#1', 1);
+      expect(needsPersonSkipTotals().skipped).toBe(2);
+      expect(await runLoop(2)).toBe(0);
+      expect(log()).not.toContain('duplicates skipped this run');
+    });
+    it('a log that throws at the end of the run cannot leak the lock', async () => {
+      const prior = seed();
+      const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId]);
+      writeFileSync(join(dir, 'ticker-wake', 'needs-person.json'), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+      mkdirSync(`${receiptsFile()}.${process.pid}.tmp`);
+      const log2 = (l: string) => { if (l.includes('duplicates skipped this run')) throw new Error('log down'); lines.push(l); };
+      expect(await main(['loop', '--interval', '10'], { load: cfg, run: f.run, log: log2, sleep: async () => {}, now: () => T0 + 1_200_000, maxPasses: 2 })).toBe(0);
+      expect(existsSync(join(dir, 'ticker-wake', 'lock'))).toBe(false);
+    });
+  });
   for (const fault of ['archive', 'intent', 'after send'] as const) {
     it(`keeps durable old ambiguity and unrelated receipts on ${fault} persistence failure`, async () => {
       const prior = seed();
@@ -2676,4 +3091,1437 @@ describe('#2275 same-receiver never-accepted recovery', () => {
       }
     });
   }
+});
+
+describe('#2613 — the open-task line on every ticker-wake form', () => {
+  const open = (worker: string, n: number, status = 'STARTED') =>
+    Array.from({ length: n }, (_, i) => ({ id: `o${i}`, status, assignee: { kind: 'WORKER', id: worker } }));
+  const LINE = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
+
+  it('appends the line after the existing bytes on the team-tick, assignment, alarm and finished-child forms', () => {
+    expect(nudgeText(['team-tick'], [], LINE(2))).toBe(nudgeText(['team-tick'], []) + LINE(2));
+    expect(nudgeText([], ['t1'], LINE(2))).toBe(nudgeText([], ['t1']) + LINE(2));
+    const forms: Array<Array<{ id: string; event: 'ALARM' | 'CHILD_FINISHED'; eventId?: string; rule?: string }>> = [
+      [{ id: 't9', event: 'ALARM', eventId: 'e9', rule: 'STALL_NOT_STARTED' }], [{ id: 'c1', event: 'CHILD_FINISHED' }],
+    ];
+    for (const tasks of forms) expect(nudgeText(['team-tick'], tasks as any, LINE(2))).toBe(nudgeText(['team-tick'], tasks as any) + LINE(2));
+    expect(nudgeText(['coordinator-tick'], [], LINE(1))).toBe(nudgeText(['coordinator-tick'], []) + LINE(1));
+  });
+
+  it('delivers a tick wake carrying the line, read for THIS worker in the wake App', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 4);
+    f.openTasks['w-other'] = open('w-other', 9); // another worker's tasks are never read for Ada
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], [], LINE(4)));
+    expect(f.openTaskReads).toEqual([['hrn:app:test:team', 'w-ada', '0']]);
+  });
+
+  it('delivers an assignment wake carrying the line', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [task('t7')], proof([], 'b', [taskEntry('t7')]))];
+    f.openTasks['w-ada'] = open('w-ada', 1, 'PENDING');
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toBe(nudgeText([], ['t7'], LINE(1)));
+  });
+
+  it('zero open tasks leaves the wake byte-identical to today', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    await go();
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], []));
+  });
+
+  it('a refused count read still delivers the wake, with no count claim and no "none"', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasksError = true;
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], []));
+    expect(f.sent[0]).not.toMatch(/open task|You have \d/);
+  });
+
+  it('a refused count read logs ONE closed-reason line with the worker name and nothing the read returned (#2630)', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasksError = true;
+    await go();
+    const diag = lines.filter((l) => l.includes('open-task count unknown'));
+    expect(diag).toHaveLength(1);
+    expect(diag[0]).toMatch(/Ada: open-task count unknown \(refused\); the wake goes without the line$/);
+    expect(lines.join('\n')).not.toMatch(/tasks down|INTERNAL_SERVER_ERROR/);
+    expect(f.sent).toHaveLength(1); // fail-open
+  });
+
+  it('a count or a zero logs no diagnostic (#2630)', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 2);
+    await go();
+    expect(lines.filter((l) => l.includes('open-task count unknown'))).toEqual([]);
+  });
+
+  it('an empty result (the read answered, zero rows): no diagnostic, no open-task clause, the plain wake still delivers (#2641)', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = [];
+    await go();
+    expect(f.openTaskReads).toEqual([['hrn:app:test:team', 'w-ada', '0']]); // the read ran and answered empty
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], []));
+    expect(f.sent[0]).not.toMatch(/open task|You have \d/);
+    expect(lines.filter((l) => l.includes('open-task count unknown'))).toEqual([]);
+  });
+
+  it('a row that is not open or not this worker makes the count unknown; the wake is plain', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = [...open('w-ada', 2), { id: 'x', status: 'CANCELLED', assignee: { kind: 'WORKER', id: 'w-ada' } }];
+    await go();
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], []));
+  });
+
+  it('pages: 201 open tasks read as 201', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 201);
+    await go();
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], [], LINE(201)));
+    expect(f.openTaskReads.map((r) => r[2])).toEqual(['0', '200']);
+  });
+
+  it('a dry run reads nothing and sends nothing', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 2);
+    await go({ dry: true });
+    expect(f.sent).toEqual([]);
+    expect(f.openTaskReads).toEqual([]);
+  });
+
+  it('reads the count BEFORE the final screen proofs, never between the last gate and the send (LOCAL P2-1)', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 2);
+    await go();
+    expect(f.sent).toHaveLength(1);
+    const count = f.order.indexOf('count');
+    expect(count).toBeGreaterThan(-1);
+    expect(f.order.lastIndexOf('read')).toBeGreaterThan(count);
+    expect(f.order.indexOf('send')).toBeGreaterThan(f.order.lastIndexOf('read'));
+    expect(f.order.slice(count + 1, f.order.indexOf('send')).includes('count')).toBe(false);
+  });
+
+  it("the count shares the pass deadline: a read that ends past the pass end adds no line, and the wake is still sent plain", async () => {
+    const base = Date.now();
+    let t = 0;
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 2);
+    f.onCount = () => { t += 3_000; }; // the read itself takes 3 s; the pass has 2 s left
+    await pass(cfg(), f.run, { now: () => base + t, budgetMs: 2_000 }, (l) => lines.push(l));
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], []));
+  });
+
+  it('inside the pass deadline the same read still counts', async () => {
+    const base = Date.now();
+    let t = 0;
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'a'))];
+    f.openTasks['w-ada'] = open('w-ada', 2);
+    f.onCount = () => { t += 100; };
+    await pass(cfg(), f.run, { now: () => base + t, budgetMs: 2_000 }, (l) => lines.push(l));
+    expect(f.sent[0]).toBe(nudgeText(['coordinator-tick'], [], LINE(2)));
+  });
+});
+
+describe('#2754 — the server tick line', () => {
+  const stored = () => JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+  const OPEN = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
+  const FORMS = [
+    'tick team-tick: run hrn:node:hadronmemory.com:x-system:tasks:on-team-tick',
+    'tick eden-queue-tick: same task as above',
+    'tick team-tick: no task is mapped for tick.team',
+    'tick team-tick: no task found at x-system:tasks:on-team-tick for tick.team',
+    'tick team-tick: routine tick, read your tagged messages and act on what is yours; if you have a task for tick.team, resolve it yourself',
+  ];
+  const TEAM = { kind: 'TICK', ticker: { id: 'V', name: 'team-tick' } };
+  const mapped = (t: any, state: string) => ({ ...t, action: { state } });
+
+  it('2. a due TICK wake sends the server line first, then one space, then today\'s nudge', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, FORMS[0])];
+    await go();
+    expect(f.sent).toEqual([`${FORMS[0]} ${nudgeText(['team-tick'], [])}`]);
+  });
+
+  // #4999: the receiver set does not change: a due worker with no open task still gets the routine tick, whose text no longer presumes one.
+  it('a task-less due worker still receives the fallthrough tick line and the nudge (#4999)', async () => {
+    f.openTasks = {};
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, FORMS[4])];
+    await go();
+    expect(f.sent).toEqual([`${FORMS[4]} ${nudgeText(['team-tick'], [])}`]);
+    expect(f.sent[0]).not.toContain('resolve your task');
+  });
+
+  for (const form of FORMS) {
+    it(`3. types the line byte for byte: ${form.slice(0, 40)}`, async () => {
+      f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, form)];
+      await go();
+      expect(f.sent[0].startsWith(form + ' Amalit ticker wake (team-tick)')).toBe(true);
+      expect(f.sent[0]).not.toContain('\n');
+    });
+  }
+
+  it('3. does not trim, re-case or re-space the line (double spaces and edge spaces survive)', async () => {
+    const odd = ' tick team-tick:  run  hrn:node:hadronmemory.com:x:y ';
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, odd)];
+    await go();
+    expect(f.sent[0]).toBe(`${odd} ${nudgeText(['team-tick'], [])}`);
+  });
+
+  it('4. a null tick line, and a reply with no tickText field at all, send today\'s text', async () => {
+    for (const tickText of [null, undefined]) {
+      f.sent.length = 0; f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1'], String(tickText)), [], undefined, tickText)];
+      rmSync(join(dir, 'ticker-wake'), { recursive: true, force: true });
+      await go();
+      expect(f.sent).toEqual([nudgeText(['team-tick'], [])]);
+    }
+  });
+
+  it('5. a TICK + ASSIGNED wake starts with the line, then the assignment text; a TASK-only wake is unchanged', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TEAM, task('t7')], proof(['V:1'], 'a', [taskEntry('t7')]), [], undefined, FORMS[0])];
+    await go();
+    expect(f.sent).toEqual([`${FORMS[0]} ${nudgeText(['team-tick'], ['t7'])}`]);
+    f.sent.length = 0; rmSync(join(dir, 'ticker-wake'), { recursive: true, force: true });
+    f.wakes = [wake('w-ada', 'Ada', [task('t8')], proof([], 'b', [taskEntry('t8')]), [], undefined, null)];
+    await go();
+    expect(f.sent).toEqual([nudgeText([], ['t8'])]);
+  });
+
+  it('6. a displaced request is the line, then the fresh-request prefix, then the nudge', async () => {
+    const T0 = Date.UTC(2026, 9, 24, 0);
+    const prior = { state: 'ambiguous', coverage: ['V:1'], receiver: 'term_a#inc-1', at: T0, detail: 'failed with a request identity',
+      text: 'original', handle: 'term_a', requestId: 'failed-request', checkedBefore: null };
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-ada': prior }));
+    const timing = { anchorAt: iso(T0 - 600_000), deliverAfter: iso(T0 - 300_000), busyDeadline: iso(T0 + 3_600_000) };
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:3'], T0 + 1_200_000), [], timing, FORMS[0])];
+    f.retryReply = () => JSON.stringify({ ok: false, error: { code: 'transport' }, requestId: 'failed-request' });
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
+    await go({ now: () => T0 + 1_200_000 });
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].startsWith(`${FORMS[0]} Fresh tick request at `)).toBe(true);
+  });
+
+  const BAD: Array<[string, string]> = [
+    ['a C0 control character', 'tick team-tick: run x\u0007y'],
+    ['a C1 control character', 'tick team-tick: run x\u0085y'],
+    ['a tab', 'tick team-tick:\trun x'],
+    ['a line break', 'tick team-tick: run x\ntick u: y'],
+    ['a carriage return', 'tick team-tick: run x\ry'],
+    ['U+2028', 'tick team-tick: run x\u2028y'],
+    ['U+2029', 'tick team-tick: run x\u2029y'],
+    ['an empty string', ''],
+    ['a non-string', 42 as any],
+    ['over the length cap', 'tick team-tick: ' + 'x'.repeat(5000)],
+  ];
+  for (const [why, bad] of BAD) {
+    it(`7. a tick line holding ${why} is dropped: today's text goes out, one closed-reason log line, no text in the log or receipt`, async () => {
+      f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, bad)];
+      await go();
+      expect(f.sent).toEqual([nudgeText(['team-tick'], [])]);
+      if (bad === '' || typeof bad !== 'string') return;
+      expect(log().split('\n').filter((l) => l.includes('tick line not typeable'))).toHaveLength(1);
+      expect(log()).toMatch(/Ada: .*tick line not typeable/);
+      expect(log()).not.toContain('x\u0007y');
+      expect(log()).not.toContain('tick team-tick');
+      expect(readFileSync(receiptsFile(), 'utf8')).not.toContain('tick team-tick: ');
+    });
+  }
+
+  it('8. a coordinator-tick whose action is MAPPED no longer gets the hard-coded base-tick sentence, and still gets the tagged check', async () => {
+    const line = 'tick coordinator-tick: run hrn:node:hadronmemory.com:coordinator-system:tasks:on-base-tick';
+    f.wakes = [wake('w-ada', 'Ada', [mapped(TICK, 'MAPPED')], proof(['T:1']), [], undefined, line)];
+    await go();
+    expect(f.sent).toHaveLength(1);
+    const rest = f.sent[0].replace(line + ' ', '');
+    expect(rest).not.toContain('coordinator-system:tasks:on-base-tick');
+    expect(rest).not.toContain('run your base tick');
+    expect(rest).toBe(nudgeText(['coordinator-tick'], [], '', new Set(['coordinator-tick'])));
+    expect(rest).toContain('amalit team chat read --mentions-me --limit 1');
+  });
+
+  for (const action of [null, undefined, { state: 'UNMAPPED' }, { state: 'UNRESOLVED' }, { state: 'WITHHELD' }]) {
+    it(`9. a coordinator-tick with action ${JSON.stringify(action)} keeps today's base-tick sentence`, async () => {
+      f.wakes = [wake('w-ada', 'Ada', [{ ...TICK, ...(action === undefined ? {} : { action }) }], proof(['T:1']), [], undefined, 'tick coordinator-tick: routine tick, read your tagged messages and act on what is yours; if you have a task for tick.coordinator, resolve it yourself')];
+      await go();
+      expect(f.sent[0]).toContain('run your base tick (coordinator-system:tasks:on-base-tick)');
+    });
+  }
+
+  const BEL = String.fromCharCode(7); // a real control character, built explicitly so no diff view can show it as text
+  for (const [why, tickText] of [['null', null], ['absent', undefined], ['untypeable', `tick coordinator-tick: run x${BEL}y`]] as const) {
+    it(`8b. a MAPPED coordinator-tick whose tick line is ${why} keeps the base-tick sentence (the task is named nowhere else)`, async () => {
+      f.wakes = [wake('w-ada', 'Ada', [mapped(TICK, 'MAPPED')], proof(['T:1']), [], undefined, tickText)];
+      await go();
+      expect(f.sent).toHaveLength(1);
+      expect(f.sent[0]).toContain('run your base tick (coordinator-system:tasks:on-base-tick)');
+    });
+  }
+
+  it('9. only the coordinator-tick\'s own state counts: WITHHELD coordinator-tick with a MAPPED team-tick keeps the base-tick sentence', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [mapped(TICK, 'WITHHELD'), mapped(TEAM, 'MAPPED')], proof(['T:1', 'V:1']), [], undefined, FORMS[0])];
+    await go();
+    expect(f.sent[0]).toContain('run your base tick (coordinator-system:tasks:on-base-tick)');
+  });
+
+  it('10. coverage keys and the ack proof are identical with and without tickText and action', async () => {
+    const p = proof(['T:1', 'V:1'], 'same');
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY); // accepted but unconfirmed: the receipt (and its coverage) stays on disk
+    f.wakes = [wake('w-ada', 'Ada', [TICK, TEAM], p)];
+    await go();
+    const plain = { coverage: stored()['w-ada'].coverage, acked: [...f.acked] };
+    f.sent.length = 0; f.acked.length = 0; rmSync(join(dir, 'ticker-wake'), { recursive: true, force: true });
+    f.wakes = [wake('w-ada', 'Ada', [mapped(TICK, 'MAPPED'), mapped(TEAM, 'WITHHELD')], p, [], undefined, FORMS[0])];
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect({ coverage: stored()['w-ada'].coverage, acked: [...f.acked] }).toEqual(plain);
+  });
+
+  it('11. a covered tick T and a new tick U: the header names only U, and the typed line is the server\'s whole line', async () => {
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-ada': { state: 'sent', coverage: ['T:1'], receiver: 'term_a#inc-1', at: Date.now() - 60_000, text: 'earlier', handle: 'term_a' } }));
+    const whole = `${FORMS[0]} · ${FORMS[1]}`;
+    f.wakes = [wake('w-ada', 'Ada', [TICK, TICK2], proof(['T:1', 'U:1'], 'c'), [], undefined, whole)];
+    await go();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].startsWith(whole + ' Amalit ticker wake (eden-queue-tick)')).toBe(true);
+  });
+
+  it('puts the tick line before the open-task line\'s host text: line, nudge, then the open-task count', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, FORMS[0])];
+    f.openTasks['w-ada'] = Array.from({ length: 2 }, (_, i) => ({ id: `o${i}`, status: 'STARTED', assignee: { kind: 'WORKER', id: 'w-ada' } }));
+    await go();
+    expect(f.sent).toEqual([`${FORMS[0]} ${nudgeText(['team-tick'], [], OPEN(2))}`]);
+  });
+
+  it('a dry pass never types the line', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, FORMS[0])];
+    await go({ dry: true });
+    expect(f.sent).toEqual([]);
+  });
+});
+
+describe('#2746: a readable per-pass hold reason', () => {
+  const holdsFile = () => join(dir, 'ticker-wake', 'holds.log');
+  const holds = () => (existsSync(holdsFile()) ? readFileSync(holdsFile(), 'utf8').split('\n').filter(Boolean) : []);
+  const TEXT_SENTINEL = 'PRIVATE-TICK-TEXT-SENTINEL-2746a1';
+  const PROOF_SENTINEL = 'OPAQUE-PROOF-SENTINEL-2746b2';
+
+  it('a held wake writes one line naming the worker and a closed reason', async () => {
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    expect(f.sent).toEqual([]);
+    const lines = holds();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^\S+ Zed w-other no-receiver-on-host$/);
+  });
+
+  it('each hold site maps to its own closed code', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], 'opaque')];
+    await go();
+    expect(holds()[0]).toMatch(/ Ada w-ada proof-coverage-unreadable$/);
+    rmSync(holdsFile());
+    f.wakes = [wake('w-ada', 'Ada', [TICK, task('t1', 'END_SESSION')], proof(['T:1']))];
+    await go();
+    expect(holds()[0]).toMatch(/ Ada w-ada carries-other-reasons$/);
+  });
+
+  it.each([
+    ['left alone (also carries END_SESSION; the proof would record them delivered unseen)', 'carries-other-reasons'],
+    ['held (no receiver on this host)', 'no-receiver-on-host'],
+    ["held (the proof's tick coverage cannot be read)", 'proof-coverage-unreadable'],
+    ['held (the wake carries no server timing)', 'no-server-timing'],
+    ['held (another send to this terminal is in flight)', 'terminal-send-in-flight'],
+    ['an earlier send is unreconciled for another receiver', 'unreconciled-other-receiver'],
+    ['an earlier send is unreconciled', 'unreconciled-earlier-send'],
+    ['earlier request still unreconciled (x); no delivery evidence yet (y); needs a person', 'unreconciled-earlier-send'],
+    ['our nudge is in the composer', 'stranded-draft'],
+    ['held (the uncovered tick work cannot be identified)', 'uncovered-work-unidentified'],
+    ['held (the alarm cannot be read)', 'alarm-unreadable'],
+    ["held (the alarm's rule is not established)", 'alarm-rule-unestablished'],
+    ['held (the alarm was acknowledged)', 'alarm-acknowledged'],
+    ["held (the worker's check status cannot be read)", 'check-status-unreadable'],
+    ['held (the terminal incarnation changed)', 'terminal-changed'],
+    ['held (the old request could not be retained)', 'state-write-failed'],
+    ['nudged x but the receipt could not be written', 'state-write-failed'],
+    ['send not confirmed', 'send-unconfirmed'],
+    ['could not type; will retry', 'send-failed-will-retry'],
+    ['nudged x; ack FAILED', 'ack-failed'],
+    ['nudged x; acked', 'ok'],
+    ['tick line not typeable', 'info'],
+    ['needs-person retention archived 2 oldest entries to needs-person-evicted.log (cap 20 per worker)', 'info'],
+    ['needs-person retention over the cap (20); the archive line could not be written (EISDIR), so nothing was evicted', 'info'],
+    ['needs-person entry already retained; duplicate skipped, stored evidence kept (further skips of it are counted, not logged)', 'info'],
+    ['needs-person duplicates skipped this run: 5 across 2 entries', 'info'],
+    ['held (something new)', 'other'],
+    ['a line nobody mapped', 'other'],
+  ])('#2746 every log wording maps to its closed code: %s', (body, code) => {
+    expect(holdOf(body)).toBe(code);
+  });
+
+  it('a delivered wake writes no hold line', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
+    await go();
+    expect(f.acked).toHaveLength(1);
+    expect(holds()).toEqual([]);
+  });
+
+  it('an earlier unreconciled send is reported as such, the incident of #2746', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
+    f.sendReply = () => JSON.stringify({ ok: true, result: { send: { accepted: false } } });
+    await go();
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], 'y'))];
+    await go();
+    expect(holds().some((l) => / Ada w-ada (unreconciled-earlier-send|send-unconfirmed)$/.test(l))).toBe(true);
+  });
+
+  it('the file never carries tick text, a proof, or a server message', async () => {
+    f.wakes = [wake('w-other', `Zed`, [TICK], `${PROOF_SENTINEL}.sig`, [], undefined, `tick coordinator-tick: ${TEXT_SENTINEL}`)];
+    await go();
+    f.wakes = [wake('w-ada', 'Ada', [TICK], `${PROOF_SENTINEL}`, [], undefined, `tick coordinator-tick: ${TEXT_SENTINEL}`)];
+    await go();
+    const text = holds().join('\n');
+    expect(text).not.toBe('');
+    expect(text).not.toContain(TEXT_SENTINEL);
+    expect(text).not.toContain(PROOF_SENTINEL);
+  });
+
+  it('a worker name or id outside the plain shape is not written as sent', async () => {
+    f.wakes = [wake('w-x y\nFORGED', 'Bad Name\nFORGED 2026 w-ada ok', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('FORGED');
+    expect(lines[0].split(' ')).toHaveLength(4);
+  });
+
+  // #6288: the file is seeded rather than filled by 230 passes. Those 230 passes took 12 s in CI run 48237299832 (about
+  // 35 ms locally). The cause there was not measured: in the same job, a scatter of this file's one- and two-pass tests
+  // took 100 to 1,100 ms (2 to 3 ms locally) between neighbours that took 1 to 3 ms, so the runner stalled at times. Whether
+  // the 12 s was steady slowness or a few long stalls cannot be told from the log; either way a loop of passes has no
+  // fixed budget there, and these tests need only one pass.
+  const seedHolds = (n: number): string[] => {
+    const lines = Array.from({ length: n }, (_, i) => `2026-01-01T00:00:00.000Z Old${i} w-old${i} other`);
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(holdsFile(), lines.join('\n') + '\n');
+    return lines;
+  };
+  const NEW_HOLD = /^\S+ Zed w-other no-receiver-on-host$/;
+
+  it('the file is capped: it keeps only the newest lines', async () => {
+    const seeded = seedHolds(250);
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded.slice(51));
+    expect(lines[199]).toMatch(NEW_HOLD);
+  });
+
+  it('a full file drops its oldest line for the new one', async () => {
+    const seeded = seedHolds(200);
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded.slice(1));
+    expect(lines[199]).toMatch(NEW_HOLD);
+  });
+
+  it('a file one line under the cap keeps every line', async () => {
+    const seeded = seedHolds(199);
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded);
+    expect(lines[199]).toMatch(NEW_HOLD);
+  });
+
+  it('the file is world-readable, so the orca user can read it', async () => {
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const { statSync } = await import('node:fs');
+    expect(statSync(holdsFile()).mode & 0o444).toBe(0o444);
+  });
+
+  it('--dry writes no hold file', async () => {
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go({ dry: true });
+    expect(existsSync(holdsFile())).toBe(false);
+  });
+
+  it('a failed ack is reported as ack-failed', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
+    f.ackReply = () => ({ errors: [{ message: 'x', extensions: { code: 'WAKE_PROOF_STALE' } }] });
+    await go();
+    expect(holds()).toHaveLength(1);
+    expect(holds()[0]).toMatch(/ Ada w-ada ack-failed$/);
+  });
+
+  it('a wake left past the pass budget is reported as pass-budget-spent', async () => {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
+    await pass(cfg(), f.run, { budgetMs: 0 }, (l) => lines.push(l));
+    expect(f.sent).toEqual([]);
+    expect(holds()[0]).toMatch(/ Ada w-ada pass-budget-spent$/);
+  });
+
+  it('--dry writes nothing even when the state directory exists', async () => {
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go({ dry: true });
+    expect(existsSync(holdsFile())).toBe(false);
+  });
+
+  it('the file is world-readable even under a restrictive umask', async () => {
+    const { statSync } = await import('node:fs');
+    const old = process.umask(0o077);
+    try {
+      f.wakes = [wake('w-other', 'Zed', [TICK])];
+      await go();
+    } finally { process.umask(old); }
+    expect(statSync(holdsFile()).mode & 0o777).toBe(0o644);
+  });
+
+  it('an unwritable hold file is logged and never fails the pass', async () => {
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    mkdirSync(holdsFile());
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    expect(log()).toContain('hold reasons not written');
+  });
+});
+
+
+describe('#2363 — needs-person.json retention', () => {
+  const K = NEEDS_PERSON_CAP_PER_WORKER;
+  const T0 = Date.UTC(2026, 10, 29, 0);
+  let sd: string;
+  beforeEach(() => { sd = mkdtempSync(join(tmpdir(), 'np2363-')); });
+  afterEach(() => { rmSync(sd, { recursive: true, force: true }); });
+  const amb = (id: string, receiver: string, n: number, requestId?: string) => ({
+    state: 'ambiguous' as const, coverage: [`T:${n}`], receiver, at: T0 + n, detail: 'accepted, turn start not confirmed',
+    text: 'secret wake text', handle: 'h', ...(requestId ? { requestId } : {}), workerId: id,
+  });
+  const keyOf = (e: any) => JSON.stringify([e.workerId, e.receiver, e.at, e.requestId ?? null]);
+  const file = () => JSON.parse(readFileSync(join(sd, 'needs-person.json'), 'utf8')) as Record<string, any>;
+  const evicted = () => (existsSync(join(sd, 'needs-person-evicted.log')) ? readFileSync(join(sd, 'needs-person-evicted.log'), 'utf8').split('\n').filter(Boolean) : []);
+  const mk = (): Record<string, any> => ({});
+
+  it('N churn cycles for one worker leave at most K entries and other workers byte-identical', () => {
+    const np = mk();
+    const other = amb('w-bob', 'hb#1', 1);
+    retainNeedsPerson(sd, np, other, 'w-bob', 'hb#1', T0);
+    const bobBefore = JSON.stringify(file()[keyOf(other)]);
+    for (let n = 1; n <= K * 3; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n), 'w-ada', `h${n}#1`, T0 + n);
+    const mine = Object.values(file()).filter((e) => e.workerId === 'w-ada');
+    expect(mine.length).toBeLessThanOrEqual(K);
+    expect(mine.length).toBe(K);
+    expect(JSON.stringify(file()[keyOf(other)])).toBe(bobBefore);
+    expect(Object.keys(file())).toEqual(Object.keys(np));
+    expect(evicted()).toHaveLength(K * 2);
+  });
+
+  it('evicts the oldest first and never the newest or a current-receiver entry', () => {
+    const np = mk();
+    const pinned = amb('w-ada', 'cur#1', 1); // oldest, but the worker's current receiver
+    retainNeedsPerson(sd, np, pinned, 'w-ada', 'cur#1', T0);
+    for (let n = 2; n <= K + 5; n++) retainNeedsPerson(sd, np, amb('w-ada', `old${n}#1`, n), 'w-ada', 'cur#1', T0 + n);
+    const f = file();
+    expect(f[keyOf(pinned)]).toBeDefined();
+    expect(f[keyOf(amb('w-ada', `old${K + 5}#1`, K + 5))]).toBeDefined(); // newest
+    expect(f[keyOf(amb('w-ada', 'old2#1', 2))]).toBeUndefined(); // oldest candidate went first
+    expect(Object.values(f).filter((e) => e.workerId === 'w-ada')).toHaveLength(K);
+  });
+
+  // The one shape where the newest exclusion is load-bearing: current-receiver entries alone reach the cap, and a newer entry for
+  // a different receiver arrives. Without `k !== newest` the newest is the only candidate and is evicted at once.
+  it('never evicts the newest entry when current-receiver entries alone fill the cap and the newest is for another receiver', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const newest = amb('w-ada', 'other#1', K + 1);
+    retainNeedsPerson(sd, np, newest, 'w-ada', 'cur#1', T0 + K + 1);
+    expect(file()[keyOf(newest)]).toBeDefined();
+    expect(Object.values(file())).toHaveLength(K + 1);
+    expect(evicted()).toHaveLength(0);
+  });
+
+  it('holds at max(K, protected) when protected entries alone exceed K', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    expect(Object.values(file())).toHaveLength(K + 4);
+    expect(evicted()).toHaveLength(0);
+  });
+
+  it('writes the archive line (key tuple, worker, receiver; no text) before the entry leaves, and a failed log write keeps the entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K; n++) retainNeedsPerson(sd, np, amb('w-ada', `h${n}#1`, n, `r${n}`), 'w-ada', `h${K}#1`, T0 + n);
+    retainNeedsPerson(sd, np, amb('w-ada', 'hx#1', K + 1, 'rx'), 'w-ada', 'hx#1', T0 + K + 1);
+    const line = JSON.parse(evicted()[0]);
+    expect(line).toMatchObject({ workerId: 'w-ada', receiver: 'h1#1', at: T0 + 1, requestId: 'r1' });
+    expect(evicted()[0]).not.toContain('secret wake text');
+    // A directory where the log should be: the append fails, nothing is evicted, the new entry is still retained.
+    const sd2 = mkdtempSync(join(tmpdir(), 'np2363b-'));
+    try {
+      mkdirSync(join(sd2, 'needs-person-evicted.log'));
+      const np2 = mk();
+      for (let n = 1; n <= K; n++) retainNeedsPerson(sd2, np2, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      expect(retainNeedsPerson(sd2, np2, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1))
+        .toMatchObject({ first: true, evicted: 0, evictionHeld: true, holdCause: expect.stringMatching(/^[A-Z]+$/) });
+      const disk = JSON.parse(readFileSync(join(sd2, 'needs-person.json'), 'utf8'));
+      expect(Object.keys(disk)).toHaveLength(K + 1);
+      expect(disk[keyOf(amb('w-ada', 'h1#1', 1))]).toBeDefined();
+    } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a preloaded over-cap worker is trimmed in ONE call, oldest first, one archive line per entry', () => {
+    const np = mk();
+    for (let n = 1; n <= K + 4; n++) np[keyOf(amb('w-ada', `h${n}#1`, n))] = amb('w-ada', `h${n}#1`, n);
+    const r = retainNeedsPerson(sd, np, amb('w-ada', `h${K + 5}#1`, K + 5), 'w-ada', `h${K + 5}#1`, T0);
+    expect(r).toEqual({ first: true, evicted: 5, evictionHeld: false });
+    expect(evicted().map((l) => JSON.parse(l).at)).toEqual([1, 2, 3, 4, 5].map((n) => T0 + n));
+    expect(Object.values(file())).toHaveLength(K);
+  });
+
+  it('a failed write of needs-person.json throws and puts the in-memory state back (the archive line stays: a duplicate, never a loss)', () => {
+    const sd2 = mkdtempSync(join(tmpdir(), 'np2363c-'));
+    try {
+      const np = mk();
+      for (let n = 1; n <= K; n++) retainNeedsPerson(sd2, np, amb('w-ada', `h${n}#1`, n), 'w-ada', 'zz#1', T0 + n);
+      const snapshot = JSON.stringify(np);
+      rmSync(join(sd2, 'needs-person.json'));
+      mkdirSync(join(sd2, 'needs-person.json'));
+      expect(() => retainNeedsPerson(sd2, np, amb('w-ada', `h${K + 1}#1`, K + 1), 'w-ada', 'zz#1', T0 + K + 1)).toThrow();
+      expect(JSON.stringify(np)).toBe(snapshot);
+      expect(readFileSync(join(sd2, 'needs-person-evicted.log'), 'utf8').split('\n').filter(Boolean)).toHaveLength(1);
+    } finally { rmSync(sd2, { recursive: true, force: true }); }
+  });
+
+  it('a just-retired (oldest) entry archived in the same call leaves an archive line: its identity is never lost', () => {
+    const np = mk();
+    for (let n = 2; n <= K + 1; n++) retainNeedsPerson(sd, np, amb('w-ada', 'cur#1', n), 'w-ada', 'cur#1', T0 + n);
+    const retired = amb('w-ada', 'gone#1', 1);
+    const r = retainNeedsPerson(sd, np, retired, 'w-ada', 'cur#1', T0);
+    expect(r.first).toBe(true);
+    expect(file()[keyOf(retired)]).toBeUndefined();
+    expect(JSON.parse(evicted()[0])).toMatchObject({ workerId: 'w-ada', receiver: 'gone#1', at: T0 + 1 });
+  });
+
+  it('a duplicate of an entry skips, never overwrites stored evidence, and reports not-first', () => {
+    const np = mk();
+    const a = amb('w-ada', 'h#1', 1, 'r1');
+    expect(retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).first).toBe(true);
+    const onDisk = readFileSync(join(sd, 'needs-person.json'), 'utf8');
+    const r = retainNeedsPerson(sd, np, { ...a, detail: 'rewritten' }, 'w-ada', 'h#1', T0 + 9);
+    expect(r.first).toBe(false);
+    expect(readFileSync(join(sd, 'needs-person.json'), 'utf8')).toBe(onDisk);
+    expect(file()[keyOf(a)].detail).toBe('accepted, turn start not confirmed');
+  });
+
+  it('every duplicate skip is COUNTED per entry (1, 2, 3) and distinct entries count apart; a first write counts nothing', () => {
+    resetNeedsPersonSkips();
+    const np = mk();
+    const a = amb('w-ada', 'h#1', 1, 'r1');
+    const b = amb('w-ada', 'h#1', 2, 'r2');
+    expect(retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).skipped).toBeUndefined();
+    expect([1, 2, 3].map(() => retainNeedsPerson(sd, np, a, 'w-ada', 'h#1', T0).skipped)).toEqual([1, 2, 3]);
+    retainNeedsPerson(sd, np, b, 'w-ada', 'h#1', T0);
+    expect(retainNeedsPerson(sd, np, b, 'w-ada', 'h#1', T0).skipped).toBe(1);
+    expect(needsPersonSkipTotals()).toEqual({ skipped: 4, entries: 2 });
+    resetNeedsPersonSkips();
+  });
+});
+
+
+describe('#5579 — the needs-person escalation post', () => {
+  const T0 = Date.UTC(2026, 9, 21, 0);
+  const timing = {anchorAt: iso(T0 - 600_000), deliverAfter: iso(T0 - 300_000), busyDeadline: iso(T0 + 3_600_000)};
+  const at = (ms: number) => ({now: () => ms});
+  const needsPersonFile = () => join(dir, 'ticker-wake', 'needs-person.json');
+  const archived = () => (existsSync(needsPersonFile()) ? Object.values(JSON.parse(readFileSync(needsPersonFile(), 'utf8'))) : []) as any[];
+  /** pass() with the escalation posting directory configured; the head is f.heads. */
+  const goEsc = (opts: { dry?: boolean; now?: () => number; budgetMs?: number } = {}) =>
+    pass({ ...cfg(), tickerEscalation: { postingDir: '/tmp/posting' } }, f.run, { runPost: f.runPost, ...opts }, (l) => lines.push(l));
+  const bodies = () => f.posts.map((p) => p.argv[p.argv.length - 1]);
+  async function stuck() {
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1'], T0), [], timing)];
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
+    f.heads = { 'w-ada': { id: 'w-bruce', name: 'Bruce' } };
+    await goEsc(at(T0));
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:3'], T0 + 1_200_000), [], timing)];
+  }
+  const freshAccepted = () => JSON.stringify({...ACCEPTED_ONLY, result: {send: {accepted: true, prompt: {requestId: 'r2', stages: ['input_accepted']}}}});
+
+  /** Two retired receipts are first-retained in one pass, one per delivery lane. */
+  const twoRetained = () => {
+    const roster = [0, 1].map((i) => {
+      const wt = join(dir, `worker${i}`); mkdirSync(wt, { recursive: true });
+      return { worker: `w-${i}`, name: `Worker${i}`, worktree: wt, terminal: `term_${i}` };
+    });
+    const terminals = roster.map((r) => ({ handle: r.terminal, incarnationId: 'inc-1', worktreePath: r.worktree, connected: true, writable: true, agentIdentity: 'claude' }));
+    const run: Runner = (argv) => argv[0] === 'orca' && argv[2] === 'list'
+      ? { code: 0, stdout: JSON.stringify({ ok: true, result: { hostScope: { hostIds: ['local'], omittedHostIds: [] }, terminals } }), stderr: '' } : f.run(argv);
+    f.wakes = roster.map((r, i) => wake(r.worker, r.name, [TICK], proof([`T:${i + 1}`]), [], timing));
+    f.heads = { 'w-0': { id: 'head', name: 'Bruce' }, 'w-1': { id: 'head', name: 'Bruce' } };
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    const receipt = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted, turn start not confirmed', text: 'old', handle: 'term_old', requestId: 'old', tasks: {}, checkedBefore: null };
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-0': receipt, 'w-1': receipt }));
+    return { c: { ...cfg(), roster, tickerEscalation: { postingDir: '/tmp/posting' } }, run };
+  };
+
+  it('#5754 holds an invalid worker ID without poisoning the queue or blocking another worker', async () => {
+    const { c, run } = twoRetained();
+    const invalid = 'worker invalid';
+    c.roster[0].worker = invalid;
+    f.wakes[0].worker.id = invalid;
+    const receipts = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    receipts[invalid] = receipts['w-0'];
+    delete receipts['w-0'];
+    writeFileSync(receiptsFile(), JSON.stringify(receipts));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+    expect(after[invalid]).toEqual(receipts[invalid]);
+    expect(archived().some((row) => row.workerId === invalid)).toBe(false);
+    expect(f.sent).toHaveLength(1);
+    expect(JSON.stringify(f.acked)).not.toContain(invalid);
+    expect(f.posts).toHaveLength(1);
+    expect(JSON.stringify(f.posts)).not.toContain(invalid);
+    const held = lines.find((line) => line.includes('old request could not be retained'));
+    expect(held).toContain('retained: error)');
+    expect(held).not.toContain(invalid);
+    f.wakes = [];
+    await expect(pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+  });
+
+  it('#5754 retains excess pages durably and processes one per pass', async () => {
+    const { c, run } = twoRetained();
+    const observed: string[] = [];
+    const post = async (...args: Parameters<typeof f.runPost>) => {
+      const states = archived().map((entry) => entry.postState);
+      expect(states.filter((state) => state === 'attempted')).toHaveLength(1);
+      expect(states.filter((state) => state === 'pending')).toHaveLength(1);
+      observed.push(args[0].at(-1)!);
+      return { code: 0, stdout: '{}', stderr: '' };
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(observed).toHaveLength(1);
+    expect(archived().map((e) => e.postState).sort()).toEqual(['attempted', 'pending']);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+  });
+
+  it.each(['fallback', 'owner', 'transport', 'graphql', 'error-object', 'definitive'])('#5754 handles %s destination resolution without guessing on failure', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    if (leg === 'fallback') f.headError = 'unreadable';
+    else if (leg === 'owner') {
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-1', name: 'Owner', handle: 'owner' } }] };
+      f.orgManagersError = 'forbidden';
+    }
+    const config = leg !== 'owner' ? { ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } } : c;
+    const lookup = async (argv: string[]) => (leg === 'transport' || leg === 'graphql' || leg === 'error-object') && argv[2]?.includes('reportsTo')
+      ? { code: leg === 'transport' ? 1 : 0, stdout: JSON.stringify({ data: { worker: { reportsTo: { id: 'bad', name: 'Unsafe' } } }, ...(leg === 'graphql' ? { errors: [{ message: 'denied' }] } : {}), ...(leg === 'error-object' ? { error: { code: 'DENIED' } } : {}) }), stderr: '' }
+      : run(argv);
+    await pass(config, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    if (leg === 'owner' || leg === 'definitive') {
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain(leg === 'owner' ? '@owner' : '@fallback');
+      expect(archived()[0].postState).toBe('attempted');
+    } else {
+      expect(f.posts).toHaveLength(0);
+      expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+      expect(lines.some((line) => line.includes('lookup deferred'))).toBe(true);
+      expect(lines.some((line) => line.includes('escalation lookup failed; pending'))).toBe(true);
+    }
+  });
+
+  it('#5754 reloads a name truncated at a whitespace boundary on the next pass', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const retained = { state: 'ambiguous' as const, coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old' };
+    retainNeedsPerson(join(dir, 'ticker-wake'), {}, retained, 'w-0', retained.receiver, T0, `${'A'.repeat(63)} B`, {});
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).resolves.toBeUndefined();
+    expect(archived()[0].workerName).toBe('A'.repeat(63));
+  });
+
+  it.each(['lookup', 'post'])('#5754 production %s runner enforces the shared deadline', async (leg) => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    // #5863 item 7: a POSIX launcher, not a `#!<node path>` line, so the fixture runs when the Node executable's path
+    // contains spaces (a shebang line cannot quote one). Every path here has a space; each is single-quoted for sh.
+    const spaced = join(dir, 'fixture bin');
+    mkdirSync(spaced);
+    const node = join(spaced, 'node exe');
+    symlinkSync(process.execPath, node);
+    const shq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+    const script = join(spaced, 'fake hadron.cjs');
+    const executable = join(spaced, 'fake hadron');
+    const started = join(dir, `started-${leg}`);
+    const late = join(dir, `late-${leg}`);
+    // Explicit fixture arguments: a lookup is `<cli> api <query> …`, a post is `<cli> --app <app> team chat post …`.
+    writeFileSync(script, `const fs = require('node:fs');
+const a = process.argv.slice(2);
+const kind = a[0] === 'api' ? 'lookup' : a[0] === '--app' && a[2] === 'team' && a[3] === 'chat' && a[4] === 'post' ? 'post' : 'unknown';
+if (kind === 'unknown') process.exit(9);
+if (kind === ${JSON.stringify(leg)}) { fs.writeFileSync(${JSON.stringify(started)}, String(process.pid)); setTimeout(() => { fs.writeFileSync(${JSON.stringify(late)}, 'late'); process.exit(0); }, 3000); }
+else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'},reportsToRetired:false}}}));
+`);
+    writeFileSync(executable, `#!/bin/sh\nexec ${shq(node)} ${shq(script)} "$@"\n`, { mode: 0o700 });
+    const startedAt = performance.now();
+    const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
+      { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
+    expect(existsSync(started)).toBe(true);
+    const childPid = Number(readFileSync(started, 'utf8'));
+    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+    expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    expect(performance.now() - startedAt).toBeLessThan(2200);
+    expect(existsSync(late)).toBe(false);
+    expect(archived()[0].postState).toBe(leg === 'post' ? 'attempted' : 'pending');
+  }, 15000);
+
+  it('#5754 leaves every page pending when the remaining budget is too small', async () => {
+    const { c, run } = twoRetained();
+    let calls = 0;
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost,
+      monotonicNow: () => calls++ === 0 ? 0 : 61_000 }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived().map((e) => e.postState)).toEqual(['pending', 'pending']);
+    expect(lines.some((line) => line.includes('needs-person escalation deferred (pass budget)'))).toBe(true);
+  });
+
+  it('#5754 resumes a pending page after restart, but never repeats an attempted one', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, postState: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState, enqueueSeq,
+    });
+    const first = make('w-0', 'attempted', 1), second = make('w-1', 'pending', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().every((e) => e.postState === 'attempted')).toBe(true);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('#5754 rotates a failed lookup behind other pending pages', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId, workerName: workerId,
+      postState: 'pending', enqueueSeq,
+    });
+    const first = make('w-0', 1), second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    const lookup = async (argv: string[]) => {
+      if (argv.some((v) => v === 'w=w-0')) throw new Error('injected lookup outage');
+      return run(argv);
+    };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    const state = archived();
+    expect(state.find((e) => e.workerId === 'w-0').enqueueSeq).toBeGreaterThan(state.find((e) => e.workerId === 'w-1').enqueueSeq);
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+  });
+
+  it('#5754 rotates an interrupted lookup before selecting the next pending page', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const make = (workerId: string, enqueueSeq: number) => ({ state: 'ambiguous', coverage: ['T:1'],
+      receiver: 'term_old#inc-old', at: T0 - 3600000, detail: 'accepted', text: 'old', handle: 'term_old',
+      workerId, workerName: workerId, postState: 'pending', enqueueSeq });
+    const first = { ...make('w-0', 1), lookupInProgress: true }, second = make('w-1', 2);
+    writeFileSync(needsPersonFile(), JSON.stringify({
+      [JSON.stringify([first.workerId, first.receiver, first.at, null])]: first,
+      [JSON.stringify([second.workerId, second.receiver, second.at, null])]: second,
+    }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('w-1');
+    expect(archived().find((e) => e.workerId === 'w-0')).toMatchObject({ postState: 'pending', enqueueSeq: 3 });
+  });
+
+  it('#5754 a lookup that spends the deadline stays pending and moves to the back', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    let time = 0;
+    const lookup = async (argv: string[]) => { time = 60_000; return run(argv); };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+  });
+
+  it('#5754 shares one deadline across the eight-hop walk, manager reads and post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    f.heads = {};
+    for (let i = 0; i < 8; i++) f.heads[i === 0 ? 'w-0' : `head-${i - 1}`] = { id: `head-${i}`, name: `Head${i}`, retired: true };
+    f.managers = { organizationId: 'org-1', members: [] };
+    f.orgManagers = [{ role: 'ADMIN', user: { id: 'manager', name: 'Manager', handle: 'manager' } }];
+    let time = 0, calls = 0, postStart = -1;
+    const lookup = async (argv: string[]) => { calls++; time += 5_000; return run(argv); };
+    const post = async () => { postStart = time; time += 10_000; return { code: 0, stdout: '{}', stderr: '' }; };
+    await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs: 120_000, runAsync: lookup, runPost: post }, (l) => lines.push(l));
+    expect(calls).toBe(10); // eight reporting-line reads and both manager reads
+    expect(postStart).toBe(50_000);
+    expect(time).toBe(60_000);
+    expect(archived()[0].postState).toBe('attempted');
+  });
+
+  it('#5754 a marked page is never replayed after a crash before post', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const marked = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0',
+      postState: 'attempted', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([marked.workerId, marked.receiver, marked.at, null])]: marked }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+  });
+
+  it('#5754 a failed marker write never starts a post and retries only after recovery', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    const blocked = `${needsPersonFile()}.${process.pid}.tmp`;
+    const lookup = async (argv: string[]) => {
+      const answer = run(argv);
+      if (argv[2]?.includes('reportsTo')) mkdirSync(blocked);
+      return answer;
+    };
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runAsync: lookup, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow();
+    expect(f.posts).toHaveLength(0);
+    expect(readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8')).toMatch(/ Zed w-other no-receiver-on-host/);
+    expect(archived()[0]).toMatchObject({ postState: 'pending', lookupInProgress: true });
+    rmSync(blocked, { recursive: true });
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(1);
+  });
+
+  it('#5754 a post that throws after starting stays attempted across restart', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: 1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    let attempts = 0;
+    let stateAtPost: unknown;
+    const post = async () => { attempts++; stateAtPost = archived()[0].postState; throw new Error('injected crash'); };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(attempts).toBe(1);
+    expect(stateAtPost).toBe('attempted');
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: post }, (l) => lines.push(l));
+    expect(attempts).toBe(1);
+  });
+
+  it('#5754 refuses malformed queue state before any send or post', async () => {
+    const { c, run } = twoRetained();
+    const row = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0', workerName: 'Worker0', postState: 'pending', enqueueSeq: -1 };
+    writeFileSync(needsPersonFile(), JSON.stringify({ [JSON.stringify([row.workerId, row.receiver, row.at, null])]: row }));
+    await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('malformed');
+    expect(f.sent).toHaveLength(0);
+    expect(f.posts).toHaveLength(0);
+  });
+
+  it('#5754 a full queue still nudges and never promotes skipped cases after capacity frees', async () => {
+    const { c, run } = twoRetained();
+    const rows: Record<string, unknown> = {};
+    for (let i = 0; i < 1000; i++) {
+      const workerId = `seed-${i}`, receiver = 'seed#inc', at = T0 - 7200000 + i, requestId = `seed-r${i}`;
+      rows[JSON.stringify([workerId, receiver, at, requestId])] = { state: 'ambiguous', coverage: ['T:1'], receiver, at,
+        detail: 'accepted', text: 'old', handle: 'seed', requestId, workerId, workerName: workerId,
+        postState: 'pending', enqueueSeq: i + 1 };
+    }
+    writeFileSync(needsPersonFile(), JSON.stringify(rows));
+    f.heads['seed-0'] = { id: 'head', name: 'Bruce' };
+    f.heads['seed-1'] = { id: 'head', name: 'Bruce' };
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.sent).toHaveLength(2);
+    expect(archived().filter((e) => e.postState === 'capacity-skipped').map((e) => e.workerId).sort()).toEqual(['w-0', 'w-1']);
+    expect(log()).toContain('needs-person escalation not queued (capacity)');
+    // #5863 item 6: exactly one eligible post per pass, the oldest pending page.
+    expect(f.posts.map((post) => post.argv.at(-1)!.match(/\((seed-\d+)\)/)?.[1])).toEqual(['seed-0']);
+    const disk = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
+    delete disk[Object.keys(disk).find((key) => disk[key].postState === 'attempted')!];
+    writeFileSync(needsPersonFile(), JSON.stringify(disk));
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(archived().filter((e) => e.postState === 'capacity-skipped')).toHaveLength(2);
+    expect(f.posts.every((post) => !post.argv.at(-1)?.includes('Worker0') && !post.argv.at(-1)?.includes('Worker1'))).toBe(true);
+    expect(f.posts.map((post) => post.argv.at(-1)!.match(/\((seed-\d+)\)/)?.[1])).toEqual(['seed-0', 'seed-1']);
+    // #5863 item 6: with every pending page gone, the terminal skipped rows are the only rows left; a pass posts zero.
+    const rest = JSON.parse(readFileSync(needsPersonFile(), 'utf8'));
+    for (const key of Object.keys(rest)) if (rest[key].postState !== 'capacity-skipped') delete rest[key];
+    writeFileSync(needsPersonFile(), JSON.stringify(rest));
+    await pass(c, run, { now: () => T0 + 2, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(2);
+    expect(archived().map((e) => e.postState)).toEqual(['capacity-skipped', 'capacity-skipped']);
+  });
+
+  it('#5754 legacy retained records are not backfilled into the post queue', async () => {
+    const { c, run } = twoRetained();
+    f.wakes = [];
+    const legacy = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000,
+      detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-0' };
+    writeFileSync(needsPersonFile(), JSON.stringify({ legacy }));
+    await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0].postState).toBeUndefined();
+  });
+
+  it('#5626 defaults the actual post process to the configured posting directory', async () => {
+    const { c, run: base } = twoRetained();
+    const postingDir = join(dir, 'posting'); mkdirSync(postingDir);
+    const executable = join(dir, 'fake-hadron');
+    writeFileSync(executable, `#!/bin/sh\npwd > '${join(dir, 'post-cwd.txt')}'\n`); chmodSync(executable, 0o755);
+    const run: Runner = (argv) => base(argv[0] === executable ? ['amalit', ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
+  });
+
+  it('#5771 a missing posting directory fails each tail post across separate passes', async () => {
+    const { c, run: base } = twoRetained();
+    // A known existing executable: the spawn can only fail on the missing working directory.
+    const run: Runner = (argv) => base(argv[0] === process.execPath ? ['amalit', ...argv.slice(1)] : argv);
+    const config = { ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } };
+    await pass(config, run, { now: () => T0 }, (l) => lines.push(l));
+    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(1);
+    expect(f.sent).toHaveLength(2);
+    expect(archived().map((entry) => entry.postState).sort()).toEqual(['attempted', 'pending']);
+    f.wakes = [];
+    await pass(config, run, { now: () => T0 + 1 }, (l) => lines.push(l));
+    expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(2);
+    expect(archived().every((entry) => entry.postState === 'attempted')).toBe(true);
+  });
+
+  it('#5626 posts retained escalations even if another delivery throws', async () => {
+    const { c, run: base } = twoRetained();
+    const run: Runner = (argv) => {
+      if (argv[0] === 'orca' && argv[2] === 'wait' && argv.includes('term_1')) throw new Error('delivery failed');
+      return base(argv);
+    };
+    await expect(pass(c, run, { now: () => T0, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('delivery failed');
+    expect(f.posts, log()).toHaveLength(1);
+    expect(f.posts[0].argv.at(-1)).toContain('Worker0 (w-0)');
+    expect(archived().map((entry) => entry.workerId)).toEqual(['w-0']);
+  });
+
+  it('#5754 processes two tail posts in separate passes without overlap', async () => {
+    const { c, run } = twoRetained();
+    let inFlight = 0, max = 0, count = 0;
+    const runPost = async () => {
+      count++; inFlight++; max = Math.max(max, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      inFlight--; return { code: 0, stdout: '{}', stderr: '' };
+    };
+    await pass(c, run, { now: () => T0, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(1);
+    expect(f.sent).toHaveLength(2); // #5863 item 6: the wake assertions stand beside the post count
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(2);
+    expect(max).toBe(1);
+    // #5863 item 6: both pages attempted, so a third pass posts nothing.
+    await pass(c, run, { now: () => T0 + 2, runPost }, (l) => lines.push(l));
+    expect(count, log()).toBe(2);
+    expect(archived().map((e) => e.postState)).toEqual(['attempted', 'attempted']);
+  });
+
+  it('#5626 tail walks use the async runner even when synchronous runner differs', async () => {
+    const { c, run: base } = twoRetained();
+    const run: Runner = (argv) => { if (argv[0] === 'amalit' && argv[2]?.includes('reportsTo')) throw new Error('sync walk'); return base(argv); };
+    let walks = 0;
+    const runAsync = async (argv: string[]) => { if (argv[0] === 'amalit' && argv[2]?.includes('reportsTo')) walks++; return base(argv); };
+    await pass(c, run, { now: () => T0, runAsync, runPost: f.runPost }, (l) => lines.push(l));
+    expect(walks, log()).toBe(1);
+    expect(f.posts).toHaveLength(1);
+    f.wakes = [];
+    await pass(c, run, { now: () => T0 + 1, runAsync, runPost: f.runPost }, (l) => lines.push(l));
+    expect(walks, log()).toBe(2);
+    expect(f.posts).toHaveLength(2);
+  });
+
+  it('the FIRST retention of an entry posts one chat message from the posting directory, mentioning the head', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.posts[0].cwd).toBe('/tmp/posting');
+    expect(f.posts[0].argv[0]).toBe('amalit');
+    expect(f.posts[0].argv).not.toContain('--as-me');
+    expect(bodies()[0].startsWith('@bruce ')).toBe(true);
+    expect(log()).toContain('needs-person escalation posted to Bruce');
+    expect(f.acked).toEqual([]); // the post is a notice; it acknowledges nothing
+  });
+
+  it('no escalation config: no post attempt, one closed-code line, and delivery behaves exactly as before', async () => {
+    await stuck();
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await go(at(T0 + 1_200_000)); // plain config: no tickerEscalation key at all
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2); // the fresh request still went
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(archived()).toHaveLength(1);
+    expect(log()).toContain('needs-person escalation not posted (posting directory unset)');
+    expect(f.headQueries).toEqual([]); // disabled posting must not perform an escalation lookup
+  });
+
+  it('an unchanged entry is never re-posted on a later pass (one post per entry, the retention dedupe)', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    await goEsc(at(T0 + 1_200_001)); // the same wake re-offered: no new retention
+    expect(f.posts).toHaveLength(1);
+    expect(log().match(/needs-person escalation posted/g)).toHaveLength(1);
+  });
+
+  it('a refused post blocks nothing: the fresh request still goes, the entry is still retained, nothing is acked', async () => {
+    await stuck();
+    f.postReply = () => ({ code: 5, stdout: JSON.stringify({ error: { serverCode: 'TEAM_CHAT_DUPLICATE' } }), stderr: '' });
+    f.sendReply = freshAccepted;
+    await expect(goEsc(at(T0 + 1_200_000))).resolves.toBeUndefined();
+    expect(f.posts).toHaveLength(1); // sent once, never retried
+    expect(f.sent).toHaveLength(2);
+    expect(archived()).toHaveLength(1);
+    expect(f.acked).toEqual([]);
+    expect(log()).toContain('needs-person escalation not posted (refused: TEAM_CHAT_DUPLICATE)');
+  });
+
+  it('a dry pass posts nothing (a dry pass retains nothing)', async () => {
+    await stuck();
+    await goEsc({ ...at(T0 + 1_200_000), dry: true });
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(1); // nothing new typed in dry
+    expect(archived()).toHaveLength(0);
+  });
+
+  it('the retired-receiver leg posts too: both retention sites share the one-per-entry rule', async () => {
+    const prior = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3_600_000,
+      detail: 'accepted, turn start not confirmed (input_accepted)', text: 'the old nudge', handle: 'term_old' };
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(receiptsFile(), JSON.stringify({ 'w-ada': prior }));
+    f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']), [], timing)];
+    f.heads = { 'w-ada': { id: 'w-bruce', name: 'Bruce' } };
+    f.sendReply = () => JSON.stringify(ACCEPTED_ONLY);
+    await goEsc(at(T0));
+    expect(archived()).toHaveLength(1);
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@bruce ')).toBe(true);
+  });
+
+  it('an unbound posting directory (exit 4) is one closed-code line and delivery is unaffected', async () => {
+    await stuck();
+    f.postReply = () => ({ code: 4, stdout: '', stderr: '' });
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.sent).toHaveLength(2);
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(log()).toContain('needs-person escalation not posted (posting directory unbound)');
+  });
+
+  it('no readable line and no config destination: the App-manager leg runs, then one closed-code line; delivery unaffected', async () => {
+    await stuck();
+    f.heads = {}; // w-ada has no reporting line
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.managerQueries).toEqual(['app']); // the manager leg answered (the org arm stays unread: no organizationId)
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2);
+    expect(f.acked).toEqual([f.wakes[0].proof]);
+    expect(log()).toContain('needs-person escalation not posted (no destination: no reporting line, no app manager)');
+  });
+
+  it('local F9: no line and no config destination, but the App HAS managers — the owner-role member is paged (cor:agt:050:26\'s no-line edge case)', async () => {
+    await stuck();
+    f.heads = {};
+    f.managers = { organizationId: null, members: [{ role: 'cook', user: { id: 'u-1', name: 'Cook', handle: 'cook' } }, { role: 'owner', user: { id: 'u-2', name: 'Belle', handle: 'belle' } }] };
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@belle ')).toBe(true); // the HANDLE slug, and only the owner-role member
+    expect(bodies()[0]).toContain('a manager of this App');
+    expect(log()).toContain('needs-person escalation posted to Belle');
+  });
+
+  it('local F9, org-owned App: the org\'s ADMIN members answer when the App has no owner-role member', async () => {
+    await stuck();
+    f.heads = {};
+    f.managers = { organizationId: 'org-1', members: [] };
+    f.orgManagers = [{ role: 'CONTRIBUTOR', user: { id: 'u-1', name: 'Connie', handle: 'connie' } }, { role: 'ADMIN', user: { id: 'u-5', name: 'Eve', handle: 'eve' } }];
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.managerQueries).toEqual(['app', 'org']);
+    expect(f.posts).toHaveLength(1);
+    expect(bodies()[0].startsWith('@eve ')).toBe(true);
+    expect(log()).toContain('needs-person escalation posted to Eve');
+  });
+
+  it('local F1: the post runs only after the send it guards has gone out, under the worker\'s attribution prefix', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(1);
+    expect(f.postSent[0]).toHaveLength(2); // BOTH sends already out: the original, then the fresh request
+    expect(f.postSent[0][1]).toContain('Fresh tick request at');
+    expect(log()).toContain(`${iso(T0 + 1_200_000)} Ada: needs-person escalation posted to Bruce`);
+  });
+
+  it('local F3: an entry that was ALREADY retained on an earlier run posts nothing (one post per entry, across runs)', async () => {
+    await stuck();
+    const prior = JSON.parse(readFileSync(receiptsFile(), 'utf8'))['w-ada'];
+    const key = JSON.stringify(['w-ada', prior.receiver, prior.at, prior.requestId ?? null]);
+    writeFileSync(needsPersonFile(), JSON.stringify({ [key]: { ...prior, workerId: 'w-ada' } }));
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts).toHaveLength(0);
+    expect(f.sent).toHaveLength(2); // the fresh request still went
+    expect(log()).toContain('needs-person entry already retained; duplicate skipped');
+  });
+
+  it('local F4: the post names the CONFIGURED App, so a drifted posting-directory binding is a loud mismatch, not a wrong team', async () => {
+    await stuck();
+    f.sendReply = freshAccepted;
+    await goEsc(at(T0 + 1_200_000));
+    expect(f.posts[0].argv[1]).toBe('--app');
+    expect(f.posts[0].argv[2]).toBe('hrn:app:test:team');
+  });
+
+  it('#5754 retains the escalation when the pass budget leaves no tail time', async () => {
+    await stuck();
+    let t = T0 + 1_200_000;
+    f.sendReply = () => { t += 100_000; return freshAccepted(); }; // the clock moves past any 1 ms budget at the send
+    await goEsc({ now: () => t, budgetMs: 1 });
+    expect(f.sent).toHaveLength(2); // the delivery itself started inside the budget…
+    expect(f.posts).toHaveLength(0);
+    expect(archived()[0].postState).toBe('pending');
+  });
+
+  it('the escalation lines are info, never hold codes (holds.log stays the delivery record)', async () => {
+    await stuck();
+    f.heads = {};
+    f.sendReply = () => JSON.stringify(CONFIRMED);
+    await goEsc(at(T0 + 1_200_000));
+    const holds = readFileSync(join(dir, 'ticker-wake', 'holds.log'), 'utf8').trim().split('\n');
+    expect(holds.every((l) => !l.includes('escalation'))).toBe(true);
+  });
+
+  // ── #5863: characterization pins on the merged #5754 tail (test-only; each names the production mutant it kills) ──
+  describe('#5863 — escalation tail characterization', () => {
+    /** One queue-bearing needs-person row; `extra` overrides any field (an `undefined` value drops it from the file). */
+    const row = (workerId: string, enqueueSeq: number | undefined, extra: Record<string, unknown> = {}) => ({
+      state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 3600000, detail: 'accepted', text: 'old',
+      handle: 'term_old', workerId, workerName: workerId === 'w-0' ? 'Worker0' : workerId, postState: 'pending', enqueueSeq, ...extra,
+    });
+    const seed = (...rows: Array<Record<string, any>>) => writeFileSync(needsPersonFile(), JSON.stringify(Object.fromEntries(
+      rows.map((r) => [JSON.stringify([r.workerId, r.receiver, r.at, r.requestId ?? null]), r]))));
+    const linesEndingWith = (suffix: string) => lines.filter((l) => l.endsWith(suffix));
+
+    // Item 1. Mutant: drop the post-marker `monotonic() < expiry` guard (the post then starts after the deadline).
+    it.each([['expires after the durable marker: no post, attempted, never retried', true], ['stays unexpired (positive control): one post', false]])(
+      'item 1: the shared deadline %s', async (_label, expire) => {
+        const { c, run } = twoRetained();
+        f.wakes = [];
+        seed(row('w-0', 1));
+        // The clock reads the DISK: it passes the deadline only once the attempted write (rename + directory fsync) is
+        // complete, i.e. after the marker and before the post child can start.
+        const clock = () => (expire && archived()[0]?.postState === 'attempted' ? 1_000_000 : 0);
+        await pass(c, run, { now: () => T0, monotonicNow: clock, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+        if (!expire) {
+          expect(f.posts).toHaveLength(1);
+          expect(linesEndingWith('Worker0: needs-person escalation posted to Bruce')).toHaveLength(1);
+          return;
+        }
+        expect(f.posts, log()).toHaveLength(0);
+        expect(archived()[0].postState).toBe('attempted');
+        expect(linesEndingWith('Worker0: needs-person escalation not posted (deadline after marker)')).toHaveLength(1);
+        // The lost page is the checked #5754 crash window, not a retry opportunity.
+        await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+        expect(f.posts).toHaveLength(0);
+        expect(archived()[0].postState).toBe('attempted');
+      });
+
+    // Item 2. Mutant: `Math.min(90_000, Math.floor(budget / 2))` → `Math.floor(budget / 2)` (the 200,000 ms rows go wrong).
+    it.each([
+      [200_000, 89_999, true], [200_000, 90_000, false], // B/2 = 100,000: the cap, 90,000, is the deadline
+      [100_000, 49_999, true], [100_000, 50_000, false], // positive control: below the cap the deadline is floor(B/2)
+      [100_001, 49_999, true], [100_001, 50_000, false], // an odd budget: floor(100,001 / 2) = 50,000, not 50,000.5
+    ])('item 2: budget %i ms, the first child returns at %i ms: a later child starts = %s', async (budgetMs, returnsAt, later) => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = { 'w-0': { id: 'h-1', name: 'Retired', retired: true }, 'h-1': { id: 'h-2', name: 'Bruce' } }; // a two-read walk
+      let time = 0;
+      const children: Array<[string, number]> = [];
+      const lookup = async (argv: string[]) => { children.push(['lookup', time]); time = returnsAt; return run(argv); };
+      const post = async () => { children.push(['post', time]); return { code: 0, stdout: '{}', stderr: '' }; };
+      await pass(c, run, { now: () => T0, monotonicNow: () => time, budgetMs, runAsync: lookup, runPost: post }, (l) => lines.push(l));
+      const deadline = Math.min(90_000, Math.floor(budgetMs / 2));
+      expect(children.every(([, at]) => at < deadline)).toBe(true);
+      if (later) {
+        expect(children).toEqual([['lookup', 0], ['lookup', returnsAt], ['post', returnsAt]]);
+        expect(archived()[0].postState).toBe('attempted');
+      } else {
+        expect(children).toEqual([['lookup', 0]]); // no child begins at or after the deadline
+        expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+        expect(linesEndingWith('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+      }
+    });
+
+    // Item 3. Mutant: drop `!poisonedNeedsPersonWrites.has(needsPerson)` from the escalation tail's condition.
+    it('item 3: a first retention whose directory fsync fails after its rename holds the same pass\'s post; the next pass reloads the visible file', async () => {
+      const { c, run } = twoRetained();
+      seed(row('w-9', 1)); // another page, already pending, with a destination available
+      f.heads['w-9'] = { id: 'head', name: 'Bruce' };
+      const active = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+      fsFault.armOnNeedsPersonRename = true;
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(fsFault.fired).toBe(1); // the injected directory-fsync fault fired, exactly once
+      expect(fsFault.directoryFsync).toBe(false);
+      expect(f.posts, log()).toHaveLength(0);
+      expect(linesEndingWith('needs-person escalation held (state write uncertain)')).toHaveLength(1);
+      expect(linesEndingWith('needs-person escalation posted to Bruce')).toHaveLength(0);
+      const after = JSON.parse(readFileSync(receiptsFile(), 'utf8'));
+      expect(after['w-0']).toEqual(active['w-0']); // the uncertain retention displaced nothing: its active receipt stays
+      expect(after['w-1']).toEqual(active['w-1']);
+      expect(archived().find((e) => e.workerId === 'w-9')).toMatchObject({ postState: 'pending', enqueueSeq: 1 });
+      // Positive recovery control: a fresh pass reloads the file as it is visible (no crash is simulated) and processes its first page.
+      f.wakes = [];
+      await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain('w-9');
+    });
+
+    // Item 4. Mutants, one at a time: drop the required-sequence check (`!Number.isSafeInteger(p.enqueueSeq)`), the
+    // duplicate check (`queueSequences.has(p.enqueueSeq!)`), or the `lookupInProgress` state check (`p.postState !== 'pending'`).
+    it.each([
+      ['a queue-bearing row with no sequence', () => [row('w-0', undefined)]],
+      ['two queue-bearing rows with one sequence', () => [row('w-0', 1), row('w-1', 1)]],
+      ['lookupInProgress on an attempted row', () => [row('w-0', 1, { postState: 'attempted', lookupInProgress: true })]],
+    ])('item 4: %s stops the pass before any wake send or escalation post', async (_label, rows) => {
+      const { c, run } = twoRetained(); // two wakes are due, so a send would happen if the pass went on
+      seed(...rows());
+      await expect(pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l))).rejects.toThrow('needs-person receipts malformed');
+      expect(f.sent).toHaveLength(0);
+      expect(f.posts).toHaveLength(0);
+    });
+
+    it('item 4 positive controls: a valid pending/attempted pair posts its pending page; a legacy row is not backfilled', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      const legacy = { state: 'ambiguous', coverage: ['T:1'], receiver: 'term_old#inc-old', at: T0 - 7200000, detail: 'accepted', text: 'old', handle: 'term_old', workerId: 'w-legacy' };
+      seed(row('w-0', 1, { postState: 'attempted' }), row('w-1', 2), legacy);
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)).toContain('w-1');
+      expect(archived().find((e) => e.workerId === 'w-legacy').postState).toBeUndefined();
+      expect(archived().find((e) => e.workerId === 'w-legacy').enqueueSeq).toBeUndefined();
+    });
+
+    // Item 8. Mutants: check exit 4 before the string `serverCode` (the precedence swap), or put a failed post's row back
+    // to pending (a retry of an attempted row); the diagnostic or the one-attempt assertion fails.
+    it.each([
+      ['exit 4 with a string serverCode', { code: 4, stdout: JSON.stringify({ error: { serverCode: 'TEAM_CHAT_DUPLICATE', message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (refused: TEAM_CHAT_DUPLICATE)'],
+      ['exit 4 with no serverCode', { code: 4, stdout: JSON.stringify({ error: { message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (posting directory unbound)'],
+      ['exit 4 with a non-string serverCode', { code: 4, stdout: JSON.stringify({ error: { serverCode: 42, message: 'raw-private-text' } }), stderr: 'raw-private-text' }, 'not posted (posting directory unbound)'],
+      ['a non-4 failure', { code: 7, stdout: 'raw-private-text', stderr: 'raw-private-text' }, 'not posted (post failed: exit 7)'],
+      ['success (positive control)', { code: 0, stdout: '{"ok":true}', stderr: '' }, 'posted to Bruce'],
+    ])('item 8: the production tail on %s: one closed diagnostic, one attempt, attempted on disk', async (_label, reply, outcome) => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.postReply = () => reply;
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(lines.filter((l) => l.includes('needs-person escalation') && !l.includes('earlier request needs a person'))).toEqual([`${iso(T0)} Worker0: needs-person escalation ${outcome}`]);
+      expect(f.posts).toHaveLength(1);
+      expect(archived()[0].postState).toBe('attempted');
+      expect(log()).not.toContain('raw-private-text');
+      await pass(c, run, { now: () => T0 + 1, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1); // sent once: an attempted row is never posted again
+    });
+
+    // (b1) Mutants: fold the org arm ahead of the App's owner-role members (the preference swap), or stop flagging an
+    // errored lookup reply as a failed lookup (the error read as an answer).
+    it('b1: a mentionable App owner wins over an available org manager, and the org arm is never read', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-9', name: 'Owner', handle: 'owner' } }] };
+      f.orgManagers = [{ role: 'ADMIN', user: { id: 'u-1', name: 'Admin', handle: 'admin' } }];
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)!.split(' ')[0]).toBe('@owner');
+      expect(f.managerQueries).toEqual(['app']);
+    });
+
+    it('b1: an unmentionable App owner reaches the org arm, and an error there defers the pending row', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [{ role: 'owner', user: { id: 'u-9', name: 'Owner', handle: '!!!' } }] };
+      f.orgManagers = [{ role: 'ADMIN', user: { id: 'u-1', name: 'Admin', handle: 'admin' } }];
+      f.orgManagersError = 'forbidden';
+      await pass(c, run, { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.managerQueries).toEqual(['app', 'org']);
+      expect(f.posts).toHaveLength(0);
+      expect(archived()[0]).toMatchObject({ postState: 'pending', enqueueSeq: 2 });
+      expect(linesEndingWith('Worker0: escalation lookup failed; pending')).toHaveLength(1);
+      expect(linesEndingWith('Worker0: needs-person escalation not posted (lookup deferred)')).toHaveLength(1);
+    });
+
+    // (b2) Mutant: consult the App managers (and so the org arm) before the configured fallback.
+    it('b2: a definitive missing line with a configured fallback posts to the fallback and never queries the failing org arm', async () => {
+      const { c, run } = twoRetained();
+      f.wakes = [];
+      seed(row('w-0', 1));
+      f.heads = {};
+      f.managers = { organizationId: 'org-1', members: [] };
+      f.orgManagersError = 'forbidden';
+      await pass({ ...c, tickerEscalation: { ...c.tickerEscalation, fallbackDestination: 'Fallback' } }, run,
+        { now: () => T0, budgetMs: 120_000, runPost: f.runPost }, (l) => lines.push(l));
+      expect(f.managerQueries).toEqual([]);
+      expect(f.posts).toHaveLength(1);
+      expect(f.posts[0].argv.at(-1)!.startsWith('@fallback ')).toBe(true);
+      expect(archived()[0].postState).toBe('attempted');
+    });
+  });
 });

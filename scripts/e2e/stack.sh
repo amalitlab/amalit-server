@@ -29,25 +29,67 @@ else
   export E2E_PORT E2E_PORTAL_PORT
   [[ "${3:-$E2E_PORT}" == "$E2E_PORT" && "${4:-$E2E_PORTAL_PORT}" == "$E2E_PORTAL_PORT" ]] || { echo 'Ports differ from recorded stack' >&2; exit 1; }
 fi
+# #2923: an explicit, opt-in private env file (Incus only). Inside the owned
+# instance it lives at a fixed path; the host path is only ever read by `up`.
+private_env_file=/opt/hadron-private/env
+private_env_active=0
+if [[ "$action" == up && -n "${E2E_PRIVATE_ENV_FILE:-}" ]]; then
+  [[ "$backend" == incus ]] || { echo 'E2E_PRIVATE_ENV_FILE is supported only on the Incus backend' >&2; exit 2; }
+  [[ -f "$E2E_PRIVATE_ENV_FILE" && -r "$E2E_PRIVATE_ENV_FILE" ]] || { echo 'E2E_PRIVATE_ENV_FILE must name a readable regular file' >&2; exit 2; }
+  private_env_active=1
+elif [[ "$action" != up && -e "$state_dir/private-env" ]]; then
+  private_env_active=1
+fi
 for port in "$E2E_PORT" "$E2E_PORTAL_PORT"; do
   [[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ]] || { echo 'Ports must be 1024..65535' >&2; exit 2; }
 done
 [[ "$E2E_PORT" != "$E2E_PORTAL_PORT" ]] || { echo 'API and portal ports must differ' >&2; exit 2; }
+# #4058: the registration switch is forwarded only when the host SET it. An explicit empty value would override the
+# private env file's (Compose ranks an exported variable above --env-file even when empty) and silently test OFF.
+# #4624: the run worker is OFF unless the host asks for it with the exact value `true`, so every other value (unset, empty,
+# `1`, `TRUE`) keeps the default stack byte-identical. Only the worker is switched: DISABLE_SCHEDULER stays `true` in compose.yaml.
+E2E_DISABLE_RUN_WORKER=true
+[[ "${E2E_RUN_WORKER:-}" != true ]] || E2E_DISABLE_RUN_WORKER=false
+[[ -z "${E2E_RUN_WORKER:-}" || "$E2E_RUN_WORKER" == true ]] || echo "warning: E2E_RUN_WORKER is not exactly 'true'; the run worker stays off" >&2
+export E2E_DISABLE_RUN_WORKER
 compose() {
+  local env_args=()
+  (( private_env_active )) && env_args=(--env-file "$private_env_file")
   if [[ "$backend" == docker ]]; then
     E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"
   else
-    incus exec "$project" -- env E2E_PORT="$E2E_PORT" E2E_PORTAL_PORT="$E2E_PORTAL_PORT" E2E_BIND=0.0.0.0 \
-      docker compose --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"
+    # #3018: `incus exec ... env` is an allowlist, so a QA-supplied keyring must be
+    # relayed explicitly, or the container seeds a random valid one and a
+    # keyring-negative stack boots green. Relayed only when set on the host
+    # (quoted array: a keyring is JSON and may contain spaces).
+    local relay=()
+    [[ -z "${E2E_RATE_LIMIT_KEYRING+x}" ]] || relay=("E2E_RATE_LIMIT_KEYRING=$E2E_RATE_LIMIT_KEYRING")
+    # Only export explicitly set values; unset names must not shadow --env-file.
+    local var
+    for var in E2E_MICROSOFT_CLIENT_ID E2E_GMAIL_CLIENT_ID E2E_GOOGLE_CAL_CLIENT_ID E2E_GOOGLE_DRIVE_CLIENT_ID \
+      E2E_MS_EXCHANGE_TOOL_URL E2E_GMAIL_TOOL_URL E2E_GOOGLE_CAL_TOOL_URL E2E_GOOGLE_DRIVE_TOOL_URL \
+      E2E_MS_EXCHANGE_TOOL_TOKEN E2E_GMAIL_TOOL_TOKEN E2E_GOOGLE_CAL_TOOL_TOKEN E2E_GOOGLE_DRIVE_TOOL_TOKEN \
+      E2E_WORKER_SESSION_CREDENTIAL_ENABLED; do
+      [[ -z "${!var+x}" ]] || relay+=("$var=${!var}")
+    done
+    incus exec "$project" -- env E2E_PORT="$E2E_PORT" E2E_PORTAL_PORT="$E2E_PORTAL_PORT" E2E_BIND=0.0.0.0 "${relay[@]}" \
+      E2E_PASSKEY_SIGNING_ENABLED="${E2E_PASSKEY_SIGNING_ENABLED:-}" \
+      E2E_SIGNING_CEREMONY_ORIGINS="${E2E_SIGNING_CEREMONY_ORIGINS:-}" \
+      E2E_PASSKEY_RP_ID="${E2E_PASSKEY_RP_ID:-}" \
+      E2E_DISABLE_RUN_WORKER="$E2E_DISABLE_RUN_WORKER" \
+      ${E2E_PASSKEY_REGISTRATION_ENABLED+E2E_PASSKEY_REGISTRATION_ENABLED="$E2E_PASSKEY_REGISTRATION_ENABLED"} \
+      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null
   fi
 }
 check_published() {
   local base="http://127.0.0.1:$E2E_PORT" body status
-  body=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 10 "$base/health")
-  [[ "$body" == '{"ok":true}' ]] || { echo 'Published health response is not the Hadron stack' >&2; return 1; }
+  # #3021: readiness, not liveness. /ready answers 200 {"ok":true} (the same body as /health, so it still identifies
+  # the Amalit stack) only once the first startup has succeeded; --fail refuses its 503s (starting, startup_failed, ...).
+  body=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 10 "$base/ready")
+  [[ "$body" == '{"ok":true}' ]] || { echo 'Published readiness response is not a ready Amalit stack' >&2; return 1; }
   status=$(curl --silent --show-error --connect-timeout 2 --max-time 10 -o /dev/null -w '%{http_code}' "$base/auth/dev/login?email=shared@e2e.test")
   [[ "$status" == 302 ]] || { echo "Published login handoff failed ($status)" >&2; return 1; }
-  echo 'Published health and dev-login handoff PASS'
+  echo 'Published readiness and dev-login handoff PASS'
 }
 case "$action" in
   up)
@@ -65,21 +107,37 @@ case "$action" in
     printf '%s\n' "$E2E_PORTAL_PORT" > "$state_dir/portal-port"
     if [[ "$backend" == incus ]]; then
       # Ownership metadata exists even if creation succeeds but boot fails.
-      incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project"
+      # #6069: every incus call here takes stdin from /dev/null. `incus launch` reads
+      # instance YAML from a non-terminal stdin and waits for EOF, so an agent or CI
+      # shell whose stdin is an open pipe hung here forever; `incus exec` would
+      # forward (and consume) the caller's stdin. None of these calls needs it.
+      incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project" </dev/null
       # DNS guard (#12129/#12157; boot race, hadron-server#2051): see dns-guard.sh.
       e2e_dns_guard "$project" || exit 1
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT
       # Staged/tracked files only; never ship untracked notes or secrets.
-      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src vendor .dockerignore scripts/e2e |
+      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src vendor .dockerignore scripts/e2e scripts/objectstore scripts/db/upsert-actions.ts |
         tar -C "$ROOT" --null -T - -cf "$archive"
-      incus file push "$archive" "$project/tmp/source.tar"
-      incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /tmp/source.tar -C /opt/hadron'
-      for i in {1..30}; do incus exec "$project" -- docker info >/dev/null 2>&1 && break; sleep 1; done
+      # Not /tmp (#2858): the instance mounts a tmpfs there shortly after
+      # launch, which would hide an archive pushed before it.
+      incus file push "$archive" "$project/opt/hadron-source.tar" </dev/null
+      incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /opt/hadron-source.tar -C /opt/hadron && rm -f /opt/hadron-source.tar' </dev/null
+      for i in {1..30}; do incus exec "$project" -- docker info </dev/null >/dev/null 2>&1 && break; sleep 1; done
+      if (( private_env_active )); then
+        # Recorded before the push, so a failed push still cleans up on down. Placed
+        # here, not beside the other state files: scripts/diagnose/ownership.patch
+        # (#2619) patches that block and needs it contiguous.
+        : > "$state_dir/private-env"
+        incus exec "$project" -- install -d -m 700 "$(dirname "$private_env_file")" </dev/null
+        incus file push --mode 600 --uid 0 --gid 0 "$E2E_PRIVATE_ENV_FILE" "$project$private_env_file" </dev/null
+        # Never show Compose's resolved configuration or its errors: both can carry values.
+        compose config --quiet >/dev/null 2>&1 || { echo 'The private env file failed Compose validation (values are not shown)' >&2; exit 1; }
+      fi
     fi
     compose up --build -d --wait --wait-timeout 300
     if [[ "$backend" == incus ]]; then
-      address=$(incus exec "$project" -- ip -4 -o addr show dev eth0 | awk '{split($4,a,"/"); print a[1]}')
+      address=$(incus exec "$project" -- ip -4 -o addr show dev eth0 </dev/null | awk '{split($4,a,"/"); print a[1]}')
       [[ -n "$address" ]] || { echo 'No QA bridge address' >&2; exit 1; }
       printf '%s\n' "$address" > "$state_dir/proxy-address"
       # Detach from the invoking terminal/process group, including agent hosts
@@ -126,7 +184,7 @@ case "$action" in
       compose down --volumes --remove-orphans --rmi local
     fi
     # Only these known files belong to the lifecycle script.
-    for file in backend api-port portal-port proxy.pid proxy-script proxy-address proxy.log; do
+    for file in backend api-port portal-port private-env proxy.pid proxy-script proxy-address proxy.log; do
       [[ ! -e "$state_dir/$file" ]] || rm -- "$state_dir/$file"
     done
     rmdir "$state_dir"

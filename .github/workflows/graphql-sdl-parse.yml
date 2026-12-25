@@ -32,8 +32,9 @@ name: Template literals + GraphQL SDL
 # run — the #1087 lesson one line up.
 #
 # SECOND: the SDL parses.
-# Imports the `typeDefs` template literal from
-# `src/api/graphql/schema/typeDefs.ts` and runs `graphql.parse()` on
+# Reads every part of the schema text (`scripts/sdl-part-files.mjs`; #6153:
+# a module holds its own part), imports the whole `typeDefs` from
+# `src/composition/api/graphql/schema/typeDefs.ts` and runs `graphql.parse()` on
 # it. Catches the class of bug from PR #136: two adjacent
 # `"""docstring"""` blocks on the same definition silently merged
 # into a syntactically-invalid SDL. tsc treats the template literal
@@ -57,8 +58,14 @@ on:
       # have inherited the same hole.
       - 'scripts/check-*.mjs'
       - 'scripts/check-*.test.ts'
+      # #3221: the cross-parent manifest is data the check reads; a PR that
+      # edits only it must still run the check, so a glob, not a name.
+      - 'scripts/cross-parent-*'
+      # #6153: the list of the files that hold a part of the schema text; every check here reads it.
+      - 'scripts/sdl-part-files.mjs'
       - 'scripts/sdl-hash-descriptions-allowed.txt'
       - 'scripts/sdl-spec-citations-baseline.txt'
+      - 'scripts/sdl-spec-citations-snapshot.txt'
       - '.github/workflows/graphql-sdl-parse.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -68,11 +75,18 @@ on:
       - 'src/**.ts'
       - 'scripts/check-*.mjs'
       - 'scripts/check-*.test.ts'
+      - 'scripts/cross-parent-*'
+      - 'scripts/sdl-part-files.mjs'
       - 'scripts/sdl-hash-descriptions-allowed.txt'
       - 'scripts/sdl-spec-citations-baseline.txt'
+      - 'scripts/sdl-spec-citations-snapshot.txt'
       - '.github/workflows/graphql-sdl-parse.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   graphql-sdl-parse:
@@ -104,6 +118,9 @@ jobs:
 
       - name: Check the SDL literal, then parse the SDL
         run: pnpm tsx scripts/check-graphql-sdl.mjs
+
+      - name: Every cross-parent object field is classified (#3221)
+        run: pnpm tsx scripts/check-cross-parent-manifest.mjs
 
       - name: SDL descriptions agree with the code they enumerate (#1103)
         run: pnpm check:sdl-enums

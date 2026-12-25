@@ -1,0 +1,578 @@
+{
+  "full | adds a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"},\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"},\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "full | one field of a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":false,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":false,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":{\"enable\":false}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"enable\":false}}}"
+    }
+  },
+  "full | null removes a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":null}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":null}}"
+    }
+  },
+  "full | null removes one field of a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":{\"enable\":null}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"enable\":null}}}"
+    }
+  },
+  "full | null for a host that is not there": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"codexSkill\":null}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":null}}"
+    }
+  },
+  "full | three levels down": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"meta\":{\"a\":{\"b\":1}},\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"meta\":{\"a\":{\"b\":1}},\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":{\"meta\":{\"a\":{\"b\":1}}}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"meta\":{\"a\":{\"b\":1}}}}}"
+    }
+  },
+  "full | an array under a host replaces": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"tags\":[\"a\",\"b\"],\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"tags\":[\"a\",\"b\"],\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":{\"tags\":[\"a\",\"b\"]}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"tags\":[\"a\",\"b\"]}}}"
+    }
+  },
+  "full | text replaces a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":\"off\"}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":\"off\"}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"claudeSkill\":\"off\"}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":\"off\"}}"
+    }
+  },
+  "full | exports null": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":null}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":null}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":null}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":null}"
+    }
+  },
+  "full | exports text": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":\"gone\"}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":\"gone\"}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":\"gone\"}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":\"gone\"}"
+    }
+  },
+  "full | exports array": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":[1,2]}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":[1,2]}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":[1,2]}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":[1,2]}"
+    }
+  },
+  "full | exports empty object": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{}}"
+    }
+  },
+  "full | another nested key is replaced whole": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":9},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":9},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"nested\":{\"a\":9}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":9},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    }
+  },
+  "full | null for another key": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":null,\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":null,\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"keep\":null}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":null,\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    }
+  },
+  "full | a host named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "full | one field of the host named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "full | null removes the host named __proto__": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "full | a top-level key named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "full | a host named constructor": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"},\"constructor\":{\"name\":\"c-d\",\"description\":\"Use when testing.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"},\"constructor\":{\"name\":\"c-d\",\"description\":\"Use when testing.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"constructor\":{\"name\":\"c-d\",\"description\":\"Use when testing.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"constructor\":{\"name\":\"c-d\",\"description\":\"Use when testing.\"}}}"
+    }
+  },
+  "full | empty patch": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    }
+  },
+  "full | the key Exports, capital": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"Exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"Exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"Exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"Exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    }
+  },
+  "full | exports inside another key": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"nested\":{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    }
+  },
+  "full | exports and another key together": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"added\":[1],\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when changed.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"added\":[1],\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when changed.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"added\":[1],\"exports\":{\"claudeSkill\":{\"description\":\"Use when changed.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"added\":[1],\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"claudeSkill\":{\"description\":\"Use when changed.\"}}}"
+    }
+  },
+  "full | a first host with null members": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"},\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"},\"claudeSkill\":{\"name\":\"one\",\"enable\":true,\"description\":\"Use when testing one.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"nested\":{\"a\":1,\"b\":{\"c\":2}},\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "none | adds a host": {
+    "updateNodeProperties": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "none | exports null": {
+    "updateNodeProperties": {
+      "stored": "{\"exports\":null}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"exports\":null}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":null}"
+    },
+    "updateObject": {
+      "stored": "{\"exports\":null}"
+    }
+  },
+  "none | exports empty object": {
+    "updateNodeProperties": {
+      "stored": "{\"exports\":{}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"exports\":{}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{}}"
+    },
+    "updateObject": {
+      "stored": "{\"exports\":{}}"
+    }
+  },
+  "none | another nested key is replaced whole": {
+    "updateNodeProperties": {
+      "stored": "{\"nested\":{\"a\":9}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"nested\":{\"a\":9}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"nested\":{\"a\":9}}"
+    },
+    "updateObject": {
+      "stored": "{\"nested\":{\"a\":9}}"
+    }
+  },
+  "none | a host named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "none | a first host with null members": {
+    "updateNodeProperties": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "none | empty patch": {
+    "updateNodeProperties": {
+      "stored": "{}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{}"
+    },
+    "updateObject": {
+      "stored": "{}"
+    }
+  },
+  "exports is text | adds a host": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "exports is text | exports null": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"exports\":null}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"exports\":null}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":null}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"exports\":null}"
+    }
+  },
+  "exports is text | exports empty object": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"exports\":{}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"exports\":{}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"exports\":{}}"
+    }
+  },
+  "exports is text | a first host with null members": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"other\":null,\"codexSkill\":{\"name\":\"two\",\"enable\":null,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "a host named __proto__ | adds a host": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "stored": "{\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    },
+    "updateObject": {
+      "stored": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"two\",\"enable\":true,\"description\":\"Use when testing two.\"}}}"
+    }
+  },
+  "a host named __proto__ | one field of the host named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "a host named __proto__ | null removes the host named __proto__": {
+    "updateNodeProperties": {
+      "stored": "{\"keep\":\"me\",\"exports\":{}}"
+    },
+    "updateTaskNodeMerging": {
+      "stored": "{\"keep\":\"me\",\"exports\":{}}"
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  },
+  "a host named __proto__ | a host named __proto__": {
+    "updateNodeProperties": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeMerging": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateTaskNodeReplacing": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    },
+    "updateObject": {
+      "code": "JSON_KEY_RESERVED",
+      "message": "properties.exports.__proto__: the key __proto__ cannot be stored. Nothing was changed."
+    }
+  }
+}

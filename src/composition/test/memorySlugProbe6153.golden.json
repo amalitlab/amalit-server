@@ -1,0 +1,435 @@
+{
+  "memoryTakenAmong(root)": {
+    "answer": [
+      "alpha",
+      "beta",
+      "delta",
+      "gamma",
+      "gamma-new",
+      "zeta"
+    ],
+    "queries": [
+      {
+        "model": "memory",
+        "where": {
+          "OR": [
+            {
+              "urn": {
+                "in": [
+                  "slugprobe.example:alpha",
+                  "slugprobe.example:beta",
+                  "slugprobe.example:delta",
+                  "slugprobe.example:epsilon",
+                  "slugprobe.example:eta",
+                  "slugprobe.example:gamma",
+                  "slugprobe.example:gamma-new",
+                  "slugprobe.example:iota",
+                  "slugprobe.example:theta",
+                  "slugprobe.example:zeta"
+                ]
+              }
+            },
+            {
+              "legacyUrn": {
+                "in": [
+                  "slugprobe.example:alpha",
+                  "slugprobe.example:beta",
+                  "slugprobe.example:delta",
+                  "slugprobe.example:epsilon",
+                  "slugprobe.example:eta",
+                  "slugprobe.example:gamma",
+                  "slugprobe.example:gamma-new",
+                  "slugprobe.example:iota",
+                  "slugprobe.example:theta",
+                  "slugprobe.example:zeta"
+                ]
+              }
+            }
+          ]
+        },
+        "select": {
+          "urn": true,
+          "legacyUrn": true
+        }
+      },
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "MEMORY",
+          "urn": {
+            "in": [
+              "slugprobe.example:alpha",
+              "slugprobe.example:beta",
+              "slugprobe.example:delta",
+              "slugprobe.example:epsilon",
+              "slugprobe.example:eta",
+              "slugprobe.example:gamma",
+              "slugprobe.example:gamma-new",
+              "slugprobe.example:iota",
+              "slugprobe.example:theta",
+              "slugprobe.example:zeta"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      },
+      {
+        "model": "memory",
+        "where": {
+          "id": {
+            "in": [
+              "sp6153-no-such-row",
+              "sp6153-renamed-gone",
+              "sp6153-renamed-live"
+            ]
+          }
+        },
+        "select": {
+          "id": true
+        }
+      }
+    ]
+  },
+  "memoryTakenAmong(root, '-system')": {
+    "answer": [
+      "theta"
+    ],
+    "queries": [
+      {
+        "model": "memory",
+        "where": {
+          "OR": [
+            {
+              "urn": {
+                "in": [
+                  "slugprobe.example:alpha-system",
+                  "slugprobe.example:beta-system",
+                  "slugprobe.example:delta-system",
+                  "slugprobe.example:epsilon-system",
+                  "slugprobe.example:eta-system",
+                  "slugprobe.example:gamma-new-system",
+                  "slugprobe.example:gamma-system",
+                  "slugprobe.example:iota-system",
+                  "slugprobe.example:theta-system",
+                  "slugprobe.example:zeta-system"
+                ]
+              }
+            },
+            {
+              "legacyUrn": {
+                "in": [
+                  "slugprobe.example:alpha-system",
+                  "slugprobe.example:beta-system",
+                  "slugprobe.example:delta-system",
+                  "slugprobe.example:epsilon-system",
+                  "slugprobe.example:eta-system",
+                  "slugprobe.example:gamma-new-system",
+                  "slugprobe.example:gamma-system",
+                  "slugprobe.example:iota-system",
+                  "slugprobe.example:theta-system",
+                  "slugprobe.example:zeta-system"
+                ]
+              }
+            }
+          ]
+        },
+        "select": {
+          "urn": true,
+          "legacyUrn": true
+        }
+      },
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "MEMORY",
+          "urn": {
+            "in": [
+              "slugprobe.example:alpha-system",
+              "slugprobe.example:beta-system",
+              "slugprobe.example:delta-system",
+              "slugprobe.example:epsilon-system",
+              "slugprobe.example:eta-system",
+              "slugprobe.example:gamma-new-system",
+              "slugprobe.example:gamma-system",
+              "slugprobe.example:iota-system",
+              "slugprobe.example:theta-system",
+              "slugprobe.example:zeta-system"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      }
+    ]
+  },
+  "memoryTakenAmong(root) of no candidate": {
+    "answer": [],
+    "queries": [
+      {
+        "model": "memory",
+        "where": {
+          "OR": [
+            {
+              "urn": {
+                "in": []
+              }
+            },
+            {
+              "legacyUrn": {
+                "in": []
+              }
+            }
+          ]
+        },
+        "select": {
+          "urn": true,
+          "legacyUrn": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('MEMORY')": {
+    "answer": [
+      "slugprobe.example:delta",
+      "slugprobe.example:zeta"
+    ],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "MEMORY",
+          "urn": {
+            "in": [
+              "slugprobe.example:alpha",
+              "slugprobe.example:beta",
+              "slugprobe.example:delta",
+              "slugprobe.example:epsilon",
+              "slugprobe.example:eta",
+              "slugprobe.example:gamma",
+              "slugprobe.example:gamma-new",
+              "slugprobe.example:iota",
+              "slugprobe.example:theta",
+              "slugprobe.example:zeta"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      },
+      {
+        "model": "memory",
+        "where": {
+          "id": {
+            "in": [
+              "sp6153-no-such-row",
+              "sp6153-renamed-gone",
+              "sp6153-renamed-live"
+            ]
+          }
+        },
+        "select": {
+          "id": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('MEMORY') of other spellings": {
+    "answer": [
+      "slugprobe.example::zeta"
+    ],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "MEMORY",
+          "urn": {
+            "in": [
+              "hrn:mem:slugprobe.example:delta",
+              "slugprobe.example:nobody",
+              "slugprobe.example:zeta"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      },
+      {
+        "model": "memory",
+        "where": {
+          "id": {
+            "in": [
+              "sp6153-renamed-gone"
+            ]
+          }
+        },
+        "select": {
+          "id": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('MEMORY') of no URN": {
+    "answer": [],
+    "queries": []
+  },
+  "aliasedAmong('MEMORY') of URNs no alias holds": {
+    "answer": [],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "MEMORY",
+          "urn": {
+            "in": [
+              "slugprobe.example:iota"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('AGENT')": {
+    "answer": [
+      "slugprobe.example:agent-deleted-old",
+      "slugprobe.example:agent-old"
+    ],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "AGENT",
+          "urn": {
+            "in": [
+              "slugprobe.example:agent-deleted-old",
+              "slugprobe.example:agent-gone",
+              "slugprobe.example:agent-old",
+              "slugprobe.example:alpha",
+              "slugprobe.example:app-gone",
+              "slugprobe.example:app-old",
+              "slugprobe.example:app-uninstalled-old",
+              "slugprobe.example:beta",
+              "slugprobe.example:delta",
+              "slugprobe.example:epsilon",
+              "slugprobe.example:eta",
+              "slugprobe.example:gamma",
+              "slugprobe.example:gamma-new",
+              "slugprobe.example:iota",
+              "slugprobe.example:theta",
+              "slugprobe.example:zeta"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      },
+      {
+        "model": "agent",
+        "where": {
+          "id": {
+            "in": [
+              "sp6153-agent-deleted",
+              "sp6153-agent-live",
+              "sp6153-no-such-row",
+              "sp6153-renamed-live"
+            ]
+          }
+        },
+        "select": {
+          "id": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('APP')": {
+    "answer": [
+      "slugprobe.example:app-old"
+    ],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "APP",
+          "urn": {
+            "in": [
+              "slugprobe.example:agent-deleted-old",
+              "slugprobe.example:agent-gone",
+              "slugprobe.example:agent-old",
+              "slugprobe.example:alpha",
+              "slugprobe.example:app-gone",
+              "slugprobe.example:app-old",
+              "slugprobe.example:app-uninstalled-old",
+              "slugprobe.example:beta",
+              "slugprobe.example:delta",
+              "slugprobe.example:epsilon",
+              "slugprobe.example:eta",
+              "slugprobe.example:gamma",
+              "slugprobe.example:gamma-new",
+              "slugprobe.example:iota",
+              "slugprobe.example:theta",
+              "slugprobe.example:zeta"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      },
+      {
+        "model": "app",
+        "where": {
+          "id": {
+            "in": [
+              "sp6153-app-live",
+              "sp6153-app-uninstalled",
+              "sp6153-no-such-row"
+            ]
+          },
+          "uninstalledAt": null
+        },
+        "select": {
+          "id": true
+        }
+      }
+    ]
+  },
+  "aliasedAmong('AGENT') of no URN": {
+    "answer": [],
+    "queries": []
+  },
+  "aliasedAmong('APP') of URNs no alias holds": {
+    "answer": [],
+    "queries": [
+      {
+        "model": "urnAlias",
+        "where": {
+          "entityType": "APP",
+          "urn": {
+            "in": [
+              "slugprobe.example:iota"
+            ]
+          }
+        },
+        "select": {
+          "urn": true,
+          "entityId": true
+        }
+      }
+    ]
+  }
+}

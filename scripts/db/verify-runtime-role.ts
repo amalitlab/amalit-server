@@ -62,6 +62,22 @@ export function redact(text: string, secrets: string[] = []): string {
 
 const FORBIDDEN_TABLE_PRIVS = ['TRUNCATE', 'TRIGGER', 'REFERENCES'];
 const REQUIRED_TABLE_PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+/**
+ * #3668 (S1a): `actions` is written only by the deploy-time upsert, as the OWNER. The serve role may READ it and must hold
+ * no write: "no runtime surface writes an action" is an application fact, and this is the database half of it, where the
+ * role exists. A serve role that can still write it, by a table or a COLUMN grant, is reported as a forbidden privilege.
+ * #5212: the same for `user_merges`, which the serve role writes only through the owner-owned function `hadron_record_user_merge`.
+ */
+const READ_ONLY_TABLES = ['actions', 'user_merges'];
+const READ_ONLY_SERVE_FORBIDDEN = ['INSERT', 'UPDATE', 'DELETE'];
+/**
+ * The append-only audit tables: the serve role inserts, reads and (for the retention purge) deletes, and never updates.
+ * #3997: `secret_events`; #6321: `pii_access_records`.
+ */
+const APPEND_ONLY_TABLES = ['secret_events', 'pii_access_records'];
+/** #4573: the recorded root check: the serve role reads it and inserts the first one; only the owner's re-wrap moves it. */
+const ROOT_CHECK_TABLE = 'secret_root_check';
+const ROOT_CHECK_SERVE_FORBIDDEN = ['UPDATE', 'DELETE'];
 
 /** Names only ever reach SQL as bind parameters; the cap keeps a log line short. */
 function names(rows: { rel: string }[], max = 5): string {
@@ -139,17 +155,26 @@ export async function verifyRuntimeRole(client: Client, role: string): Promise<V
       migrationsPresent = true;
       continue;
     }
+    const isReadOnly = READ_ONLY_TABLES.includes(t.relname);
+    const isEvents = APPEND_ONLY_TABLES.includes(t.relname);
+    const isRootCheck = t.relname === ROOT_CHECK_TABLE;
     const q = await client.query(
       `SELECT bool_and(has_table_privilege($1, $2::oid, p)) AS ok FROM unnest($3::text[]) p`,
-      [role, t.oid, REQUIRED_TABLE_PRIVS],
+      [role, t.oid, isReadOnly ? ['SELECT']
+        : isEvents ? REQUIRED_TABLE_PRIVS.filter((p) => p !== 'UPDATE')
+        : isRootCheck ? REQUIRED_TABLE_PRIVS.filter((p) => !ROOT_CHECK_SERVE_FORBIDDEN.includes(p))
+        : REQUIRED_TABLE_PRIVS],
     );
     if (!q.rows[0].ok) missing.push({ rel: `public.${t.relname}` });
     const f = await client.query(
-      // REFERENCES can also be granted per column, which has_table_privilege does not see.
+      // REFERENCES, and on a read-only table INSERT and UPDATE, can also be granted per column, which has_table_privilege does not see.
       `SELECT string_agg(p, '/') AS held FROM unnest($3::text[]) p
         WHERE has_table_privilege($1, $2::oid, p)
-           OR (p = 'REFERENCES' AND has_any_column_privilege($1, $2::oid, p))`,
-      [role, t.oid, forbidden],
+           OR (p IN ('REFERENCES', 'INSERT', 'UPDATE') AND has_any_column_privilege($1, $2::oid, p))`,
+      [role, t.oid, isReadOnly ? [...forbidden, ...READ_ONLY_SERVE_FORBIDDEN]
+        : isEvents ? [...forbidden, 'UPDATE']
+        : isRootCheck ? [...forbidden, ...ROOT_CHECK_SERVE_FORBIDDEN]
+        : forbidden],
     );
     if (f.rows[0].held) extra.push({ rel: `public.${t.relname} (${f.rows[0].held})` });
   }

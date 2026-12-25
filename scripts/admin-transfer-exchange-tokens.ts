@@ -3,7 +3,7 @@
  *
  * For every live ExchangeConnection that still holds a core-encrypted
  * refresh token and has no tool connection yet, decrypt the token with
- * core's HADRON_ENCRYPTION_KEY and import it into the provider tool
+ * core's AMALIT_ENCRYPTION_KEY and import it into the provider tool
  * (hadrontool-ms-exchange re-encrypts under its OWN key), then store the
  * returned tool connection id on the core row.
  *
@@ -20,8 +20,8 @@
  * reported and skipped (re-run after fixing the cause).
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { decryptToken } from '../src/lib/tokenCrypto.js';
-import { createToolConnection, subscribeToolFolder } from '../src/lib/emailClient.js';
+import { decryptToken } from '../src/shared/lib/tokenCrypto.js';
+import { createToolConnection, subscribeToolFolder } from '../src/modules/platform/lib/emailClient.js';
 
 const dryRun = process.argv.includes('--dry-run');
 

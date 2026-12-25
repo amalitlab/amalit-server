@@ -21,7 +21,7 @@
 e2e_dns_guard() {
   local project=$1 i seeded=0
   local poll=${E2E_DNS_POLL_SECONDS:-1} seed_after=${E2E_DNS_SEED_AFTER:-10} probes=${E2E_DNS_WAIT_PROBES:-40}
-  dns_ok() { incus exec "$project" -- getent hosts deb.debian.org >/dev/null 2>&1; }
+  dns_ok() { incus exec "$project" -- getent hosts deb.debian.org </dev/null >/dev/null 2>&1; }
   for ((i = 1; i <= probes; i++)); do
     dns_ok && return 0
     if ((seeded == 0 && i >= seed_after)); then
@@ -29,7 +29,7 @@ e2e_dns_guard() {
       # REPLACE the file rather than append (#1963): through a still-dangling
       # symlink an append cannot create its target. Only the instance's own
       # resolv.conf is touched, and a nameserver already seeded is left alone.
-      incus exec "$project" -- sh -c 'grep -q "^nameserver 1.1.1.1$" /etc/resolv.conf 2>/dev/null || { rm -f /etc/resolv.conf && echo "nameserver 1.1.1.1" > /etc/resolv.conf; }' ||
+      incus exec "$project" -- sh -c 'grep -q "^nameserver 1.1.1.1$" /etc/resolv.conf 2>/dev/null || { rm -f /etc/resolv.conf && echo "nameserver 1.1.1.1" > /etc/resolv.conf; }' </dev/null ||
         echo "$project: could not write the fallback resolver (/etc/resolv.conf); the final probe decides" >&2
       seeded=1
     fi

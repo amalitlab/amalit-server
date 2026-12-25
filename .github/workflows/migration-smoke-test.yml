@@ -15,19 +15,26 @@ on:
     paths:
       - 'prisma/migrations/**'
       - 'prisma/schema.prisma'
+      - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
+  merge_group:
   push:
     branches: [main]
     paths:
       - 'prisma/migrations/**'
       - 'prisma/schema.prisma'
+      - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke-test:
@@ -36,9 +43,9 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_smoke
     services:
       postgres:
-        # 033-rag-vector-retrieval: pgvector-bearing image (postgres:16 + pgvector)
-        # so `CREATE EXTENSION vector` works in CI. Same PG16, data-compatible.
-        image: pgvector/pgvector:pg16
+        # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
+        # #4487: PG17 like prod (the pg16 floor lane is test.yml's shard 1).
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_smoke
@@ -80,28 +87,14 @@ jobs:
           # migration (or vice versa) — the kind of drift that quietly
           # breaks production deploys.
           #
-          # Known acceptable drift (Prisma schema-language limitations):
-          #   - `memories_user_id_idx` and
-          #     `users_external_app_id_external_id_key` are partial
-          #     indexes (WHERE clause) in the DB, which Prisma can't
-          #     express in `schema.prisma`. The diff therefore wants
-          #     to "fix" them into non-partial form on every run.
-          #   - The "-- CreateIndex" comment that accompanies them.
-          #   - 033: `node_embeddings_embedding_hnsw` is a pgvector HNSW
-          #     index, which Prisma can't express, so the diff wants to
-          #     DROP it. It must live in the migration (prod needs it and
-          #     prod doesn't run post-push.sql), so it's whitelisted here.
-          #   - cor:api:090 (findNodes): `nodes.tsv` is a STORED generated
-          #     tsvector column and `nodes_tsv_gin` its GIN index — Prisma
-          #     models neither, so the diff wants to DROP the column + index.
-          #     Same rationale as the HNSW index (prod needs them, prod doesn't
-          #     run post-push.sql); both are whitelisted, incl. the -- AlterTable
-          #     comment that accompanies the column drop.
-          #   - #719 (where-query): `nodes_properties_gin` / `nodes_data_gin` are
-          #     GIN(jsonb_path_ops) indexes Prisma can't express, so the diff wants
-          #     to DROP them. Same rationale (prod needs them, no post-push.sql on
-          #     prod); both are whitelisted.
-          # Any OTHER line in the diff is real drift and must fail CI.
+          # Known acceptable drift lives in prisma/post-push-manifest.json
+          # (`diff-whitelist`): each row names the exact diff line it may
+          # drop and WHY it is acceptable (Prisma schema-language limitation,
+          # prod-only raw-SQL object, …). The filter matches lines EXACTLY —
+          # any definition change re-surfaces as drift. Adding an exception
+          # means adding a manifest row with its why, never a grep here.
+          # The three greps above the filter drop only generic noise
+          # (prisma banners, pnpm preamble, `-- CreateIndex` comment lines).
           # Invoke the prisma bin directly (not `pnpm prisma`): pnpm 11's
           # verify-deps-before-run preamble ("Already up to date" / "Done
           # in ...") would land in the captured output and read as drift.
@@ -111,29 +104,27 @@ jobs:
             --script 2>&1 \
             | grep -vE "^Loaded|^Prisma config|^$" \
             | grep -vE '^(Already up to date|Done in .*)$' \
-            | grep -vE '^-- (CreateIndex|DropIndex|AlterTable)$' \
-            | grep -vE '^CREATE INDEX "memories_user_id_idx" ON "memories"\("user_id"\);$' \
-            | grep -vE '^CREATE UNIQUE INDEX "users_external_app_id_external_id_key" ON "users"\("external_app_id", "external_id"\);$' \
-            | grep -vE '^DROP INDEX "node_embeddings_embedding_hnsw";$' \
-            | grep -vE '^DROP INDEX "nodes_tsv_gin";$' \
-            | grep -vE '^ALTER TABLE "nodes" DROP COLUMN "tsv";$' \
-            | grep -vE '^DROP INDEX "nodes_properties_gin";$' \
-            | grep -vE '^DROP INDEX "nodes_data_gin";$' \
-            || true)
-          # `|| true`: when every diff line is whitelisted the final grep matches
-          # nothing and exits 1, which under `bash -e` would fail the job. An empty
-          # DIFF means "no drift" — the `-n` test below handles it as success.
+            | grep -vE '^-- (CreateIndex|DropIndex|AlterTable|DropForeignKey)$' \
+            | node scripts/db/migrateDiffFilter.mjs prisma/post-push-manifest.json)
+          # No `|| true`: the filter exits 0 with empty output when every
+          # object line is whitelisted, and exits 1 when the MANIFEST itself
+          # is invalid — which must fail the job, never read as "no drift".
+          # Mechanics: under the step's default `bash -e` (no pipefail), the
+          # DIFF assignment takes the LAST pipeline stage's status — the
+          # filter's exit, not prisma's — and that is what fails this step.
           if [ -n "$DIFF" ] && [ "$DIFF" != "-- This is an empty migration." ]; then
             echo "::error::Schema drift between migrations and schema.prisma:"
             echo "$DIFF"
             exit 1
           fi
-          echo "OK — migrations produce schema.prisma (modulo known partial-index drift)."
+          echo "OK — migrations produce schema.prisma (whitelisted drift per prisma/post-push-manifest.json)."
 
   # #2413 S3 (plan section 3.6): the same production path (`migrate deploy`), but the database is owned by a
   # NON-SUPERUSER migrator and served by a NON-OWNER role, so a migration that adds a table or object the serve
-  # role cannot use fails here, before production. The grants file refuses a superuser runner, so `postgres` is
-  # used only to create roles and databases; everything else runs as the migrator.
+  # role cannot use fails here, before production. The grants file refuses a serve role that is the role running
+  # it, is a superuser, or is a member of the owner (or the reverse). It must be run as the owner, never as
+  # `postgres` (its default privileges attach to the runner), so `postgres` is used only to create roles and
+  # databases; everything else runs as the migrator.
   serve-role-smoke:
     runs-on: ubuntu-latest
     env:
@@ -147,7 +138,7 @@ jobs:
       SERVE_ROLE: hadron_app
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -193,6 +184,12 @@ jobs:
 
       - name: Apply PR's new migrations via prisma migrate deploy (as the migrator)
         run: pnpm prisma migrate deploy
+
+      # The entrypoint's step after migrate (scripts/docker-start.sh): default ACLs grant DML on every new table, so the
+      # serve role's write on `actions` (a table only the deploy-time upsert may write, #3668) is revoked here, exactly as
+      # it is for _prisma_migrations. Skipping it leaves the verifier correctly reporting a forbidden privilege.
+      - name: Revoke what the default ACLs granted on the new tables (as the migrator, the entrypoint's order)
+        run: pnpm -s tsx scripts/db/revoke-runtime-migrations.ts
 
       - name: Verify the serve role after the migrations
         run: pnpm -s tsx scripts/db/verify-runtime-role.ts

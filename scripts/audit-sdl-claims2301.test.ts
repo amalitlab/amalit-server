@@ -17,3 +17,7 @@ it('keeps field argument coordinates distinct from input object fields', () => {
   const source = 'export const typeDefs = `type Query { thing("Only this one." ref: String): String } input Selection { "Only this one." ref: String }`;';
   expect(scanClaims(source).map(row => row.coord)).toEqual(['Query.thing(ref:)', 'Selection.ref']);
 });
+
+it('names the type a description in an extension belongs to', () => {
+  expect(scanClaims('export const typeDefs = `type Query { a: String } extend type Query { "Only this one." b: String }`;').map(row => row.coord)).toEqual(['Query.b']);
+});

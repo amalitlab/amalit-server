@@ -10,21 +10,33 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
+import { revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { EXIT, main, redact, verifyRuntimeRole } from './verify-runtime-role.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 const GRANTS_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const suffix = randomBytes(4).toString('hex');
 const OWNER = `rr_owner_${suffix}`;
 const SERVE = `rr_serve_${suffix}`;
 const OTHER = `rr_other_${suffix}`;
-const DB = `rr_db_${suffix}`;
+const DB = scratchDbName('rrdb');
 // pg_hba on this host wants SCRAM for non-superusers over TCP, so the throwaway roles carry a throwaway password.
 const PASSWORD = randomBytes(12).toString('hex');
 
 function urlFor(user: string, db: string): string {
-  const u = new URL(maintenanceUrl());
+  const base = new URL(maintenanceUrl());
+  // The admin keeps whatever transport the harness uses; a throwaway role with a password logs in over TCP, because the socket's
+  // peer authentication admits only the operating-system user (#8236).
+  const u = user === base.username ? base : new URL(tcpFormOf(base.toString()));
   // Keep the admin's own credentials (CI's carry a password); the throwaway roles get the throwaway one.
   if (user !== u.username) {
     u.username = user;
@@ -83,12 +95,16 @@ async function resetDb() {
 }
 
 beforeAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     for (const r of [OWNER, SERVE, OTHER]) await c.query(`CREATE ROLE ${r} LOGIN NOSUPERUSER NOINHERIT PASSWORD '${PASSWORD}'`);
   });
 });
 
 afterAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     await c.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
     for (const r of [OWNER, SERVE, OTHER]) await c.query(`DROP ROLE IF EXISTS ${r}`);
@@ -98,6 +114,7 @@ afterAll(async () => {
 describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 }, () => {
   describe('migrate-before-role', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       await migrate();
       applyGrants();
@@ -213,10 +230,11 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
 
   describe('fix head for the #2451 seats', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       await migrate();
       applyGrants();
-    });
+    }, 60_000);
 
     const pgVersion = async () => Number((await asOwner((c) => c.query('SHOW server_version_num'))).rows[0].server_version_num);
 
@@ -316,6 +334,7 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
 
   describe('role-before-migrate', () => {
     beforeAll(async () => {
+      if (!caps.createRole) return;
       await resetDb();
       applyGrants(); // no tables yet: nothing to grant, default privileges armed
     });
@@ -391,5 +410,206 @@ describe('runtime-role.sql + verify-runtime-role (#2413 S1)', { timeout: 60_000 
       expect(redact('boom postgresql://u:p@h:5432/d?x=1 end')).toBe('boom <redacted-url> end');
       expect(redact('password hunter2 leaked', ['hunter2'])).toBe('password <redacted> leaked');
     });
+  });
+});
+
+// #3668 (S1a): `actions` is written only by the owner's deploy-time upsert; the serve role reads it and nothing more.
+describe('the serve role and the actions table (#3668)', { timeout: 60_000 }, () => {
+  beforeAll(async () => {
+    if (!caps.createRole) return;
+    await resetDb();
+    await migrate();
+    await asOwner((c) => c.query(`CREATE TABLE IF NOT EXISTS actions (name text PRIMARY KEY, enforcement text)`));
+    applyGrants();
+  });
+
+  it('runtime-role.sql leaves the serve role SELECT on actions and no write, and the verifier is clean', async () => {
+    expect(await verify()).toEqual([]);
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await expect(c.query('SELECT name FROM actions')).resolves.toBeTruthy();
+      for (const sql of [`INSERT INTO actions VALUES ('x', 'SERVER')`, `UPDATE actions SET enforcement = 'x'`, 'DELETE FROM actions', 'TRUNCATE actions']) {
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(c.query(`INSERT INTO nodes VALUES ('ok', 'x')`)).resolves.toBeTruthy(); // every other table stays writable
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('is idempotent, and still holds when the table appears AFTER the grants file (default privileges grant it, the revoke step removes it)', async () => {
+    applyGrants();
+    expect(await verify()).toEqual([]);
+    await asOwner((c) => c.query(`DROP TABLE actions; CREATE TABLE actions (name text PRIMARY KEY, enforcement text)`));
+    expect(await rules()).toEqual(['forbidden-table-privilege']);
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it('reports a COLUMN-level write on actions too (has_table_privilege alone does not see it)', async () => {
+    await asOwner((c) => c.query(`REVOKE ALL ON actions FROM ${SERVE}; GRANT SELECT ON actions TO ${SERVE}`));
+    expect(await verify()).toEqual([]);
+    for (const grant of ['INSERT (name)', 'UPDATE (enforcement)']) {
+      await asOwner((c) => c.query(`GRANT ${grant} ON actions TO ${SERVE}`));
+      const v = await verify();
+      expect(v.map((x) => x.rule), grant).toEqual(['forbidden-table-privilege']);
+      expect(v[0].detail).toContain('public.actions');
+      await asOwner((c) => c.query(`REVOKE ALL ON actions FROM ${SERVE}; GRANT SELECT ON actions TO ${SERVE}`));
+    }
+  });
+
+  it('reports a serve role that can write actions', async () => {
+    await asOwner((c) => c.query(`GRANT INSERT ON actions TO ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain('public.actions (INSERT)');
+  });
+});
+
+// #6321: the personal-data access record is append-only like `secret_events`: the serve role keeps DELETE for the retention sweep.
+describe('the serve role and pii_access_records (#6321)', { timeout: 60_000 }, () => {
+  it('runtime-role.sql leaves SELECT, INSERT and DELETE, refuses UPDATE and TRUNCATE, and the verifier reports either one given back', async () => {
+    await resetDb();
+    await migrate();
+    await asOwner((c) => c.query('CREATE TABLE pii_access_records (id text PRIMARY KEY, path text)'));
+    applyGrants();
+    expect(await verify()).toEqual([]);
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await c.query(`INSERT INTO pii_access_records VALUES ('1', 'p')`);
+      for (const sql of [`UPDATE pii_access_records SET path = 'x'`, 'TRUNCATE pii_access_records']) await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      expect((await c.query('DELETE FROM pii_access_records')).rowCount).toBe(1);
+    } finally {
+      await c.end();
+    }
+    for (const grant of ['UPDATE', 'UPDATE (path)', 'TRUNCATE']) {
+      await asOwner((o) => o.query(`GRANT ${grant} ON pii_access_records TO ${SERVE}`));
+      expect(await rules(), grant).toEqual(['forbidden-table-privilege']);
+      applyGrants();
+      await asOwner((o) => o.query(`REVOKE UPDATE (path) ON pii_access_records FROM ${SERVE}`));
+    }
+  });
+});
+
+// #4573 (#4553 §10 F2): the recorded root check is moved only by the owner-run re-wrap. The serve role reads it and records the first one;
+// with UPDATE or DELETE it could replay an earlier root's value and let an old-root instance mint again.
+describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, () => {
+  const VALUE = 'a'.repeat(64);
+  const createTable = () => asOwner((c) => c.query(`CREATE TABLE secret_root_check (id int PRIMARY KEY, check_value text NOT NULL)`));
+  beforeAll(async () => {
+    if (!caps.createRole) return;
+    await resetDb();
+    await migrate();
+    await createTable();
+    applyGrants();
+  });
+
+  it('runtime-role.sql leaves SELECT and the first-mint INSERT, refuses UPDATE, DELETE, TRUNCATE and the upsert, and the verifier is clean', async () => {
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      const record = `INSERT INTO secret_root_check (id, check_value) VALUES (1, '${VALUE}') ON CONFLICT (id) DO NOTHING`;
+      expect((await c.query(record)).rowCount).toBe(1);
+      expect((await c.query(record)).rowCount).toBe(0); // the losing first recorder: a no-op, not a refusal
+      expect((await c.query('SELECT check_value FROM secret_root_check WHERE id = 1')).rows).toEqual([{ check_value: VALUE }]);
+      for (const sql of [
+        `UPDATE secret_root_check SET check_value = '${'b'.repeat(64)}'`,
+        'DELETE FROM secret_root_check',
+        'TRUNCATE secret_root_check',
+        `INSERT INTO secret_root_check (id, check_value) VALUES (1, 'x') ON CONFLICT (id) DO UPDATE SET check_value = EXCLUDED.check_value`,
+      ]) {
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      }
+    } finally {
+      await c.end();
+    }
+    expect(await verify()).toEqual([]);
+  });
+
+  it('a table created AFTER the grants file is reported (default privileges grant it) until the grants file or the revoke step runs', async () => {
+    for (const fix of [applyGrants, () => asOwner((c) => revokeRuntimeMigrations(c, SERVE))]) {
+      await asOwner((c) => c.query('DROP TABLE secret_root_check'));
+      await createTable();
+      const v = await verify();
+      expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+      expect(v[0].detail).toContain('public.secret_root_check (UPDATE/DELETE)');
+      await fix();
+      expect(await verify()).toEqual([]);
+    }
+  });
+
+  it.each(['UPDATE', 'DELETE', 'UPDATE (check_value)'])('reports %s', async (priv) => {
+    applyGrants();
+    await asOwner((c) => c.query(`GRANT ${priv} ON secret_root_check TO ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain(`public.secret_root_check (${priv.split(' ')[0]})`);
+    applyGrants();
+  });
+
+  it.each(['SELECT', 'INSERT'])('still requires %s (a mint reads and records it)', async (priv) => {
+    applyGrants();
+    await asOwner((c) => c.query(`REVOKE ${priv} ON secret_root_check FROM ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
+    expect(v[0].detail).toContain('public.secret_root_check');
+    applyGrants();
+  });
+});
+
+// #5212 (the contract step): the serve role writes `user_merges` only through the owner-owned function hadron_record_user_merge. It reads
+// the table, because the merge-proof triggers look the row up as the caller, and holds no write on it.
+describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
+  const createTable = () => asOwner((c) => c.query('CREATE TABLE user_merges (source_user_id text PRIMARY KEY, target_user_id text)'));
+  beforeAll(async () => {
+    if (!caps.createRole) return;
+    await resetDb();
+    await migrate();
+    await createTable();
+  });
+  // Each test starts from the file's own grants, so one that fails midway cannot change the next.
+  beforeEach(() => applyGrants());
+
+  it('runtime-role.sql leaves SELECT, refuses INSERT, UPDATE, DELETE and TRUNCATE, and the verifier is clean', async () => {
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await expect(c.query('SELECT source_user_id FROM user_merges')).resolves.toBeTruthy();
+      for (const sql of [`INSERT INTO user_merges VALUES ('s', 't')`, `UPDATE user_merges SET target_user_id = 'x'`, 'DELETE FROM user_merges', 'TRUNCATE user_merges']) {
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(c.query(`INSERT INTO nodes VALUES ('ok', 'x')`)).resolves.toBeTruthy(); // every other table stays writable
+    } finally {
+      await c.end();
+    }
+    expect(await verify()).toEqual([]);
+  });
+
+  it('a table created AFTER the grants file is reported (default privileges grant it) until the file is run again', async () => {
+    await asOwner((c) => c.query('DROP TABLE user_merges'));
+    await createTable();
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges (INSERT/UPDATE/DELETE)');
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it.each(['INSERT', 'UPDATE', 'DELETE', 'INSERT (source_user_id)', 'UPDATE (target_user_id)'])('reports %s given back', async (priv) => {
+    await asOwner((c) => c.query(`GRANT ${priv} ON user_merges TO ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain(`public.user_merges (${priv.split(' ')[0]})`);
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it('still requires SELECT', async () => {
+    await asOwner((c) => c.query(`REVOKE SELECT ON user_merges FROM ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges');
   });
 });

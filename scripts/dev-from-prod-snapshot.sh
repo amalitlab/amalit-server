@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
-# Restore a snapshot of the PRODUCTION Hadron DB into a SEPARATE local DB.
+# Restore a snapshot of the PRODUCTION Amalit DB into a SEPARATE local DB.
 #
 # The "safe" path for pulling prod data down for local work:
 #   • restores into a throwaway DB (default: hadron_prod_snapshot) and REFUSES
 #     to touch `hadron` / `hadron_test`
 #   • --no-owner --no-privileges  → restores as the local `holger` role
 #   • excludes `_prisma_migrations` → keeps prod's migration ledger out of the
-#     local DB (local dev is `db push`-managed — see CLAUDE.md "Local Postgres
+#     local DB (local dev is `db push`-managed — see AGENTS.md "Local Postgres
 #     setup")
+#   • excludes `secret_app_keys` (#3996, R18) → the wrapped per-App data keys never
+#     reach a developer machine; the table comes back empty from the schema sync.
+#   • excludes `secret_versions` (#3997, R18) → App secret ciphertext never reaches a developer
+#     machine either. A later App-secret table (secret_change_requests) joins this list in the
+#     slice that creates it.
+#   • excludes `secret_root_check` (#4003, R18) → prod's key-check value names a root no developer
+#     holds; with it copied (and no App keys), every local App-key mint would refuse.
 #
 # ── READ BEFORE USING — two things a restore does NOT solve ──────────────────
-#   1. ENCRYPTION KEY. Columns encrypted under the prod HADRON_ENCRYPTION_KEY
+#   1. ENCRYPTION KEY. Columns encrypted under the prod AMALIT_ENCRYPTION_KEY
 #      (AES-256-GCM) come back as opaque bytes and will NOT decrypt locally:
 #        - organizations.github_app_private_key_encrypted
 #        - memories.source_token_encrypted
@@ -45,9 +52,16 @@ for arg in "$@"; do
   esac
 done
 
-LOCAL_HOST="postgresql://holger@localhost:5432"
-TARGET_URL="$LOCAL_HOST/$TARGET_DB"
-ADMIN_URL="$LOCAL_HOST/postgres"
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+TARGET_URL="$(local_db_url "$TARGET_DB")"
+ADMIN_URL="$(local_db_url postgres)"
 
 # ── guards ───────────────────────────────────────────────────────────────────
 if [[ -z "${PROD_DATABASE_URL:-}" ]]; then
@@ -71,7 +85,7 @@ cat >&2 <<'BANNER'
   PRODUCTION → LOCAL snapshot
   • Pulls REAL production data onto this machine. The target DB is
     production-classified and disposable — not a fixture set.
-  • Columns encrypted under the prod HADRON_ENCRYPTION_KEY (GitHub App private
+  • Columns encrypted under the prod AMALIT_ENCRYPTION_KEY (GitHub App private
     key, memory source tokens, AI API keys, is_encrypted memory content/assets)
     will NOT decrypt locally. Do NOT copy the prod key here to work around it.
 ────────────────────────────────────────────────────────────────────────────
@@ -93,6 +107,10 @@ trap cleanup EXIT
 echo "→ Dumping production (custom format, excluding _prisma_migrations)…"
 pg_dump -Fc --no-owner --no-privileges \
   --exclude-table='_prisma_migrations' \
+  --exclude-table='secret_app_keys' \
+  --exclude-table='secret_versions' \
+  --exclude-table='secret_change_requests' \
+  --exclude-table='secret_root_check' \
   --file="$DUMP" "$PROD_DATABASE_URL"
 
 # ── (re)create the target DB locally ─────────────────────────────────────────

@@ -110,6 +110,8 @@ ALTER TABLE memories
 -- (app_id NULL) is exempt. (We deliberately do NOT couple app_id ⇔ agent: a
 -- legacy pre-008 row may have app_id NULL with an agent set, and the MCP gate
 -- has explicit handling + a regression test for that shape.)
+-- #422: supported account erasure deletes Apps (cascading to owned App-scoped
+-- memories) before Agents; relaxing Agent sharing must revisit this SET NULL/CHECK ordering.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_personal_agent_id;
 ALTER TABLE memories
@@ -143,6 +145,9 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_vector_encrypted_ack
   CHECK (NOT (is_encrypted AND vector_index_enabled) OR vector_index_encrypted_ack_at IS NOT NULL);
 
+-- #5094: an encrypted memory's node_embeddings rows store no chunk_text (the insert backstop and the flip scrub).
+\ir encrypted-chunk-text-invariants.sql
+
 -- FR-003: chunk dials sanity.
 ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_chunk_tokens_positive;
@@ -170,6 +175,21 @@ ALTER TABLE memories
 CREATE UNIQUE INDEX IF NOT EXISTS slack_connections_org_team_active_uniq
   ON slack_connections (organization_id, team_id) WHERE deleted_at IS NULL;
 
+-- ─── #597 telegram-connection ────────────────────────────────────────────
+-- One ACTIVE Telegram connection per App: PARTIAL unique so a soft-deleted row never blocks a new one (Prisma can't
+-- model the WHERE clause). Synced with the 20261122000000_telegram_connection migration.
+CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_app_active_uniq
+  ON telegram_connections (app_id) WHERE deleted_at IS NULL;
+-- One ACTIVE connection per bot (Telegram allows one update consumer per bot).
+CREATE UNIQUE INDEX IF NOT EXISTS telegram_connections_bot_active_uniq
+  ON telegram_connections (bot_id) WHERE deleted_at IS NULL;
+
+-- ─── #5857 session handle ────────────────────────────────────────────────
+-- One friendly handle per user among OPEN sessions (Prisma cannot model the WHERE clause). Synced with the
+-- 20261202140000_session_handle_selections migration.
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_handle_open_uniq
+  ON sessions (user_id, handle) WHERE handle IS NOT NULL AND ended_at IS NULL AND deleted_at IS NULL;
+
 -- ─── 036-ai-service-config ──────────────────────────────────────────────
 -- A config belongs to exactly one owner (HadronServer / Organization /
 -- App / Agent). Synced with the 036 migration and src/test/globalSetup.ts.
@@ -179,15 +199,19 @@ ALTER TABLE ai_service_configs
   ADD CONSTRAINT chk_ai_service_config_owner
   CHECK (num_nonnulls(hadron_server_id, organization_id, app_id, agent_id) = 1);
 
+-- ─── #2831 S1: a model group belongs to exactly one owner (Agent or App) ──
+-- Synced with the 20261031230000 migration.
+ALTER TABLE model_groups
+  DROP CONSTRAINT IF EXISTS chk_model_group_owner;
+ALTER TABLE model_groups
+  ADD CONSTRAINT chk_model_group_owner
+  CHECK (num_nonnulls(agent_id, app_id) = 1);
+
 -- ─── #696: secrets are ORG/USER-owned only ───────────────────────────────
 -- D-2026-07-15-006 narrows the #679 secret store to org/user owners (the flat
 -- v2 secret URN carries a single root principal; app-/memory-owned shapes are
 -- superseded). Synced with the 20260716120000 migration + src/test/globalSetup.ts.
-ALTER TABLE secrets
-  DROP CONSTRAINT IF EXISTS chk_secret_owner_type;
-ALTER TABLE secrets
-  ADD CONSTRAINT chk_secret_owner_type
-  CHECK (owner_type IN ('user', 'org'));
+-- (#3997 widened the owner CHECK to user/org/app; it lives in secret-versions-invariants.sql.)
 
 -- ─── spec 047 Phase 2c: user-OR-org ownership ────────────────────────────
 -- App / Agent / Memory are owned by EXACTLY ONE of an organization or a user
@@ -198,6 +222,13 @@ ALTER TABLE apps
   DROP CONSTRAINT IF EXISTS chk_app_owner_xor;
 ALTER TABLE apps
   ADD CONSTRAINT chk_app_owner_xor
+  CHECK ((organization_id IS NULL) <> (owner_user_id IS NULL));
+-- #5077 (Billing F3a): a run states exactly one owner, copied from its App. Synced with
+-- the 20261127160000 and 20261127160200 migrations.
+ALTER TABLE app_runs
+  DROP CONSTRAINT IF EXISTS chk_app_run_owner_xor;
+ALTER TABLE app_runs
+  ADD CONSTRAINT chk_app_run_owner_xor
   CHECK ((organization_id IS NULL) <> (owner_user_id IS NULL));
 -- Ruling DY-5: a dormancy threshold is a positive number of days. Synced with
 -- the 20261005010000 migration + src/test/globalSetup.ts.
@@ -219,13 +250,13 @@ ALTER TABLE memories
 
 -- URN-shape guardrail (spec 047 follow-up). memories.urn stores the BARE v2
 -- form `<root>:<slug>` (single colon, NO scheme prefix); the display layer
--- (emitEntityUrnV2) prepends `hrn:mem:`. Storing the already-rendered form via
+-- (emitEntityUrnV2) prepends `hrn:mem:` (`ama:mem:` once #4534 writes it). Storing the already-rendered form via
 -- a raw UPDATE double-prefixes it (`hrn:mem:hrn:mem:holger:jens`), which fails
 -- parseUrn and gets SILENTLY dropped from the portal's memory listing. This
 -- rejects that class of write at the source — including hand-edits that bypass
 -- the app layer.
---   * Matches only the rendered MEMORY display prefix (`hrn:mem:` / legacy
---     `hrn:memory:`), NOT every `hrn:` — a user whose handle is literally `hrn`
+--   * Matches only the rendered MEMORY display prefix (`ama:mem:` / `hrn:mem:`, and
+--     legacy `:memory:`), NOT every `hrn:` — a user whose handle is literally `hrn`
 --     has a legitimate bare root `hrn:<slug>` that must remain writable (#762).
 --   * lower() so a mixed-case `HRN:MEM:` hand-edit can't slip past (#762).
 --   * NOT VALID: enforced on every INSERT/UPDATE but does not re-check
@@ -236,7 +267,8 @@ ALTER TABLE memories
   DROP CONSTRAINT IF EXISTS chk_memory_urn_not_prefixed;
 ALTER TABLE memories
   ADD CONSTRAINT chk_memory_urn_not_prefixed
-  CHECK (lower(urn) NOT LIKE 'hrn:mem:%' AND lower(urn) NOT LIKE 'hrn:memory:%') NOT VALID;
+  CHECK (lower(urn) NOT LIKE 'hrn:mem:%' AND lower(urn) NOT LIKE 'hrn:memory:%'
+     AND lower(urn) NOT LIKE 'ama:mem:%' AND lower(urn) NOT LIKE 'ama:memory:%') NOT VALID;
 
 -- Per-owner name uniqueness (Prisma cannot express partial uniques).
 CREATE UNIQUE INDEX IF NOT EXISTS ai_service_configs_server_name_uniq
@@ -272,6 +304,12 @@ ALTER TABLE memory_config_templates
 ALTER TABLE memory_config_templates
   ADD CONSTRAINT chk_memory_config_template_owner
   CHECK (num_nonnulls(hadron_server_id, organization_id, owner_user_id, app_id) = 1);
+-- #3426 — an organization default is org-owned only (synced with 20261105230000_org_default_templates).
+ALTER TABLE memory_config_templates
+  DROP CONSTRAINT IF EXISTS chk_memory_config_template_org_default_org_only;
+ALTER TABLE memory_config_templates
+  ADD CONSTRAINT chk_memory_config_template_org_default_org_only
+  CHECK (NOT org_default OR organization_id IS NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS memory_config_templates_server_name_uniq
   ON memory_config_templates (hadron_server_id, name) WHERE hadron_server_id IS NOT NULL AND deleted_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS memory_config_templates_org_name_uniq
@@ -376,7 +414,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_handle_lower_uniq
 
 -- ─── #692: unified principal pool — backfill for db-push setups ──────────
 -- `principals.name` is a plain @unique (created by `db push` from the schema;
--- names are always written lowercased, so it is effectively case-insensitive).
+-- names are stored lowercased, which chk_principals_name_lower below enforces, so it is case-insensitive).
 -- The MIGRATION backfills a principal per existing user/org; but `db:dev-setup`
 -- runs `db push` + this file, NOT the migration, so populate principals here too
 -- or existing local rows stay invisible to the pool probe. Idempotent
@@ -409,6 +447,39 @@ SELECT md5(random()::text || clock_timestamp()::text), r.w, 'platform', 'reserve
 FROM (VALUES ('hadron'), ('hadronmemory'), ('hadron-memory'), ('platform'), ('host'), ('server')) AS r(w)
 ON CONFLICT (name) DO NOTHING;
 
+-- #4400 (hrn:node:hadronmemory.com:specs:cor:urn:010:01): a root name is stored lower case, in every status, so
+-- the plain unique index on `name` is uniqueness across case. Until #4400 only the writers' lower-casing kept
+-- `Example` out beside `example`. Placed after the backfills above, which write lower(...) names.
+-- Synced with the 20261117900000_principals_name_lower_check migration.
+-- #4411: the migration refuses on a mixed-case row (SQLSTATE HDPRF) rather than lower-casing it, which could merge
+-- two owners' roots. This copy gives a development database the same guard, naming the rows and what to do, instead
+-- of failing below on a raw check violation. The sentinel comments are what principalNameLower4411.test.ts runs.
+-- #4411 preflight chk_principals_name_lower: begin
+DO $$
+DECLARE
+  offending_count bigint;
+  offending_rows_summary text;
+BEGIN
+  SELECT count(*) INTO offending_count FROM principals WHERE name <> lower(name);
+  IF offending_count > 0 THEN
+    -- A row "shares its root" when any OTHER row has the same lower(name): a lower-case twin, or another mixed-case
+    -- spelling (`Legacy.Example` beside `LEGACY.EXAMPLE`), so lower-casing it alone would collide.
+    SELECT string_agg(format('%L (%s, %s%s)', p.name, p.kind, p.status,
+             CASE WHEN EXISTS (SELECT 1 FROM principals t WHERE lower(t.name) = lower(p.name) AND t.id <> p.id)
+                  THEN ', shares its root with another row' ELSE '' END), ', ' ORDER BY p.name)
+      INTO offending_rows_summary
+      FROM (SELECT id, name, kind, status FROM principals WHERE name <> lower(name) ORDER BY name LIMIT 20) p;
+    RAISE EXCEPTION 'principals.name: % principal row(s) are not lower case, so chk_principals_name_lower cannot be added (hadron-server#4400; this guard: #4411). For a row that shares its root with no other row, lower-case it and the owning users.handle / organizations.urn; for rows that share a root, decide which owner keeps it and rename or delete the others, then lower-case the kept row (if it is still mixed case) together with its owning users.handle / organizations.urn, or the next run refuses again. Then re-run pnpm db:dev-setup. Rows (first 20): %', offending_count, offending_rows_summary
+      USING ERRCODE = 'HDPRF';
+  END IF;
+END $$;
+-- #4411 preflight chk_principals_name_lower: end
+ALTER TABLE principals
+  DROP CONSTRAINT IF EXISTS chk_principals_name_lower;
+ALTER TABLE principals
+  ADD CONSTRAINT chk_principals_name_lower
+  CHECK (name = lower(name));
+
 -- ─── cor:api:090 (findNodes) + cor:rag:010:02: lexical FTS substrate ─────
 -- STORED generated tsvector (weighted A/B/C/D = name/alias > loc/tags >
 -- description/abstract > content/data) + GIN index. Prisma models neither.
@@ -418,15 +489,32 @@ ON CONFLICT (name) DO NOTHING;
 -- which a generated column rejects; the wrapper is the standard workaround.
 -- IF NOT EXISTS (structural, like the HNSW index); changing the expression or
 -- weights needs a dedicated DROP+ADD migration — this won't update it in place.
+-- #5137: an unclosed `<!--` makes the default parser quadratic (every opener rescans to the end of the text for a `-->`
+-- that is not there: 16 KB of `<!--` is about 200 ms, 49 KB over a second, and it keeps burning after the client gives up).
+-- An opener with no `-->` after it is not a comment to the parser: it indexes exactly like `<! -` (verified over 400000
+-- random strings drawn from `<!--`, `-->`, `<!-`, `<!---`, `-5`, `<a `, `&amp;` and words: identical tsvectors). The
+-- replacement keeps the length and cannot re-form an opener with a following `-` (`<!-` would: `<!---` -> `<!--`, still quadratic, #5140
+-- local P1). So every `<!--` after the LAST `-->` is rewritten to `<! -` before parsing; a `<!--` before the last `-->` finds its closer at once and stays.
+-- Same tokens, weights and positions, so the search signal does not change; no refusal; no row is rewritten.
+CREATE OR REPLACE FUNCTION hadron_tsv_unclosed_comment(t text)
+RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = public, pg_temp AS $$
+  SELECT CASE
+    WHEN position('<!--' in t) = 0 THEN t
+    WHEN position('-->' in t) = 0 THEN replace(t, '<!--', '<! -')
+    ELSE left(t, length(t) - position('>--' in reverse(t)) - 1)
+      || replace(right(t, position('>--' in reverse(t)) + 1), '<!--', '<! -')
+  END
+$$;
+
 CREATE OR REPLACE FUNCTION hadron_nodes_tsv(
   p_name text, p_alias text, p_loc text, p_tags text[],
   p_description text, p_abstract text, p_content text, p_properties text, p_data text
-) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = public, pg_temp AS $$
   SELECT
-    setweight(to_tsvector('english', coalesce(p_name, '') || ' ' || coalesce(p_alias, '')), 'A') ||
-    setweight(to_tsvector('english', coalesce(p_loc, '') || ' ' || array_to_string(coalesce(p_tags, ARRAY[]::text[]), ' ')), 'B') ||
-    setweight(to_tsvector('english', coalesce(p_description, '') || ' ' || coalesce(p_abstract, '')), 'C') ||
-    setweight(to_tsvector('english', left(coalesce(p_content, '') || ' ' || coalesce(p_properties, '') || ' ' || coalesce(p_data, ''), 1000000)), 'D')
+    setweight(to_tsvector('english', hadron_tsv_unclosed_comment(coalesce(p_name, '') || ' ' || coalesce(p_alias, ''))), 'A') ||
+    setweight(to_tsvector('english', hadron_tsv_unclosed_comment(coalesce(p_loc, '') || ' ' || array_to_string(coalesce(p_tags, ARRAY[]::text[]), ' '))), 'B') ||
+    setweight(to_tsvector('english', hadron_tsv_unclosed_comment(coalesce(p_description, '') || ' ' || coalesce(p_abstract, ''))), 'C') ||
+    setweight(to_tsvector('english', hadron_tsv_unclosed_comment(left(coalesce(p_content, '') || ' ' || coalesce(p_properties, '') || ' ' || coalesce(p_data, ''), 1000000))), 'D')
 $$;
 
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (
@@ -434,6 +522,48 @@ ALTER TABLE nodes ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (
 ) STORED;
 
 CREATE INDEX IF NOT EXISTS nodes_tsv_gin ON nodes USING gin (tsv);
+
+-- #855: app_runs.duration_ms (appRuns sortBy duration). schema.prisma models it as a plain nullable BigInt (Prisma cannot
+-- express GENERATED), so `db push` leaves a PLAIN column and this makes it the STORED GENERATED one that the migration
+-- prisma/migrations/20261124020000_app_runs_duration_ms creates (keep the two expressions in lockstep). The plain column
+-- holds nothing (the database refuses a write to the generated one, and nothing writes the plain one), and dropping it
+-- drops its index, so both are re-created. Unconditional, because a conditional here would need a DO block the
+-- inventory refuses; prisma/app-run-duration-pre-push.sql drops a GENERATED column before the push so the push never
+-- sees one (it cannot ALTER it).
+ALTER TABLE app_runs DROP COLUMN IF EXISTS duration_ms;
+ALTER TABLE app_runs ADD COLUMN duration_ms BIGINT
+  GENERATED ALWAYS AS ((round(EXTRACT(EPOCH FROM (finished_at - started_at)) * 1000))::bigint) STORED;
+CREATE INDEX IF NOT EXISTS app_runs_organization_id_duration_ms_idx ON app_runs (organization_id, duration_ms);
+
+-- #2832: direct-children read (NodeFilter.childrenOf). Mirrors prisma/migrations/20261030100000_nodes_parent_loc_index
+-- (keep in lockstep). The expression is PARENT_LOC_SQL in src/lib/childLoc.ts; a filter must compare it unchanged.
+CREATE INDEX IF NOT EXISTS nodes_memory_parent_loc_idx
+  ON nodes (memory_id, (regexp_replace(loc, '(^|:)[^:]*$', '')));
+
+-- #3456: loc-segment skip-scan (memoryLocSegments). Mirrors prisma/migrations/20261106030000_nodes_segment_key_index
+-- (keep in lockstep). The expression is SEGMENT_KEY_SQL in src/lib/memoryLocSegments.ts.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"));
+
+-- #2836: the eligible-row partial index for the same skip-scan (loc segments leave out system,
+-- chat-message and comment). Mirrors prisma/migrations/20261106050000_nodes_segment_key_eligible_index
+-- (keep in lockstep; pinned). The WHERE clause is segmentEligibleSql() in src/lib/memoryLocSegments.ts.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_eligible_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['system','chat-message','comment']) AND loc <> '';
+
+-- #5639: the eligible-row partial index of the every-type default (only comment and soft-deleted rows left out).
+-- Mirrors prisma/migrations/20261201000000_nodes_segment_key_all_types_index (keep in lockstep; pinned). The WHERE
+-- clause is segmentEligibleSql() in src/lib/memoryLocSegments.ts. The #2836 index above stays until a later contraction.
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
+
+-- #6026: the system-only partial index for a memoryLocSegments read narrowed to node type 'system'.
+-- Mirrors prisma/migrations/20261203090000_nodes_segment_key_system_index (keep in lockstep; pinned).
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_system_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type = 'system' AND loc <> '';
 
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
@@ -542,17 +672,9 @@ ALTER TABLE "node_revisions" ADD CONSTRAINT "chk_node_revisions_authorship_shape
   WHEN "authorship_kind" = 'HUMAN' THEN
     "authored_by_task" IS NULL AND "authored_by_revision" IS NULL AND "authored_by_human" IS NOT NULL AND "authored_at" IS NOT NULL
   ELSE false END);
--- #1591: a mint record is complete or absent. Synced with the migration and
--- src/test/globalSetup.ts.
+-- #6254: the mint record and chk_node_mint_complete are gone (minting is removed). A database pushed before
+-- #6254 loses the constraint with its columns; this drop covers one whose columns a hand edit kept.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_mint_complete";
-ALTER TABLE "nodes" ADD CONSTRAINT "chk_node_mint_complete" CHECK (CASE
-  WHEN "minted_at" IS NULL THEN
-    "minted_by" IS NULL AND "minted_by_info" IS NULL AND "minted_rev_no" IS NULL AND "minted_hash" IS NULL
-  ELSE
-    ("minted_by" IS NOT NULL OR "minted_by_info" IS NOT NULL)
-      AND ("minted_rev_no" IS NULL) = ("minted_hash" IS NULL)
-      AND ("minted_rev_no" IS NULL OR "minted_rev_no" > 0)
-  END);
 -- #1591: an approval is complete or absent (#1838: the hash alone may be NULL, an approval ended on encrypted entry). Synced with the migration and
 -- src/test/globalSetup.ts.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_approval_complete";
@@ -566,6 +688,9 @@ ALTER TABLE "nodes" ADD CONSTRAINT "chk_node_approval_complete" CHECK (CASE
 ALTER TABLE "node_content_validation_reports" DROP CONSTRAINT IF EXISTS "chk_node_content_validation_revisions_positive";
 ALTER TABLE "node_content_validation_reports" ADD CONSTRAINT "chk_node_content_validation_revisions_positive"
   CHECK ("node_rev_seq" > 0 AND "validation_task_rev_seq" > 0);
+
+-- #1332: the report's author check and server-derived reporter (shape + append-only).
+\ir content-validation-report-invariants.sql
 
 -- Preserve a pre-existing drift mismatch when widening the fingerprint. On a
 -- fresh DB the old function is absent, so there is no old hash to translate.
@@ -649,13 +774,31 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
   ON "nodes" ("message_channel_id", "seq", "loc" COLLATE "C")
   WHERE "node_type" = 'chat-message' AND "deleted_at" IS NULL AND "seq" IS NOT NULL;
 
+-- #992 (cor:agt:020:04): per-chat message-seq uniqueness for canonical
+-- chat-message rows (the preflight + partial unique index). One source,
+-- shared verbatim with the #992 migration (pinned by
+-- src/lib/chatSeqUnique.test.ts).
+\ir chat-seq-invariants.sql
+
 -- #1606 / #1607 — comment-node invariants. One source, shared verbatim with
 -- migration 20261005200000_comment_nodes (pinned by src/lib/comments/invariantsSql.test.ts).
 \ir comment-invariants.sql
+-- #5453 — the definition-node data step, then the CHECK it makes room for. One source each, both copied verbatim
+-- into migration 20261129130000_definition_node_roles (pinned by src/lib/definitionNodeRolesMigration5453.test.ts).
+-- A database that was pushed before #5453 still holds rows of the retired compiled type; the CHECK would refuse them.
+\ir definition-node-roles-backfill.sql
 \ir boot-prompt-invariants.sql
 \ir boot-prompt-pointer-invariants.sql
+\ir derived-install-prompt-pointer-invariants.sql
 \ir compiled-prompt-revision-invariants.sql
 \ir boot-prompt-approval-invariants.sql
+-- #5647: a boot-prompt source or rule is type system on every write (calls hadron_is_boot_prompt_role, above).
+\ir boot-prompt-part-type-invariants.sql
+
+-- #5485 — the task role family, the stage 1 retype of tasks and processes, and the CHECK that keeps a task role
+-- on a runnable row. One source, copied verbatim into migration 20261202120000_task_role_family (pinned by
+-- src/lib/taskRoleFamilyMigration5485.test.ts). After the boot-prompt invariants.
+\ir task-role-family.sql
 
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql
@@ -663,10 +806,76 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #2441: append-only automation adoption events.
 \ir automation-adoption-invariants.sql
 
+-- #2659: the append-only record of a deleted user API key.
+\ir user-api-key-deletion-invariants.sql
+
+-- #5010: the credit ledger is append-only. One source, shared verbatim with migration
+-- 20261125130000_credit_ledger_append_only (pinned by src/test/migrations/creditLedgerAppendOnly5010.test.ts).
+\ir credit-ledger-invariants.sql
+
+-- #5021: price rows are kept (no DELETE, no content UPDATE; audit ids follow a recorded merge). One source, shared
+-- verbatim with migration 20261126080400_ai_model_prices_kept (pinned by src/test/migrations/priceRowKept5021.test.ts).
+\ir ai-model-price-invariants.sql
+
+-- #5024: cost corrections are only ever added (no DELETE, no UPDATE; created_by follows a recorded merge). One source, shared
+-- verbatim with migration 20261129140000_usage_cost_corrections (pinned by src/test/migrations/usageCostCorrection5024.test.ts).
+\ir usage-cost-correction-invariants.sql
+
+-- #5212: the one writer of user_merges. One source, shared verbatim with migration 20261126070000_user_merge_record_function
+-- (pinned by src/test/migrations/userMergeRecord5212.test.ts). After the tables it reads: users, user_merges, user_merge_consents.
+\ir user-merge-record-invariants.sql
+
+-- #430: the Git-mirror obligation's shape (closed error classes) and its attempt sequence.
+\ir git-mirror-obligation-invariants.sql
+
 -- #1705: agent task shape + the append-only team event stream. One source,
 -- shared verbatim with migration 20261008010000_agent_tasks (pinned by
 -- src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-invariants.sql
+\ir agent-task-findings-invariants.sql
+\ir agent-task-role-task-refs-invariants.sql
+
+-- #2553: the hierarchical task handle (counters, number-filling and permanence triggers, the reserved AT0, NOT NULL). One source,
+-- shared verbatim with migration 20261027100000_agent_task_number (pinned by src/lib/agentTasks/taskNumber2553.test.ts).
+\ir agent-task-number-backfill.sql
+\ir agent-task-number-invariants.sql
+
+-- #4997: the project marker is permanent and AT0 is never marked. One source, shared verbatim with migration
+-- 20261124150000_agent_task_is_project (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-project-marker-invariants.sql
+
+-- #2651: a task's latest hand-back (code, optional text, time). One source, shared verbatim with migration
+-- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-hand-back-invariants.sql
+
+-- #6054: the latest rejection (code, optional text, time).
+\ir agent-task-rejection-invariants.sql
+
+-- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
+-- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-end-conditions-invariants.sql
+
+-- #2649: a task's references are one JSON array of at most 20 items. One source, shared verbatim with migration
+-- 20261101120000_agent_task_references (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-references-invariants.sql
+
+-- #3125 S1: an App's properties are a JSON object when set. One source, shared verbatim with migration
+-- 20261101150000_app_properties (pinned by src/api/graphql/schema/appProperties3125.test.ts).
+\ir app-properties-invariants.sql
+
+-- #3125 S2: a task's external id (1..512) and its per-App partial unique index. One source, shared verbatim with
+-- migration 20261101160000_agent_task_external_id (pinned by src/lib/agentTasks/invariants.test.ts).
+\ir agent-task-external-id-invariants.sql
+
+-- #6207: a task's waiting mark (a reason and an end, on a started task only), its end when the task leaves `started` or
+-- changes assignee, and the App's cap on its end. Built validated here; migration 20261211160000_agent_task_waiting_mark
+-- carries the same text with both CHECKs NOT VALID, and 20261211160100 validates them (pinned by
+-- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
+\ir agent-task-waiting-invariants.sql
+
+-- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
+-- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
+\ir edge-type-invariants.sql
 
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
@@ -677,12 +886,16 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- verbatim with migration 20261010010000_agent_task_matching (pinned by
 -- src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-matching-invariants.sql
+\ir task-blocker-invariants.sql
 
 -- #1747: tickers, subscriptions, wake settings, the may-subscribe-workers grant
 -- and the App ticker-settings bounds. One source, shared verbatim with migration
 -- 20261011020000_tickers (pinned by src/lib/tickers/invariants.test.ts).
 \ir ticker-invariants.sql
+\ir ticker-tick-code-invariants.sql
+\ir ticker-generated-live-unique.sql
 \ir agent-ticker-template-invariants.sql
+\ir agent-ticker-subscription-invariants.sql
 \ir delivery-settings-invariants.sql
 \ir channel-checks-invariants.sql
 
@@ -709,6 +922,7 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/lib/hostOperations/launch.test.ts).
 \ir host-launch-invariants.sql
 
+
 -- #1631: shared passkey registry invariant guards.
 \ir passkey-invariants.sql
 
@@ -734,10 +948,32 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1632: signing requests, append-only signature records, the content-change
 -- marker. One source, shared verbatim with migration 20261013160000_signing_requests.
 \ir signing-invariants.sql
+-- #4337 (#434 Slice C): stamp_signing_keys.id as the migration's identity (db push builds a sequence default; pinned by
+-- src/test/migrations/stampKeyIdentity4337.test.ts and scripts/db/migration-replay.ts).
+\ir stamp-key-identity-invariants.sql
 
--- #1885: an Agent extends at most one base Agent; no cycles, at most 4 in a
--- chain. One source, shared verbatim with migration 20261014120000_agent_base
--- (pinned by src/api/graphql/schema/resolvers.agentBase1885.test.ts).
+-- #3996 (S1 of #3991): per-App data keys. One source, shared verbatim with migration 20261112150000_secret_app_keys.
+\ir secret-app-keys-invariants.sql
+
+-- #4003 (S8 of #3991): the secrets root's key-check value. One source, shared verbatim with migration
+-- 20261120090000_secret_root_check.
+\ir secret-rotation-invariants.sql
+
+-- #4332 (#434 Slice C): the rate-limit CHECKs migration 20261031220000_shared_rate_limiter declares inline (pinned by
+-- src/lib/rateLimit/rateLimitChecks4332.test.ts and scripts/db/migration-replay.ts).
+\ir rate-limit-invariants.sql
+
+-- #4333 (#434 Slice C): the six UNIQUE constraints the migrations create, promoted from the same-name unique indexes
+-- db push leaves (pinned by src/test/migrations/uniqueConstraints4333.test.ts and scripts/db/migration-replay.ts).
+\ir unique-constraint-invariants.sql
+
+-- #4335 (#434 Slice C): the two indexes migration 20260519180903_baseline_init builds partial, which db push builds full
+-- (pinned by src/test/migrations/partialIndexes4335.test.ts and scripts/db/migration-replay.ts).
+\ir partial-index-invariants.sql
+
+-- #1885: an Agent extends at most one base Agent; no cycles, at most 10 in a
+-- chain (#5425; was 4). One source, shared verbatim with migration 20261202140000_agent_base_chain_cap_10
+-- (pinned by src/lib/agentBaseChainCap5425.test.ts).
 \ir agent-base-invariants.sql
 
 -- #1903: session liveness's activity probe, max(created_at) over a session's
@@ -749,6 +985,43 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- (ops:alpha:incident-2026-10-14-pool-exhaustion-liveness-query).
 CREATE INDEX IF NOT EXISTS usage_events_session_activity_idx
   ON usage_events (session_id, created_at) WHERE counts_as_activity;
+
+-- #4271: the stall rules' person-activity read (loadStallInputs' userCalls, cor:agt:050:12) by actor and App. Partial,
+-- so Prisma's schema language can't model it. Same definition as migration
+-- 20261115280000_agent_team_events_person_activity_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_person_activity_idx
+  ON agent_team_events (actor_user_id, app_id, created_at) WHERE actor_worker_id IS NULL AND task_id IS NOT NULL;
+
+-- #6855: pendingTaskWakes' reads of unacknowledged alarms by event type (the wake budget and the task-less alarms);
+-- agent_team_events_unacked_alarms_idx holds the same alarms by id. Partial, so Prisma's schema language can't model it.
+-- Same definition as migration 20261216190000_agent_team_events_unacked_alarm_type_idx, which builds it CONCURRENTLY
+-- for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
+  ON agent_team_events (type) WHERE severity = 'alarm' AND acknowledged_at IS NULL;
+
+-- #7161: the lead-cadence clock's read of each lead's newest counted assignment (`lastCountedAssignments`), by actor,
+-- App and time. Partial, so Prisma's schema language can't model it. Same definition as migration
+-- 20261218060000_agent_team_events_counted_assignment_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_counted_assignment_idx
+  ON agent_team_events (actor_worker_id, app_id, created_at) WHERE type IN ('task.assigned', 'task.reassigned');
+
+-- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
+-- Prisma's schema language can't model it. Same definition as migration
+-- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
+CREATE INDEX IF NOT EXISTS credit_ledger_entries_expiring_grants_idx
+  ON credit_ledger_entries (organization_id, expires_at) WHERE expires_at IS NOT NULL;
+-- #5014 (Billing A6): its owner_user_id twin, for a person's ledger. Same definition as migration
+-- 20261125170000_credit_ledger_person_expiring_grants_idx (CONCURRENTLY there).
+CREATE INDEX IF NOT EXISTS credit_ledger_entries_person_expiring_grants_idx
+  ON credit_ledger_entries (owner_user_id, expires_at) WHERE expires_at IS NOT NULL;
+
+-- #4273: the worker-liveness read (workerActivitySql) keeps a worker's open sessions and the ended ones that end at or after
+-- its latest start; these two partial indexes serve those ranges. Same definitions as migrations
+-- 20261115290000_sessions_worker_ended_idx and 20261115291000_sessions_worker_started_idx (built CONCURRENTLY there).
+CREATE INDEX IF NOT EXISTS sessions_worker_ended_idx
+  ON sessions (worker_id, ended_at DESC, id DESC) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS sessions_worker_started_idx
+  ON sessions (worker_id, started_at DESC) WHERE deleted_at IS NULL;
 
 -- #1647: the admin-erasure audit is append-only and its reason is trimmed, 1-500 code points
 -- (Prisma can model neither; the migration carries the same statements).
@@ -780,11 +1053,274 @@ CREATE TRIGGER agent_clone_audits_immutable
   BEFORE UPDATE OR DELETE ON agent_clone_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_agent_clone_audit_immutable();
 
+-- #5839: the Agent-purge audit is append-only (Prisma cannot model it; the migration carries the same statements).
+CREATE OR REPLACE FUNCTION hadron_agent_purge_audit_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'agent_purge_audits is append-only';
+END $$;
+DROP TRIGGER IF EXISTS agent_purge_audits_immutable ON agent_purge_audits;
+CREATE TRIGGER agent_purge_audits_immutable
+  BEFORE UPDATE OR DELETE ON agent_purge_audits
+  FOR EACH ROW EXECUTE FUNCTION hadron_agent_purge_audit_immutable();
+
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
 
 \ir app-member-holding-invariants.sql
+
+-- #4222: host worker assignments and the App's setup-source switch. One source, shared verbatim with migration
+-- 20261115140000_host_worker_assignments (pinned by src/api/graphql/schema/resolvers.hostAssignment4222.test.ts). After
+-- worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir host-assignment-invariants.sql
+
+-- #5259: the hosts of a team App and their settings. One source, shared verbatim with migration
+-- 20261126160000_agent_team_hosts (pinned by src/api/graphql/schema/resolvers.agentTeamHost5259.test.ts).
+\ir agent-team-host-invariants.sql
+
 -- S12 explicit reporting choice (legacy UNSET retained).
 \ir worker-team-choice-invariants.sql
+-- #4224: the leave-alone marker's shape (same rule as migration 20261115160000_desired_state).
+\ir desired-state-invariants.sql
 -- #423: outgoing-edge lookup/delete must not scan every tenant’s edges.
 CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
+-- #2047: the served-prompt record — one owner, owner-consistent identity, immutable, deleted only with its owner. After
+-- the #1162 fence file: it puts the record's worker/session columns under that fence function.
+\ir served-prompt-invariants.sql
+\ir served-prompt-app-invariants.sql
+
+-- #2755: the dark-worker alarm's window, episodes and their worker fence (the fence function is #1162's, above).
+\ir dark-alarm-invariants.sql
+
+-- #2763, #4375: the lead-cadence alarm's episodes and first-observed clocks (after the #1162 fence function).
+\ir lead-cadence-invariants.sql
+
+-- #3934: the recorded end of an alarm's escalation is written once.
+\ir alarm-escalation-end-invariants.sql
+
+-- #2014: the team-chat post limit's episodes and their worker fence.
+\ir post-limit-invariants.sql
+-- #4231: the platform start's reason and the start-failing episodes (after the #1162 fence file and post-limit).
+\ir desired-start-invariants.sql
+
+-- #4233: the sweep run record and the stale-sweep episodes.
+\ir host-sweep-invariants.sql
+
+-- #3819 slice 1: the saturation episodes.
+\ir saturation-invariants.sql
+
+-- #4531: the dark-team episodes.
+\ir team-dark-invariants.sql
+
+-- #5735: the host-delivery episodes, the acknowledgement clock and the App's host alarm window.
+\ir host-delivery-invariants.sql
+
+-- #5900: the wake-ceiling episodes, the budget alarm's day claim and the App's sustained-hold window.
+\ir wake-alarm-invariants.sql
+
+-- #3997 (S2 of #3991): App-owned secrets, versions, events, tombstones. One source, shared verbatim with migration
+-- 20261114120000_app_secret_versions. After worker-reference-invariants.sql: it puts the #1162 fence on its three tables.
+\ir secret-versions-invariants.sql
+
+-- #2719 slice 2: the usage-activity rollup's triggers (the migration carries the same block) and its state row, which
+-- on a push-managed database starts like a deploy: maintained from the next boundary, history by the backfill job.
+\ir usage-activity-rollup-invariants.sql
+INSERT INTO usage_activity_rollup_state (id, applies_from, complete)
+VALUES (1, hadron_usage_cell((now() AT TIME ZONE 'UTC')::timestamp) + interval '15 minutes', false)
+ON CONFLICT (id) DO NOTHING;
+
+-- #5607: the read fold's unique index and the rollup delete function that skips folded reads. One source, shared verbatim
+-- with migration 20261202170000_usage_read_fold (pinned by src/test/migrations/usageReadFold5607.test.ts). AFTER
+-- usage-activity-rollup-invariants.sql, whose delete function it replaces.
+\ir usage-read-fold-invariants.sql
+INSERT INTO usage_read_fold_state (id, folded_before) VALUES (1, NULL) ON CONFLICT (id) DO NOTHING;
+
+-- #2479: per-trigger run budget limits.
+\ir trigger-run-budget-invariants.sql
+
+-- #451: delete-path FK columns need a leading index (the same statements as the four 20261031110x migrations).
+CREATE INDEX IF NOT EXISTS "usage_events_node_id_idx" ON "usage_events"("node_id");
+
+-- #5020 (Billing A13, cor:dmo:170:05): a usage event names at most one billable account. The migration
+-- 20261126090000_usage_events_billable_user adds the same constraint NOT VALID and 20261126090200 validates it.
+ALTER TABLE "usage_events" DROP CONSTRAINT IF EXISTS "chk_usage_event_one_billable";
+ALTER TABLE "usage_events" ADD CONSTRAINT "chk_usage_event_one_billable" CHECK (num_nonnulls("organization_id", "billable_user_id") <= 1);
+CREATE INDEX IF NOT EXISTS "sessions_agent_id_idx" ON "sessions"("agent_id");
+CREATE INDEX IF NOT EXISTS "sessions_memory_id_idx" ON "sessions"("memory_id");
+CREATE INDEX IF NOT EXISTS "agents_organization_id_idx" ON "agents"("organization_id");
+
+\ir agent-task-dispositions-invariants.sql
+
+\ir app-automation-team-snapshot-grant-invariants.sql
+
+-- #3473: the same statement as the 20261105010000_pr_frozen_head_index migration (the freezer lookup's access path).
+CREATE INDEX IF NOT EXISTS "agent_team_events_pr_frozen_head_idx"
+  ON "agent_team_events" ("app_id", (("payload" ->> 'head')))
+  WHERE "type" = 'pr.frozen';
+
+\ir grant-invariants.sql
+
+-- #3649 slice B: grant signing requests, append-only grant signature records, the grant stale trigger. One source, shared
+-- verbatim with migration 20261109200000_grant_signing (after grant-invariants.sql: the tables it guards reference grants).
+\ir grant-signing-invariants.sql
+
+-- #5001: the selection tables' guards and the selection-version widening of the signing CHECKs; after grant-signing-invariants.sql.
+\ir grant-selection-signing-invariants.sql
+
+-- #3999: secret change requests. Verbatim with migration 20261120180000_secret_change_requests.
+\ir secret-change-requests-invariants.sql
+
+-- Any committed secret mutation invalidates earlier proposals, including same-millisecond changes.
+ALTER TABLE secrets ADD COLUMN IF NOT EXISTS change_revision integer NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION hadron_secret_change_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN NEW.change_revision := OLD.change_revision + 1; RETURN NEW; END $$;
+DROP TRIGGER IF EXISTS secret_change_revision ON secrets;
+CREATE TRIGGER secret_change_revision BEFORE UPDATE ON secrets FOR EACH ROW EXECUTE FUNCTION hadron_secret_change_revision();
+-- #3998 (S3 of #3991): secret read clients (after grants and secrets exist). Verbatim with migration 20261118100100_secret_read_clients.
+\ir secret-read-clients-invariants.sql
+
+
+-- #4334 (#434 Slice C): the six partial indexes the 20260519180903_baseline_init migration creates. Prisma's schema language
+-- cannot express an index WHERE clause, so `db push` builds none of them, and dev and test databases would lack what production
+-- enforces: in particular apps_urn_active_uniq, the rule that a handle names at most one App that is not uninstalled
+-- (cor:dmo:050:02). Same statements and predicates as the migration (the migration stays the authority; no migration change).
+CREATE INDEX IF NOT EXISTS "agents_urn_migration_pending_idx"   ON "agents"   USING btree (id) WHERE ((urn_normalized_at IS NULL) AND (urn_migration_failed_reason IS NULL));
+CREATE INDEX IF NOT EXISTS "apps_urn_migration_pending_idx"     ON "apps"     USING btree (id) WHERE ((urn_normalized_at IS NULL) AND (urn_migration_failed_reason IS NULL));
+CREATE INDEX IF NOT EXISTS "memories_urn_migration_pending_idx" ON "memories" USING btree (id) WHERE ((urn_normalized_at IS NULL) AND (urn_migration_failed_reason IS NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS "apps_urn_active_uniq"        ON "apps"     USING btree (urn) WHERE (uninstalled_at IS NULL);
+CREATE INDEX IF NOT EXISTS "assets_staged_uploaded_at_idx"      ON "assets"   USING btree (uploaded_at) WHERE (memory_id IS NULL);
+CREATE INDEX IF NOT EXISTS "assets_uploaded_by_staged_idx"      ON "assets"   USING btree (uploaded_by, uploaded_at DESC) WHERE (memory_id IS NULL);
+
+-- #4336 (#434 Slice C): eleven text[] columns the migrations declare NOT NULL but `db push` renders nullable (Prisma's
+-- schema language models a list field as a plain array, which push emits without NOT NULL). Dev and test databases would
+-- otherwise accept a NULL that production refuses. The migrations stay the authority: no migration or production DDL change,
+-- and no default changes (an empty array stays an empty array, never NULL).
+--
+-- A NULL row can only exist in a long-lived dev database. The six columns below get the same default the migration gives
+-- the column, so the ALTER cannot fail on them (tickers and apps get theirs, not an empty array); no row is dropped and no column skipped.
+UPDATE agents SET surfaces = ARRAY[]::text[] WHERE surfaces IS NULL;
+UPDATE apps SET surfaces = ARRAY['chat']::text[] WHERE surfaces IS NULL;
+UPDATE agent_tasks SET unresolved_finding_ids = ARRAY[]::text[] WHERE unresolved_finding_ids IS NULL;
+UPDATE app_wake_reservations SET absorbed_keys = ARRAY[]::text[] WHERE absorbed_keys IS NULL;
+UPDATE host_registration_workers SET worktrees = ARRAY[]::text[] WHERE worktrees IS NULL;
+UPDATE tickers SET reasons = ARRAY['read-team-channel']::text[] WHERE reasons IS NULL;
+UPDATE tickers SET event_reasons = ARRAY[]::text[] WHERE event_reasons IS NULL;
+-- home_assistant_instances.op_allowlist and mcp_servers.tool_allowlist are NOT backfilled either: haOpAllowed and mcpToolAllowed read an
+-- empty list as "no restriction" (src/lib/homeAssistant.ts, src/lib/mcpServers.ts), so inventing '{}' for a NULL would silently widen an
+-- allowlist to allow-all. A NULL there makes the ALTER fail loudly instead.
+-- rate_limit_manifests.key_ids has no neutral default (a manifest without keys is not a manifest): a NULL row makes the ALTER fail.
+-- user_api_keys.oauth_scopes and auth_codes.oauth_scopes are deliberately NOT backfilled: cor:aut:010:02 rule 3 reads an empty
+-- set as "unscoped: the user's full authority", so inventing '{}' for a NULL would silently widen a credential. A NULL there
+-- makes the ALTER fail loudly instead, and the row is the developer's to inspect.
+ALTER TABLE agents ALTER COLUMN surfaces SET NOT NULL;
+ALTER TABLE apps ALTER COLUMN surfaces SET NOT NULL;
+ALTER TABLE agent_tasks ALTER COLUMN unresolved_finding_ids SET NOT NULL;
+ALTER TABLE app_wake_reservations ALTER COLUMN absorbed_keys SET NOT NULL;
+ALTER TABLE auth_codes ALTER COLUMN oauth_scopes SET NOT NULL;
+ALTER TABLE home_assistant_instances ALTER COLUMN op_allowlist SET NOT NULL;
+ALTER TABLE host_registration_workers ALTER COLUMN worktrees SET NOT NULL;
+ALTER TABLE mcp_servers ALTER COLUMN tool_allowlist SET NOT NULL;
+ALTER TABLE rate_limit_manifests ALTER COLUMN key_ids SET NOT NULL;
+ALTER TABLE tickers ALTER COLUMN reasons SET NOT NULL;
+ALTER TABLE tickers ALTER COLUMN event_reasons SET NOT NULL;
+ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
+
+-- S4 R22, after S3 client guards.
+\ir secret-read-client-own-worker.sql
+-- #4001: finite auto-delete terms, after the grants and read-client invariants.
+\ir secret-auto-delete-invariants.sql
+
+-- #4945 (cor:int:030:03 clause 4): a chat tool teardown intent's state is one of the three the code writes
+-- (Prisma cannot model the CHECK; the migration carries the same statements, behind an HDPRF preflight).
+ALTER TABLE chat_tool_teardown_intents DROP CONSTRAINT IF EXISTS chk_chat_tool_teardown_state;
+ALTER TABLE chat_tool_teardown_intents ADD CONSTRAINT chk_chat_tool_teardown_state
+  CHECK (state IN ('PENDING', 'CONFIRMED', 'CAPPED'));
+
+-- #5629: one PENDING teardown intent per (kind, tool connection id); terminal rows are history and do not block a fresh one.
+-- Prisma cannot model the partial unique index; migration 20261203080000 carries the same statement. The old full unique key
+-- is dropped here too, in case a push built it.
+CREATE UNIQUE INDEX IF NOT EXISTS chat_tool_teardown_intents_pending_uniq
+  ON chat_tool_teardown_intents (kind, tool_connection_id) WHERE state = 'PENDING';
+DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
+
+-- #5009 (Billing A7a): the owner-limit rows.
+\ir owner-limit-invariants.sql
+
+-- #5018 (Billing A14): a node's recorded size, kept by triggers on nodes and node_revisions.
+\ir node-bytes-invariants.sql
+
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges and folded at commit.
+\ir node-edge-mark-invariants.sql
+
+-- #5078 (Billing A7d): per-memory live node totals: the triggers, then a refill no node write can fall into.
+\ir memory-node-total-invariants.sql
+BEGIN;
+LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;
+DELETE FROM memory_node_pending;
+INSERT INTO memory_node_totals (memory_id, live_nodes)
+  SELECT memory_id, count(*) FILTER (WHERE deleted_at IS NULL) FROM nodes GROUP BY memory_id
+  ON CONFLICT (memory_id) DO UPDATE SET live_nodes = EXCLUDED.live_nodes;
+UPDATE memory_node_totals t SET live_nodes = 0
+  WHERE t.live_nodes <> 0 AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.memory_id = t.memory_id);
+COMMIT;
+
+-- #5663: the fence on a session activity mark. One source, shared verbatim with migration
+-- 20261201020000_session_activity_marks. After worker-reference-invariants.sql, whose fence function it uses.
+\ir session-activity-mark-invariants.sql
+
+-- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir relaunch-stuck-invariants.sql
+
+-- #6366: the host-lapsed episodes. One source, shared verbatim with migration 20261219000000_host_lapsed_alarm.
+\ir host-lapsed-invariants.sql
+
+-- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
+-- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
+-- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
+\ir agent-task-carried-finish-invariants.sql
+
+-- #1880 (S1): a worker session's credential (its CHECK, one live per session, the write-once guard, the revoke at the
+-- session's end and its #1162 fence). One source, shared verbatim with migration 20261215150000_worker_session_credentials.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir worker-session-credential-invariants.sql
+
+-- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
+\ir worker-ticker-exclusion-invariants.sql
+\ir account-login-invariants.sql
+
+-- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
+-- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir pii-access-invariants.sql
+
+-- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
+-- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+\ir worker-name-invariants.sql
+
+-- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
+-- 20261216010000_pii_access_app_owners.
+\ir pii-access-app-owner-invariants.sql
+
+-- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
+-- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
+\ir chat-message-mention-key-invariants.sql
+DO $mention_key_refill$
+BEGIN
+  LOCK TABLE nodes IN SHARE ROW EXCLUSIVE MODE;
+  DELETE FROM chat_message_mention_keys;
+  INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+    SELECT n.message_channel_id, k, n.seq, n.id FROM nodes n CROSS JOIN LATERAL hadron_chat_message_mention_keys_of(n.data) k
+    WHERE n.node_type = 'chat-message' AND n.message_channel_id IS NOT NULL AND n.seq IS NOT NULL AND n.deleted_at IS NULL;
+END $mention_key_refill$;
+
+-- #6560 (cor:aut:040, cor:sec:070:02): the shape of a staged passkey-confirmed act; the same CHECK as migration
+-- 20261219030000_act_confirmation_requests.
+ALTER TABLE "act_confirmation_requests" DROP CONSTRAINT IF EXISTS "chk_act_confirmation_request_shape";
+ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_request_shape" CHECK (
+  "act" IN ('API_KEY_MINT', 'ACCOUNT_DELETE', 'OWNER_GRANT')
+  AND "state" IN ('open', 'completed')
+  AND (("state" = 'open') = ("ended_at" IS NULL))
+);
+
+-- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
+\ir guard-search-path-invariants.sql

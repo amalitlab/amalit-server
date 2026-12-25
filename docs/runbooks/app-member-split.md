@@ -33,7 +33,7 @@ An unresolved or conflicting proof blocks the complete user group.
 Run against an owned disposable fixture database first:
 
 ```sh
-node --import tsx src/admin/splitAppMemberHoldings.ts --proof-file /private/proof.json
+node --import tsx scripts/db/split-app-member-holdings.ts --proof-file /private/proof.json
 ```
 
 Preview is the default and performs no writes. Output contains the exact proof

@@ -1,0 +1,490 @@
+{
+  "system memory: a conversation": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "conversations (system, \"Conversations\", content null, role null)",
+          "conversations:x"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "conversations (system, \"Conversations\", content null, role null)",
+          "conversations:x"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"conversations:x\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: a stage": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "conversations (system, \"Conversations\", content null, role null)",
+          "conversations:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "conversations (system, \"Conversations\", content null, role null)",
+          "conversations:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"conversations:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: a conversation's prompts parent": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 3,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 3,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: a loc of no family (control)": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "notes:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "notes:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"notes:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: a family root itself": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "prompts"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "prompts"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "system memory: deeper than a stage": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "conversations:x:y:z"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "conversations:x:y:z"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"conversations:x:y:z\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "install memory: a stage prompt": {
+    "createNode": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "cloneNode": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    }
+  },
+  "knowledge memory: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "knowledge memory: a conversation": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "conversations:x"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "conversations:x"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"conversations:x\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "encrypted system memory: a stage prompt": {
+    "createNode": {
+      "refused": {
+        "code": "SESSION_EXPIRED",
+        "message": "SESSION_EXPIRED: memory <memory> is encrypted but no active session key is available."
+      }
+    },
+    "cloneNode": {
+      "refused": {
+        "code": "SESSION_EXPIRED",
+        "message": "SESSION_EXPIRED: memory <memory> is encrypted but no active session key is available."
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "derived Agent, its base provides the root: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "a tombstone at the root: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "a live root of the caller's: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (info, \"mine\", content \"mine\", role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (info, \"mine\", content \"mine\", role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "a tombstone at the loc itself: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 2,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "a live node at the loc itself: a stage prompt": {
+    "createNode": {
+      "refused": {
+        "code": "NodeLocConflictError",
+        "message": "A node already exists at loc \"prompts:x:y\" in this memory."
+      }
+    },
+    "cloneNode": {
+      "refused": {
+        "code": "NodeLocConflictError",
+        "message": "A node already exists at loc \"prompts:x:y\" in this memory."
+      }
+    },
+    "updateNode": {
+      "wrote": {
+        "added": 0,
+        "holds": [
+          "prompts:x:y"
+        ]
+      }
+    }
+  },
+  "owner limit, room for the node only: a stage prompt": {
+    "createNode": {
+      "refused": {
+        "code": "OWNER_LIMIT_REACHED",
+        "message": "This organization has reached its limit of 1 node."
+      }
+    },
+    "cloneNode": {
+      "refused": {
+        "code": "OWNER_LIMIT_REACHED",
+        "message": "This organization has reached its limit of 1 node."
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "owner limit, room for the node and its parents: a stage prompt": {
+    "createNode": {
+      "wrote": {
+        "added": 3,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 3,
+        "holds": [
+          "prompts (system, \"Prompts\", content null, role null)",
+          "prompts:x (system, \"x\", content null, role null)",
+          "prompts:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "owner limit, room for the node only: a loc of no family": {
+    "createNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "notes:x:y"
+        ]
+      }
+    },
+    "cloneNode": {
+      "wrote": {
+        "added": 1,
+        "holds": [
+          "notes:x:y"
+        ]
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"notes:x:y\" in memory \"<memory>\"."
+      }
+    }
+  },
+  "owner limit, room for the node only: a tombstone at the loc itself": {
+    "createNode": {
+      "refused": {
+        "code": "OWNER_LIMIT_REACHED",
+        "message": "This organization has reached its limit of 1 node."
+      }
+    },
+    "cloneNode": {
+      "refused": {
+        "code": "OWNER_LIMIT_REACHED",
+        "message": "This organization has reached its limit of 1 node."
+      }
+    },
+    "updateNode": {
+      "refused": {
+        "code": "NODE_NOT_FOUND",
+        "message": "Node not found at loc \"prompts:x:y\" in memory \"<memory>\"."
+      }
+    }
+  }
+}

@@ -1,6 +1,6 @@
 -- Pre-`prisma db push` transitions.
 --
--- The dev and test DBs carry NO migration history (CLAUDE.md, "Local Postgres
+-- The dev and test DBs carry NO migration history (AGENTS.md, "Local Postgres
 -- setup"): they are built and synced with `prisma db push`. That works for
 -- ordinary additive changes, but `db push` cannot add a REQUIRED column with no
 -- default to a table that already has rows — Postgres rejects it — so a schema
@@ -83,34 +83,41 @@ BEGIN
   ALTER TABLE workers ALTER COLUMN slug SET NOT NULL;
 END $$;
 
--- ─── #1241: Agent prompt field fold ───────────────────────────────────────
--- Migration-managed databases run 20260928010000_agent_prompt_field instead.
--- Local dev/test databases have no migration history, so fold the authored
--- persona text before `prisma db push` can drop its column. Keep the UPDATE
--- identical to that migration; change one, change the other. Dropping the old
--- column here makes a second pre-push run a no-op.
+-- ─── #4524: workers.signature / workers.trailer ─────────────────────────────
+-- Required columns with no default (#1602). Migration-managed databases get them from
+-- 20261019090000_worker_signature; a db-push database with workers in it would abort here, so this block adds each
+-- column nullable, backfills the same template defaults that migration uses (keep the two in step: the test in
+-- 4524-worker-signature-pre-push.test.ts executes both and compares), then sets NOT NULL. Each column is guarded on its
+-- own absence, so a database that has either or both is left alone and a second run changes nothing: a value a person
+-- has since edited is never overwritten. No database default is left behind.
 DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.tables
-    WHERE table_schema = current_schema() AND table_name = 'agents'
-  ) OR NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema()
-      AND table_name = 'agents' AND column_name = 'persona_prompt'
+    WHERE table_schema = current_schema() AND table_name = 'workers'
   ) THEN
     RETURN;
   END IF;
 
-  UPDATE "agents"
-  SET "system_prompt" = CASE
-    WHEN "persona_prompt" IS NULL THEN "system_prompt"
-    WHEN "system_prompt" IS NULL THEN "persona_prompt"
-    ELSE "persona_prompt" || E'\n\n' || "system_prompt"
-  END
-  WHERE "persona_prompt" IS NOT NULL;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'workers' AND column_name = 'signature'
+  ) THEN
+    ALTER TABLE workers ADD COLUMN signature TEXT;
+    UPDATE workers SET signature = '— [{{worker.name}}, {{worker.role}}]({{worker.url}}) · {{session.llmModel}}' WHERE signature IS NULL;
+    ALTER TABLE workers ALTER COLUMN signature SET NOT NULL;
+  END IF;
 
-  ALTER TABLE "agents" DROP COLUMN "persona_prompt";
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'workers' AND column_name = 'trailer'
+  ) THEN
+    ALTER TABLE workers ADD COLUMN trailer TEXT;
+    UPDATE workers SET trailer = 'Worker: {{worker.name}} ({{worker.role}}) <{{worker.url}}>' WHERE trailer IS NULL;
+    ALTER TABLE workers ALTER COLUMN trailer SET NOT NULL;
+  END IF;
 END $$;
 
 -- ─── #1261: OAuth scopes on user keys + authorization codes ────────────────
@@ -157,4 +164,14 @@ BEGIN
 END $$;
 
 -- #2025: App delivery settings/high-floor backfill before a non-wiping schema push.
+-- #3695 (R1a): the included file still adds apps.delivery_standby_enabled, which the schema no longer
+-- has. That is deliberate: it is byte-pinned against the historical #2025 migration, and it only acts on
+-- a pre-#2025 push-synced database, where the same run's `db push` drops the column again. Never on an
+-- empty or current database (its guard returns early).
 \ir delivery-settings-pre-push.sql
+\ir ticker-tick-code-pre-push.sql
+\ir app-run-agent-pre-push.sql
+\ir app-run-duration-pre-push.sql
+\ir agent-team-event-tx-id-pre-push.sql
+\ir edge-first-class-pre-push.sql
+\ir pending-edge-label-pre-push.sql
