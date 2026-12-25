@@ -920,7 +920,7 @@
     "ChannelsPage.items": {
       "class": "parent-implies-child",
       "audience": "callers whose accessible memory ids include the channel's host memory; Query.channel (readableChannel) applies the same check",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.channel.ts::readableMemoryWhere",
+      "resolver": "src/modules/platform/lib/listedChannels.ts::listedChannelsWhere",
       "target": "Channel"
     },
     "AgentTaskPage.items": {

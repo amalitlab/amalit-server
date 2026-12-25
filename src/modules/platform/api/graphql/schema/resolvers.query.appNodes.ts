@@ -23,6 +23,7 @@ import { decryptNodesBatch } from '../../../../core/lib/nodeCrypto.js';
 import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { markInherited, retainEffective } from '../../../lib/effectiveSystemMemory.js';
 import { appMemoryScopePage, resolveAppNodeScope, type AppMemorySourceKind } from './resolvers.appMemoryScope.js';
+import { listedChannelsWhere } from '../../../lib/listedChannels.js';
 
 type AppNodesFilter = {
     hasOpenThreads?: boolean | null;
@@ -52,6 +53,8 @@ type AppNodesFilter = {
     includeDeleted?: boolean | null;
     /** #1591 */
     approvalState?: NodeApprovalState | null;
+    /** #8504: leave out the roots of the Channels `channels(filter: {appRef})` lists to this caller for this App. */
+    excludeChannelRoots?: boolean | null;
 };
 
 /**
@@ -115,6 +118,17 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
   }
 
   const recoverableAppMemoryIds = f.includeDeleted ? await recoveryMemoryIds(ctx, memoryIds) : [];
+  // #8504 (cor:dmo:090:01; Petra's decision B): `true` leaves out the root of every Channel that `channels(filter: {appRef})`
+  // lists to this caller for this App, through the same predicate (`listedChannelsWhere`), so a root is in exactly one of the
+  // App page's two lists and the option shows nothing about a Channel the caller cannot list. It is part of the `where`, so
+  // `total` and every page count only what remains. Only live Channels are listed, so a deleted Channel's root is not left
+  // out under `includeDeleted`. `false`, null and omitted add nothing.
+  // The roots are read as ids, not as a `NOT { channel: { is: ... } }` relation filter: under NOT, Prisma's comparison of the
+  // nullable `memories.app_id` reads NULL for a memory with no appId, and NOT NULL drops every such row from the page.
+  const listedChannelRootIds = f.excludeChannelRoots === true
+    ? (await ctx.db.channel.findMany({ where: await listedChannelsWhere(ctx, { appId: scope.appId }), select: { chatRootNodeId: true } }))
+      .map((c) => c.chatRootNodeId)
+    : [];
   const where: Prisma.NodeWhereInput = {
     memoryId: { in: memoryIds },
     ...(f.includeDeleted ? {} : { deletedAt: null }),
@@ -147,6 +161,7 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
       ...(f.approvalState != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
       ...((sw) => (sw ? [sw] : []))(contentScopeWhere(effectiveContentScope(f))),
       ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
+      ...(listedChannelRootIds.length > 0 ? [{ id: { notIn: listedChannelRootIds } }] : []),
     ],
   };
   const admitted = new Set([...scope.sources].filter(([, s]) => s.some((x) => ADMITTING_SOURCES.has(x.kind))).map(([id]) => id));

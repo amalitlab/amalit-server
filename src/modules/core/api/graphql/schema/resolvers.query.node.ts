@@ -183,6 +183,8 @@ export interface FindNodesArgs {
     nodeTypes?: string[] | null;
     /** #5637 — every node type; lifts only the node-type default. */
     allNodeTypes?: boolean | null;
+    /** #8504 — appNodes / appNodesPage only (it needs an App); findNodes refuses `true`. */
+    excludeChannelRoots?: boolean | null;
     /** #1608 — CONTENT (default) | COMMENTS | ALL (cor:dmo:110:08). */
     contentScope?: ContentScope | null;
     objectType?: string | null;
@@ -1185,6 +1187,10 @@ export const nodeQueries = {
       }
       nodeTypesOrRefuse(args.filter, 'findNodes');
       locsOrRefuse(args.filter, 'findNodes'); // #5556: before admission, scope work and every early return
+      // #8504: the option names an App's Channels, and findNodes has no App: refused, never ignored, before admission.
+      if (args.filter?.excludeChannelRoots === true) {
+        throw new GraphQLError('findNodes: filter.excludeChannelRoots is not supported. It needs an App: use appNodes or appNodesPage.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
       const { scope, appRef, ...coreArgs } = args;
 
