@@ -14,8 +14,8 @@ function client(script: { done: boolean; holders?: Array<Record<string, unknown>
   const $queryRaw = (async (strings: TemplateStringsArray) => {
     const sql = strings.join('?');
     seen.push(sql);
+    if (sql.includes('AS done')) return [{ done: script.done }]; // the poll (#8569: its horizon is an interpolated fragment)
     if (sql.includes('pg_current_xact_id')) return [{ x: '100' }];
-    if (sql.includes('pg_snapshot_xmin')) return [{ done: script.done }];
     if (script.holders instanceof Error) throw script.holders;
     return script.holders ?? [];
   }) as never;

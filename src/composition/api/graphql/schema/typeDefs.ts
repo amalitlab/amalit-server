@@ -7470,8 +7470,9 @@ const restTypeDefs = `#graphql
     """
     #1705 — a team App's event stream (hrn:node:hadronmemory.com:specs:cor:agt:050:11).
     #4098: oldest-first follows the writing transaction, then (createdAt, id) within it. Only transactions below
-    the snapshot xmin are served: a poll can lag while an older transaction is open, but late commits and later
-    writes with older caller timestamps cannot fall behind a served forward cursor. after remains the id of the
+    the horizon are served: the oldest transaction in the read's snapshot that could still write this database
+    (#8569; one proven to be in another database does not hold it). A poll can lag while an older transaction is
+    open, but late commits and later writes with older caller timestamps cannot fall behind a served forward cursor. after remains the id of the
     last event read, not an opaque token. since is a coarse time filter (strictly after), not a continuation.
     limit defaults to 20 (cap 200). newestFirst/before retain descending (createdAt, id) history order with the
     same gate, filters and paging; they are not a forward continuation.

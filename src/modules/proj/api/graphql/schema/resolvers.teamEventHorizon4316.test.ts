@@ -511,9 +511,10 @@ describe('#4316 item 2: the validated cursor key survives the cursor row (cor:ap
     });
     hooked.$queryRaw = ((strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('');
-      // The after-cursor key lookup names the table, reads one row, and carries no xmin predicate; the
-      // forward statement, the lag check and the settle helper all carry pg_snapshot_xmin or other tables.
-      const isValidation = sql.includes('FROM agent_team_events') && !sql.includes('pg_snapshot_xmin') && sql.includes('LIMIT 1');
+      // The after-cursor key lookup names the table, reads one row, and carries no horizon predicate; the
+      // forward statement and the lag check compare tx_id with the interpolated horizon (#8569), the settle helper
+      // reads no table.
+      const isValidation = sql.includes('FROM agent_team_events') && !sql.includes('tx_id <') && !sql.includes('tx_id >=') && sql.includes('LIMIT 1');
       const out = realQueryRaw(strings, ...values);
       if (isValidation) return out.then(async (rows) => { await deleteOnce(); return rows; });
       return out;

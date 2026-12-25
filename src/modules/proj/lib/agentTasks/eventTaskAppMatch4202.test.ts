@@ -17,6 +17,7 @@ import { pendingTaskWakes } from './taskWakes.js';
 import { loadTeamRoster } from './roster.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { useTeamEventHorizonGate } from '../../../../shared/test/teamEventHorizon.js';
+import { thisDatabaseEventHorizon } from '../../../../shared/integrations/db/eventHorizon.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #6127: the feed helper below waits on the horizon by hand, so the file holds the #6101 gate (no long transaction
@@ -342,10 +343,10 @@ describe('#4202 the roster and the external-id change feed', () => {
   // out with nothing to say why. The bound is now inside the tests' own timeout and a miss throws.
   const FEED_TIMEOUT_MS = 30_000;
   const feed = async (wait: { attempts: number; intervalMs: number } = { attempts: 400, intervalMs: 50 }, snapshotDone: (x: string) => Promise<boolean> = async (x) => {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
+    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`SELECT ${thisDatabaseEventHorizon()} > ${x}::xid8 AS done`;
     return done;
   }) => {
-    // xmin is cluster-wide: wait until every transaction that began before this call has ended (as the #4084 tests do).
+    // #8569: wait until every transaction of this database (or not proven elsewhere) that began before this call has ended.
     const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
     let reached = false;
     for (let i = 0; i < wait.attempts && !reached; i++) {

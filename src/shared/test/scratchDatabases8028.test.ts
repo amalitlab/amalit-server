@@ -168,7 +168,7 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(14);
+    expect(ROLE_SKIPS).toHaveLength(15); // #8569 added the per-database horizon serve-role pin
   });
 
   it('the files that ask are exactly the listed ones', () => {

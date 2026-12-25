@@ -3,15 +3,16 @@ import { afterAll, beforeAll, vi } from 'vitest';
 import { Client } from 'pg';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { maintenanceUrl } from './dbWorkers.js';
+import { thisDatabaseEventHorizon } from '../integrations/db/eventHorizon.js';
 
 /**
  * #6101: it also holds the horizon gate shared for the file (`useTeamEventHorizonGate`, below), so no known long
  * transaction runs anywhere on the instance while the file's tests wait on the horizon.
  *
  * #4316 item 3: a file whose tests wait on the horizon sets its own 60 s timeout by calling this, replacing the
- * import side effect this module used to have (a top-level `vi.setConfig` on every importer). xmin is
- * cluster-wide: another transaction can briefly delay an otherwise committed fixture, so waiting can legitimately
- * outgrow the default 5 s. 60 s covers a settle's 20 s budget twice (#5165).
+ * import side effect this module used to have (a top-level `vi.setConfig` on every importer). Another transaction of
+ * the test's database (or one not proven to be elsewhere, #8569) can briefly delay an otherwise committed fixture, so
+ * waiting can legitimately outgrow the default 5 s. 60 s covers a settle's 20 s budget twice (#5165).
  */
 export function useTeamEventHorizonTimeout(): void {
   vi.setConfig({ testTimeout: 60_000 });
@@ -19,7 +20,7 @@ export function useTeamEventHorizonTimeout(): void {
 }
 
 /**
- * #6101: the horizon gate. The horizon is the oldest open transaction on the whole Postgres instance, so a test
+ * #6101: the horizon gate. The horizon was the oldest open transaction on the whole Postgres instance, so a test
  * that holds one transaction open for a minute (a large subtree move) stalls every horizon wait in every other
  * worker database until it commits, and the 20 s settle budget runs out (the holders those failures named were the
  * move's `UPDATE edges` / `INSERT INTO urn_aliases`). The gate is one advisory lock in the instance's `postgres`
@@ -27,6 +28,8 @@ export function useTeamEventHorizonTimeout(): void {
  * horizon holds it SHARED from its first test to its last, and a known long transaction runs under it EXCLUSIVE
  * (`withLongTransactionGate`). The two never overlap; the settle budget and the product horizon are unchanged.
  * Postgres queues a shared request behind a waiting exclusive one, so neither side starves.
+ * #8569: the horizon is now this database's (`thisDatabaseEventHorizon`), so another database's long transaction no
+ * longer holds it; the gate stays for the runs of older code that share the instance.
  */
 const GATE_KEY = 'hadron-test:team-event-horizon-gate';
 /** How long a horizon file may wait for a long transaction to finish before its first test (its `beforeAll`). */
@@ -174,12 +177,16 @@ export async function withLongTransactionGate<T>(
   await gate.release();
   return result;
 }
-/** Wait budget for one settle. The horizon is instance-wide (cor:agt:050:11), so another file's open transaction can hold it. */
+/**
+ * Wait budget for one settle. Since #8569 the horizon is this database's (`thisDatabaseEventHorizon`): a transaction proven
+ * to be in another worker's or another run's database no longer holds it; one in this database, or unknown, still does.
+ */
 export const TEAM_EVENT_HORIZON_WAIT_MS = 20_000;
 const POLL_MS = 50;
 /**
  * #5165: on a timeout, name the holders (test output only, never a product log line). Rows come from
- * pg_stat_activity for the whole instance, because the horizon is the oldest open transaction on the instance.
+ * pg_stat_activity for the whole instance: since #8569 only those of this database (or unknown) can hold the horizon,
+ * and `datname` says which is which.
  */
 async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   try {
@@ -229,7 +236,7 @@ export async function settleTeamEventHorizon(
   const deadline = Date.now() + budgetMs;
   for (;;) {
     const [{ done }] = await db.$queryRaw<Array<{ done: boolean }>>`
-      SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
+      SELECT ${thisDatabaseEventHorizon()} > ${x}::xid8 AS done`;
     if (done) return;
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, POLL_MS));
