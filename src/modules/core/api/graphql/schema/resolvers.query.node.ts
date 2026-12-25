@@ -324,7 +324,19 @@ export async function resolveNodeReadScopeIds(
 }
 
 /**
- * The admission shared by `nodeRevisions` and `nodeRevisionsPage` (#2212 A1): READER, a node ref that
+ * The deleted target's address is another node's identity, and the edge's own loc is derived from both endpoints: an edge-removal
+ * entry shows neither where the target's memory is not readable. Shared by `nodeEdgeRemovals` and `nodeEdgeRemovalsPage` (#8609),
+ * so the two fields cannot mask differently.
+ */
+function maskEdgeRemovals<T extends { targetMemoryId: string; targetLoc: string; edgeLoc: string }>(rows: T[], canRead: (memoryId: string) => boolean) {
+  return rows.map((r) => {
+    const readable = canRead(r.targetMemoryId);
+    return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
+  });
+}
+
+/**
+ * The admission shared by `nodeRevisions`, `nodeRevisionsPage` and the edge-removal fields (#2212 A1, #8609): READER, a node ref that
  * resolves for the caller (a genuine miss collapses to the empty answer; a malformed ref propagates), a
  * live node, read on its CURRENT memory (#602) and no concealed comment history (#1663). `null` is the
  * empty answer. `canRead` is the per-snapshot memory gate; `accessible` (a materialised list, #3921) is the set
@@ -2640,12 +2652,30 @@ export const nodeQueries = {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: nonNegativeTake(limit),
       });
-      // The deleted target's address is another node's identity, and the edge's own loc is derived from both
-      // endpoints: show neither where the target's memory is not readable.
-      return rows.map((r) => {
-        const readable = scope.canRead(r.targetMemoryId);
-        return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
-      });
+      return maskEdgeRemovals(rows, scope.canRead);
+    },
+
+    /**
+     * #8609 (slice of #2212) — `nodeEdgeRemovals` as a page. The same admission (the one shared `nodeRevisionsScope`), the same
+     * memory gate in the `where` (so `total` counts only entries the caller may read and a page never falls short), the same
+     * newest-first order with an id tiebreak, and the same masking of the target's address and the edge's loc
+     * (`maskEdgeRemovals`, one function for both fields). `nodeEdgeRemovals` is unchanged and stays uncapped: the CLI documents its
+     * `--limit` as having no upper bound, so a cap waits for the CLI to move to this page.
+     */
+    nodeEdgeRemovalsPage: async (
+      _: unknown,
+      args: { nodeRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const { take, skip } = pageArgs(args);
+      const scope = await nodeRevisionsScope(ctx, args.nodeRef);
+      if (!scope) return pageEnvelope([], 0, skip);
+      const where: Prisma.NodeEdgeRemovalWhereInput = { sourceId: scope.nodeId, memoryId: { in: scope.accessible } };
+      const [total, rows] = await ctx.db.$transaction([
+        ctx.db.nodeEdgeRemoval.count({ where }),
+        ctx.db.nodeEdgeRemoval.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
+      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      return pageEnvelope(maskEdgeRemovals(rows, scope.canRead), total, skip);
     },
 
     nodeRevisions: async (_: unknown, { nodeRef, limit }: { nodeRef: string; limit?: number }, ctx: Context) => {

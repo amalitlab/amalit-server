@@ -765,7 +765,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.140.0';
+// 0.146.0 — ADDITIVE (GraphQL) (#8609, #2212, cor:api:120:04): `Query.nodeEdgeRemovalsPage(nodeRef, limit, offset): NodeEdgeRemovalPage!` (`items`, `total`, `hasMore`), the page sibling of
+// `nodeEdgeRemovals`. The same read gate (an unreadable or unknown node is an empty page), the same memory gate in its `where` (so `total` counts only entries the caller may read), and the same
+// masking of the deleted target's loc and the edge's loc, from one shared function; newest first with an id tiebreak; sizes as the other page siblings (default 20, cap 200).
+// `nodeEdgeRemovals` is unchanged and stays uncapped: the CLI documents its `--limit` as having no upper bound. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.146.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
