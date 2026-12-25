@@ -16,6 +16,13 @@
  * that is slow only under load belongs to the load, not on this list.
  */
 export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
+  "src/shared/test/keepFailedClone8502.child.test.ts": [
+    // #8502: each case is an inner vitest run (its own globalSetup, worker and clone). 3.6 s, 4.4 s, 5.3 s, 5.0 s on this host (one full run).
+    "#8502 a child vitest run with the flag set keeps the clone of a failing test, with a keep note and the state read at the failure",
+    "#8502 a child vitest run with the flag set keeps the clone of a file whose beforeAll throws, with a keep note and the state read at the failure",
+    "#8502 a child vitest run with the flag set keeps nothing for a passing file",
+    "#8502 a child vitest run with the flag set keeps nothing and prints nothing for a failing file with the flag unset",
+  ],
   "src/composition/api/graphql/schema/resolvers.refEcho5168.test.ts": [
     // 120.1 s / 61.7 s
     "#5168: a malformed ref is refused without quoting it, on every door with a top-level ref no door echoes the value, and every door keeps the code it answered before",

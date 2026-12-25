@@ -16,6 +16,7 @@ import { canReadMemory, canWriteToMemory } from './access-control.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { portalPersonFields } from '../../auth/test/portalPerson.js';
 
 vi.mock('../lib/asset/purge.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/asset/purge.js')>();
@@ -77,7 +78,7 @@ async function detached(path: Path) {
     }, { db, userId: actor.id, roles: ['ADMIN'] });
     expect(replacement!.id).not.toBe(doomed.id);
   } else {
-    await resolvers.Mutation.deleteUser({}, { userRef: actor.id }, { db, userId: actor.id, roles: ['ADMIN'] });
+    await resolvers.Mutation.deleteUser({}, { userRef: actor.id }, { db, userId: actor.id, roles: ['ADMIN'], ...portalPersonFields(actor.id) });
   }
   expect(await db.app.findUnique({ where: { id: doomed.id } })).toBeNull();
 
