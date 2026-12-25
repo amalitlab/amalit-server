@@ -172,10 +172,18 @@ describe('usageEvents access control — nodeId path is access-bounded', () => {
   });
 
   it('member querying a node in an inaccessible memory gets the missing-node answer (not the event)', async () => {
-    const missing = await resolvers.Query.usageEvents(null, { nodeRef: generateId() }, asMember()).then(() => 'resolved', (e: Error) => e.message.replace(/[0-9A-Za-z]{20,}/g, '<ref>'));
-    const hidden = await resolvers.Query.usageEvents(null, { nodeRef: nodeB.id }, asMember()).then(() => 'resolved', (e: Error) => e.message.replace(/[0-9A-Za-z]{20,}/g, '<ref>'));
-    expect(missing).not.toBe('resolved');
-    expect(hidden).toBe(missing);
+    // Only the ref the caller passed is replaced, so a different identifier in the answer would show; the code is compared with the message.
+    const answer = async (ref: string) => {
+      try { await resolvers.Query.usageEvents(null, { nodeRef: ref }, asMember()); } catch (e) {
+        const err = e as { message: string; code?: unknown; extensions?: Record<string, unknown> };
+        return { message: err.message.replaceAll(ref, '<ref>'), code: err.code ?? err.extensions?.code };
+      }
+      return 'resolved' as const;
+    };
+    const missing = await answer(generateId());
+    const hidden = await answer(nodeB.id);
+    expect(missing).toMatchObject({ code: 'NODE_NOT_FOUND' });
+    expect(hidden).toEqual(missing);
   });
 
   it('bare-loc nodeId is bounded to readable memories', async () => {

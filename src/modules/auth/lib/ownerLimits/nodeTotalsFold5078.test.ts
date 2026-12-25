@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { expectNodeTotalsExact } from '../../../core/test/nodeTotals.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { isSerializationFailure, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
@@ -41,9 +41,10 @@ describe('#5078 the fold at commit', () => {
     const holds = new Promise<void>((r) => { locked = r; });
     const rowLock = (tx: Pick<typeof db, '$executeRaw'>) => tx.$executeRaw`UPDATE organizations SET updated_at = now() WHERE id = ${orgId}`;
     const rowFirst = db.$transaction(async (tx) => {
+      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       await rowLock(tx);
       locked();
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await mk(tx, m1, 'row-first');
     }, { timeout: 30_000 });
     await holds;
@@ -69,10 +70,11 @@ describe('#5078 the fold at commit', () => {
   async function againstFolded(write: (tx: Pick<typeof db, 'node'>) => Promise<unknown>, waiter: () => Promise<unknown>) {
     let waiting!: Promise<unknown>;
     await db.$transaction(async (tx) => {
+      const [{ pid: holderPid }] = await (tx as typeof db).$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       await write(tx);
       await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
       waiting = waiter();
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
     }, { timeout: 30_000 });
     await waiting;
   }
@@ -95,11 +97,12 @@ describe('#5078 the fold at commit', () => {
     const startWriter = async () => {
       let folded = false;
       writer = db.$transaction(async (w) => {
+        const [{ pid: holderPid }] = await w.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
         await mk(w, m1, 'x');
         await w.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
         folded = true;
         // Unlocked, the repair now recounts without this node and waits for the total row: hold it until then. Locked, nobody waits.
-        await waitForLockWaiters(db, 1, 1_000).catch(() => undefined);
+        await waitForLockWaitersBlockedBy(db, holderPid, 1, 1_000).catch(() => undefined);
       }, { timeout: 30_000 });
       for (let i = 0; i < 100 && !folded; i++) {
         const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
@@ -134,9 +137,10 @@ describe('#5078 the fold at commit', () => {
       for (const id of ids) await mk(db, id, 'n');
       let writer!: Promise<unknown>;
       await db.$transaction(async (tx) => {
+        const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
         await tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${ids[0]} FOR UPDATE`;
         writer = db.$transaction(async (w) => { for (const id of [...ids].reverse()) await mk(w, id, 'x'); }, { timeout: 30_000 });
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
         // It waits at the first row and has taken none of the later ones.
         for (const id of ids.slice(1)) await tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${id} FOR UPDATE NOWAIT`;
       }, { timeout: 30_000 });
@@ -218,9 +222,10 @@ describe('#5078 the fold at commit', () => {
     const n = await mk(db, m1, 'n');
     let outcome: Promise<unknown> | undefined;
     await db.$transaction(async (tx) => {
+      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       await tx.node.delete({ where: { id: n.id } });
       outcome = db.memory.delete({ where: { id: m1 } }).then(() => 'deleted', (e: unknown) => e);
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
     }, { timeout: 30_000 });
     expect(await outcome).toBe('deleted');
     await db.$transaction(async (tx) => {
