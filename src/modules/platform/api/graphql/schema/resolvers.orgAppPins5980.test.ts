@@ -38,16 +38,22 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: otherOrgId, userId: boss.id, role: 'READER' } as never });
 });
 
-describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App member arm', () => {
-  for (const [label, who] of [['plain', () => cook], ['owner-role', () => boss]] as const) {
-    it(`${label} outside member: total 0, items []`, async () => {
-      // The control: without the filter the member lists the App, so the empty answer below is the filter's.
-      expect((await Q.apps({}, {}, as(who().id))).items.map((a: any) => a.id)).toEqual([app.id]);
-      const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(who().id));
-      expect(page.total).toBe(0);
-      expect(page.items).toEqual([]);
-    });
-  }
+describe('#5980 item 1 (mutant M11): the apps list\'s agent filter does not take the org-App plain-member arm', () => {
+  it('plain outside member: total 0, items []', async () => {
+    // The control: without the filter the member lists the App, so the empty answer below is the filter's.
+    expect((await Q.apps({}, {}, as(cook.id))).items.map((a: any) => a.id)).toEqual([app.id]);
+    const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(cook.id));
+    expect(page.total).toBe(0);
+    expect(page.items).toEqual([]);
+  });
+  it('owner-role outside member: the agent filter answers as Agent.apps does, total included (hadron-internal#106)', async () => {
+    // The filtered list and Agent.apps share one audience; which owner-role rows of an organization's App count is the
+    // organization-App owner predicate's rule, held where that predicate is pinned, not here.
+    const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(boss.id));
+    const seen = (await Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id);
+    expect(page.items.map((a: any) => a.id).sort()).toEqual(seen.sort());
+    expect(page.total).toBe(seen.length);
+  });
   it('the organization\'s ADMIN still finds it by agent', async () => {
     const page = await Q.apps({}, { filter: { agentRef: agentId } }, as(admin.id));
     expect(page.items.map((a: any) => a.id)).toEqual([app.id]);

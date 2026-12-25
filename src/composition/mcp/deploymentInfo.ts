@@ -758,6 +758,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
+// 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
 // 0.141.0 — ANSWER CHANGE (GraphQL and MCP) (hadron-internal#71, cor:api:140:03): `createMemory` with a supplied `slug`, `cloneMemory`,
 // `extractParentNodeToMemory` and the `updateMemory` rename (QACZ = A) answer an address a memory already holds with the new code MEMORY_NAME_UNAVAILABLE ("That name
 // can't be used for a memory here. Choose another one."), not CONFLICT with the URN in the message. The answer is the same for every

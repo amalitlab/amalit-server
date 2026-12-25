@@ -46,7 +46,7 @@ export interface StrandedBackfillReport {
   skippedInstalled: number;
 }
 
-const STRANDED = Prisma.sql`grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL
+const STRANDED = Prisma.sql`grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL AND grants.secret_deleted_at IS NULL
   AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
   AND EXISTS (SELECT 1 FROM agents g WHERE g.id = grants.agent_id AND g.deleted_at IS NULL)
   AND NOT hadron_agent_installed_in_app(grants.app_id, grants.agent_id)`;
@@ -58,7 +58,7 @@ export async function backfillStrandedAgentGrants(db: PrismaClient, opts: Strand
            count(*) FILTER (WHERE ${STRANDED} AND NOT ${ALREADY_ENDED} AND EXISTS (
              SELECT 1 FROM apps ap JOIN agent_org_grants l ON l.org_id = ap.organization_id AND l.agent_id = grants.agent_id
               WHERE ap.id = grants.app_id AND l.revoked_at IS NOT NULL)) AS revoked,
-           count(*) FILTER (WHERE grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL
+           count(*) FILTER (WHERE grants.agent_id IS NOT NULL AND grants.holder_departed_at IS NULL AND grants.revoked_at IS NULL AND grants.secret_deleted_at IS NULL
              AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id)
              AND EXISTS (SELECT 1 FROM agents g WHERE g.id = grants.agent_id AND g.deleted_at IS NULL)
              AND hadron_agent_installed_in_app(grants.app_id, grants.agent_id) AND NOT ${ALREADY_ENDED}) AS installed
