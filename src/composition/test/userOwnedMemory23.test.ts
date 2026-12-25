@@ -1,0 +1,136 @@
+/**
+ * hadron-internal#23 (cor:acl:100:03, cor:urn:010:01): the MCP memory gate answers like GraphQL, caller by caller, for a
+ * memory a person owns.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+
+const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+const LOC = 'prompts:boot';
+const BODY = 'BODY-23';
+let org: { id: string }, u: { id: string }, support: { id: string };
+let agent: { urn: string }, memId: string, memUrn: string, nodeId: string;
+let owned: { id: string; urn: string }, shared: { id: string; urn: string };
+
+const plain = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
+const viewer = (): AuthContext => ({ ...plain(u.id), impersonation: { sessionId: 'sess-23', actorUserId: support.id, orgId: org.id, expiresAt: new Date('2099-01-01') } } as AuthContext);
+const gql = (a: AuthContext): Context => ({ workerCredential: null, db, userId: a.userId, roles: a.roles, impersonation: (a as any).impersonation } as Context);
+const mcp = (a: AuthContext) => createTestableMcpServer(a);
+
+async function memoryWithNode(data: Record<string, unknown>) {
+  const id = generateId();
+  const row = await db.memory.create({ data: { id, name: id, urn: `m23-${id.toLowerCase()}.example:kb`, class: 'knowledge', ...data } as never });
+  await db.node.create({ data: { id: generateId(), memoryId: id, loc: LOC, name: LOC, content: BODY } });
+  return { id, urn: row.urn };
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const s = generateId().toLowerCase();
+  org = await db.organization.create({ data: { id: generateId(), name: 'org-23', urn: `o23-${s}.example` } });
+  u = await db.user.create({ data: { id: generateId(), handle: `u23-${s}`, roles: ['READER'] } });
+  support = await db.user.create({ data: { id: generateId(), handle: `s23-${s}`, roles: ['ADMIN'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'READER' } });
+  const created = await M.createAgent({}, { name: 'Personal Agent' }, gql(plain(u.id)));
+  const row = await db.agent.findUniqueOrThrow({ where: { id: created.id } });
+  expect(row.ownerUserId).toBe(u.id);
+  expect(row.organizationId).toBeNull();
+  agent = { urn: row.urn };
+  memId = row.systemMemoryId as string;
+  const mem = await db.memory.findUniqueOrThrow({ where: { id: memId } });
+  expect(mem.class).toBe('system');
+  memUrn = mem.urn;
+  nodeId = (await db.node.create({ data: { id: generateId(), memoryId: memId, loc: LOC, name: LOC, content: BODY } })).id;
+  owned = await memoryWithNode({ ownerUserId: u.id });
+  shared = await memoryWithNode({ organizationId: org.id });
+});
+
+const CODE = 'task.finish.n23';
+const actionUrn = () => `hrn:eventcode:${agent.urn}:${CODE}`;
+const nodeUrn = () => emitNodeUrnV2(memUrn, LOC);
+const registerEntry = () => db.node.create({ data: { id: generateId(), memoryId: memId, loc: `register:${CODE}`, name: CODE, content: 'REGISTER-23', data: { registerEntry: { code: CODE, taskLoc: 'tasks:finish' } } } });
+
+describe('hadron-internal#23: the owner, as themselves', () => {
+  it('reads and writes as before, by node address, action address, batch and the access map', async () => {
+    await registerEntry();
+    const me = plain(u.id);
+    expect(await mcp(me).callToolText('amalit_get_node', { urn: nodeUrn() })).toContain(BODY);
+    expect(await mcp(me).callToolText('amalit_get_node', { urn: actionUrn() })).toContain('REGISTER-23');
+    expect(await mcp(me).callToolText('amalit_get_nodes', { refs: [nodeUrn()] })).toContain(BODY);
+    expect(await mcp(me).callToolText('amalit_find_nodes', { query: LOC, memory: memUrn })).toContain(LOC);
+    const access = await getMemoryAccess(db, me);
+    expect(access.get(memId)).toBe('READ_WRITE');
+    expect(access.get(owned.id)).toBe('READ_WRITE');
+    expect(await canReadMemory(db, me, memId)).toBe(true);
+    expect(await canWriteToMemory(db, me, memId)).toBe(true);
+  });
+});
+
+describe('hadron-internal#23: MCP answers as GraphQL does for the second principal', () => {
+  it('GraphQL answers null (resolveUrn node and action arms, node(ref:))', async () => {
+    await registerEntry();
+    expect(await Q.resolveUrn({}, { urn: nodeUrn() }, gql(viewer()))).toBeNull();
+    expect(await Q.resolveUrn({}, { urn: actionUrn() }, gql(viewer()))).toBeNull();
+    expect(await Q.node({}, { ref: nodeId }, gql(viewer()))).toBeNull();
+  });
+
+  it('amalit_get_node by node address answers exactly as for a node that does not exist', async () => {
+    const server = mcp(viewer());
+    const missing = await server.callToolText('amalit_get_node', { urn: emitNodeUrnV2(memUrn, 'no:such') });
+    const got = await server.callToolText('amalit_get_node', { urn: nodeUrn() });
+    expect(got).not.toContain(BODY);
+    expect(got).toBe(missing);
+  });
+
+  it('amalit_get_node by action address answers exactly as for a code that names nothing', async () => {
+    await registerEntry();
+    const server = mcp(viewer());
+    const missing = await server.callToolText('amalit_get_node', { urn: `hrn:eventcode:${agent.urn}:task.no.such` });
+    const got = await server.callToolText('amalit_get_node', { urn: actionUrn() });
+    expect(got).not.toContain('REGISTER-23');
+    expect(got).toBe(missing);
+  });
+
+  it('amalit_get_nodes returns no body from it, by reference or by prefix', async () => {
+    const server = mcp(viewer());
+    expect(await server.callToolText('amalit_get_nodes', { refs: [nodeUrn()] })).not.toContain(BODY);
+    expect(await server.callToolText('amalit_get_nodes', { refs: [nodeId] })).not.toContain(BODY);
+    expect(await server.callToolText('amalit_get_nodes', { memoryUrn: memUrn, locPrefix: 'prompts' })).not.toContain(BODY);
+  });
+
+  it('amalit_find_nodes has no hit from it, searched by name or across memories', async () => {
+    const server = mcp(viewer());
+    for (const args of [{ query: LOC, memory: memUrn }, { query: LOC }, { query: LOC, scope: 'global' }]) {
+      const got = await server.callToolText('amalit_find_nodes', args);
+      expect(got).not.toContain(nodeUrn());
+      expect(got).not.toContain(nodeId);
+      expect(got).not.toContain(BODY);
+    }
+  });
+
+  it('the access map, the listing reach and the point gates leave it out, for reads and writes', async () => {
+    const who = viewer();
+    const access = await getMemoryAccess(db, who);
+    for (const id of [memId, owned.id]) {
+      expect(access.has(id)).toBe(false);
+      expect(await getAccessibleMemoryIds(db, who)).not.toContain(id);
+      expect(await canReadMemory(db, who, id)).toBe(false);
+      expect(await canWriteToMemory(db, who, id)).toBe(false);
+    }
+  });
+
+  it('a memory of the shared organization reads as before', async () => {
+    const who = viewer();
+    expect((await getMemoryAccess(db, who)).has(shared.id)).toBe(true);
+    expect(await canReadMemory(db, who, shared.id)).toBe(true);
+    expect(await mcp(who).callToolText('amalit_get_node', { urn: emitNodeUrnV2(shared.urn, LOC) })).toContain(BODY);
+  });
+});
