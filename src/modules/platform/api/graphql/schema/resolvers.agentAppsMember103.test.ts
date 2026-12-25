@@ -10,6 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { filterReadableAppRows, keepInstallListAudience } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 
 const A = (resolvers as any).Agent;
 const Org = (resolvers as any).Organization;
@@ -103,11 +104,16 @@ describe('hadron-internal#103 the row check holds where no prefilter runs', () =
 });
 
 describe('hadron-internal#103 the shared row filter is not narrowed for its other callers', () => {
-  it('Organization.apps still runs filterReadableAppRows, whose user-owned member arm takes any role', async () => {
-    // Organization.apps lists ORG Apps only, so the user-owned arm is reached by handing it the user-owned row directly
-    // (the `apps` the parent may carry). A plain member keeps the row there: the fix lives in the two Agent resolvers.
+  // hadron-internal#106 (BLIND F3): no caller hands the shared filter a user-owned row in practice (Organization.apps lists an
+  // organization's Apps only), so its user-owned arm is pinned on the filter itself. The narrowing to the owner role lives in
+  // the two Agent resolvers (keepInstallListAudience), after this filter.
+  it('filterReadableAppRows keeps a user-owned App for a plain member: its user-owned member arm takes any role', async () => {
     const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
-    const got = await Org.apps({ id: orgId, apps: [row] }, {}, as(cook.id));
-    expect(got.map((a: { id: string }) => a.id)).toEqual([app.id]);
+    expect((await filterReadableAppRows(as(cook.id), [row])).map((a) => a.id)).toEqual([app.id]);
+    expect((await keepInstallListAudience(as(cook.id), [row])).map((a) => a.id)).toEqual([]);
+  });
+  it('Organization.apps keeps its organization\'s Apps for a member of the organization', async () => {
+    const got = await Org.apps({ id: orgId }, {}, as(orgReader.id));
+    expect(got.map((a: { id: string }) => a.id)).toEqual([orgApp.id]);
   });
 });
