@@ -22,8 +22,8 @@ const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
-const auth = (): AuthContext => ({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
 
 /** A root `big` and `children` descendants, so the subtree has children + 1 nodes. */
@@ -199,7 +199,7 @@ describe('MCP amalit_move_node', () => {
 describe('no size oracle: the gates answer before the count', () => {
   it('a caller who cannot read the source gets the small-subtree answer for a big one', async () => {
     const outsider = await db.user.create({ data: { githubId: 51281, githubUsername: 'mv5128-out', roles: [] } });
-    const outCtx = (): Context => ({ db, userId: outsider.id, roles: [] });
+    const outCtx = (): Context => ({ workerCredential: null, db, userId: outsider.id, roles: [] });
     const small = await subtree(src.id, 'small', 0);
     const big = await subtree(src.id, 'large', 5);
     const answer = async (id: string, loc: string) => {
@@ -215,7 +215,7 @@ describe('no size oracle: the gates answer before the count', () => {
   it('a caller who can read but not write gets the small-subtree answer for a big one', async () => {
     await db.memory.update({ where: { id: src.id }, data: { visibility: 'PUBLIC' } as never });
     const reader = await db.user.create({ data: { githubId: 51282, githubUsername: 'mv5128-read', roles: [] } });
-    const readCtx = (): Context => ({ db, userId: reader.id, roles: [] });
+    const readCtx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
     const small = await subtree(src.id, 'small2', 0);
     const big = await subtree(src.id, 'large2', 5);
     const answer = async (id: string) => {
@@ -234,7 +234,7 @@ describe('no size oracle: a caller who may write the source but not the destinat
     const srcOrg = (await db.memory.findUniqueOrThrow({ where: { id: src.id }, select: { organizationId: true } })).organizationId!;
     const writer = await db.user.create({ data: { githubId: 51283, githubUsername: 'mv5128-writer', roles: [] } });
     await db.orgMember.create({ data: { organizationId: srcOrg, userId: writer.id, role: 'ADMIN' } });
-    const writerCtx = (): Context => ({ db, userId: writer.id, roles: [] });
+    const writerCtx = (): Context => ({ workerCredential: null, db, userId: writer.id, roles: [] });
     const small = await subtree(src.id, 'small3', 0);
     const big = await subtree(src.id, 'large3', 5);
     const answer = async (id: string) => {

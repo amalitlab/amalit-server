@@ -28,7 +28,7 @@ let bId: string;
 
 const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
-  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+  return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
 
 const codeOf = async (p: Promise<unknown>): Promise<string | null> => {

@@ -21,7 +21,7 @@ let memoryUrn: string;
 let foreignUrn: string;
 let sealedUrn: string;
 let writer: { id: string };
-const as = (): Context => ({ db, userId: writer.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: writer.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const COPY = 'cp.example:copy';

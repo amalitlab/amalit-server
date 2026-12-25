@@ -355,6 +355,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 3,
+  // hadron-internal#48: asks the write gate only to ADMIT a permitted writer who cannot read (never to grant a write).
+  'src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.recovery.ts': 1,
   'src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,

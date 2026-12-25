@@ -31,10 +31,10 @@ let secret: { id: string; urn: string };
 let indexId: string;
 let edgeN = 0;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const lint = async (userId = reader) => (await Q.agentTaskLint({}, { ref: eng.id }, ctx(userId))) as Report;
 const mcp = (tool: string, params: Record<string, unknown>) =>
-  createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
+  createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
 const urn = (loc: string) => `hrn:node:${eng.memUrn}:${loc}`;
 const rules = (r: Report) => r.findings.map((f) => f.rule);
 const body = (extra = '') => `# T\n\n## Purpose / When to use\nx\n## Inputs\nx\n## Prerequisites\nx\n## Procedure\nx\n## Output\nx\n## Gotchas\nx\n${extra}`;

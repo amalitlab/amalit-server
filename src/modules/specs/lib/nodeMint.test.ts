@@ -15,7 +15,7 @@ let reader: { id: string };
 let org: { id: string; urn: string };
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const as = (userId = admin.id): Context => ({ workerCredential: null, db, userId, roles: [] });
 const spec = (loc: string, extra: Record<string, unknown> = {}) => db.node.create({
   data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: `Body of ${loc}.`, role: 'spec', nodeType: 'info', tags: ['spec'], ...extra },
 });

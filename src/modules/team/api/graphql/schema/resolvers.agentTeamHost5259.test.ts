@@ -52,7 +52,7 @@ let holder: { id: string };
 let member: { id: string };
 let kit: { id: string };
 
-const keyCtx = (keyId: string, appId = app.id): Context => ({ db, appId, appKeyId: keyId, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (keyId: string, appId = app.id): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, organizationId: org.id, roles: [] }) as Context;
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
 async function mkKey(appId: string, label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;

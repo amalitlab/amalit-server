@@ -22,7 +22,7 @@ import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import {
-  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, ownMergeConsentPair, requireMergePerson,
+  beginUserMergeConsent, approveUserMergeConsent, isMergeOrgSupport, mergeConsentRequired, requestedMergePair, requireMergePerson,
 } from '../../../lib/userMergeConsent.js';
 import {
   deleteUserAccount,
@@ -335,7 +335,7 @@ export const orgMutations = {
     ) => {
       const userId = await requireMergePerson(ctx); // #8394: the one gate of the three merge doors
       if (!input.consentProof) throw new GraphQLError('Both accounts must consent before merging.', { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
-      const pair = await ownMergeConsentPair(ctx.db, input.consentProof, userId);
+      const pair = await requestedMergePair(ctx.db, input.consentProof, userId);
       if (!pair) throw mergeConsentRequired();
       let sourceUserId: string, targetUserId: string;
       try {

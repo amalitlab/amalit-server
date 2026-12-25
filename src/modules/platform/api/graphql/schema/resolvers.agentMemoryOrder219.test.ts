@@ -29,7 +29,7 @@ let agentId: string;
 let mine: string;
 let memories: { live: string; deleted: string; orgDeleted: string; unknown: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function ask(door: Door, memoryRef: string, userId = admin, agentRef = agentId) {
   const res = await graphql.executeOperation({ query: DOORS[door], variables: { a: agentRef, m: memoryRef } }, { contextValue: ctx(userId) });

@@ -7,7 +7,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 const M = resolvers.Mutation as any;
-const context = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` });
+const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [], clientId: `user:${userId}` });
 beforeEach(async () => { await cleanDb(db); });
 async function fixture() {
  const org = await db.organization.create({ data: { name: 'Door org', urn: `doors-${generateId().toLowerCase()}` } });

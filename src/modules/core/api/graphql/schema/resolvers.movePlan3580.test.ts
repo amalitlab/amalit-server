@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let memory: { id: string; urn: string };
 let userId: string;
-const context = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const context = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const urn = (loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
 beforeEach(async () => {
   await cleanDb(db);

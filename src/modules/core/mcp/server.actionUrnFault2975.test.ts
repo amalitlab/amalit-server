@@ -27,8 +27,8 @@ let owner: { id: string };
 let outsider: { id: string };
 let agent: { id: string; urn: string };
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const actionUrn = (agentUrn: string, code = CODE) => `hrn:eventcode:${agentUrn}:${code}`;
 const notFound = (urn: string) => 'Node not found.';
 const getNode = async (as: string, urn: string) =>

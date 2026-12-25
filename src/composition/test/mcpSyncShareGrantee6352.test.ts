@@ -20,7 +20,7 @@ let memory: { id: string; urn: string };
 let users: { owner: string; writer: string; reader: string };
 
 const signIn = (userId: string): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [] });
+  ({ workerCredential: null, userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [] });
 const snapshot = () => db.memory.findUniqueOrThrow({
   where: { id: memory.id },
   select: { syncStatus: true, syncError: true, lastSyncedAt: true, lastSyncReport: true },

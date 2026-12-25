@@ -19,7 +19,7 @@ let orgId: string;
 let agentId: string;
 let userId: string;
 
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const create = (name: string) => M.createApp({}, { orgRef: orgId, agentRef: agentId, name }, ctx());
 // #5203 S3 (cor:urn:010:01): a URN DERIVED from the name never refuses, it iterates; the CONFLICT and the reclaim
 // below answer a SUPPLIED `urn`, so those attempts pass it explicitly.

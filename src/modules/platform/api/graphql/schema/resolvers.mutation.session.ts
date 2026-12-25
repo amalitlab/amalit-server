@@ -3987,7 +3987,7 @@ export const sessionMutations = {
       // loc without a memory rejects as UrnNotQualifiedError.
       let resolvedNodeId: string;
       try {
-        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref));
+        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: false }));
       } catch (e) {
         if (e instanceof NodeNotFoundError || e instanceof UrnNotQualifiedError) {
           throw new GraphQLError(refusalText(e), { extensions: { code: 'NOT_FOUND' } });

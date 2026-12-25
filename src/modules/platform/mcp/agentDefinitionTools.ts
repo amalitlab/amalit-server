@@ -98,7 +98,6 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
-    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
@@ -107,6 +106,7 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   };
 }
 

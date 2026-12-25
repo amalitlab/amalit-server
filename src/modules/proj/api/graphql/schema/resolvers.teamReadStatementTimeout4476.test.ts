@@ -43,7 +43,7 @@ if (!HAS_TX_TIMEOUT && process.env.TEST_EXPECT_TX_TIMEOUT === '1') {
 }
 
 const M = resolvers.Mutation as any;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let app: { id: string };
 let mia: { id: string };

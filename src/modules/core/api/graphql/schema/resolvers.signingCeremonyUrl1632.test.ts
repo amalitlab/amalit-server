@@ -15,7 +15,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import type { Context } from './resolvers.helpers.js';
 
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const R = (resolvers as unknown as { SigningRequest: Record<string, (r: unknown, a: unknown, c: Context) => unknown> }).SigningRequest;
 
 let admin: { id: string };
@@ -66,7 +66,7 @@ describe('SigningRequest.ceremonyUrl', () => {
 });
 
 describe('MCP hands over the link and still signs nothing', () => {
-  const mcpAs = (userId: string) => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+  const mcpAs = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 
   it('amalit_request_signature and amalit_get_signing_request print the link of an open request', async () => {
     const mcp = mcpAs(reader.id);
@@ -118,7 +118,7 @@ describe('no GraphQL or MCP call takes an assertion or a signature record (cor:d
   });
 
   it('the MCP signing tools take no assertion either', () => {
-    const srv = createTestableMcpServer({ userId: reader.id, roles: [], clientId: `user:${reader.id}` });
+    const srv = createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [], clientId: `user:${reader.id}` });
     const tools = srv.toolNames().filter((n) => /signature|signing/.test(n));
     expect(tools.sort()).toEqual(['amalit_get_signing_request', 'amalit_request_signature', 'amalit_withdraw_signing_request']);
     // Probe by name: a parameter that could carry an assertion or a record must not exist on any of them.

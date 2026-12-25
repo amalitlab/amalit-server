@@ -45,7 +45,7 @@ let otherId: string;
 let localPath: string;
 let originalFile: Buffer;
 let warning: ReturnType<typeof vi.spyOn>;
-const ctx = (): Context => ({ db, userId: ownerId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: ownerId, roles: ['READER'] });
 const gitMutations = () => vi.mocked(execGit).mock.calls.filter(([args]) => ['add', 'commit', 'push', 'clone', 'fetch'].includes(args[0]));
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 150));
 
@@ -184,7 +184,7 @@ describe('R206: encrypted memories never sync to Git', () => {
   ])('refuses MCP amalit_sync_graph of an encrypted memory with NO source, with %s, with the typed code', async (_label, keyed) => {
     await db.memory.update({ where: { id: memoryId }, data: { source: null } });
     const { createTestableMcpServer } = await import('../../../../composition/mcp/server.js');
-    const server = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+    const server = createTestableMcpServer({ workerCredential: null, userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
     const run = () => server.callToolText('amalit_sync_graph', { memoryUrn: 'hrn:mem:r206.test:r206' });
     const text = await (keyed ? requestKeyStorage.run(new Map([[memoryId, key]]), run) : run());
     expect(text).toMatch(CODE);

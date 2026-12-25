@@ -26,7 +26,7 @@ const PROTO_TOP = () => j(`{"__proto__":{"p":"${SECRET}"},"x":2}`);
 const PROTO_DEEP = () => j(`{"list":[{"ok":1},{"__proto__":{"p":"${SECRET}"}}]}`);
 
 let admin: any, outsider: any, org: any, memory: any, memoryUrn: string;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] as any, clientId: `user:${userId}` });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] as any, clientId: `user:${userId}` });
 const nodes = () => db.node.count({ where: { memoryId: memory.id } });
 const revisions = () => db.nodeRevision.count({ where: { memoryId: memory.id } });
 const nodeRow = (loc = 'n1') => db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc } });
@@ -178,7 +178,7 @@ describe('edges (#5733): createEdge and updateEdge', () => {
 
 describe('MCP inline node tools (#5733): the node core\'s refusal, after authorization', () => {
   const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
-  const mcp = (userId: string) => createTestableMcpServer({ userId, roles: ['READER'] as any, clientId: `user:${userId}` });
+  const mcp = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'] as any, clientId: `user:${userId}` });
   const shape = (text: string, path: string) => {
     expect(text).toMatch(/\[json_key_reserved\]/);
     expect(text).toContain(path);

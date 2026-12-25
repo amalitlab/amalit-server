@@ -18,8 +18,8 @@ let owner: Person, member: Person, outsider: Person;
 let app: { id: string };
 let agent: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
-const client = (userId: string) => createTestableMcpServer({ userId, appId: app.id, signInCredential: true, roles: ['READER'], clientId: `user:${userId}` });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] }) as Context;
+const client = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, appId: app.id, signInCredential: true, roles: ['READER'], clientId: `user:${userId}` });
 const createAppMemory = (user: Person, memoryClass: MemoryClass): Promise<AppMemory> =>
   (resolvers.Mutation.createMemoryInApp as unknown as (...a: unknown[]) => Promise<AppMemory>)(null, { appRef: app.id, agentRef: agent.id, memoryClass }, ctx(user.id));
 

@@ -32,7 +32,7 @@ const M = resolvers.Mutation as any;
 const T = (resolvers as any).AiServiceConfig as { urn: (c: unknown, a: unknown, ctx: Context) => Promise<string | null> };
 
 function ctx(userId?: string, roles: Context['roles'] = ['READER']): Context {
-  return { db, userId, roles };
+  return { workerCredential: null, db, userId, roles };
 }
 
 let suffix: string;
@@ -359,7 +359,7 @@ describe('#3932 — the urn field batches its owner lookups per request', () => 
         return ['organization', 'app', 'agent', 'hadronServer'].includes(String(p)) ? wrap(String(p), v) : v;
       },
     });
-    return { c: { db: proxied, userId: platformAdmin.id, roles: ['ADMIN'] }, reads };
+    return { c: { workerCredential: null, db: proxied, userId: platformAdmin.id, roles: ['ADMIN'] }, reads };
   }
 
   it('N configs over the four owner kinds cost at most one owner read per kind, with the same URNs as one at a time', async () => {

@@ -26,7 +26,7 @@ let hidden2: { id: string; urn: string };
 let readable: { id: string; urn: string };
 let readable2: { id: string; urn: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const QUERY = `query($ref:ID!){app(ref:$ref){
   agentId agent{id} agents{id} installedAgentUrn appAgents{agent{id}}

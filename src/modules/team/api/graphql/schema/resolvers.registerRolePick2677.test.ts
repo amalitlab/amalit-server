@@ -24,7 +24,7 @@ let app: { id: string };
 let teamAgentId: string;
 let teamMemoryId: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const at = (m: number) => new Date(Date.UTC(2026, 9, 28, 10, m));
 async function worker(name: string, agentId = teamAgentId, role: string | null = null) {
   return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name, slug: name.toLowerCase().replaceAll(' ', '-'), role }, select: { id: true } });

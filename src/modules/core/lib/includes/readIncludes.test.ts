@@ -25,7 +25,7 @@ let memoryUrn: string;
 let foreignUrn: string;
 let reader: { id: string };   // reads the local memory only
 let outsider: { id: string }; // reads nothing here
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [] });
 const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
@@ -37,7 +37,7 @@ beforeEach(async () => {
   reader = await db.user.create({ data: { githubId: 204101, githubUsername: 'rd-reader', handle: 'rd-reader', roles: [] } });
   outsider = await db.user.create({ data: { githubId: 204102, githubUsername: 'rd-out', handle: 'rd-out', roles: [] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'ADMIN' } });
-  const gqlAdmin: Context = { db, userId: reader.id, roles: [] };
+  const gqlAdmin: Context = { workerCredential: null, db, userId: reader.id, roles: [] };
   const m = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'rd' }, gqlAdmin);
   memoryId = m.id; memoryUrn = m.urn;
   const fm = await db.memory.create({
@@ -152,7 +152,7 @@ describe('nodeBatch keeps stored text unless the caller asks (R21 A)', () => {
 });
 
 describe('MCP content tools resolve includes like GraphQL (#2041)', () => {
-  const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+  const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
   const bodyOf = (text: string) => text.split('\n\n---\n\n').slice(1).join('\n\n---\n\n');
 
   it('amalit_get_node: resolves by default, raw:true returns the tag, same text as GraphQL', async () => {
@@ -344,7 +344,7 @@ describe('pinned revisions: the live revision and sealed history (Atilla P2-1/P2
  * main b66708bf; each case reads through the owning GraphQL/MCP code, not the parser.
  */
 describe('literal include examples in Markdown code (#2135)', () => {
-  const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
+  const mcp = (u: { id: string }) => createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` });
   const bodyOf = (text: string) => text.split('\n\n---\n\n').slice(1).join('\n\n---\n\n');
   const read = async (loc: string) =>
     ((await run(NODE_Q, as(reader), { ref: urn(loc) })).data as { node: { content: string } }).node.content;

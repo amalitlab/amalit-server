@@ -20,7 +20,7 @@ import { lockStopFence } from '../../lib/stopSignals/state.js';
 
 const M = resolvers.Mutation as any;
 let appId: string, ownerId: string, memberId: string, outsiderId: string;
-const ctx = (userId = ownerId): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const INFO = { path: { key: 'createAgentTasks', prev: undefined, typename: 'Mutation' } };
 const item = (task: Record<string, unknown> = {}, blockedByPositions?: number[]) =>
   ({ task: { title: 'Synthetic task', source: 'https://example.test/1', ...task }, ...(blockedByPositions ? { blockedByPositions } : {}) });

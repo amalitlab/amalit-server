@@ -17,7 +17,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
 });
 afterEach(() => vi.restoreAllMocks());
-const context = (): Context => ({ db, userId, roles: ['READER'] });
+const context = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function run(query: string, variables: Record<string, unknown>) {
   const api = new ApolloServer<Context>({ typeDefs, resolvers });
   try {

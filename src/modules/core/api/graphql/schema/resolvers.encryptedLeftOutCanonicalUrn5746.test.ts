@@ -28,7 +28,7 @@ let v1: { id: string; urn: string };
 let personal: { id: string; urn: string };
 let broken: { id: string; urn: string };
 const ctx = (uid = userId): Context => ({ db, userId: uid, roles: ['READER'] } as Context);
-const auth = (uid = userId): AuthContext => ({ userId: uid, roles: ['READER'], clientId: `user:${uid}` });
+const auth = (uid = userId): AuthContext => ({ workerCredential: null, userId: uid, roles: ['READER'], clientId: `user:${uid}` });
 const sorted = (xs: string[] | null | undefined) => [...(xs ?? [])].sort();
 
 async function mkMemory(urn: string, extra: Record<string, unknown>) {

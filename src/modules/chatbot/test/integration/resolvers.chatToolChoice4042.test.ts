@@ -102,8 +102,8 @@ describe('(b) chatToolChoiceFor(provider, model): the pure unsaved-pair decision
 
   it('serves any signed-in caller (a person or an App key), with no owner context, and refuses an unauthenticated one', async () => {
     expect(await ask('anthropic', 'claude-opus-5-5', ctx(outsider))).toBe('AUTO');
-    expect(await ask('anthropic', 'claude-opus-5-5', { db, appId: app.id, appKeyId: generateId(), roles: [] } as Context)).toBe('AUTO');
-    expect(await code(Promise.resolve().then(() => ask('anthropic', 'claude-opus-5-5', { db, roles: [] } as Context)))).toBe('UNAUTHENTICATED');
+    expect(await ask('anthropic', 'claude-opus-5-5', { workerCredential: null, db, appId: app.id, appKeyId: generateId(), roles: [] } as Context)).toBe('AUTO');
+    expect(await code(Promise.resolve().then(() => ask('anthropic', 'claude-opus-5-5', { workerCredential: null, db, roles: [] } as Context)))).toBe('UNAUTHENTICATED');
   });
 
   describe('purity', () => {
@@ -255,11 +255,11 @@ describe('(c) chatEffectiveToolChoice(chatId)', () => {
     await cfg({ appId: app.id }, 'default', 'anthropic', 'claude-sonnet-5-5');
     const { chatId } = await start({ scope: 'private' }, ctx(admin));
     expect(await effective(chatId, ctx(admin))).toBe('AUTO'); // control: the owner reads it
-    expect(await code(Promise.resolve().then(() => effective(chatId, { db, roles: [] } as Context)))).toBe('UNAUTHENTICATED');
+    expect(await code(Promise.resolve().then(() => effective(chatId, { workerCredential: null, db, roles: [] } as Context)))).toBe('UNAUTHENTICATED');
     const touched: string[] = [];
     const watched = new Proxy(db, { get: (t, k) => { touched.push(String(k)); return (t as any)[k]; } }) as typeof db;
     const imp = { orgId: org.id, sessionId: generateId(), actorUserId: outsider.id, expiresAt: new Date(Date.now() + 60000) };
-    expect(await code(Promise.resolve().then(() => effective(chatId, { db: watched, userId: admin.id, roles: [], impersonation: imp } as Context)))).toBe('FORBIDDEN');
+    expect(await code(Promise.resolve().then(() => effective(chatId, { workerCredential: null, db: watched, userId: admin.id, roles: [], impersonation: imp } as Context)))).toBe('FORBIDDEN');
     expect(touched).toEqual([]);
     const denied = await effective(chatId, ctx(member)).catch((e: any) => e); // an App member who is not the chat's owner
     const unknown = await effective('chats:nope', ctx(member)).catch((e: any) => e);

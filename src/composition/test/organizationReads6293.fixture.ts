@@ -98,12 +98,12 @@ export async function seedOrganizations(db: PrismaClient, orgs: number): Promise
 export type Caller = Omit<Context, 'db'>;
 
 export const CALLERS: Record<string, Caller> = {
-  admin: { userId: USERS.admin, roles: ['ADMIN'] },
-  owner: { userId: USERS.owner, roles: [] },
-  reader: { userId: USERS.reader, roles: [] },
-  revoked: { userId: USERS.revoked, roles: [] },
-  outsider: { userId: USERS.outsider, roles: [] },
-  appMember: { userId: USERS.appMember, roles: [] },
+  admin: { workerCredential: null, userId: USERS.admin, roles: ['ADMIN'] },
+  owner: { workerCredential: null, userId: USERS.owner, roles: [] },
+  reader: { workerCredential: null, userId: USERS.reader, roles: [] },
+  revoked: { workerCredential: null, userId: USERS.revoked, roles: [] },
+  outsider: { workerCredential: null, userId: USERS.outsider, roles: [] },
+  appMember: { workerCredential: null, userId: USERS.appMember, roles: [] },
   appKey: { appId: appId(0, 0), organizationId: orgId(0), roles: [] } as unknown as Caller,
   impersonatedReader: { userId: USERS.reader, roles: [], impersonation: { orgId: orgId(0), adminUserId: USERS.admin, id: 'imp6293' } } as unknown as Caller,
   anonymous: { roles: [] } as unknown as Caller,

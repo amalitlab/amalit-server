@@ -113,7 +113,7 @@ export async function requireInstructedAct(
         const user = row.issuerUserId && await ctx.db.user.findFirst({ where: { id: row.issuerUserId, deletedAt: null }, select: { id: true, roles: true } });
         // The grant's ISSUER is judged here, not the caller, so no worker credential: the caller's own right is
         // `allowsHolder` below, on `ctx` (hadron-internal#190).
-        if (!user || !(await managesApp({ db: ctx.db, userId: user.id, roles: user.roles }, app))) continue;
+        if (!user || !(await managesApp({ workerCredential: null, db: ctx.db, userId: user.id, roles: user.roles }, app))) continue;
       }
       if (!(await allowsHolder())) throw refuse();
       if (grant.lock && grant.spend !== false) await spendGrant(ctx.db as Prisma.TransactionClient, candidate.id, { appId, workerId, sessionId: ctx.sessionId ?? null }, refuse);

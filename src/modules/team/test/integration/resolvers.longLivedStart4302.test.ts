@@ -27,7 +27,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const T = (resolvers as any).AgentTask;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
 
 let org: { id: string; urn: string };
 let admin: { id: string };

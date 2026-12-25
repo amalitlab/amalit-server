@@ -9,7 +9,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { deleteUserAccount } from '../../../controller/operations/deleteUser.js';
 
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 beforeEach(async () => {
   await cleanDb(db);
   userId = (await db.user.create({ data: { id: generateId(), githubId: 1253091 } })).id;

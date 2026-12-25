@@ -57,10 +57,10 @@ const asset = (memoryId: string, sizeBytes: number, over: Partial<Prisma.AssetUn
   });
 const mem = (data: Omit<Prisma.MemoryUncheckedCreateInput, 'id' | 'vectorIndexEnabled'>) => db.memory.create({ data: { id: generateId(), vectorIndexEnabled: false, ...data } }).then((m) => m.id);
 const begin = (memoryId: string, size: number, userId = u) =>
-  beginAssetUploadV2(db, { userId }, { memoryId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: size, uploadIntent: 'USER' });
+  beginAssetUploadV2(db, { workerCredential: null, userId }, { memoryId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: size, uploadIntent: 'USER' });
 const complete = (uploadId: string, size: number, userId = u) => {
   headObjectMock.mockResolvedValue({ exists: true, contentLength: size, contentType: 'application/pdf' });
-  return completeAssetUpload(db, { userId }, { uploadId });
+  return completeAssetUpload(db, { workerCredential: null, userId }, { uploadId });
 };
 
 let u: string, v: string, x: string, orgId: string, orgUrn: string;
@@ -180,10 +180,10 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
     headObjectMock.mockResolvedValue({ exists: true, contentLength: 10 * KB, contentType: 'application/pdf' });
     const gone = await asset(pm, 10 * KB, { deletedAt: new Date() });
     await cap({ organizationId: orgId });
-    await expect(restoreAsset(db, { userId: u }, { assetId: gone.id }, isAdminFor)).resolves.toMatchObject({ id: gone.id, deletedAt: null });
+    await expect(restoreAsset(db, { workerCredential: null, userId: u }, { assetId: gone.id }, isAdminFor)).resolves.toMatchObject({ id: gone.id, deletedAt: null });
     const gone2 = await asset(pm, 10 * KB, { deletedAt: new Date() });
     await cap({ userId: u });
-    expect(await settle(restoreAsset(db, { userId: u }, { assetId: gone2.id }, isAdminFor)))
+    expect(await settle(restoreAsset(db, { workerCredential: null, userId: u }, { assetId: gone2.id }, isAdminFor)))
       .toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', ownerType: 'user' } });
   });
 
@@ -203,7 +203,7 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
 });
 
 describe('#5506 transfer: the receiving owner\'s figure is the counts-for figure, on either kind of receiver', () => {
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   const transfer = (args: TransferArgs, userId = u) => resolvers.Mutation.transferMemoryOwnership(null, args, ctx(userId));
 
   it('an organization receiving a memory is not charged for a user\'s per-Agent files it only stores', async () => {

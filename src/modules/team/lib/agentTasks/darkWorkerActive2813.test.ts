@@ -158,7 +158,7 @@ describe('#2813 session activity inside the window exempts wake-unacked', () => 
 });
 
 describe('#2813 only the worker\'s own driving is activity (cor:agt:020:03, cor:agt:070:04)', () => {
-  const holderCtx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+  const holderCtx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 
   it('the deliverer\'s dueWakes read and acknowledgeWakes leave the session\'s activity unchanged', async () => {
     const s = await bind('Tove', QUIET);

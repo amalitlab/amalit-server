@@ -38,7 +38,7 @@ let otto: { id: string; handle: string };
 let orgApp: AppRow;
 let userApp: AppRow;
 
-const keyAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: `app:${appId}` } as AuthContext);
+const keyAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: `app:${appId}` } as AuthContext);
 const userAuth = (userId: string): AuthContext => ({ userId, roles: ['READER'] } as AuthContext);
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 

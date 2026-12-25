@@ -25,7 +25,8 @@ import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '
 import { GRANT_SIGNING_CEREMONY_PATH } from '../../auth/lib/signing/ceremonyUrl.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
-import { observationFailureClass } from '../lib/signing/grantRefusalObservation.js';
+import { driverErrorClass } from '../lib/signing/grantRefusalObservation.js';
+import { log } from '../../../shared/lib/log/index.js';
 import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
 import {
   CeremonyRefused, completeGrantSigning, currentGrantSigningChallenge, declineGrantSigning, GRANT_SIGN_TTL_SECONDS,
@@ -218,7 +219,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
       const { ceremonyId, challenge } = await openGrantProofCeremony(db, { requestId, browserNonceHash: sha256Hex(nonce) });
       setRenamedCookie(res, COOKIE, nonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
       json(res, 200, { ceremonyId, challenge, rpId: passkeyRpId() });
-    } catch (e) { logRouteFailure('proof/challenge', e); refuse(res); }
+    } catch (e) { refuseAndLog(res, 'proof/challenge', e); }
   });
 
   app.post(`${PATH}/:id/proof`, limiter, perRequest, body, async (req: Request, res: Response) => {
@@ -229,7 +230,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
       const { sessionNonce, ...out } = result.outcome === 'open' ? result : { ...result, sessionNonce: undefined };
       if (sessionNonce) setRenamedCookie(res, COOKIE, sessionNonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
       json(res, 200, out);
-    } catch (e) { logRouteFailure('proof', e); refuse(res); }
+    } catch (e) { refuseAndLog(res, 'proof', e); }
   });
 
   app.post(`${PATH}/:id/challenge`, limiter, perRequest, async (req: Request, res: Response) => {
@@ -238,7 +239,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
       const nonce = cookieValue(req);
       if (!originAllowed(req) || !requestId || !nonce) return void refuse(res);
       json(res, 200, await currentGrantSigningChallenge(db, { requestId, browserNonceHash: sha256Hex(nonce), rpId: passkeyRpId() }));
-    } catch (e) { logRouteFailure('challenge', e); refuse(res); }
+    } catch (e) { refuseAndLog(res, 'challenge', e); }
   });
 
   app.post(`${PATH}/:id/complete`, limiter, perRequest, body, async (req: Request, res: Response) => {
@@ -262,20 +263,49 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
   });
 }
 
+/** #8368 / #8406: the event name of the ceremony routes' failure line (shared with the tests that read it). */
+export const CEREMONY_ROUTE_FAILED = 'grant.signing.ceremony.route_failed';
+
+/** The routes that answer every failure with the uniform 403 and write the failure line. */
+type LoggingRoute = 'proof/challenge' | 'proof' | 'challenge';
+
+const ERROR_CLASS_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
 /**
- * #8368: the uniform 403 hides WHY a ceremony route failed, so an operator cannot tell a routine refusal from an outage.
- * One line, from a closed shape: the fixed route name and the error class (`sqlstate:<code>` / `prisma:<Pnnnn>` from
- * observationFailureClass, else `error:<constructor name>` for a code-defined class name, else `other`). Never the
- * message, the stack, the request id, the cookie nonce, an assertion or any grant term. The response is not touched.
- * A typed refusal (CeremonyRefused, GrantSigningRefusal) is the routine answer to a wrong nonce or a stale request and any
- * anonymous caller can cause it, so it logs nothing (#4546 pins that a refused proof warns nothing).
+ * #8368 / #8406 item 1: the class of a ceremony-route failure, or `null` when the failure is routine and logs nothing.
+ *
+ * The uniform 403 hides WHY a route failed, so an operator cannot tell a routine refusal from an outage; the class tells
+ * them, from a closed shape only: `sqlstate:<code>` / `prisma:<Pnnnn>` (driverErrorClass), else `error:<constructor
+ * name>` when that name is a plain identifier of at most 64 characters (a code-defined class), else `other`. Never the
+ * message, the stack, the request id, the cookie nonce, an assertion or any grant term.
+ *
+ * Routine, and so `null`: a typed refusal (CeremonyRefused, GrantSigningRefusal), the answer to a wrong nonce or a stale
+ * request that any anonymous caller can cause (#4546 pins that a refused proof warns nothing); and, by the #8406 gate
+ * (item 3), an untyped TypeError or SyntaxError, which is how malformed caller input surfaces: a refusal, not an
+ * outage-class warning. The cost, accepted there: a TypeError from a bug on these three routes logs nothing either.
  */
-function logRouteFailure(route: string, e: unknown): void {
-  if (e instanceof CeremonyRefused || e instanceof GrantSigningRefusal) return;
-  let errorClass = observationFailureClass(e);
+export function ceremonyFailureClass(e: unknown): string | null {
+  if (e instanceof CeremonyRefused || e instanceof GrantSigningRefusal) return null;
+  if (e instanceof TypeError || e instanceof SyntaxError) return null;
+  const driver = driverErrorClass(e);
+  if (driver !== 'other') return driver;
   const name = e instanceof Error ? e.constructor.name : '';
-  if (errorClass === 'other' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name)) errorClass = `error:${name}`;
-  console.warn('grant.signing.ceremony.route_failed', { route, errorClass });
+  return ERROR_CLASS_NAME.test(name) ? `error:${name}` : 'other';
+}
+
+/**
+ * The catch of the three logging routes: one warning line through the server logger (fixed route name and class, see
+ * ceremonyFailureClass), then the uniform 403. #8406 item 2: writing the line is wrapped, so a logger that throws never
+ * changes the answer; the 403 is sent exactly as before. The response itself is never logged.
+ */
+function refuseAndLog(res: Response, route: LoggingRoute, e: unknown): void {
+  try {
+    const errorClass = ceremonyFailureClass(e);
+    if (errorClass !== null) log.warn({ event: CEREMONY_ROUTE_FAILED, route, errorClass }, 'grant signing ceremony route failed');
+  } catch {
+    // Observability only: the caller's answer below must not depend on the log.
+  }
+  refuse(res);
 }
 
 function parseAssertion(req: Request) {

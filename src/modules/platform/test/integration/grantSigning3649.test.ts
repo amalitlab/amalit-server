@@ -4,6 +4,8 @@
  * refusals and lock order. Grant rows come from the S1a fixtures (no production grant writer exists; gate selection 2).
  */
 import { readFileSync } from 'fs';
+import { checkBlocks, pre8231SigningSql } from '../../../../shared/test/pre8231SigningSql.js';
+
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -67,7 +69,13 @@ async function insertSignature(requestId: string, grantId: string, over: Record<
 
 describe('prisma/grant-signing-invariants.sql parity', () => {
   it('the newest migration to carry it (20261125130000_grant_selection_signing, #5001) holds a byte-identical copy, and post-push includes the file after the grant guard', () => {
-    const sql = readFileSync(new URL('../../../../../prisma/grant-signing-invariants.sql', import.meta.url), 'utf8');
+    const current = readFileSync(new URL('../../../../../prisma/grant-signing-invariants.sql', import.meta.url), 'utf8');
+    // #8231 widened two CHECKs in the file; the 5001 migration keeps the text it shipped with, #8231's carries the two blocks.
+    const sql = pre8231SigningSql(current);
+    const m8231 = readFileSync(new URL('../../../../../prisma/migrations/20261224180000_signature_tags_amalit_8231/migration.sql', import.meta.url), 'utf8');
+    const blocks = checkBlocks(current, ['chk_grant_signing_request_shape', 'chk_grant_signature_shape']);
+    expect(blocks).toHaveLength(2);
+    for (const b of blocks) expect(m8231.split(b).length - 1, 'exactly one copy').toBe(1);
     const migration = readFileSync(new URL('../../../../../prisma/migrations/20261125130000_grant_selection_signing/migration.sql', import.meta.url), 'utf8');
     expect(migration.includes(sql)).toBe(true);
     const postPush = readFileSync(new URL('../../../../../prisma/post-push.sql', import.meta.url), 'utf8');
@@ -82,6 +90,13 @@ describe('D2: shape CHECKs cannot pass on NULL', () => {
     await refused(insertRequest(g, { requester_user_id: '' }), /chk_grant_signing_request_shape/);
     expect(await insertRequest(g, { requester_user_id: null, requester_app_id: w.appId })).toBeTruthy();
     expect(await insertRequest(g)).toBeTruthy();
+  });
+
+  it('#8231: admits the amalit form of the one-grant version, refuses a third tag, and keeps the selection-version tie to a selection', async () => {
+    const g = await insertGrant(w);
+    await refused(insertRequest(g, { payload_version: 'amalit-grant-signature-v2' }), /chk_grant_signing_request_shape/);
+    await refused(insertRequest(g, { payload_version: 'amalit-grant-selection-signature-v1' }), /chk_grant_signing_request_shape/);
+    expect(await insertRequest(g, { payload_version: 'amalit-grant-signature-v1' })).toBeTruthy();
   });
 
   it('a request id is 22 base64url characters, the payload version is the grant one, and the terms hash is 64 lowercase hex', async () => {
@@ -155,6 +170,8 @@ describe('D1: signature records are insert-only against an open request whose pi
     const r = await insertRequest(g);
     await refused(insertSignature(r, g, { version: 2 }), /exactly what its request pinned/);
     await refused(insertSignature(r, g, { terms_hash: 'b'.repeat(64) }), /exactly what its request pinned/);
+    // #8231 (BLIND P2-1): the signature's tag is the request's, whichever of the two accepted tags the request pinned.
+    await refused(insertSignature(r, g, { payload_version: 'amalit-grant-signature-v1' }), /exactly what its request pinned/);
     await refused(insertSignature(r, await insertGrant(w), {}), /exactly what its request pinned/);
     await refused(insertSignature(r, g, { holder_kind: 'agent', holder_id: w.agentId }), /name the grant's holder/);
     await refused(insertSignature(r, g, { holder_id: w.user2Id }), /name the grant's holder/);

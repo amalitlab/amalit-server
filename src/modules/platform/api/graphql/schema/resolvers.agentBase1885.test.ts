@@ -31,7 +31,7 @@ async function expectCode(p: Promise<unknown>, code: string): Promise<void> {
   expect(err!.extensions?.code ?? err!.code).toBe(code);
 }
 
-const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let n: number;
 let orgA: { id: string; urn: string };

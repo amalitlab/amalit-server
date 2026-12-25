@@ -45,7 +45,7 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, urn: 'gk2124:m', name: 'm', class: 'knowledge', visibility: 'ORGANIZATION' },
   });
   memId = mem.id;
-  ctx = { db, userId: user.id, roles: [] } as Context;
+  ctx = { workerCredential: null, db, userId: user.id, roles: [] } as Context;
   src = await createDbNode(db, { loc: 'src', memoryId: memId });
   // An ordinary edge deliberately NAMED `includes`: the name must not matter.
   const t1 = await createDbNode(db, { loc: 't-ordinary', memoryId: memId });

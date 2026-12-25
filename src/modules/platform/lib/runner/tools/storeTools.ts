@@ -63,6 +63,7 @@ const ALLOWED_TEXT_MIMES = new Set(Object.values(TEXT_MIME_BY_EXTENSION));
 
 function principalAuth(ctx: RunToolContext): AuthContext {
   return {
+    workerCredential: null,
     clientId: ctx.principal.clientId,
     userId: ctx.principal.userId,
     appId: ctx.principal.appId,

@@ -63,8 +63,8 @@ let teamMemoryId: string;
 let teamMemoryUrn: string;
 let childAgent: { id: string; urn: string };
 
-const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const getNode = (ref: string, params: Record<string, unknown> = {}) =>
   createTestableMcpServer(auth(admin.id)).callToolText('amalit_get_node', { urn: ref, ...params });

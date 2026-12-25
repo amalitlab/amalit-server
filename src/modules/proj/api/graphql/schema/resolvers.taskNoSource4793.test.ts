@@ -21,7 +21,7 @@ const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 let member: { id: string };
 let app: { id: string };
 let anne: { id: string };
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const create = (c: Context, input: Record<string, unknown>) => M.createAgentTask({}, { input: { appRef: app.id, title: 'Fix the widget', ...input } }, c);
 const codes = (c: Context) => (c.taskWarnings ?? []).map((w) => w.warning.code);
 

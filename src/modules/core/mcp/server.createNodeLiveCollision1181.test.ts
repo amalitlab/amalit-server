@@ -50,12 +50,14 @@ interface Fixture {
 let fx: Fixture;
 
 const adminAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: fx.admin.id,
   roles: ['ADMIN'],
   clientId: `user:${fx.admin.id}`,
 });
 
 const outsiderAuth = (): AuthContext => ({
+  workerCredential: null,
   userId: fx.outsider.id,
   roles: [],
   clientId: `user:${fx.outsider.id}`,

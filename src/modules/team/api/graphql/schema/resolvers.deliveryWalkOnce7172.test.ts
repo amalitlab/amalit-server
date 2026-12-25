@@ -42,7 +42,7 @@ let hostKey: { id: string };
 
 const userCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const keyCtx = (client: Context['db'] = db): Context =>
-  ({ db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
+  ({ workerCredential: null, db: client, appId: app.id, appKeyId: hostKey.id, organizationId: org.id, roles: [] }) as Context;
 
 type Ch = { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 const base = Date.now() - 3 * 3600_000;

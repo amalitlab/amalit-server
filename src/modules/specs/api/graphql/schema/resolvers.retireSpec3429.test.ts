@@ -22,7 +22,7 @@ let admin: { id: string };
 let outsider: { id: string };
 let mem: { id: string; urn: string };
 let otherMem: { id: string };
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 const spec = async (loc: string, patch: Record<string, unknown> = {}, memoryId = mem.id) =>
   (await resolvers.Mutation.createSpecNode(null, { input: {

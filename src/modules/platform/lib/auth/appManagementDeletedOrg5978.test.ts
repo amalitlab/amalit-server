@@ -163,7 +163,7 @@ describe('#5978 per door: allowed before the soft delete, refused like a strange
     const memory = {
       id: generateId(), class: 'system', appId, installOfAgentId: agentId, isInstallMemory: true, organizationId: orgId, ownerUserId: null,
     };
-    const audience = (userId: string, roles: string[] = ['READER']) => installMemoryAudience(db, { userId, roles }, memory);
+    const audience = (userId: string, roles: string[] = ['READER']) => installMemoryAudience(db, { workerCredential: null, userId, roles }, memory);
     expect(await audience(member)).toMatchObject({ record: true, delete: true });
     await deleteOrg();
     expect(await audience(member)).toMatchObject({ record: false, delete: false });

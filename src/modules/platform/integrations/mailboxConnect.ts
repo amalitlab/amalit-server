@@ -223,7 +223,7 @@ export async function issueConnectStart(
     accountHint?: unknown;
   },
 ): Promise<ConnectStart> {
-  await requireOrgRole({ db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
+  await requireOrgRole({ workerCredential: null, db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
   if (!cfg.isConfigured()) throw new ConnectProviderNotConfiguredError(cfg.routeName);
   // #2948: role first, configuration second, the hint third — a caller who may not connect in
   // this org learns nothing about the hint rules, and a refused hint writes no row of any kind.
@@ -433,7 +433,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     // is NOT that answer (the account's state is unknown): it is a 500 that mints nothing.
     let current: Role[] | null;
     try {
-      current = await getCurrentUserRoles(db, { userId });
+      current = await getCurrentUserRoles(db, { workerCredential: null, userId });
     } catch {
       console.error('mailbox_connect.liveness_read_failed');
       res.status(500).json({ error: 'Could not verify the account' });
@@ -521,7 +521,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     if (!initiator || !org) return null;
     try {
       await requireOrgRole(
-        { db, userId: started.userId, roles: initiator.roles },
+        { workerCredential: null, db, userId: started.userId, roles: initiator.roles },
         started.orgId,
         'ADMIN',
       );
@@ -719,10 +719,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // persisted (the FIT's binding guidance). The membership arm of
       // requireOrgRole is not the liveness check: a deleted initiator may
       // still hold a live membership row.
-      const roles = await getCurrentUserRoles(db, { userId: pending.userId });
+      const roles = await getCurrentUserRoles(db, { workerCredential: null, userId: pending.userId });
       if (roles === null) throw authorizationDenied();
       await requireOrgRole(
         {
+          workerCredential: null,
           db,
           userId: pending.userId,
           roles,
@@ -800,10 +801,10 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
         // is a production change in the gates' files, outside this delta.
         const txDb = tx;
-        const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
+        const freshRoles = await getCurrentUserRoles(txDb, { workerCredential: null, userId: pending.userId });
         if (freshRoles === null) throw authorizationDenied();
         await requireOrgRole(
-          { db: txDb, userId: pending.userId, roles: freshRoles },
+          { workerCredential: null, db: txDb, userId: pending.userId, roles: freshRoles },
           pending.orgId,
           'ADMIN',
         );

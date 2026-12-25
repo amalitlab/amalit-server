@@ -360,7 +360,7 @@ describe('item 5: the re-read after the marker is the loaders\' query, batched',
   const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
   async function run(query: string, variables: Record<string, unknown>, client: unknown = db) {
-    const result = await server.executeOperation({ query, variables }, { contextValue: { db: client, userId, roles: [] } as Context });
+    const result = await server.executeOperation({ query, variables }, { contextValue: { workerCredential: null, db: client, userId, roles: [] } as Context });
     const single = (result.body as { singleResult: { data?: any; errors?: unknown } }).singleResult;
     expect(single.errors).toBeUndefined();
     return single.data;
@@ -432,7 +432,7 @@ describe('acceptance 7: the description counts transactions, not edge writes', (
     const server = new ApolloServer<Context>({ typeDefs, resolvers });
     const result = await server.executeOperation(
       { query: '{ __type(name: "Node") { fields { name description } } }' },
-      { contextValue: { db, roles: [] } as Context },
+      { contextValue: { workerCredential: null, db, roles: [] } as Context },
     );
     const single = (result.body as { singleResult: { data?: any } }).singleResult;
     const description: string = single.data.__type.fields.find((f: { name: string }) => f.name === 'edgeSetSeq').description;
