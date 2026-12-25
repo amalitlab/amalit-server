@@ -9,7 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 let orgId: string;
 let memoryId: string;
@@ -211,7 +211,10 @@ describe('writer levels: concurrent changes', () => {
     const holding = new Promise<void>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
+    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
       held();
@@ -219,7 +222,7 @@ describe('writer levels: concurrent changes', () => {
     }, { timeout: 15_000 });
     await holding;
     const pending = code(door('createTaskNode', contrib, { loc: 'late', isRunnable: true }));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await ruleWrite;
     expect(await pending).toBe(REFUSED);
@@ -234,7 +237,10 @@ describe('writer levels: concurrent changes', () => {
     const holding = new Promise<void>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
+    let holderPid = 0;
     const ruleWrite = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
       held();
@@ -242,7 +248,7 @@ describe('writer levels: concurrent changes', () => {
     }, { timeout: 15_000 });
     await holding;
     const pending = code(resolvers.Mutation.createEdge(null, { sourceRef: t.id, targetRef: tgt.id, name: 'late' }, as(contrib)));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await ruleWrite;
     expect(await pending).toBe(REFUSED);
@@ -257,7 +263,10 @@ describe('writer levels: concurrent changes', () => {
     const holding = new Promise<void>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
+    let holderPid = 0;
     const flip = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${src.id} FOR UPDATE`;
       await tx.node.update({ where: { id: src.id }, data: { isRunnable: true } });
       held();
@@ -265,7 +274,7 @@ describe('writer levels: concurrent changes', () => {
     }, { timeout: 15_000 });
     await holding;
     const pending = code(resolvers.Mutation.createEdge(null, { sourceRef: src.id, targetRef: tgt.id, name: 'late' }, as(contrib)));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await flip;
     expect(await pending).toBe(REFUSED);
@@ -279,9 +288,16 @@ describe('writer levels: lock order and locked rows', () => {
     const gate = new Promise<void>((res) => (release = res));
     let locked!: () => void;
     const ready = new Promise<void>((res) => (locked = res));
-    const done = db.$transaction(async (tx) => { await work(tx); locked(); await gate; }, { timeout: 20_000 });
+    let holderPid = 0;
+    const done = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
+      await work(tx);
+      locked();
+      await gate;
+    }, { timeout: 20_000 });
     await ready;
-    return { release, done };
+    return { release, done, pid: holderPid };
   }
 
   it('edge delete after the source changed while it waited', async () => {
@@ -295,7 +311,7 @@ describe('writer levels: lock order and locked rows', () => {
       await tx.edge.update({ where: { id: e.id }, data: { sourceId: t.id } });
     });
     const pending = code(resolvers.Mutation.deleteEdge(null, { edgeRef: e.id }, as(contrib)));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, held.pid);
     held.release();
     await held.done;
     // The source changed under the edge lock: refused as a conflict, never judged by taking a new node lock while the
@@ -314,7 +330,10 @@ describe('writer levels: lock order and locked rows', () => {
     const gate = new Promise<void>((res) => (release = res));
     let locked!: () => void;
     const ready = new Promise<void>((res) => (locked = res));
+    let holderPid = 0;
     const writer = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      holderPid = pid;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${n.id} FOR UPDATE`;
       locked();
       await gate;
@@ -322,7 +341,7 @@ describe('writer levels: lock order and locked rows', () => {
     }, { timeout: 20_000 }).then(() => 'ok', (err: Error) => err.message);
     await ready;
     const updating = code(resolvers.Mutation.updateEdge(null, { edgeRef: e.id, name: 'renamed' }, as(admin)));
-    await waitForLockWaiters(db); // updateEdge waits for the node row, holding no edge lock
+    await waitForLockWaitersBlockedBy(db, holderPid); // updateEdge waits for the node row, holding no edge lock
     release();
     expect(await writer).toBe('ok');
     expect(['OK', 'EDGE_NOT_FOUND']).toContain(await updating);
@@ -336,7 +355,7 @@ describe('writer levels: lock order and locked rows', () => {
       await tx.node.update({ where: { id: sec.id }, data: { isRunnable: true } });
     });
     const pending = mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('sec') });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, held.pid);
     held.release();
     await held.done;
     const text = await pending;
@@ -352,7 +371,7 @@ describe('writer levels: lock order and locked rows', () => {
       await tx.node.update({ where: { id: sec.id }, data: { role: 'policy' } });
     });
     const pending = mcp(contrib).callToolText('amalit_create_parent_node', { urn: urn('sec') });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, held.pid);
     held.release();
     await held.done;
     expect(await pending).toContain('role_writer_level_required');
