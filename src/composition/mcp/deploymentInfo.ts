@@ -758,7 +758,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
 // where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
 // acting as themselves is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.137.0';
+// 0.141.0 — ANSWER CHANGE (GraphQL and MCP) (hadron-internal#71, cor:api:140:03): `createMemory` with a supplied `slug`, `cloneMemory`
+// and `extractParentNodeToMemory` answer an address a memory already holds with the new code MEMORY_NAME_UNAVAILABLE ("That name
+// can't be used for a memory here. Choose another one."), not CONFLICT with the URN in the message. The answer is the same for every
+// holder, the caller's own included, and names no URN, slug, holder or class; extensions carry only the code. Clone and extract now
+// give it too when the holder commits after their check (they answered an internal error). A derived slug still picks the next free
+// one, a deleted holder the caller may reclaim is still reclaimed, and the `updateMemory` rename keeps CONFLICT. The MCP create tool
+// shows the new message. No migration, no SDL shape change.
+export const HADRON_SERVER_VERSION = '0.141.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

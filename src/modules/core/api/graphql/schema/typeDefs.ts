@@ -4638,7 +4638,7 @@ export const coreTypeDefs = `#graphql
       orgRef: ID
       name: String!
       """
-      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (hadron-internal#71; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
       slug: String
       shortDescription: String
@@ -4799,6 +4799,7 @@ export const coreTypeDefs = `#graphql
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
     does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -4860,6 +4861,7 @@ export const coreTypeDefs = `#graphql
     unresolved PendingEdges within the subtree are dropped.
     A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
     (re-run the same call).
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 
