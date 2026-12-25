@@ -88,7 +88,7 @@ describe('amalit_create_grant (#3753)', () => {
     await ask(run);
     const [row] = await rows();
     expect(row.activated_at).toBeNull();
-    expect(isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at } as never, new Date())).toBe(false);
+    expect(isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at, secretDeletedAt: row.secret_deleted_at } as never, new Date())).toBe(false);
     const live = await db.$queryRawUnsafe<any[]>('SELECT id FROM grants g WHERE g.activated_at IS NOT NULL');
     expect(live).toHaveLength(0);
   });

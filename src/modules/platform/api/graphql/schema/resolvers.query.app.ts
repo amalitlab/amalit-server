@@ -1,6 +1,7 @@
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import { admitCredentialList, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -310,7 +311,15 @@ export const appQueries = {
       // decrypted AI config) keeps its own gates (appKeys / resolveAIConfig).
       // #2089: the App-specific read gate (org arms unchanged, plus a current
       // owner-role member of a user-owned App). Children stay gated per field.
-      const admission = await requireAppRead(ctx, app);
+      // hadron-internal#110 (cor:api:120:01): an App the caller may not read answers as a missing App does, null, by id and by
+      // address alike. Only the gate's denial is that answer; any other failure (a database fault) propagates.
+      let admission: Awaited<ReturnType<typeof requireAppRead>>;
+      try {
+        admission = await requireAppRead(ctx, app);
+      } catch (e) {
+        if (!isAuthorizationDenial(e)) throw e;
+        return null;
+      }
       // #5965: the member-only decision is taken from the statement that admitted the App, and carried on the object this read
       // returns: a fresh shallow copy per resolution, so two aliases or two operations never share a record. Not a role cache.
       return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;

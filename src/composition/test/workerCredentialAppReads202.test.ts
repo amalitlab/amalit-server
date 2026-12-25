@@ -132,7 +132,7 @@ const credentialCtx = async (): Promise<Context> => {
 describe('hadron-internal#202: the App and Agent reads ask the credential\'s owner bound', () => {
   it('app(ref:): the App of "away" answers the credential as "elsewhere" answers Leo\'s key; Leo\'s key reads it; the credential reads its own', async () => {
     const outsider = await graphql(key, APP, { a: elsewhere.appId });
-    expect(outsider).toMatch(/^FORBIDDEN: /);
+    expect(outsider).toBe('OK {"app":null}'); // hadron-internal#110: an App the caller may not read answers as missing
     expect(await graphql(cred, APP, { a: away.appId })).toBe(outsider);
     expect(await graphql(key, APP, { a: away.appId })).toBe(`OK {"app":{"id":"${away.appId}","name":"away app"}}`);
     expect(await graphql(cred, APP, { a: home.appId })).toBe(`OK {"app":{"id":"${home.appId}","name":"home app"}}`);
@@ -186,7 +186,7 @@ describe('hadron-internal#202: the App and Agent reads ask the credential\'s own
     await db.appMember.upsert({ where: { appId_userId: { appId: pia.app.id, userId: pia.user.id } }, update: {}, create: { appId: pia.app.id, userId: pia.user.id, role: 'owner' } });
     const piaCred = await credentialFor(pia.app.id, pia.agent.id, pia.user.id, 'Pim');
     expect(await graphql(piaCred, APP, { a: pia.app.id })).toMatch(/^OK \{"app":\{"id":/);
-    expect(await graphql(piaCred, APP, { a: away.appId })).toMatch(/^FORBIDDEN: /);
+    expect(await graphql(piaCred, APP, { a: away.appId })).toBe('OK {"app":null}');
     expect(await graphql(piaCred, APPS)).toBe(`OK {"apps":{"total":1,"items":[{"id":"${pia.app.id}"}]}}`);
     const listed = await mcp(piaCred, 'amalit_list_apps');
     expect(listed).toMatch(/^1 accessible app:/);
