@@ -96,7 +96,7 @@ case "$action" in
     # Refuse reuse: db push + seeding is deliberately fresh-only.
     [[ ! -e "$state_dir" ]] || { echo "$project state exists; down it first" >&2; exit 1; }
     if [[ "$backend" == incus ]]; then
-      if incus info "$project" >/dev/null 2>&1; then echo "$project exists; refusing to adopt it" >&2; exit 1; fi
+      if incus info "$project" </dev/null >/dev/null 2>&1; then echo "$project exists; refusing to adopt it" >&2; exit 1; fi
     elif [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" || -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ]]; then
       echo "$project exists; refusing to adopt it" >&2; exit 1
     fi
