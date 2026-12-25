@@ -118,8 +118,7 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
     // Not seeded here: each is closed by default for a closed organization (closedByDefault) and has its own pins (App access gate, exchange connections).
     const UNSEEDED = new Set(['apps', 'exchangeConnections']);
-    // The members list has no resolver: an error for the member too, never data.
-    const ERRORS = new Set(['members']);
+    // #8588: `members` is no exception any more: the roster for the member, empty for the former member, like every other list.
     const names = fields.map((f) => f.name);
     expect(names.length).toBeGreaterThan(10);
     for (const u of UNSEEDED) expect(names, u).toContain(u);
@@ -130,7 +129,6 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     for (const f of fields) {
       if (UNSEEDED.has(f.name)) continue;
       const { data, errors } = await read(memberCtx, f);
-      if (ERRORS.has(f.name)) { expect(errors, `${f.name} as a member`).not.toEqual([]); continue; }
       expect(errors, `${f.name} as a member`).toEqual([]);
       asMember.set(f.name, data.impersonationSession.organization[f.name]);
       // The field has data for a member, so an empty answer for the former member below says something.
@@ -140,7 +138,6 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     for (const f of fields) {
       if (UNSEEDED.has(f.name)) continue;
       const { data, errors } = await read(memberCtx, f);
-      if (ERRORS.has(f.name)) { expect(errors, `${f.name} as a former member`).not.toEqual([]); continue; }
       expect(errors, `${f.name} as a former member`).toEqual([]);
       const value = data.impersonationSession.organization[f.name];
       if (CLOSED_SCALARS.has(f.name)) expect(value, f.name).toEqual(asMember.get(f.name));
