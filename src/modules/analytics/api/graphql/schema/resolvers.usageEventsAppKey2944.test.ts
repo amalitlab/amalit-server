@@ -246,7 +246,10 @@ describe('#2944 blind P3 (#3714): nodeId and loc follow the same key rules as me
     for (const ref of [nodeB.id, missing]) {
       expect(await outcome({ appKey: keyK, nodeRef: ref }, ref)).toEqual(await outcome({ nodeRef: ref }, ref));
     }
-    expect(await outcome({ appKey: keyK, nodeRef: nodeB.id }, nodeB.id)).toEqual({ rows: [] });
+    // An unreadable node answers as a missing one (cor:api:140:03): an error, never a row.
+    const hiddenAnswer = await outcome({ appKey: keyK, nodeRef: nodeB.id }, nodeB.id);
+    expect(hiddenAnswer).toEqual(await outcome({ appKey: keyK, nodeRef: missing }, missing));
+    expect(hiddenAnswer).toHaveProperty('error');
   });
 
   // #3732 (Garth's optional P3 on #3714): K filtering by ITSELF while naming a resource it cannot read, or one that
