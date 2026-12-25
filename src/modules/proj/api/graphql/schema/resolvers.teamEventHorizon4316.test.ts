@@ -19,7 +19,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { horizonThrottleForTest, logStalledHorizon, readTeamEvents, teamEventHorizonSettled } from './resolvers.agentTask.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 useTeamEventHorizonTimeout(); // this file's two-connection pins wait on the horizon
 
@@ -521,13 +521,38 @@ describe('#4316 item 2: the validated cursor key survives the cursor row (cor:ap
     }) as typeof db.$queryRaw;
     return hooked;
   };
+  /**
+   * #8569: the read is a checked read, which may run it again; a second run needs the cursor row back as it was
+   * (same columns, the same `tx_id`), so each run after the first restores it before it reads, with a fresh hook.
+   */
+  const checkedDeletingRead = async <R,>(rowId: string, read: (hooked: typeof db) => Promise<R>): Promise<R> => {
+    const pg = await openPg();
+    let saved: unknown;
+    try {
+      saved = (await pg.query('SELECT row_to_json(e) AS row FROM agent_team_events e WHERE id = $1', [rowId])).rows[0].row;
+    } finally {
+      await pg.end();
+    }
+    let runs = 0;
+    return checkedTeamEventRead(db, async () => {
+      if (runs++ > 0) {
+        const back = await openPg();
+        try {
+          await back.query('SET session_replication_role = replica');
+          await back.query('INSERT INTO agent_team_events SELECT * FROM json_populate_record(NULL::agent_team_events, $1::json)', [JSON.stringify(saved)]);
+        } finally {
+          await back.end();
+        }
+      }
+      return read(deletingCursorRowAfterValidation(rowId));
+    });
+  };
 
   it('a cursor row deleted after validation still continues from its key', async () => {
     const anchor = await event(T);
     const later = [await event(T + 1000), await event(T + 2000)];
-    await settle();
-    const hooked = deletingCursorRowAfterValidation(anchor.id);
-    const rows = await resolvers.Query.agentTeamEvents({}, { appRef: appId, after: anchor.id, limit: 10 }, context({ db: hooked }));
+    const rows = await checkedDeletingRead(anchor.id, (hooked) =>
+      resolvers.Query.agentTeamEvents({}, { appRef: appId, after: anchor.id, limit: 10 }, context({ db: hooked })));
     expect(rows.map((r: { id: string }) => r.id)).toEqual(later.map((e) => e.id));
     // The row really is gone — the page continued from a key, not from re-reading the row.
     expect(await db.agentTeamEvent.findFirst({ where: { id: anchor.id } })).toBeNull();
@@ -536,9 +561,8 @@ describe('#4316 item 2: the validated cursor key survives the cursor row (cor:ap
   it('the page sibling continues from the deleted row\'s key too', async () => {
     const anchor = await event(T);
     const later = [await event(T + 1000), await event(T + 2000)];
-    await settle();
-    const hooked = deletingCursorRowAfterValidation(anchor.id);
-    const page = await resolvers.Query.agentTeamEventsPage({}, { appRef: appId, after: anchor.id, limit: 10 }, context({ db: hooked }));
+    const page = await checkedDeletingRead(anchor.id, (hooked) =>
+      resolvers.Query.agentTeamEventsPage({}, { appRef: appId, after: anchor.id, limit: 10 }, context({ db: hooked })));
     expect(page.events.map((e: { id: string }) => e.id)).toEqual(later.map((e) => e.id));
     expect(page.hasMore).toBe(false);
     expect(page.nextCursor).toBeNull();

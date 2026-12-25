@@ -195,14 +195,14 @@ describe('#6101 every file that waits on the horizon holds the gate', () => {
   };
   walk(root);
   /**
-   * A guard rail, not a proof: it reads source text, so it sees only the two helpers' names (a mention in a comment
+   * A guard rail, not a proof: it reads source text, so it sees only the three helpers' names (a mention in a comment
    * would satisfy it), and it cannot find a long transaction that nobody wrapped in withLongTransactionGate.
    * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon. The default-key
    * pin uses a mocked pg client, so it takes neither the real shared nor the real exclusive gate.
    */
   const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts', 'shared/test/teamEventHorizonDefault6140.test.ts', 'shared/test/teamEventHorizonCapture6697.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
-  const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries)\(/.test(text);
+  const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries|checkedTeamEventRead)\(/.test(text); // #8569: the checked read waits too
 
   /** About 28 at #6101; a floor well under that, so a broken scan (no files read) fails here rather than passing. */
   const AT_LEAST_HORIZON_FILES = 20;

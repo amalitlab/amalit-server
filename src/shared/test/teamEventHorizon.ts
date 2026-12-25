@@ -232,8 +232,15 @@ export async function settleTeamEventHorizon(
   options: { budgetMs?: number } = {},
 ): Promise<void> {
   const budgetMs = options.budgetMs ?? TEAM_EVENT_HORIZON_WAIT_MS;
+  const x = await currentXid(db);
+  await waitPast(db, x, Date.now() + budgetMs, budgetMs);
+}
+async function currentXid(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   const [{ x }] = await db.$queryRaw<Array<{ x: string }>>`SELECT pg_current_xact_id()::text AS x`;
-  const deadline = Date.now() + budgetMs;
+  return x;
+}
+/** Poll the shared horizon until it is past `x`, or fail at `deadline` naming the holders (the #5165 message). */
+async function waitPast(db: Pick<PrismaClient, '$queryRaw'>, x: string, deadline: number, budgetMs: number): Promise<void> {
   for (;;) {
     const [{ done }] = await db.$queryRaw<Array<{ done: boolean }>>`
       SELECT ${thisDatabaseEventHorizon()} > ${x}::xid8 AS done`;
@@ -245,16 +252,53 @@ export async function settleTeamEventHorizon(
     `team event horizon: an older transaction stayed open for ${Math.round(budgetMs / 1000)} seconds; holders: ${await describeHorizonHolders(db)}; failing: ${await describeFailingSession(db)}`,
   );
 }
-/** Preserve the real resolvers/gates; only wait before positive forward-read fixture assertions. */
+/**
+ * #8569 (Victor's contract, issuecomment-8069408741): a settled forward read, checked. The horizon is this database's,
+ * and it may step back between two statements: a transaction of another database that is in the read's snapshot but
+ * ends before that statement looks it up in `pg_stat_activity` cannot be proven to be elsewhere, so it holds (as it
+ * must). A settle followed by a read can therefore read below the settle. So: settle past `x` (a transaction id taken
+ * now); record the transactions still open below `x` (each one proven to be in another database, or the settle would
+ * not have passed it); run the read UNCHANGED; then, in a new snapshot, check that every recorded one is still open.
+ * If one ended, the read may have been made under a lowered horizon: settle and read again, within the same 20 s
+ * budget, and fail as `settleTeamEventHorizon` does when it runs out. A long transaction there that stays open does not
+ * cause a re-read.
+ *
+ * For reads only (it may run `read` more than once), and for absence assertions too: a lowered horizon makes
+ * `toEqual([])` pass without proving anything. Never for a read whose point is that a late commit is held back (the
+ * two-connection interleavings read directly).
+ */
+export async function checkedTeamEventRead<T>(
+  db: Pick<PrismaClient, '$queryRaw'>,
+  read: () => Promise<T>,
+  options: { budgetMs?: number } = {},
+): Promise<T> {
+  const budgetMs = options.budgetMs ?? TEAM_EVENT_HORIZON_WAIT_MS;
+  const x = await currentXid(db);
+  const deadline = Date.now() + budgetMs;
+  for (;;) {
+    await waitPast(db, x, deadline, budgetMs);
+    const [{ open }] = await db.$queryRaw<Array<{ open: string[] }>>`
+      SELECT coalesce(array_agg(t::text), '{}') AS open FROM pg_snapshot_xip(pg_current_snapshot()) t WHERE t < ${x}::xid8`;
+    const result = await read();
+    const [{ ended }] = await db.$queryRaw<Array<{ ended: number }>>`
+      SELECT count(*)::int AS ended FROM unnest(${open}::text[]) r
+       WHERE r::xid8 NOT IN (SELECT pg_snapshot_xip(pg_current_snapshot()))`;
+    if (ended === 0) return result;
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `team event horizon: other databases' transactions kept ending during the read for ${Math.round(budgetMs / 1000)} seconds; failing: ${await describeFailingSession(db)}`,
+      );
+    }
+  }
+}
+/** Preserve the real resolvers/gates; a forward read is a checked read (#8569), a newest-first read is direct. */
 export function settledTeamEventQueries<T extends Record<string, any>>(queries: T, db: Pick<PrismaClient, '$queryRaw'>): T {
   const wrapped = { ...queries };
   for (const name of ['agentTeamEvents', 'agentTeamEventsPage']) {
     const read = queries[name];
     if (typeof read !== 'function') continue;
-    (wrapped as Record<string, any>)[name] = async (...args: any[]) => {
-      if (args[1]?.newestFirst !== true) await settleTeamEventHorizon(db);
-      return read(...args);
-    };
+    (wrapped as Record<string, any>)[name] = async (...args: any[]) =>
+      args[1]?.newestFirst !== true ? checkedTeamEventRead(db, () => read(...args)) : read(...args);
   }
   return wrapped;
 }

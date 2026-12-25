@@ -14,7 +14,7 @@ import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../../modu
 import { typeDefs } from './typeDefs.js';
 import { ensureProjectZero } from '../../../../modules/proj/lib/agentTasks/projectZero.js';
 import { MAX_OWNER_WALK_DEPTH } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 
 // The change-feed test waits on the instance-wide event horizon, so no known long transaction may run beside this file.
@@ -333,8 +333,7 @@ describe('#6054 reject task', () => {
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
     const plain = await anneTask({ start: false });
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: plain.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
-    await settleTeamEventHorizon(db);
-    const page = await (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id));
+    const page = await checkedTeamEventRead<any>(db, () => (resolvers.Query as any).agentTaskExternalIdChanges({}, { appRef: app.id }, ctx(mia.id))); // #8569
     expect(page.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'REJECTED', externalId: 'item-6054', task: expect.objectContaining({ id: t.id, status: 'backlog' }) })]));
     expect(page.changes.some((change: { task: { id: string } }) => change.task.id === plain.id)).toBe(false);
   });

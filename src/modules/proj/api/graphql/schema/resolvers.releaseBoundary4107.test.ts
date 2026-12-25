@@ -15,7 +15,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -27,15 +27,13 @@ const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Cont
 const X = 'https://github.com/amalitlab/hadron-server/issues/1999';
 
 /**
- * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
- * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
+ * The settled read: every transaction that began before this call has ended, and no other database's transaction
+ * ended during the read (#8569: the shared checked read, which keeps the #6101 gate, the 20 s budget and the holder
+ * report of #6127).
  */
-const settle = () => settleTeamEventHorizon(db);
 useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
-const changes = async (args: Record<string, unknown> = {}) => {
-  await settle();
-  return Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx());
-};
+const changes = (args: Record<string, unknown> = {}) =>
+  checkedTeamEventRead<any>(db, () => Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx()));
 const served = (page: any) => page.changes.map((ch: any) => [ch.kind, ch.externalId]);
 const create = () => M.createAgentTask({}, { input: { appRef: app.id, title: 'T', externalId: X } }, ctx());
 const release = (taskId: string) => M.releaseAgentTaskExternalId({}, { taskRef: taskId }, ctx());

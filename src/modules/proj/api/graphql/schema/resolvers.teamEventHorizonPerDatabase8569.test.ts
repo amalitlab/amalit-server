@@ -9,8 +9,10 @@
  * - a holder in the same database does, and its event is served after it commits;
  * - a transaction in the snapshot but missing from pg_stat_activity still holds (driven with a literal snapshot);
  * - it works under a role with the serve grants only;
- * - one expression: no source outside it writes the instance-wide horizon, and the standby fallback is there.
- * The existing #4098 and #4084 two-connection pins run unchanged.
+ * - one expression: no source outside it writes the instance-wide horizon, and the standby fallback is there;
+ * - the checked read (Victor's contract, issuecomment-8069408741): an other-database transaction that ends during the
+ *   read makes it read again, a long one does not.
+ * #4098 and #4084 keep every assertion; their settled reads are the checked read.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -23,7 +25,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { maintenanceUrl } from '../../../../../shared/test/dbWorkers.js';
 import { suiteRoleCapabilities } from '../../../../../shared/test/roleCapabilities.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { agentTaskQueries, type TeamEventsArgs } from './resolvers.agentTask.js';
 
@@ -102,8 +104,8 @@ describe('#8569 the reads', () => {
   it('a holder in another database does not delay a read: the event is served while it is open', async () => {
     await hold(maintenanceUrl());
     const e = await event(T);
-    await settleTeamEventHorizon(db, { budgetMs: 5_000 }); // before #8569 this ran out: the other database's xid held it
-    expect((await page()).events.map((r) => r.id)).toEqual([e.id]);
+    // Before #8569 this ran out: the other database's xid held it. A holder that stays open makes no re-read.
+    expect((await checkedTeamEventRead(db, () => page(), { budgetMs: 5_000 })).events.map((r) => r.id)).toEqual([e.id]);
   });
 
   it('a holder in the same database delays a read, and its event is served after it commits, first', async () => {
@@ -119,8 +121,7 @@ describe('#8569 the reads', () => {
       const newer = await event(T + 2000);
       expect((await page(anchor.id)).events).toEqual([]); // the newer committed row waits behind the open one
       await pg.query('COMMIT'); open = false;
-      await settleTeamEventHorizon(db);
-      expect((await page(anchor.id)).events.map((r) => r.id)).toEqual([olderId, newer.id]);
+      expect((await checkedTeamEventRead(db, () => page(anchor.id))).events.map((r) => r.id)).toEqual([olderId, newer.id]);
     } finally {
       if (open) await pg.query('ROLLBACK');
       await pg.end();
@@ -149,6 +150,25 @@ describe('#8569 the reads', () => {
       throw undo;
     })).rejects.toBe(undo);
     expect(past).toBe(true);
+  });
+});
+
+describe('#8569 the checked read (Victor\'s contract, item 3)', () => {
+  it('a transaction in another database that ends during the read makes it read again', async () => {
+    const other = await hold(maintenanceUrl());
+    let runs = 0;
+    const out = await checkedTeamEventRead(db, async () => {
+      runs += 1;
+      if (runs === 1) await other.end(); // ends after the helper recorded it open, before it checks again
+      return runs;
+    });
+    expect(out).toBe(2);
+  });
+
+  it('a long one there, which stays open through the read, does not', async () => {
+    await hold(maintenanceUrl());
+    let runs = 0;
+    expect(await checkedTeamEventRead(db, async () => (runs += 1))).toBe(1);
   });
 });
 

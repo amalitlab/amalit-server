@@ -1,4 +1,4 @@
-import { settledTeamEventQueries, settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { settledTeamEventQueries, checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 /**
  * #4153 — App-boundary and batching pins on `AgentTeamEvent.taskHandle`, the surface #4146 added.
  * Tests only: production is already correct at the reviewed head; the red for each pin is the mutant
@@ -145,8 +145,7 @@ describe('AgentTeamEvent.taskHandle boundary and batching (#4153)', () => {
         if (r.body.kind !== 'single') throw new Error('single result expected');
         return r.body.singleResult;
       };
-      await settleTeamEventHorizon(db);
-      const page = await op(pageQuery());
+      const page = await checkedTeamEventRead(db, () => op(pageQuery())); // #8569: the checked read
       expect(page.errors).toBeUndefined();
       expect((page.data?.agentTeamEventsPage as any).events[0].taskHandle).toBe(t.handle);
       // The fallback leg carries the mutant kill: acknowledgeAlarm returns a raw row, so only the

@@ -29,7 +29,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -53,15 +53,13 @@ const stored = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } })
 const releaseEvents = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId, type: 'task.external-id-released' } });
 
 /**
- * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
- * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
+ * The settled read: every transaction that began before this call has ended, and no other database's transaction
+ * ended during the read (#8569: the shared checked read, which keeps the #6101 gate, the 20 s budget and the holder
+ * report of #6127).
  */
-const settle = () => settleTeamEventHorizon(db);
 useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
-const changes = async (args: Record<string, unknown> = {}) => {
-  await settle();
-  return Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx());
-};
+const changes = (args: Record<string, unknown> = {}) =>
+  checkedTeamEventRead<any>(db, () => Q.agentTaskExternalIdChanges(null, { appRef: app.id, ...args }, ctx()));
 const served = (page: any) => page.changes.map((ch: any) => [ch.kind, ch.externalId]);
 
 /** Two 32-hex ids sharing one millisecond prefix whose order is CHOSEN, not minted (findings:uuidv7-same-millisecond-order). */
@@ -204,7 +202,7 @@ describe('#4097 (3): the batch read windows on an explicit offset like any list 
   });
 });
 
-// settle() again: the changes read serves only committed-below-xmin rows.
+// The checked read again: the changes read serves only rows below the horizon.
 describe('#4097 (4): the changes read joins events to tasks App-tight (N14)', () => {
   it('an event naming another App\'s task never enters this App\'s feed and never breaks the page', async () => {
     const mine = await create({ externalId: X });
