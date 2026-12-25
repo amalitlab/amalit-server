@@ -162,6 +162,50 @@ describe('#8528 deleting an App secret ends its grants', () => {
     expect(await stateOf(g)).toBe('SECRET_DELETED');
   });
 
+  it('the rollout skip is narrow: an updated_at-only update of a stamped row applies; a revoke AND a departure together, or a revoke that touches the stamp, still raise 23514', async () => {
+    const s = await secret(); const g = await pending(s); await del(s);
+    // Not a revoke or a departure at all: the skip must not swallow it (a swallowed no-op would return 0 rows).
+    expect(await db.$executeRawUnsafe(`UPDATE grants SET updated_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, g)).toBe(1);
+    // A revoke and a departure in one statement is neither of the two shapes the skip names.
+    await expect(db.$executeRawUnsafe(`UPDATE grants SET revoked_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_by = $2,
+      holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), holder_departure_reason = 'WORKER_RETIRED' WHERE id = $1`, g, ownerId)).rejects.toThrow(/append-only|23514/);
+    // A revoke that also moves the stamp is not the skip's shape either.
+    await expect(db.$executeRawUnsafe(`UPDATE grants SET revoked_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_by = $2, secret_deleted_at = NULL WHERE id = $1`, g, ownerId)).rejects.toThrow(/append-only|23514/);
+    await expect(db.$executeRawUnsafe(`UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), holder_departure_reason = 'WORKER_RETIRED', secret_deleted_at = secret_deleted_at - interval '1 minute' WHERE id = $1`, g)).rejects.toThrow(/append-only|23514/);
+    expect(await stateOf(g)).toBe('SECRET_DELETED');
+  });
+
+  it('the stamp rule itself refuses: a non-secret action, an already revoked or departed row, a stamp that moves another end', async () => {
+    const goneSecret = async () => { const x = await secret(); const id = await pending(x); await db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', x); return id; };
+    const stamp = (id: string, extra = '') => db.$executeRawUnsafe(`UPDATE grants SET secret_deleted_at = (clock_timestamp() AT TIME ZONE 'UTC')${extra} WHERE id = $1`, id);
+    // G2: only secret.reveal and secret.use. The row's action is switched with the guard off, to another registered action.
+    const [other] = await db.$queryRaw<Array<{ name: string }>>(Prisma.sql`SELECT name FROM actions WHERE name NOT LIKE 'secret.%' ORDER BY name LIMIT 1`);
+    const g2 = await goneSecret();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRawUnsafe(`UPDATE grants SET action = $2 WHERE id = $1`, g2, other!.name);
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    await expect(stamp(g2)).rejects.toThrow(/append-only|23514/);
+    // G3: a row already revoked (the first end stands) or departed takes no stamp.
+    const g3 = await goneSecret();
+    await db.$transaction((tx) => endGrant(tx, g3, { userId: ownerId, workerId: null, sessionId: null }, { kind: 'revoke', authorize: () => undefined }));
+    await expect(stamp(g3)).rejects.toThrow(/append-only|23514/);
+    const g3b = await goneSecret();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
+      await tx.$executeRawUnsafe(`UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), holder_departure_reason = 'WORKER_RETIRED' WHERE id = $1`, g3b);
+      await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER grants_guard');
+    });
+    await expect(stamp(g3b)).rejects.toThrow(/append-only|23514/);
+    // G5: a stamp in the same statement as a (well-formed, paired) revoke: the revoke shape passes, the stamp rule must refuse it.
+    const g5 = await goneSecret();
+    await expect(stamp(g5, `, revoked_at = (clock_timestamp() AT TIME ZONE 'UTC'), revoked_by = '${ownerId}'`)).rejects.toThrow(/append-only|23514/);
+    // The same stamp alone on a clean row is admitted (the control: these refusals are the rule's, not the row's).
+    const ok = await goneSecret();
+    expect(await stamp(ok)).toBe(1);
+  });
+
   it('a stamped grant allows nothing and reaches nothing (isGrantLive, grantLiveSql, workersReachedByGrant)', async () => {
     const s = await secret(); const g = await pending(s); await activate(g);
     const live = async () => db.$transaction(async (tx) => (await readGrantForUpdate(tx, g))!.live);
