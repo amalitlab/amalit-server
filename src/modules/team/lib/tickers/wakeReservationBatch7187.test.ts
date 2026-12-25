@@ -11,6 +11,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { upsertWakeReservations, type WakeReservationRow } from './dueWakes.js';
 
 let app: { id: string };
@@ -31,9 +32,11 @@ beforeEach(async () => {
 });
 
 const wakeOf = (tag: string) => ({ channels: [], reasons: [{ kind: 'TASK', tag }], exempt: false, anchorAtMs: 1234 }) as never;
-const NOW = new Date('2026-12-25T12:00:00.000Z');
-const rowsOf = () => db.$queryRaw<Array<{ worker_id: string; app_id: string; reserved_at: Date; wake_key: string; wake: unknown; absorbed_keys: string[] }>>`
-  SELECT worker_id, app_id, reserved_at, wake_key, wake, absorbed_keys FROM app_wake_reservations ORDER BY worker_id`;
+/** What the caller passes: the poll's clock as a naive-UTC timestamp, read back as text so no zone enters the comparison. */
+const NOW = toNaiveUtc(new Date('2026-12-25T12:00:00.000Z'));
+const LATER = toNaiveUtc(new Date('2026-12-25T12:01:00.000Z'));
+const rowsOf = () => db.$queryRaw<Array<{ worker_id: string; app_id: string; reserved_at: string; wake_key: string; wake: unknown; absorbed_keys: string[] }>>`
+  SELECT worker_id, app_id, to_char(reserved_at, 'YYYY-MM-DD"T"HH24:MI:SS') AS reserved_at, wake_key, wake, absorbed_keys FROM app_wake_reservations ORDER BY worker_id`;
 const sorted = (ids: string[]) => [...ids].sort();
 
 describe('#7187 upsertWakeReservations', () => {
@@ -57,21 +60,20 @@ describe('#7187 upsertWakeReservations', () => {
       expect(row.wake_key).toBe(r.key);
       expect(row.wake).toEqual(JSON.parse(JSON.stringify(r.wake)));
       expect(row.absorbed_keys).toEqual(r.absorbed ?? []);
-      expect(row.reserved_at.toISOString()).toBe(NOW.toISOString());
+      expect(row.reserved_at).toBe('2026-12-25T12:00:00');
     }
   });
 
   it('updates an existing reservation in place (an unchanged re-hand keeps its key; a joined reason gains the old key)', async () => {
     await db.$transaction((tx) => upsertWakeReservations(tx, app.id, NOW, [{ workerId: workers[0]!, key: 'k1', wake: wakeOf('one') }]));
-    const later = new Date(NOW.getTime() + 60_000);
-    await db.$transaction((tx) => upsertWakeReservations(tx, app.id, later, [
+    await db.$transaction((tx) => upsertWakeReservations(tx, app.id, LATER, [
       { workerId: workers[0]!, key: 'k2', wake: wakeOf('two'), absorbed: ['k1'] },
       { workerId: workers[1]!, key: 'k3', wake: wakeOf('three') },
     ]));
     const got = await rowsOf();
     expect(got).toHaveLength(2);
     const a = got.find((g) => g.worker_id === workers[0]!)!;
-    expect([a.wake_key, a.absorbed_keys, a.reserved_at.toISOString()]).toEqual(['k2', ['k1'], later.toISOString()]);
+    expect([a.wake_key, a.absorbed_keys, a.reserved_at]).toEqual(['k2', ['k1'], '2026-12-25T12:01:00']);
     expect(a.wake).toEqual(JSON.parse(JSON.stringify(wakeOf('two'))));
   });
 
