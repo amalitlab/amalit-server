@@ -105,11 +105,11 @@ describe('#2309 read gate, through the GraphQL executor', () => {
       expect(r.body.kind).toBe('single');
       return (r.body as { singleResult: Result }).singleResult;
     };
-    // The existing gates' own answers for a caller who cannot read, pinned exactly: memory(ref:) and agent(ref:) answer an
-    // explicit null with no error; app(ref:) refuses FORBIDDEN at its own path. Any other failure (a database error, an
+    // The existing gates' own answers for a caller who cannot read, pinned exactly: memory(ref:), agent(ref:) and, since hadron-internal#110,
+    // app(ref:) answer an explicit null with no error. Any other failure (a database error, an
     // internal error) fails the pin.
     const cases: Array<[string, string, string, 'null' | 'forbidden']> = [
-      ['memory', 'Memory', mem.id, 'null'], ['app', 'App', app.id, 'forbidden'], ['agent', 'Agent', agent.id, 'null'],
+      ['memory', 'Memory', mem.id, 'null'], ['app', 'App', app.id, 'null'], ['agent', 'Agent', agent.id, 'null'],
     ];
     try {
       for (const [q, kind, ref, denial] of cases) {

@@ -349,7 +349,7 @@ describe('carried from #5411\'s seats: the defense-in-depth guards, pinned', () 
     const row = (values: Record<string, unknown>): GrantRow => ({
       id: generateId(), app_id: app.id, user_id: null, agent_id: null, worker_id: null, grantee_app_id: app.id, action: 'memory.read',
       action_values: values, starts_at: null, expires_at: null, max_uses: null, reason: 'r', version: 1, activated_at: null, revoked_at: null,
-      holder_departed_at: null, requested_by_user_id: admin, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
+      holder_departed_at: null, secret_deleted_at: null, requested_by_user_id: admin, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
     });
     const sentence = (values: Record<string, unknown>) =>
       db.$transaction((tx) => summaryFor({ db, userId: admin, roles: [] } as never, tx, row(values), `hrn:app:${app.urn}`));

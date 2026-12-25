@@ -133,7 +133,7 @@ describe('a bound worker creates a PENDING grant for itself or its role agent', 
     const row = (await db.$queryRawUnsafe<any[]>('SELECT * FROM grants WHERE id = $1', g.id))[0];
     expect(row).toMatchObject({ activated_at: null, verification_kind: null, verified_by: null, signature_id: null, use_count: 0, version: 1, holder_departed_at: null });
     expect(isGrantLive({
-      activatedAt: row.activated_at, revokedAt: row.revoked_at, holderDepartedAt: row.holder_departed_at, appDeletedAt: null,
+      activatedAt: row.activated_at, revokedAt: row.revoked_at, holderDepartedAt: row.holder_departed_at, secretDeletedAt: null, appDeletedAt: null,
       startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, actionMaxUses: null, actionLifetimeSeconds: null,
     }, new Date())).toBe(false);
     const read = await post(rawKey, sessionId, 'query($r:ID!){grant(ref:$r){id allows}}', { r: g.id });

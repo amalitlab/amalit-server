@@ -128,9 +128,13 @@ describe('attachMemoryToApp: the door', () => {
     await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
     // alice reads nothing of a system memory in her own right: the miss answers first.
     expect(await refusal(attach(asUser(alice), sys.id, orgApp.id))).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
-    // A platform admin reads it in their own right: now the class answers.
+    // hadron-internal#32: a platform role does not read a system memory no live Agent names, so it is a miss for the admin too.
     const admin = await db.user.create({ data: { id: generateId(), githubId: 5_185_100, githubUsername: 'adm', roles: ['ADMIN'] } });
     await db.appMember.create({ data: { appId: orgApp.id, userId: admin.id, role: 'member' } });
+    expect(await refusal(attach({ db, userId: admin.id, roles: ['ADMIN'] } as Context, sys.id, orgApp.id))).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+    // Whoever manages the Agent the memory belongs to reads it in their own right: now the class answers.
+    await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'links-agent', urn: `${org.urn}:links-agent`, visibility: 'ORGANIZATION', systemMemoryId: sys.id } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
     const err = await attach({ db, userId: admin.id, roles: ['ADMIN'] } as Context, sys.id, orgApp.id).then(() => null, (e: any) => e);
     expect(err?.extensions).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'system' });
     expect(await links(sys.id)).toEqual([]);

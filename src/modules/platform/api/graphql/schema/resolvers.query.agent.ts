@@ -478,7 +478,24 @@ export const agentQueries = {
                 take,
               }),
         ]);
-        return { items: configs.map(toGqlAiServiceConfig), total };
+        // In this cross-owner view, a row owned by a personal Agent answers `hasApiKey` and no `apiKeyPreview`, the same as
+        // `Agent.aiApiKeyPreview` and the point query. A filter always names one owner (`AiServiceConfigFilter`), and the filtered
+        // form already refuses platform staff on a personal Agent, so only the unfiltered view needs the lookup. Rows of every
+        // other owner class are unchanged.
+        // One lookup for the whole page, not one per row.
+        const agentIds = filter ? [] : [...new Set(configs.flatMap((c) => (c.agentId ? [c.agentId] : [])))];
+        const personalAgentIds = new Set(
+          agentIds.length === 0
+            ? []
+            : (await ctx.db.agent.findMany({ where: { id: { in: agentIds }, ownerUserId: { not: null } }, select: { id: true } })).map((a) => a.id),
+        );
+        return {
+          items: configs.map((c) => {
+            const row = toGqlAiServiceConfig(c);
+            return c.agentId && personalAgentIds.has(c.agentId) ? { ...row, apiKeyPreview: null } : row;
+          }),
+          total,
+        };
       } catch (e) {
         rethrowAiConfigTyped(e);
       }

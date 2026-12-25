@@ -120,7 +120,7 @@ describe('#4178 the sweeper ends the grants of an agent whose derived install la
     await sweepLapsedAgentGrants(db);
     const row = await db.grant.findUniqueOrThrow({ where: { id: g } });
     expect(deriveGrantState({
-      activatedAt: row.activatedAt, revokedAt: row.revokedAt, holderDepartedAt: row.holderDepartedAt, appDeletedAt: null,
+      activatedAt: row.activatedAt, revokedAt: row.revokedAt, holderDepartedAt: row.holderDepartedAt, secretDeletedAt: null, appDeletedAt: null,
       startsAt: row.startsAt, expiresAt: row.expiresAt, maxUses: row.maxUses, useCount: row.useCount,
       actionMaxUses: null, actionLifetimeSeconds: null, withdrawnAt: row.withdrawnAt,
     }, new Date())).toBe('HOLDER_GONE');

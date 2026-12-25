@@ -90,7 +90,7 @@ export const MAX_GRANT_USES = 2_147_483_647;
 export const MAX_GRANT_USES_TEXT = String(MAX_GRANT_USES).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /**
- * #8391 (QAAO, answered A by Holger 2026-12-24; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
+ * #8391 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): at most this many live PENDING grants
  * per requester, and per App, before an ask is refused GRANT_LIMIT_REACHED. Install-written grants (`requested_by_agent_id`) are neither
  * counted nor refused. See {@link pendingCapReached}.
  */
@@ -258,7 +258,7 @@ async function findPendingTwin(tx: Prisma.TransactionClient, appId: string, hold
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT id FROM grants WHERE app_id = ${appId} AND ${column} = ${holder.id} AND action = ${action}
       AND action_values = ${JSON.stringify(values)}::jsonb
-      AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+      AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL AND secret_deleted_at IS NULL
       AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
     ORDER BY created_at, id LIMIT 1`);
   return rows[0]?.id ?? null;
@@ -411,10 +411,13 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     if (p.type !== 'secret-ref') continue;
     const secretId = (values as Record<string, unknown>)[p.name] as string;
     // Judge ownership before locking, so a secret of another App is never locked on a requester's say-so.
-    if (action.name === 'secret.use' && !(await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { id: true } }))) {
+    // #8528: for EVERY secret-ref action (`secret.reveal` too, which took no lock before): the secret row is locked before the grant is
+    // written, so a delete that commits first is seen here (refused) and one that waits finds this grant and stamps it. The cap's
+    // advisory lock below stays the last lock.
+    if (!(await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { id: true } }))) {
       throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     }
-    if (action.name === 'secret.use' && !(await lockSecretRow(tx, secretId))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
+    if (!(await lockSecretRow(tx, secretId))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     const secret = await tx.secret.findFirst({ where: { id: secretId, ownerType: 'app', ownerId: appId }, select: { kind: true, metadata: true } });
     if (!secret || (action.name === 'secret.use' ? secret.kind !== 'webfetch-auth' : !isModelReadableKind(secret.kind))) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', `${p.name} is not a ${p.type}`);
     if (action.name === 'secret.use') {
@@ -530,7 +533,7 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
   }
 
   // #8390: a pending twin is returned FIRST and nothing is written, so a repeated ask at the cap gets its existing grant back and never
-  // GRANT_LIMIT_REACHED (merge order agreed with #8390, team chat #204324).
+  // GRANT_LIMIT_REACHED (#8390).
   if (reuse) {
     const twin = await findPendingTwin(tx, appId, holder, action.name, values);
     if (twin) return { id: twin, existing: true };
@@ -558,14 +561,14 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
 }
 
 /**
- * #8391 (QAAO A; hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): whether this App already holds {@link MAX_PENDING_GRANTS_PER_APP} live
+ * #8391 (hrn:node:hadronmemory.com:specs:cor:acl:140:01, :05): whether this App already holds {@link MAX_PENDING_GRANTS_PER_APP} live
  * pending grants, or this requester {@link MAX_PENDING_GRANTS_PER_REQUESTER} of them in this App.
  *
  * PENDING is the one derivation's (`grantStateSql`, cor:acl:140:03): never activated, not withdrawn, revoked or holder-gone, and not past
  * its expiry. So a withdrawal, revocation, signature, expiry or departure frees a slot. Install-written grants (`requested_by_agent_id`)
- * are counted toward neither cap (QAAO: an install is not a requester's ask).
+ * are counted toward neither cap (an install is not a requester's ask).
  *
- * THE REQUESTER is the one the withdraw door matches (resolvers.grantManage.ts, `withdrawGrant`; Xabat confirmed in team chat #204317): a
+ * THE REQUESTER is the one the withdraw door matches (resolvers.grantManage.ts, `withdrawGrant`): a
  * worker by its worker id; a person by their user id on a request no worker made; a run-made grant by its HOLDER AGENT, so every run of
  * the agent is one requester and a fresh run per ask cannot start a new count. Counted within this App only.
  *

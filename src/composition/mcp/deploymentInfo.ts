@@ -742,7 +742,30 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
 // calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
 // calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.130.0';
+// 0.132.0 — ANSWER CHANGE (GraphQL) (hadron-internal#29, cor:aut:020:03, QXD = A): `deleteUser`, on the self path and the admin-names-another
+// path, is called only by a person on a fresh portal sign-in (the portal's sign-in JWT on /graphql, signed in by an identity provider or an
+// email link no more than ten minutes ago, cor:aut:040:09's window). Every other caller with a user gets the new code FRESH_SIGN_IN_REQUIRED
+// and nothing changes: an hdr_user key (OAuth-issued and key-minted included), a session-bound or worker credential, an App, a run,
+// a sign-in JWT outside the portal or with no sign-in time, and an older sign-in (an impersonated session keeps IMPERSONATION_READ_ONLY,
+// answered before any mutation runs). It is judged first, before the userRef, the
+// target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
+// PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
+// person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
+// 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
+// `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
+// 0.137.0 — ANSWER CHANGE (GraphQL) (hadron-internal#127, cor:dmo:050:12; QABC, QABM): `createUserApiKey` and `revokeUserApiKey`
+// are person-only acts, as `deleteUserApiKey` already is. A worker session (a published worker actor, a worker session row, an
+// ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
+// where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
+// acting as themselves is unchanged. No migration, no MCP change.
+// 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.140.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

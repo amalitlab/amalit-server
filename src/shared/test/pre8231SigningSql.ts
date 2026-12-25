@@ -41,3 +41,27 @@ export function checkBlocks(source: string, names: readonly string[]): string[] 
   }
   return out;
 }
+
+/**
+ * #8528 added `secret_deleted_at` to `prisma/grant-signing-invariants.sql` in four places (the request insert guard, the signature guard,
+ * and the stale trigger's two ROW lists and its UPDATE OF list). The older migration that carries the file keeps the text it shipped with,
+ * so its parity test compares it with the file as it stood before #8528: this reverses exactly those additions, each anchored to its
+ * context and counted (a different count throws), so any other drift in the file still fails the older test.
+ */
+export function pre8528GrantSigningSql(source: string): string {
+  const steps: Array<[from: string, to: string, count: number]> = [
+    [' AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL\n      FOR SHARE;', ' AND g.holder_departed_at IS NULL\n      FOR SHARE;', 1],
+    [' OR g.holder_departed_at IS NOT NULL OR g.secret_deleted_at IS NOT NULL THEN', ' OR g.holder_departed_at IS NOT NULL THEN', 1],
+    ['NEW.holder_departed_at, NEW.secret_deleted_at, NEW.activated_at', 'NEW.holder_departed_at, NEW.activated_at', 1],
+    ['OLD.holder_departed_at, OLD.secret_deleted_at, OLD.activated_at', 'OLD.holder_departed_at, OLD.activated_at', 1],
+    ['UPDATE OF version, revoked_at, holder_departed_at, secret_deleted_at, activated_at', 'UPDATE OF version, revoked_at, holder_departed_at, activated_at', 1],
+  ];
+  let out = source;
+  for (const [from, to, count] of steps) {
+    const found = out.split(from).length - 1;
+    if (found !== count) throw new Error(`pre8528GrantSigningSql: expected ${count} of ${JSON.stringify(from)}, found ${found}`);
+    out = out.replace(from, to);
+  }
+  if (out.includes('secret_deleted_at')) throw new Error('pre8528GrantSigningSql: secret_deleted_at is left in the file');
+  return out;
+}

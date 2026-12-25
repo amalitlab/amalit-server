@@ -86,6 +86,7 @@ import {
   memberOnlyFromAdmission,
   recordAppAdmission,
   isUserOwnedAppOwnerMember,
+  userOwnedAppOwnerMemberIds,
   userOwnedAppOwnerMemberWhere,
   orgAppOwnerMemberWhere,
   readPrimaryAgentRecordFromEager,
@@ -579,15 +580,22 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
     if (admission) return admission.via === 'member';
     return a.organizationId === null || !readableOrgIds.has(a.organizationId);
   };
-  const candidateIds = ctx.userId && !ctx.impersonation
-    ? apps.filter((a) => (a.ownerUserId !== null && a.ownerUserId !== ctx.userId) || outsideOrgApp(a)).map((a) => a.id)
-    : [];
-  const ownerRoleOf = candidateIds.length > 0
-    ? new Set((await ctx.db.appMember.findMany({
-        where: { appId: { in: candidateIds }, ...ownerRoleOfPerson(ctx.userId!), app: { deletedAt: null } },
-        select: { appId: true },
-      })).map((m) => m.appId))
-    : new Set<string>();
+  const asker = ctx.userId && !ctx.impersonation ? ctx.userId : null;
+  // hadron-internal#106: a user-owned App's owner role is read by the same statement as the point query
+  // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup,
+  // where the role counts for a live member of that organization only (hadron-internal#125).
+  const userOwnedIds = asker ? apps.filter((a) => a.ownerUserId !== null && a.ownerUserId !== asker).map((a) => a.id) : [];
+  const outsideOrgIds = asker ? apps.filter(outsideOrgApp).map((a) => a.id) : [];
+  const [userOwnedOwnerRole, orgOwnerRole] = await Promise.all([
+    asker ? userOwnedAppOwnerMemberIds(ctx.db, asker, userOwnedIds) : Promise.resolve(new Set<string>()),
+    outsideOrgIds.length > 0
+      ? ctx.db.appMember.findMany({
+          where: { appId: { in: outsideOrgIds }, ...ownerRoleOfPerson(asker!), app: { deletedAt: null } },
+          select: { appId: true },
+        }).then((rows) => new Set(rows.map((m) => m.appId)))
+      : Promise.resolve(new Set<string>()),
+  ]);
+  const ownerRoleOf = { has: (id: string) => userOwnedOwnerRole.has(id) || orgOwnerRole.has(id) };
   return apps.filter((a) => {
     if (a.ownerUserId === null && !outsideOrgApp(a)) return true;
     if (ctx.impersonation || !ctx.userId) return false;
@@ -1919,9 +1927,13 @@ export const typeResolvers = {
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
         // #5761 (cor:dmo:050:12): an owner-role member of an organization's App who is a live member of it (hadron-internal#125).
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null;
+        // hadron-internal#106 (cor:dmo:050:12, "its owner"): the owning user's right comes from owning the App, not from a member
+        // row, so the prefilter keys on `ownerUserId` too (the row check already admits it). Never under impersonation.
+        const ownerArm = ctx.userId && !ctx.impersonation ? { ownerUserId: ctx.userId } : null;
         if (orgIds.length === 0 && !memberArm) return [];
         where.OR = [
           ...(orgIds.length > 0 ? [{ organizationId: { in: orgIds } }] : []),
+          ...(ownerArm ? [ownerArm] : []),
           ...(memberArm ? [memberArm] : []),
           ...(orgMemberArm ? [orgMemberArm] : []),
         ];
@@ -1955,9 +1967,11 @@ export const typeResolvers = {
         // #2089, hadron-internal#103: see Agent.apps — the owner-role-member arm only.
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null; // #5761: see Agent.apps
+        const ownerArm = ctx.userId && !ctx.impersonation ? { ownerUserId: ctx.userId } : null; // hadron-internal#106: see Agent.apps
         if (orgIds.length === 0 && !memberArm) return [];
         appWhere.OR = [
           ...(orgIds.length > 0 ? [{ organizationId: { in: orgIds } }] : []),
+          ...(ownerArm ? [ownerArm] : []),
           ...(memberArm ? [memberArm] : []),
           ...(orgMemberArm ? [orgMemberArm] : []),
         ];

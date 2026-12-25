@@ -175,15 +175,35 @@ export async function isUserOwnedAppOwnerMember(
   // deleted after it was loaded is refused here rather than trusted from the
   // caller's earlier read.
   const member = await ctx.db.appMember.findFirst({
-    where: {
-      appId: app.id,
-      userId: ctx.userId,
-      role: APP_OWNER_MEMBER_ROLE,
-      app: { deletedAt: null, ownerUserId: { not: null } },
-    },
+    where: userOwnedAppOwnerMemberRowWhere(ctx.userId, [app.id]),
     select: { appId: true },
   });
   return member !== null;
+}
+
+/**
+ * hadron-internal#106: the ONE `where` of "a current owner-role AppMember row of this user on a live
+ * USER-owned App", shared by the point query {@link isUserOwnedAppOwnerMember} and its batch sibling
+ * {@link userOwnedAppOwnerMemberIds}, so the two never drift. The live App and the role are decided in the same statement.
+ */
+function userOwnedAppOwnerMemberRowWhere(userId: string, appIds: string[]): Prisma.AppMemberWhereInput {
+  return {
+    appId: { in: appIds },
+    userId,
+    role: APP_OWNER_MEMBER_ROLE,
+    app: { deletedAt: null, ownerUserId: { not: null } },
+  };
+}
+
+/**
+ * hadron-internal#106: the batch form of {@link isUserOwnedAppOwnerMember}: of these App ids, the live
+ * USER-owned Apps the user holds a CURRENT owner-role row on, in ONE statement (a demotion or removal committed before it
+ * refuses). The caller decides who may ask (a real, non-impersonated user); an empty id list reads nothing.
+ */
+export async function userOwnedAppOwnerMemberIds(db: DbClient, userId: string, appIds: string[]): Promise<Set<string>> {
+  if (appIds.length === 0) return new Set();
+  const rows = await db.appMember.findMany({ where: userOwnedAppOwnerMemberRowWhere(userId, appIds), select: { appId: true } });
+  return new Set(rows.map((m) => m.appId));
 }
 
 /** An admission and the request context whose read wrote it: a record is honoured only for that same context. */

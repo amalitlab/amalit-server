@@ -1892,8 +1892,11 @@
       "target": "ExchangeConnection"
     },
     "Organization.members": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "class": "parent-implies-child",
+      "audience": "a reader of the organization: every door hands the roster only with a row its own gate admitted (preloaded ORG_OWN_INCLUDE, or attached after the READER gate by attachOrganizationMembers, #8588); a closed organization lists none; an App key or userless caller gets []; the field reads no roster of its own; OrgMember.role re-gated (cor:acl:070:01)",
+      "spec": "cor:acl:110:02",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::Organization.members",
+      "gate": "isKeyOrUserlessCaller",
       "target": "OrgMember"
     },
     "Organization.memories": {
