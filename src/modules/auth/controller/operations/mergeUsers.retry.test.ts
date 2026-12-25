@@ -40,7 +40,8 @@ describe('mergeUsers retry timing', () => {
     expect(mergeConsentAlreadyApplied).not.toHaveBeenCalled();
   });
 
-  it.each([['P2034', undefined], ['P2010', '40001']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
+  // 40P01 (#8420 item 4): a deadlock loser is re-run like a serialization abort; its re-run judges everything again.
+  it.each([['P2034', undefined], ['P2010', '40001'], ['P2010', '40P01']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
     const delays = recordDelays();
     const error = abort(code, state);
     const txn = vi.fn().mockRejectedValue(error);

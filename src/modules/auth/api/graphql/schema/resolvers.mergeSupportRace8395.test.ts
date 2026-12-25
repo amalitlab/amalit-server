@@ -53,7 +53,8 @@ async function withConsentHeld<T>(proof: string, body: (release: () => void) => 
     return await body(release);
   } finally {
     release();
-    await holder;
+    // #8420 item 7: the body's error is the one to see; a failed hold is not allowed to replace it.
+    await holder.catch(() => undefined);
   }
 }
 
@@ -100,6 +101,9 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     // produces is the database's choice, so both branches stay.
     if (outcome === 'OK') {
       expect(changedWhilePaused).toBe(false);
+      // #8420 item 7: the merge did commit: the source is merged away and its record is written.
+      expect(await db.userMerge.count()).toBe(1);
+      expect((await db.user.findUniqueOrThrow({ where: { id: s.source.id } })).deletedAt).not.toBeNull();
     } else {
       expect(outcome).toBe('FORBIDDEN');
       expect(await db.userMerge.count()).toBe(0);
@@ -107,10 +111,11 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     }
   });
 
-  it('the org is deleted through deleteOrganization, on an org the source created: the merge is refused or commits first, never deadlocks', async () => {
+  // #8420 item 6: the org the source created (the merge rewrites it, so the lock is FOR NO KEY UPDATE) and one it did not (held FOR SHARE).
+  it.each([['on an org the source created', true], ['on an org the source did not create', false]])('the org is deleted through deleteOrganization, %s: the merge is refused or commits first, never deadlocks', async (_n, sourceCreated) => {
     const s = await supportMerge();
     // The merge rewrites this org's audit column (created_by = source), so it must not hold the row only FOR SHARE.
-    await db.organization.update({ where: { id: s.orgId }, data: { createdBy: s.source.id } });
+    if (sourceCreated) await db.organization.update({ where: { id: s.orgId }, data: { createdBy: s.source.id } });
     const admin = await db.user.create({ data: { handle: 'r8395-admin', roles: ['ADMIN'] } });
     const { outcome, deletion } = await withConsentHeld(s.proof, async (release) => {
       const merge = mergeUsers(db, { sourceUserId: s.source.id, targetUserId: s.target.id, actorUserId: s.support.id, consentProof: s.proof })
@@ -133,6 +138,7 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     change: () => Promise<unknown>): Promise<'DONE' | 'BLOCKED'> {
     return withConsentHeld(proof, async (release) => {
       const merge = mergeUsers(db, { sourceUserId: s.source.id, targetUserId: s.target.id, actorUserId: actorId, consentProof: proof });
+      merge.catch(() => undefined); // #8420 item 7: observed even when waitingOn throws first (the awaits below still see the error)
       await waitingOn('user_merge_consents');
       const pending = change().then(() => 'DONE' as const);
       const got = await Promise.race([pending, new Promise<'BLOCKED'>((r) => setTimeout(() => r('BLOCKED'), 3_000))]);
@@ -143,7 +149,7 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     });
   }
 
-  it('a starter who is an account holder takes no org lock: a change to an account\'s org role does not wait for the merge', async () => {
+  it('a merge started by the target account takes no org lock: a change to the source\'s org role does not wait for the merge', async () => {
     const s = await supportMerge();
     // A holder-started merge of the same pair: the holder's standing needs no membership, so contention there buys nothing.
     await db.userMergeConsent.deleteMany({});

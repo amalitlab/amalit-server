@@ -765,7 +765,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.140.0';
+// 0.143.0 — BEHAVIOUR (no SDL shape change) (amalit-server#8420 item 4): a user merge that the database chose as the victim of a
+// deadlock (SQLSTATE 40P01) is re-run like a serialization abort (up to three more attempts, the standing and the proof judged
+// again), where it surfaced the raw error. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.143.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
