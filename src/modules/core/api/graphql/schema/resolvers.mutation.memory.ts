@@ -159,6 +159,7 @@ import { requireCallerIdentity,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
+  assertMemberTargetRefShape,
   isLiveMemoryMember,
   isMemoryMemberManager,
   memoryMemberForbidden,
@@ -3158,6 +3159,9 @@ export const memoryMutations = {
       // their target resolution maps any miss to the same FORBIDDEN and the
       // resolved id must equal the caller — an unknown handle/email is then
       // indistinguishable from a real user they can't act on.
+      // A malformed target reference answers the same on every memory, so it is judged before the memory is looked up. A
+      // blank memoryRef keeps its own shape answer first.
+      if (memoryRef?.trim()) assertMemberTargetRefShape(userRef);
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
       let resolvedUserId: string;
       if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {

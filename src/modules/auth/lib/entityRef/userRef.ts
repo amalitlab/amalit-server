@@ -25,6 +25,16 @@ import { UserNotFoundError, AmbiguousUserRefError } from '../../../../shared/lib
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
+/**
+ * The refusals of a user reference that depend on its text alone, never on what exists: characters no stored handle can
+ * contain (a NUL or a lone surrogate, #2975 section 10), and a name that is neither an id nor a fully qualified URN
+ * (spec 022). A caller may run this before any lookup.
+ */
+export function assertUserRefShape(ref: string): void {
+  if (refHasUnstorableChars(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
+  if (!isIdFunc(ref)) assertFullyQualifiedUrn(ref, 'user');
+}
+
 export async function resolveUserRef(
   db: Pick<PrismaClient, 'user'>,
   ref: string,
@@ -33,12 +43,8 @@ export async function resolveUserRef(
   // #2975 §10 / Baylor P2 on #4893 (the resolvers the #4893 doors fold): a NUL or lone
   // surrogate passes the urn grammar but no stored handle can contain it — Postgres rejects it
   // as a query parameter, a DRIVER fault a fold catch would misread. It names nothing.
-  if (refHasUnstorableChars(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
+  assertUserRefShape(ref);
   const isId = isIdFunc(ref);
-  if (!isId) {
-    // Non-ID inputs MUST be fully-qualified URNs (spec 022).
-    assertFullyQualifiedUrn(ref, 'user');
-  }
   // Users have no `urn` column — the non-ID lookup key is the unique handle.
   // Handles are lowercase-canonical (#325), so lowercase the input for
   // case-insensitive resolution (hrn:user:Holger → the `holger` row).

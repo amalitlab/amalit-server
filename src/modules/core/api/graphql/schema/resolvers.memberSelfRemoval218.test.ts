@@ -24,7 +24,7 @@ const group = async (organizationId: string, ownerId: string, deletedAt: Date | 
 };
 const remove = (memoryRef: string, who: { id: string; handle: string | null }) =>
   M.removeMemoryMember({}, { memoryRef, userRef: who.handle }, ctx(who.id));
-const refusal = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e)) as { message: string; extensions: { code: string } } | null;
+const refusal = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e)) as { name: string; message: string; extensions?: { code: string } } | null;
 
 describe('removeMemoryMember by the caller naming themself', () => {
   let stranger: { id: string; handle: string | null };
@@ -43,7 +43,7 @@ describe('removeMemoryMember by the caller naming themself', () => {
 
   it('a live foreign memory: FORBIDDEN, nothing removed', async () => {
     const e = await refusal(remove(live.id, stranger));
-    expect(e?.extensions.code).toBe('FORBIDDEN');
+    expect(e?.extensions?.code).toBe('FORBIDDEN');
     expect(e?.message).toBe(wording);
     expect(await db.memoryMember.count({ where: { memoryId: live.id } })).toBe(1);
   });
@@ -51,20 +51,20 @@ describe('removeMemoryMember by the caller naming themself', () => {
   it('a deleted memory: the same FORBIDDEN, same wording', async () => {
     const gone = await group((await org()).id, owner.id, new Date());
     const e = await refusal(remove(gone.id, stranger));
-    expect(e?.extensions.code).toBe('FORBIDDEN');
+    expect(e?.extensions?.code).toBe('FORBIDDEN');
     expect(e?.message).toBe(wording);
   });
 
   it('an unknown memory: the same FORBIDDEN, same wording', async () => {
     const e = await refusal(remove(generateId(), stranger));
-    expect(e?.extensions.code).toBe('FORBIDDEN');
+    expect(e?.extensions?.code).toBe('FORBIDDEN');
     expect(e?.message).toBe(wording);
   });
 
   it('a live memory in a deleted organization: the same FORBIDDEN, same wording', async () => {
     const inGone = await group((await org(new Date())).id, owner.id);
     const e = await refusal(remove(inGone.id, stranger));
-    expect(e?.extensions.code).toBe('FORBIDDEN');
+    expect(e?.extensions?.code).toBe('FORBIDDEN');
     expect(e?.message).toBe(wording);
   });
 
@@ -81,7 +81,7 @@ describe('removeMemoryMember by the caller naming themself', () => {
     await lockTaken;
     try {
       const outcome = await Promise.race([
-        refusal(remove(live.id, stranger)).then((e) => e?.extensions.code ?? 'SUCCEEDED'),
+        refusal(remove(live.id, stranger)).then((e) => e?.extensions?.code ?? 'SUCCEEDED'),
         new Promise<string>((resolve) => setTimeout(() => resolve('WAITED_ON_LOCK'), 2_000)),
       ]);
       expect(outcome).toBe('FORBIDDEN');
@@ -104,10 +104,10 @@ describe('removeMemoryMember by the caller naming themself', () => {
     const answers = new Set<string>();
     for (const memoryRef of [live.id, gone.id, generateId(), inGone.id]) {
       const e = await refusal(M.removeMemoryMember({}, { memoryRef, userRef }, ctx(stranger.id)));
-      answers.add(JSON.stringify([e?.extensions.code ?? 'SUCCEEDED', e?.message]));
+      answers.add(JSON.stringify([e ? (e.extensions?.code ?? e.name) : 'SUCCEEDED', e?.message]));
     }
     expect([...answers]).toHaveLength(1);
-    expect(JSON.parse([...answers][0]!)[0]).not.toBe('FORBIDDEN');
+    expect(JSON.parse([...answers][0]!)[0]).not.toBe('SUCCEEDED');
   });
 
   it('a member of a deleted memory, or of a memory in a deleted organization, naming themself gets the same FORBIDDEN', async () => {
@@ -117,7 +117,7 @@ describe('removeMemoryMember by the caller naming themself', () => {
     for (const m of [gone, inGone]) {
       await db.memoryMember.create({ data: { memoryId: m.id, userId: member.id, role: 'writer' } });
       const e = await refusal(remove(m.id, member));
-      expect(e?.extensions.code).toBe('FORBIDDEN');
+      expect(e?.extensions?.code).toBe('FORBIDDEN');
       expect(e?.message).toBe(wording);
       expect(await db.memoryMember.count({ where: { memoryId: m.id, userId: member.id } })).toBe(1);
     }

@@ -50,7 +50,7 @@ import {
   validateNodeDataExtractionSpecs,
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
-import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
+import { assertUserRefShape, isEmailUserRef, resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
   UserNotFoundError,
@@ -2579,6 +2579,19 @@ export async function resolveMemoryRefConcealed(
     if (e instanceof MemoryNotFoundError || e instanceof AmbiguousLegacyUrnError) throw forbidden();
     throw e;
   }
+}
+
+/**
+ * The refusals of the target reference of a member surface that depend on its text alone (blank, unstorable characters,
+ * not an id or a fully qualified URN), judged BEFORE the memory is looked up, so one malformed reference gets one answer
+ * whatever the memory is. An email is not checked here: it names a person, and the lookup handles it.
+ */
+export function assertMemberTargetRefShape(ref: string): void {
+  const chosen = ref?.trim();
+  if (!chosen) {
+    throw new GraphQLError('userRef is required.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  if (!isEmailUserRef(chosen)) assertUserRefShape(chosen);
 }
 
 /**
