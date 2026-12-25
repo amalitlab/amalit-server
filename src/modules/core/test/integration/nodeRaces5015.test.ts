@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { lockWaitersBehind, waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
@@ -42,7 +42,7 @@ async function holder(hold: (tx: Parameters<Parameters<typeof db.$transaction>[0
   const held = new Promise<number>((resolve) => { ready = resolve; });
   const done = db.$transaction(async (tx) => {
     await hold(tx);
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const pid = await backendPid(tx);
     ready(pid);
     await gate;
   }, { timeout: 30_000 });

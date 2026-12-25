@@ -8,7 +8,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { derivedEdgeLocForUpsert } from './edgeLocLookup.js';
 import pg from 'pg';
-import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
 import { scratchDbName } from '../../../shared/test/dbWorkers.js';
 
 const NAME = 'a😀b';
@@ -267,7 +267,7 @@ describe('KNOWN, ACCEPTED: a writer key-sharing two edges against a mover re-key
       // Hold E1 back until the mover is OBSERVED blocked behind THIS writer (a backend in this database whose blocker is
       // the writer's pid), so the writer's next step is the one that closes the cycle, whatever the machine's speed and
       // whoever else is waiting on a lock somewhere (#4940).
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       await waitForLockWaitersBlockedBy(db, pid);
       await derivedEdgeLocForUpsert(tx, args(t1)); // then E1; the mover re-keys E1 first
     }, { timeout: 20_000 });

@@ -553,14 +553,14 @@ describe('#5525 successor install reports', () => {
 
   it('report authorization holds the deciding membership until the transaction commits', async () => {
     const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
-    const { waitForLockWaitersBlockedBy } = await import('../../../../shared/test/lockWait.js');
+    const { waitForLockWaitersBlockedBy, backendPid } = await import('../../../../shared/test/lockWait.js');
     const collected = emptyInstallGrantReport();
     let ready!: (pid: number) => void;
     let release!: () => void;
     const locked = new Promise<number>((resolve) => { ready = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const holding = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const pid = await backendPid(tx);
       await collectInstallGrantReport({ ...ctxOf(admin), db: tx as never, installGrantReportCollector: collected }, {
         written: [{ appId, requestNodeId: 'request', grantId: 'grant' }], alreadyPending: [], skipped: [],
       });
@@ -607,7 +607,7 @@ describe('#5525 successor install reports', () => {
 describe('#6048 report authorization after a competing change', () => {
   it.each(['membership', 'ownership'] as const)('waits for %s change and suppresses all report buckets', async (kind) => {
     const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
-    const { waitForLockWaitersBlockedBy } = await import('../../../../shared/test/lockWait.js');
+    const { waitForLockWaitersBlockedBy, backendPid } = await import('../../../../shared/test/lockWait.js');
     const caller = await db.user.create({ data: { id: generateId(), handle: `report-caller-${generateId()}`, roles: ['READER'] } });
     let target: string;
     if (kind === 'membership') {
@@ -621,7 +621,7 @@ describe('#6048 report authorization after a competing change', () => {
     const locked = new Promise<number>(resolve => { ready = resolve; });
     const gate = new Promise<void>(resolve => { release = resolve; });
     const changing = db.$transaction(async tx => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const pid = await backendPid(tx);
       if (kind === 'membership') await tx.appMember.update({ where: { appId_userId: { appId: target, userId: caller.id } }, data: { role: 'member' } });
       else await tx.app.update({ where: { id: target }, data: { ownerUserId: admin } });
       ready(pid); await gate;
@@ -644,7 +644,7 @@ describe('#6048 report authorization after a competing change', () => {
 describe('#6048 report holds its decision until commit', () => {
   it.each(['membership', 'ownership'] as const)('holds the %s row until the report transaction commits', async (kind) => {
     const { collectInstallGrantReport, emptyInstallGrantReport } = await import('./installRequests.js');
-    const { waitForLockWaitersBlockedBy } = await import('../../../../shared/test/lockWait.js');
+    const { waitForLockWaitersBlockedBy, backendPid } = await import('../../../../shared/test/lockWait.js');
     const caller = await db.user.create({ data: { id: generateId(), handle: `owner-${generateId()}`, roles: ['READER'] } });
     let target: string;
     if (kind === 'membership') {
@@ -657,7 +657,7 @@ describe('#6048 report holds its decision until commit', () => {
     const gate = new Promise<void>(resolve => { release = resolve; });
     const report = emptyInstallGrantReport();
     const collecting = db.$transaction(async tx => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      const pid = await backendPid(tx);
       await collectInstallGrantReport({ ...ctxOf(caller.id), db: tx as never, installGrantReportCollector: report }, {
         written: [{ appId: target, requestNodeId: 'w', grantId: 'g' }], alreadyPending: [], skipped: [],
       });

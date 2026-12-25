@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
 import { type Moved, planRename, type RenamePlan } from './rename.js';
-import { RULES, SEEDED } from './rules.js';
+import { RULES, type Rule, SEEDED } from './rules.js';
 
 export interface KeepInput {
   /** URNs of the organizations that stay in full. */
@@ -78,12 +78,16 @@ interface Ref {
   target: string;
   fk: 'c' | 'r' | 'a' | 'n' | 'd' | null;
 }
+export type Rules = Readonly<Record<string, Rule>>;
+
 export interface Catalog {
   tables: string[];
   refs: Ref[];
   key: Map<string, string>;
   primary: Map<string, string[]>;
   blocks: { table: string; target: string }[];
+  /** The rules this catalog was read under: `RULES` unless a caller passes others (a test, #8268 item 5). */
+  rules: Rules;
 }
 /** Which database, in which cluster, a plan was made for (#7930). */
 export interface Identity {
@@ -204,14 +208,14 @@ const notMoved = (r: { table: string; column: string }) => {
 /** References cleared on rows that go, so that a circle of RESTRICT or NO ACTION keys can be deleted at all. */
 const CIRCLES = ['agents.extends_agent_id', 'grants.signature_id'];
 
-export async function readCatalog(c: Client): Promise<Catalog> {
+export async function readCatalog(c: Client, rules: Rules = RULES): Promise<Catalog> {
   const tables = (
     await c.query(
       `SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
         AND relname NOT IN ('_prisma_migrations', '_keep_organizations_copy') ORDER BY 1`,
     )
   ).rows.map((r) => r.relname as string);
-  const ruled = new Set([...Object.keys(RULES), ...SEEDED]);
+  const ruled = new Set([...Object.keys(rules), ...SEEDED]);
   const unruled = tables.filter((t) => !ruled.has(t));
   const gone = [...ruled].filter((t) => !tables.includes(t));
   if (unruled.length || gone.length)
@@ -257,7 +261,7 @@ export async function readCatalog(c: Client): Promise<Catalog> {
       continue;
     }
     // A column of a foreign key to something else than a primary key is judged by its name, like one without a key.
-    if (!(LOOKS_LIKE_A_REFERENCE.test(r.col) || r.in_key) || RULES[r.t] === 'none') continue;
+    if (!(LOOKS_LIKE_A_REFERENCE.test(r.col) || r.in_key) || rules[r.t] === 'none') continue;
     const target = looseTarget(r.t, r.col);
     if (target === undefined) undecided.push(`${r.t}.${r.col}`);
     if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
@@ -275,18 +279,18 @@ export async function readCatalog(c: Client): Promise<Catalog> {
   const widening = refs
     .filter(
       (r) =>
-        RULES[r.table] === 'all' &&
+        rules[r.table] === 'all' &&
         ['organizations', 'apps', 'agents', 'memories'].includes(r.target) &&
         r.table !== 'hadron_server',
     )
     .map((r) => `${r.table}.${r.column}`);
   if (widening.length)
     throw new KeepRefusal(`every row of these tables is kept, but they name a tenant: ${widening.join(', ')}`);
-  const open = losable({ tables, refs, key, primary, blocks: [] }).filter(
+  const open = losable({ tables, refs, key, primary, blocks: [], rules }).filter(
     (r) =>
       SCOPES.includes(r.target) &&
-      RULES[r.table] !== 'all' &&
-      !judgedByRule(r) &&
+      rules[r.table] !== 'all' &&
+      !judgedByRule(rules, r) &&
       !SAFE_TO_CLEAR(`${r.table}.${r.column}`),
   );
   if (open.length)
@@ -306,7 +310,7 @@ export async function readCatalog(c: Client): Promise<Catalog> {
       [CIRCLES],
     )
   ).rows as Catalog['blocks'];
-  return { tables, refs, key, primary, blocks };
+  return { tables, refs, key, primary, blocks, rules };
 }
 
 /** Dependencies first. Throws on a circle, naming it. */
@@ -337,7 +341,7 @@ const parts = (rule: string) =>
 
 /** The keep sets a table's rule and its required loose columns read. */
 function reads(cat: Catalog, table: string): string[] {
-  const rule = RULES[table];
+  const rule = cat.rules[table];
   if (!rule || rule === 'all' || rule === 'none') return [];
   const named = rule.startsWith('need ')
     ? parts(rule).map((p) => p.of)
@@ -366,9 +370,9 @@ const GOES_WITH = [
 const SCOPES = ['organizations', 'apps', 'agents', 'memories', 'scopes', 'channels'];
 
 /** The table's rule, or GOES_WITH, already decides what happens to the row when this column's target goes. */
-function judgedByRule(r: Ref): boolean {
-  const rule = RULES[r.table] ?? '';
-  if (r.fk === 'c' && RULES[r.table]) return true;
+function judgedByRule(rules: Rules, r: Ref): boolean {
+  const rule = rules[r.table] ?? '';
+  if (r.fk === 'c' && rules[r.table]) return true;
   return (
     GOES_WITH.includes(`${r.table}.${r.column}`) ||
     (rule.startsWith('need ')
@@ -380,7 +384,7 @@ function judgedByRule(r: Ref): boolean {
 /** Columns that take their row along and that the rule does not judge itself: required, ON DELETE CASCADE, or listed
  * above. */
 function required(cat: Catalog, table: string): Ref[] {
-  const rule = RULES[table] ?? '';
+  const rule = cat.rules[table] ?? '';
   const judged = rule.startsWith('need ') ? parts(rule).map((p) => p.column) : [];
   return cat.refs.filter(
     (r) =>
@@ -396,7 +400,7 @@ function required(cat: Catalog, table: string): Ref[] {
 /** The WHERE over alias `t` that says a row stays. */
 export function keepWhere(cat: Catalog, table: string): string {
   if ((SEEDED as readonly string[]).includes(table)) return `t.id IN (${keepSetSelect(table)})`;
-  const rule = RULES[table];
+  const rule = cat.rules[table];
   if (rule === 'all') return 'true';
   if (rule === 'none') return 'false';
   const own = rule.startsWith('sql ')
@@ -413,7 +417,7 @@ export function keepWhere(cat: Catalog, table: string): string {
 
 /** The row `t` points at exists and is on its way out. */
 function isLeavingRow(cat: Catalog, r: Ref): string {
-  if (RULES[r.target] === 'all') return 'false';
+  if (cat.rules[r.target] === 'all') return 'false';
   const k = quoteIdent(cat.key.get(r.target) ?? 'id');
   return `(EXISTS (SELECT 1 FROM ${quoteIdent(r.target)} x WHERE x.${k} = t.${quoteIdent(r.column)})
     AND t.${quoteIdent(r.column)}::text NOT IN (${keepSetSelect(r.target)}))`;
@@ -599,7 +603,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
 
   await fillKeepSet(c, 'users', keepSetSelect('full_users'));
-  for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && RULES[x.table] !== 'none')) {
+  for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && cat.rules[x.table] !== 'none')) {
     await fillKeepSet(
       c,
       'users',
@@ -615,7 +619,7 @@ const linkName = (r: Ref) => `${r.table}.${r.column} > ${r.target}`;
 /** Nullable references from kept rows to rows that go. */
 export function losable(cat: Catalog): Ref[] {
   return cat.refs.filter(
-    (r) => RULES[r.table] !== 'none' && RULES[r.target] !== 'all' && (!r.notNull || r.array) && cat.key.has(r.target),
+    (r) => cat.rules[r.table] !== 'none' && cat.rules[r.target] !== 'all' && (!r.notNull || r.array) && cat.key.has(r.target),
   );
 }
 export function lostWhere(cat: Catalog, r: Ref): string {
@@ -643,23 +647,31 @@ const DETACHES = {
   when: "t.class IN ('personal', 'private')",
 };
 
-/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When its key goes, the
- * whole stamp goes and the signature stays, as `apply` clears it (#8258): clearing the key alone would break the CHECK.
- * Pinned equal to apply's own clear of the stamp in keep-organizations.test.ts. */
+/** A ceremony stamp is one value in five columns (chk_node_signature_stamp: all set or all NULL). When any of them is lost,
+ * the whole stamp goes and the signature stays (#8258, #8268 item 1): clearing one column alone would break the CHECK.
+ * `apply` clears a stamp twice over: `removeTheRest` through `afterClearing` below, where a column of the group is lost,
+ * and `switchOffKeptRows` in apply.ts, which clears every stamp with a key, as stamp keys are never kept
+ * (`stamp_signing_keys` is 'none', pinned in keep-organizations.test.ts). Both read this list (#8268 item 4). */
 export const STAMP_GROUP = {
+  table: 'node_signatures',
+  key: 'stamp_key_id',
   link: 'node_signatures.stamp_key_id',
   columns: ['ceremony_stamp', 'stamp_key_id', 'stamp_memory_id', 'stamp_owner_kind', 'stamp_owner_id'],
 } as const;
 
-/** Column -> value after the clean-up, for the links one table loses. */
-function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
+/** Column -> value after the clean-up, for the links one table loses. Exported for keep-organizations.test.ts only. */
+export function afterClearing(cat: Catalog, lost: Ref[]): Map<string, string> {
   const value = new Map(
     lost.map((r) => [r.column, `CASE WHEN ${isLost(cat, r)} THEN ${cleared(r)} ELSE t.${quoteIdent(r.column)} END`]),
   );
-  const key = lost.find((r) => `${r.table}.${r.column}` === STAMP_GROUP.link);
-  if (key)
+  const stamp = lost.filter(
+    (r) => r.table === STAMP_GROUP.table && (STAMP_GROUP.columns as readonly string[]).includes(r.column),
+  );
+  if (stamp.length) {
+    const anyLost = stamp.map((r) => isLost(cat, r)).join(' OR ');
     for (const column of STAMP_GROUP.columns)
-      value.set(column, `CASE WHEN ${isLost(cat, key)} THEN NULL ELSE t.${quoteIdent(column)} END`);
+      value.set(column, `CASE WHEN ${anyLost} THEN NULL ELSE t.${quoteIdent(column)} END`);
+  }
   const agent = lost.find((r) => `${r.table}.${r.column}` === DETACHES.link);
   if (agent)
     value.set(
@@ -717,7 +729,7 @@ export async function broken(
 ): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const r of cat.refs.filter(
-    (x) => !x.fk && RULES[x.table] !== 'none' && RULES[x.target] !== 'none' && cat.key.has(x.target),
+    (x) => !x.fk && cat.rules[x.table] !== 'none' && cat.rules[x.target] !== 'none' && cat.key.has(x.target),
   )) {
     const from = r.array
       ? `${quoteIdent(r.table)} t CROSS JOIN LATERAL unnest(t.${quoteIdent(r.column)}) e(id)`
@@ -804,7 +816,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     ...rename,
     movedHash: movedDigest(rename.moved),
   };
-  const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
+  const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: cat.rules, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
   // swaps one kept row for another keeps every count (#7930).
   const sets = (
@@ -872,7 +884,7 @@ export async function removeTheRest(c: Client, cat: Catalog, p: Plan): Promise<v
   // primary key, never by ctid: a SET NULL from an earlier delete rewrites a row and moves it.
   const doomed: string[] = [];
   for (const t of childrenFirst) {
-    if (RULES[t] === 'all') continue;
+    if (cat.rules[t] === 'all') continue;
     await c.query(
       `CREATE TEMP TABLE ${quoteIdent(`gone_${t}`)} AS SELECT ${cat.primary
         .get(t)!
