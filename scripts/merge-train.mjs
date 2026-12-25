@@ -45,7 +45,8 @@
  *   ancestor among them (#8484, `frozenBuildCandidates`; `amalit team events --task <id> --type pr.frozen --newest
  *   --limit 1 --json`; payload `{head, pullRequest}`). A tracker that carries the PR but never froze it does not hide its
  *   frozen child; a frozen task whose ancestor also froze is not a second build task. A seat is never read (it cannot
- *   freeze). The newest event is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a task
+ *   freeze), nor a task under a frozen ancestor; every other carrying task is read once, and an unreadable event holds the PR
+ *   (fail closed). The newest event is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a task
  *   row says `status` `CANCELLED`, or `FINISHED` with `result.outcome` exactly `superseded`, is not a candidate, since
  *   an ended task refuses edits and its pull-request reference cannot be taken off. Any other readable row stays a
  *   candidate; a row whose status, or a FINISHED row whose result, cannot be read is never left out and holds the PR.
@@ -432,24 +433,33 @@ export function recordInputs(result, receipt, signature) {
  * among the carrying tasks (the topmost frozen task of each chain). The old rule took the roots of the carrying set, so a
  * tracker carrying the PR hid its frozen child (NO_BUILD_TASK, #7887). `readFrozen(task)` returns the newest `pr.frozen`
  * payload for this PR, or a falsy value when the task did not freeze it; a seat (`review.slot`) is never asked, it cannot
- * freeze. `buildTaskCandidacy` (#7048) and the one-build check are applied by the callers, unchanged.
+ * freeze. `buildTaskCandidacy` (#7048) and the one-build check are applied by the callers, unchanged, AFTER this choice: a
+ * replaced (cancelled or superseded) topmost frozen task still stands for its chain, so a frozen descendant of it is not
+ * promoted and the PR stays HELD as NO_BUILD_TASK. That is deliberate (fail closed, and the old roots-only rule held it too).
  */
 export function frozenBuildCandidates(byId, readFrozen) {
+  // Top-down, so a task under a frozen ancestor is never read: a failed read there cannot hold the PR, and the calls stay
+  // one per task that could be a candidate. A chain is followed only through carrying tasks: a non-carrying task in the
+  // middle ends it, so a frozen grandparent and grandchild are both candidates and the PR is ambiguous (fails safe).
+  const depth = (t) => {
+    let n = 0;
+    for (let parent = t.parentTaskId; parent && byId.has(parent) && n <= byId.size; parent = byId.get(parent).parentTaskId) n += 1;
+    return n;
+  };
   const frozen = new Map();
-  for (const t of byId.values()) {
-    if (t?.properties?.['review.slot']) continue;
-    const payload = readFrozen(t);
-    if (payload) frozen.set(t.id, payload);
-  }
   const hasFrozenAncestor = (t) => {
-    const seen = new Set([t.id]);
-    for (let parent = t.parentTaskId; parent && byId.has(parent) && !seen.has(parent); parent = byId.get(parent).parentTaskId) {
+    for (let parent = t.parentTaskId, n = 0; parent && byId.has(parent) && n <= byId.size; parent = byId.get(parent).parentTaskId, n += 1) {
       if (frozen.has(parent)) return true;
-      seen.add(parent);
     }
     return false;
   };
-  return [...frozen].map(([taskId, payload]) => ({ task: byId.get(taskId), payload })).filter(({ task }) => !hasFrozenAncestor(task));
+  const ordered = [...byId.values()].filter((t) => !t?.properties?.['review.slot']).sort((x, y) => depth(x) - depth(y));
+  for (const t of ordered) {
+    if (hasFrozenAncestor(t)) continue;
+    const payload = readFrozen(t);
+    if (payload) frozen.set(t.id, payload);
+  }
+  return [...frozen].map(([taskId, payload]) => ({ task: byId.get(taskId), payload }));
 }
 
 /**
@@ -883,6 +893,7 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   facts.excludedBuilds = [];
   const readFrozen = (t) => {
     const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'amalit', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
+    if (ev !== undefined && !Array.isArray(ev?.events)) { facts.errors.push(`pr.frozen of ${t.handle}: no events array`); return null; } // #8484: as in record, a malformed reply is an error, not 'not frozen'
     const last = ev?.events?.[0];
     return last && urls.includes(last.payload?.pullRequest) ? last.payload : null;
   };

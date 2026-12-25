@@ -12,7 +12,7 @@ import * as train from './merge-train.mjs';
 
 const REPO = 'amalitlab/amalit-server';
 const N = 8484;
-const URL = `https://github.com/${REPO}/pull/${N}`;
+const PR_URL = `https://github.com/${REPO}/pull/${N}`;
 const HEAD = '28354d723dd2706bc5bc7df92acea012c35f288b';
 const id = (n: number) => `01a2aab60f297d52b76af91782e1${String(n).padStart(4, '0')}`;
 const TRACKER = id(1);
@@ -21,6 +21,8 @@ const SEAT = id(3);
 const COMPLETION = id(4);
 const MERGE = id(5);
 const OTHER_BUILD = id(6);
+const MIDDLE = id(7);
+const GRAND = id(8);
 
 type Task = Record<string, unknown>;
 interface World { tasks: Task[]; frozen: Record<string, { head: string; pullRequest: string }[]> }
@@ -32,7 +34,7 @@ const completionTasks = (build: string): Task[] => [
   task(4, 'AT0.1.1.2', build, { assignee: { id: 'w-zora', name: 'Zora' } }),
   task(5, 'AT0.1.1.2.1', COMPLETION, { status: 'PENDING', assignee: { name: 'Xan' }, createdBy: { id: 'w-zora' }, properties: { priority: 'P3' } }),
 ];
-const frozenAt = (head = HEAD) => [{ head, pullRequest: URL }];
+const frozenAt = (head = HEAD) => [{ head, pullRequest: PR_URL }];
 
 function runnerFor(w: World) {
   const ok = (stdout: string, code = 0) => ({ code, stdout, stderr: '' });
@@ -119,5 +121,75 @@ describe('#8484 unchanged: a plain root build task, and two roots that both froz
     const w = plain();
     w.frozen = {};
     expect(codes(listOne(w))).toContain('NO_BUILD_TASK');
+  });
+});
+
+describe('#8484 edge shapes (blind seat F1, F2, F4)', () => {
+  const tracker = () => task(1, 'AT0.1', null, { parentTaskId: 'external-parent' });
+
+  it('a replaced (cancelled) topmost frozen task stands for its chain: its live frozen child is not promoted, the PR is NO_BUILD_TASK (deliberate, fail closed)', () => {
+    const w: World = { tasks: [{ ...tracker(), status: 'CANCELLED' }, task(2, 'AT0.1.1', TRACKER), ...completionTasks(BUILD)], frozen: { [TRACKER]: frozenAt(), [BUILD]: frozenAt() } };
+    const row = listOne(w);
+    expect(codes(row)).toContain('NO_BUILD_TASK');
+    expect(row.build).not.toBe('AT0.1.1');
+    expect(() => record(w)).toThrow(/no build task/);
+  });
+
+  it('two live frozen siblings under a tracker are BUILD_TASK_AMBIGUOUS', () => {
+    const w: World = { tasks: [tracker(), task(2, 'AT0.1.1', TRACKER), task(6, 'AT0.1.2', TRACKER), ...completionTasks(BUILD)], frozen: { [BUILD]: frozenAt(), [OTHER_BUILD]: frozenAt() } };
+    expect(codes(listOne(w))).toContain('BUILD_TASK_AMBIGUOUS');
+    expect(() => record(w)).toThrow(/ambiguous/);
+  });
+
+  it('a chain deeper than a parent: frozen, unfrozen, frozen; the topmost is the build task and it names its own head', () => {
+    const OLD_HEAD = 'd8ff6eac3750f4e0a242cab96c5df12f07e0c2d5';
+    const w: World = {
+      tasks: [tracker(), task(7, 'AT0.1.1', TRACKER), task(8, 'AT0.1.1.1', MIDDLE), ...completionTasks(TRACKER)],
+      frozen: { [TRACKER]: frozenAt(), [GRAND]: frozenAt(OLD_HEAD) },
+    };
+    const row = listOne(w);
+    expect(row.build).toBe('AT0.1');
+    expect(codes(row)).not.toContain('BUILD_TASK_AMBIGUOUS');
+  });
+
+  it('a non-carrying task in the middle ends the chain: a frozen grandparent and grandchild are both candidates, so the PR is ambiguous (deliberate, fails safe)', () => {
+    const w: World = { tasks: [tracker(), task(8, 'AT0.1.1.1', 'not-a-carrying-task'), ...completionTasks(TRACKER)], frozen: { [TRACKER]: frozenAt(), [GRAND]: frozenAt() } };
+    expect(codes(listOne(w))).toContain('BUILD_TASK_AMBIGUOUS');
+  });
+
+  it('a seat is never asked for a pr.frozen, and a task under a frozen ancestor is not read either', () => {
+    const reads: string[] = [];
+    const w = trackerWorld();
+    const inner = runnerFor(w);
+    const run = (cmd: string, args: string[]) => {
+      if (cmd === 'amalit' && args[1] === 'events' && args[args.indexOf('--type') + 1] === 'pr.frozen') reads.push(args[args.indexOf('--task') + 1]);
+      return inner(cmd, args);
+    };
+    train.list(run, { repo: REPO, prs: [N], operator: 'Xan', now: Date.parse('2026-12-25T01:00:00Z') });
+    expect(reads).not.toContain(SEAT);
+    expect(reads).not.toContain(COMPLETION);
+    expect(reads).not.toContain(MERGE);
+    expect(reads).toContain(BUILD);
+  });
+
+  it('a frozen event for another PR is not a freeze for this one; a seat that carries a freeze event is never a candidate', () => {
+    const w = trackerWorld();
+    w.frozen[TRACKER] = [{ head: HEAD, pullRequest: 'https://github.com/amalitlab/amalit-server/pull/1' }];
+    // A seat under the unfrozen tracker (not under the frozen build task): only its review.slot keeps it from being read.
+    w.tasks.push(task(9, 'AT0.1.9', TRACKER, { properties: { 'review.slot': 'local' } }));
+    w.frozen[id(9)] = frozenAt();
+    const row = listOne(w);
+    expect(row.build).toBe('AT0.1.1');
+    expect(codes(row)).not.toContain('BUILD_TASK_AMBIGUOUS');
+    expect(record(w)).toBe(MERGE);
+  });
+
+  it('a frozen grandparent, an unfrozen parent and a frozen child (all carrying the PR): the grandparent alone is the build task', () => {
+    const w: World = {
+      tasks: [tracker(), task(7, 'AT0.1.1', TRACKER), task(8, 'AT0.1.1.1', MIDDLE), ...completionTasks(TRACKER)],
+      frozen: { [TRACKER]: frozenAt(), [GRAND]: frozenAt() },
+    };
+    expect(listOne(w).build).toBe('AT0.1');
+    expect(record(w)).toBe(MERGE);
   });
 });
