@@ -149,6 +149,18 @@ describe('a live session driven from host A', () => {
   });
 });
 
+describe('the host the caller sends', () => {
+  it('is refused BAD_USER_INPUT before anything is read or spent when it cannot be stored or is oversized (SECURITY P3-1)', async () => {
+    const s = await start(holder, ada, { host: 'host-a' });
+    await claim(holder, s.id);
+    for (const host of ['host\u0000-b', 'h'.repeat(256)]) {
+      expect((await refusal(resume(ctx(holder), { host, force: true }))).extensions.code).toBe('BAD_USER_INPUT');
+    }
+    expect((await claimRow(s.id)).consumedAt).toBeNull();
+    expect(await lastDriven(s.id)).toBeNull();
+  });
+});
+
 describe('a session idle past its window', () => {
   it('resumes from host B with its claim, unprompted', async () => {
     const s = await start(holder, ada, { host: 'host-a' });
