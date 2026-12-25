@@ -584,7 +584,7 @@ function preparationDiagnostic(r) {
 }
 
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl, emptyTemplate }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, keepFailedClone = false, isolate, databaseUrl, emptyTemplate }) {
   // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
   if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // The batch's DATABASE_URL is only ever the one the boundary checked (testDatabaseUrl), never read here from the
@@ -604,7 +604,9 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // the suite would run as whatever role that default names.
   const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
     // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
-    ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}) });
+    ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}),
+    // #8502: `test --keep-failed-clone`, for the MAIN suite only (a failing-file rerun is a second run that could keep a second clone); the value is fixed here, never the operator's environment (the list above is an allow-list).
+    ...(keepFailedClone === true && files === null ? { AMALIT_TEST_KEEP_FAILED_CLONE: '1' } : {}) });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);
@@ -798,7 +800,7 @@ function pushEvidence(gitDir, state) {
 }
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
-export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
+export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, keepFailedClone = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
   acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }), boundary = establishBoundary }) {
   let dir;
   let ownedLock;
@@ -854,7 +856,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, keepFailedClone, isolate: fence.isolate, databaseUrl: fence.databaseUrl, emptyTemplate: fence.emptyTemplate }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));
@@ -873,17 +875,18 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
 }
 
 async function cli(argv) {
-  let worktree, operator, workers = 12, useTestSlot = false;
+  let worktree, operator, workers = 12, useTestSlot = false, keepFailedClone = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--worktree' && argv[i + 1] && !argv[i + 1].startsWith('--')) worktree = argv[++i];
     else if (argv[i] === '--operator' && argv[i + 1] && !argv[i + 1].startsWith('--')) operator = argv[++i];
     else if (argv[i] === '--workers' && /^[1-9]\d*$/.test(argv[i + 1] ?? '')) workers = Number(argv[++i]);
     else if (argv[i] === '--test-slot') useTestSlot = true;
+    else if (argv[i] === '--keep-failed-clone') keepFailedClone = true;
     else { console.error(`unknown or incomplete argument: ${argv[i]}`); return 2; }
   }
   if (!worktree) { console.error('test requires --worktree <absolute path>'); return 2; }
   const train = await import('./merge-train.mjs');
-  return testCommand({ worktree, operator, workers, useTestSlot, tmpdir: process.env.TMPDIR, train });
+  return testCommand({ worktree, operator, workers, useTestSlot, keepFailedClone, tmpdir: process.env.TMPDIR, train });
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = await cli(process.argv.slice(2));
