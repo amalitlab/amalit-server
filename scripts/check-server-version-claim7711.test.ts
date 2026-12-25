@@ -34,16 +34,16 @@ function repo() {
 }
 
 describe('the constants agree across the runtime module, the check and the mapping', () => {
-  it('138 and the note-file shape are the same everywhere', () => {
-    expect(TS_LAST).toBe(138);
-    expect(LAST_HAND_SET_MINOR).toBe(138);
-    expect(MAP_LAST).toBe(138);
+  it('140 and the note-file shape are the same everywhere', () => {
+    expect(TS_LAST).toBe(140);
+    expect(LAST_HAND_SET_MINOR).toBe(140);
+    expect(MAP_LAST).toBe(140);
     expect(MAP_DIR).toBe(NOTES_DIR);
     expect(NOTES_DIR).toBe('src/composition/mcp/version-notes');
     expect(NOTES_README_NAME_FOR_TEST).toBe('README.md');
     expect(NOTE_FILE.test('8586.md')).toBe(true);
     expect(NOTE_FILE.test('feature.md')).toBe(false);
-    expect(versionForCount(1)).toBe('0.139.0');
+    expect(versionForCount(1)).toBe('0.141.0');
   });
 });
 
@@ -53,7 +53,7 @@ describe('evaluate (the rules, with no I/O)', () => {
   it('an added note passes and moves the number', () => {
     const r = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'text' } });
     ok(r);
-    expect(r.lines[0]).toMatch(/0\.139\.0 to 0\.140\.0/);
+    expect(r.lines[0]).toMatch(/0\.141\.0 to 0\.142\.0/);
   });
   it('a deleted note fails', () => {
     const r = evaluate({ base: ['1.md', '2.md'], head: ['1.md'], headVersionFile: DERIVED });
@@ -108,11 +108,11 @@ describe('evaluate (the rules, with no I/O)', () => {
   });
   it('a v-prefixed version in an added note is read too (#8586 F2); a longer dotted number is not a version', () => {
     const run1 = (text: string) => evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': text } });
-    expect(run1('ships in v0.139.0').ok).toBe(false);
-    expect(run1('pinned 10.139.0 and 0.139.0.1').ok).toBe(true);
+    expect(run1('ships in v0.141.0').ok).toBe(false);
+    expect(run1('pinned 10.141.0 and 0.141.0.1').ok).toBe(true);
   });
   it('a base that still holds a hand-set number: the derived one must be above it (#8586 F4)', () => {
-    const hand = "export const HADRON_SERVER_VERSION = '0.141.0';\n";
+    const hand = "export const HADRON_SERVER_VERSION = '0.143.0';\n";
     expect(evaluate({ base: [], head: ['1.md'], headVersionFile: DERIVED, baseVersionFile: hand }).ok).toBe(false);
     expect(evaluate({ base: [], head: ['1.md'], headVersionFile: DERIVED, baseVersionFile: "export const HADRON_SERVER_VERSION = '0.137.0';\n" }).ok).toBe(true);
   });
@@ -125,10 +125,10 @@ describe('evaluate (the rules, with no I/O)', () => {
     expect(ev(['999.md'], null).ok).toBe(true); // a merge group keeps the other rules only
   });
   it('a quoted declaration in a comment is not a literal', () => ok(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: `// export const HADRON_SERVER_VERSION = '0.1.0'\n${DERIVED}` })));
-  it('an added note that states a version above 0.138.0 fails; an old one may be cited', () => {
-    const bad = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'This is 0.139.0.' } });
+  it('an added note that states a version above 0.140.0 fails; an old one may be cited', () => {
+    const bad = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'This is 0.141.0.' } });
     expect(bad.ok).toBe(false);
-    expect(bad.lines.join('\n')).toMatch(/2\.md names 0\.139\.0/);
+    expect(bad.lines.join('\n')).toMatch(/2\.md names 0\.141\.0/);
     ok(evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'Since 0.122.0 and 0.137.0.' } }));
   });
 });
@@ -251,7 +251,7 @@ describe('two PRs, either order: no conflict, the number moves in each merge, ru
       expect(counts).toEqual([2, 3]); // the served number is above what it was before the first merge, and above the first's
       const { entries, problems } = mappingAt('HEAD', r.dir);
       expect(problems).toEqual([]);
-      expect(entries.map((e) => e.version)).toEqual(['0.139.0', '0.140.0', '0.141.0']);
+      expect(entries.map((e) => e.version)).toEqual(['0.141.0', '0.142.0', '0.143.0']);
       expect(entries.map((e) => e.note)).toEqual(['100.md', `${order[0] === 'a' ? 201 : 202}.md`, `${order[1] === 'a' ? 201 : 202}.md`]);
       // The runtime count (the number of note files at HEAD) equals the mapping's last number.
       const files = r.gitFn(['ls-tree', '--name-only', `HEAD:${NOTES_DIR}`]).split('\n').filter((n) => NOTE_FILE.test(n));
@@ -269,7 +269,7 @@ describe('two PRs, either order: no conflict, the number moves in each merge, ru
     r.git('checkout', '-q', 'main');
     r.git('merge', '-q', '--no-ff', '-m', 'Merge pull request #10', 'multi');
     const { entries } = mappingAt('HEAD', r.dir);
-    expect(entries.map((e) => `${e.version} ${e.note}`)).toEqual(['0.139.0 100.md', '0.140.0 9.md', '0.141.0 10.md']);
+    expect(entries.map((e) => `${e.version} ${e.note}`)).toEqual(['0.141.0 100.md', '0.142.0 9.md', '0.143.0 10.md']);
     expect(entries[1].commit).toBe(entries[2].commit);
   });
   it('the mapping reports a deleted note and exits with a problem', () => {

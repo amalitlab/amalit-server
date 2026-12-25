@@ -762,10 +762,15 @@ import { loadServerVersion } from './versionNotes.js';
 // acting as themselves is unchanged. No migration, no MCP change.
 // 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
 // alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
-// 0.139.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
+// 0.141.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
 // are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
 /**
- * The server version, `0.<138 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * The server version, `0.<140 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
  * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
  */
 export const HADRON_SERVER_VERSION = loadServerVersion();

@@ -9,6 +9,7 @@
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
 import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
+import { attachOrganizationMembers } from '../../../../auth/lib/auth/userOrganizationMemberships.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -105,10 +106,19 @@ async function callerMayReadShares(
   return isStrictOwner(ctx, ownerUserId);
 }
 
-/** #6293: the organization rows raised in the same tick share one query. Decides nothing about who may see them. */
+/**
+ * #6293: the organization rows raised in the same tick share one query. Decides nothing about who may see them. A deleted
+ * organization is no row (#8588): `organization(ref:)` does not resolve one, and a platform admin passes the role gate for it.
+ */
 const organizationRowOf = tickBatch<string, Prisma.OrganizationGetPayload<object> | null>(
-  async (ctx, ids) => new Map((await ctx.db.organization.findMany({ where: { id: { in: ids } } })).map((row) => [row.id, row])), null);
+  async (ctx, ids) => new Map((await ctx.db.organization.findMany({ where: { id: { in: ids }, deletedAt: null } })).map((row) => [row.id, row])), null);
 
+/**
+ * An organization reached through another entity's field answers as `organization(ref:)` does for this caller
+ * (cor:acl:110:02): the row for a READER of it, null for anyone else and for a deleted organization. #8588: the roster is
+ * attached as a function only after the gate passed, so `Organization.members` answers on every nested door and reads
+ * nothing unless the client selects it.
+ */
 export async function loadReadableNestedOrganization(ctx: Context, orgId: string) {
   try {
     await requireOrgRole(ctx, orgId, 'READER');
@@ -116,7 +126,8 @@ export async function loadReadableNestedOrganization(ctx: Context, orgId: string
     if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') return null;
     throw error;
   }
-  return organizationRowOf(ctx, orgId);
+  const row = await organizationRowOf(ctx, orgId);
+  return row && attachOrganizationMembers(ctx, row);
 }
 
 /**
