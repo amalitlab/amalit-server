@@ -15,11 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds } from './resolvers.helpers.js';
+import { memoryMutations } from './resolvers.mutation.memory.js';
+import { getAccessibleMemoryIds, type Context } from './resolvers.helpers.js';
 
 const ORG = 'name-unavailable-71';
-const M = resolvers.Mutation as any;
+const M = memoryMutations as any;
 
 let orgId: string;
 let adminId: string; // the caller: an org ADMIN, so every door's own gate admits it
