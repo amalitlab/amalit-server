@@ -99,6 +99,7 @@ use <anonymous> /^\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/graphql\/?(?=\/|$)/i
 GET /auth/v1/graphql/schema x1
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use bindRequestId /^\/auth\/v1\/graphql\/?(?=\/|$)/i
@@ -109,10 +110,12 @@ use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/auth\/v1\/graphql\/?(?=\/|$)/i
 GET /core/v1/graphql/schema x1
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use bindRequestId /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use enterRequestWork /^\/core\/v1\/graphql\/?(?=\/|$)/i
+use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
 use <anonymous> /^\/core\/v1\/graphql\/?(?=\/|$)/i
@@ -142,7 +145,7 @@ POST /internal/email-events x1
 POST /internal/slack-events x1
 POST /internal/telegram-events x1
 POST /internal/webfetch-events x1
-POST /mcp x3
+POST /mcp x4
 GET /mcp x2
 DELETE /mcp x3
 ALL /register x1

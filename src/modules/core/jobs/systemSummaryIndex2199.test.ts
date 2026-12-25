@@ -208,10 +208,12 @@ describe('changing the setting or the source never loses the summary', () => {
 
 describe('search scope', () => {
   const find = (memoryIds: string[]) =>
-    (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', filter: { memoryRefs: memoryIds } }, { db, roles: ['ADMIN'], userId: 'admin-idx' } as Context);
+    (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', filter: { memoryRefs: memoryIds } }, { db, roles: ['ADMIN'], userId: admin.id } as Context);
 
   it('a system memory with the setting off is vector-searchable by explicit scope; a knowledge memory with it off is not', async () => {
     const sys = await node(await memory({ cls: 'system', flag: false }), 'a', 'q');
+    // hadron-internal#32: a system memory is read through its Agent, so the searcher (an org ADMIN) manages one that points at it.
+    await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'idx-agent', urn: 'idx2199:idx-agent', visibility: 'ORGANIZATION', systemMemoryId: sys.memoryId } });
     const kn = await node(await memory({ cls: 'knowledge', flag: false }), 'a', 'q');
     await embedNode(db, sys.id); await embedNode(db, kn.id);
     expect((await find([sys.memoryId])).hits.map((h: any) => h.node.id)).toEqual([sys.id]);
