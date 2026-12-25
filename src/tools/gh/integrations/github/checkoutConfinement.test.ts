@@ -6,6 +6,20 @@ import { tmpdir } from 'node:os';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
 import { mutateMirrorFiles, mirrorMutationMarker } from './mirrorFileMutation.js';
+import * as io from 'node:fs';
+import { vi } from 'vitest';
+import {
+  confinedCheckoutPath,
+  readCheckoutFile,
+  writeCheckoutFile,
+  checkoutPathExists,
+  UnsafeCheckoutPathError,
+  enterTrustedCheckoutTestAnchor,
+  withConfiguredCheckoutAnchor,
+} from '../localFs/confinedCheckoutPath.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
+import { removeNodeFile } from './writeNodeToGit.js';
+import { copyCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -93,18 +107,6 @@ it('ordinary legacy source and mirror still work', async () => {
   expect(readFileSync(join(checkout, 'a.md'), 'utf8')).toContain('new');
 });
 
-import * as io from 'node:fs';
-import { vi } from 'vitest';
-import {
-  confinedCheckoutPath,
-  readCheckoutFile,
-  writeCheckoutFile,
-  checkoutPathExists,
-  UnsafeCheckoutPathError,
-  enterTrustedCheckoutTestAnchor,
-  withConfiguredCheckoutAnchor,
-} from '../localFs/confinedCheckoutPath.js';
-import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 afterEach(() => vi.restoreAllMocks());
 it('refuses an ancestor link even when the leaf itself is ordinary', () => {
@@ -178,7 +180,6 @@ it('rollback refuses a swapped parent and retains its recovery marker', () => {
   expect(existsSync(mirrorMutationMarker(checkout))).toBe(true);
 });
 
-import { removeNodeFile } from './writeNodeToGit.js';
 it('parent-link deletion cannot remove a sibling checkout file or metadata', () => {
   const { root, seed } = fixture();
   const outside = join(root, 'outside');
@@ -218,7 +219,6 @@ it('unsafe checkpoint allocates no backup before refusing', () => {
   expect(allocate).not.toHaveBeenCalled();
 });
 
-import { copyCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 it('refuses a checkpoint copy onto itself without truncating its source', () => {
   const { root } = fixture(),
     path = join(root, 'precious');

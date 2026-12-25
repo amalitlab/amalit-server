@@ -10,12 +10,22 @@ import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync
 import { tmpdir } from 'node:os';
 import * as checkoutIO from 'node:fs';
 import * as cloneIO from 'fs';
-vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()) }));
-vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 import { join } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { writeNodeToGit } from './writeNodeToGit.js';
+import { pushMemoryToGit } from './pushMemoryToGit.js';
+import { mirrorMutationMarker } from './mirrorFileMutation.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { clearNodeWrittenLocalHandlers, registerNodeWrittenLocalHandler } from '../../../../modules/core/lib/events/nodeWritten.js';
+import { handleNodeWrittenForGit } from './nodeWrittenSubscriber.js';
+import * as pathLocks from '../../../../shared/lib/lockSet.js';
+import * as gitCommands from './execGit.js';
+import * as graphLoader from '../localFs/loadGraphFromFs.js';
+import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()) }));
+vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 
 vi.mock('./githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fixture-token'), toHttpsUrl: (source: string) => source }));
 
@@ -51,8 +61,6 @@ vi.mock('./execGit.js', () => ({
     };
   }),
 }));
-import { writeNodeToGit } from './writeNodeToGit.js';
-import { pushMemoryToGit } from './pushMemoryToGit.js';
 
 const IDENT = {
   GIT_AUTHOR_NAME: 'fixture',
@@ -110,7 +118,6 @@ const checkout = () => join(env.root, 'checkout-fixture-org', 'fixture');
 const incremental = (node: Awaited<ReturnType<typeof parent>>) =>
   writeNodeToGit({ ...node, tags: [], outgoingEdges: [] }, 'synthetic/checkout-fixture', null, memoryId);
 
-import { mirrorMutationMarker } from './mirrorFileMutation.js';
 const publishFixture = (build: (seed: string) => void) => {
   const seed = mkdtempSync(join(tmpdir(), 'checkout-fixture-source-'));
   try {
@@ -227,9 +234,6 @@ it('bulk refuses a dangling root README before writing ordinary targets', async 
   expect(existsSync(join(checkout(), 'nested', 'child.md'))).toBe(false);
 });
 
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { clearNodeWrittenLocalHandlers, registerNodeWrittenLocalHandler } from '../../../../modules/core/lib/events/nodeWritten.js';
-import { handleNodeWrittenForGit } from './nodeWrittenSubscriber.js';
 afterEach(() => clearNodeWrittenLocalHandlers());
 it.each([false, true])('API update reaches actual incremental adapter (link=%s)', async linked => {
   const victim = sentinel();
@@ -294,7 +298,6 @@ it.each(['legacy', 'frontmatter', 'sidecar'] as const)('ordinary %s source still
   expect((await db.node.findUniqueOrThrow({ where: { id: row.id } })).content).toBe('ordinary');
 });
 
-import * as pathLocks from '../../../../shared/lib/lockSet.js';
 vi.mock('../../../../shared/lib/lockSet.js', async original => ({
   ...(await original<typeof import('../../../../shared/lib/lockSet.js')>()),
 }));
@@ -509,15 +512,12 @@ it.each([false, true])('interrupted-clone recovery preserves the selected bounda
   }
   expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
 });
-import * as gitCommands from './execGit.js';
 it('bulk preserves non-filesystem provider failure mapping', async () => {
   vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('synthetic provider unavailable'), { code: 'ECONNRESET' }));
   expect(await pushMemoryToGit(memoryId)).toEqual({ nodeCount: 0, error: 'Git setup failed: synthetic provider unavailable' });
 });
 
 // Combined currency: accepted README source identity must never include a refused link.
-import * as graphLoader from '../localFs/loadGraphFromFs.js';
-import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 it.each(['directory', 'parent-file'] as const)('accepted README provenance stays separate from a refused %s source', async shape => {
   const p = await db.node.create({
     data: { memoryId, loc: 'p', name: 'parent', content: 'DB-PARENT', ownerRepo: 'synthetic/checkout-fixture' },
