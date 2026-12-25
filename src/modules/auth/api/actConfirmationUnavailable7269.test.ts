@@ -79,7 +79,10 @@ describe('#7269 a caller that can never confirm is refused PASSKEY_CONFIRMATION_
       if (shape.reason === 'IMPERSONATION' && door === 'createUserApiKey') continue;
       it(`${door}: ${shape.reason} (${Object.keys(shape.ctx()).join('+') || 'no ctx'}${shape.actor ? ', published actor' : ''})`, async () => {
         const e = await asShape(shape, () => refusal(call(me(shape.ctx()))));
-        expect(e.extensions).toMatchObject({ code: 'PASSKEY_CONFIRMATION_UNAVAILABLE', reason: shape.reason });
+        // hadron-internal#29: deleteUser's first gate (a person on a fresh portal sign-in) refuses every one of these
+        // shapes before the confirmation gate is reached.
+        if (door === 'deleteUser') expect(e.extensions).toMatchObject({ code: 'FRESH_SIGN_IN_REQUIRED' });
+        else expect(e.extensions).toMatchObject({ code: 'PASSKEY_CONFIRMATION_UNAVAILABLE', reason: shape.reason });
         expect(e.extensions.requestId).toBeUndefined();
         expect(e.extensions.ceremonyUrl).toBeUndefined();
         expect(e.message).not.toMatch(/IMPERSONATION|RUN|WORKER_SESSION|APP_KEY/);
@@ -101,7 +104,9 @@ describe('#7269 a caller that can never confirm is refused PASSKEY_CONFIRMATION_
   });
 
   it('an impersonated run is IMPERSONATION (first in the order)', async () => {
-    const e = await refusal(orgMutations.deleteUser(undefined, {}, me({ impersonation: impersonating(), clientId: 'run:r', appId: 'app-id' } as never)));
+    // On updateOrgMember: deleteUser refuses this caller at its first gate since hadron-internal#29 (pinned above).
+    const e = await refusal(orgMutations.updateOrgMember(undefined, { orgRef: orgId, userRef: ben, role: 'OWNER' },
+      me({ impersonation: impersonating(), clientId: 'run:r', appId: 'app-id' } as never)));
     expect(e.extensions).toMatchObject({ code: 'PASSKEY_CONFIRMATION_UNAVAILABLE', reason: 'IMPERSONATION' });
   });
 });

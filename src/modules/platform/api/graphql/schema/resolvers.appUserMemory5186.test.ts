@@ -12,6 +12,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { canReadMemoryRecord as gate, getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { creatableAppUserMemoryClasses } from './appUserMemoryEligibility.js';
+import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;
@@ -249,7 +250,7 @@ describe('erasure (S6 detach): an account\'s erasure takes its own memory and le
   it.each(['private', 'personal'] as const)('erasing the App owner leaves the member\'s %s memory, detached and readable by the member', async (klass) => {
     const memberMem = await mk(guest, klass);
     const ownerMem = await mk(owner, klass);
-    await resolvers.Mutation.deleteUser(null, {}, asUser(owner.id, { roles: ['READER'] }));
+    await resolvers.Mutation.deleteUser(null, {}, asUser(owner.id, { roles: ['READER'], ...portalPersonFields(owner.id) }));
     expect(await gone(ownerMem.id)).toBe(true);
     expect(await gone(memberMem.id)).toBe(false);
     expect(await canReadMemoryRecord(asUser(guest.id), memberMem.id)).toBe(true);
@@ -259,7 +260,7 @@ describe('erasure (S6 detach): an account\'s erasure takes its own memory and le
   it.each(['private', 'personal'] as const)('erasing the member removes their %s memory and leaves the owner\'s', async (klass) => {
     const memberMem = await mk(guest, klass);
     const ownerMem = await mk(owner, klass);
-    await resolvers.Mutation.deleteUser(null, {}, asUser(guest.id, { roles: ['READER'] }));
+    await resolvers.Mutation.deleteUser(null, {}, asUser(guest.id, { roles: ['READER'], ...portalPersonFields(guest.id) }));
     expect(await gone(memberMem.id)).toBe(true);
     expect(await gone(ownerMem.id)).toBe(false);
     expect(await canReadMemoryRecord(asUser(owner.id), ownerMem.id)).toBe(true);

@@ -15,6 +15,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, USER_API_KEY_PREFIX, hashAppKey, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { isMemoryMemberManager, type Context } from './resolvers.helpers.js';
+import { signJwt } from '../../../../auth/auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -81,7 +82,9 @@ afterAll(async () => { await closeServerIfStarted(server); });
 
 describe('#801: the deletion goes through (control, green today)', () => {
   it('Lee, the only owner member, deletes the account: true, the memory stays, only Lee\'s row is gone', async () => {
-    const got = await call('lee', 'mutation { deleteUser }', {});
+    // hadron-internal#29: deleteUser's caller is a person on a fresh portal sign-in, so Lee signs in (a JWT with login evidence).
+    bearer['lee-signin'] = await signJwt({ sub: id.lee!, roles: [], githubUsername: 'leeo801', login: { at: Date.now() - 60_000, method: 'github' } });
+    const got = await call('lee-signin', 'mutation { deleteUser }', {});
     expect(got.code).toBeNull();
     expect(got.body.data?.deleteUser).toBe(true);
     expect(await db.memory.findUnique({ where: { id: groupId }, select: { deletedAt: true } })).toEqual({ deletedAt: null });
