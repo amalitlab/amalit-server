@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 function auth(): AuthContext {
-  return { userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` };
+  return { workerCredential: null, userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` };
 }
 
 const castWorker = (name: string, slug: string) =>

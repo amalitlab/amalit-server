@@ -30,7 +30,7 @@ async function mkApp(tag: string): Promise<{ appId: string; worker: string }> {
   const org = await db.organization.create({ data: { name: `K${tag}`, urn: `key4344-${tag}-${n}.example` } });
   const admin = await db.user.create({ data: { githubId: 434_000 + n, githubUsername: `k4344-${tag}-${n}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  const ctx: Context = { db, userId: admin.id, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId: admin.id, roles: ['READER'] };
   const agentId = ((await (resolvers.Mutation as any).createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx)) as { id: string }).id;
   const app = await db.app.create({ data: { organizationId: org.id, name: `Team ${tag}`, urn: `${org.urn}:team` }, select: { id: true } });
   const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: `W${tag}`, slug: `w${tag}` }, select: { id: true } });

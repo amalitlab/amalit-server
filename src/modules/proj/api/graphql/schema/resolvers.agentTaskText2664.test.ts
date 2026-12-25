@@ -7,8 +7,8 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 
 // #2664: `text` is a case-insensitive substring match over title and description, ANDed with every other filter.
 let appId: string, userId: string, outsiderId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
-const outsider = (): Context => ({ db, userId: outsiderId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const outsider = (): Context => ({ workerCredential: null, db, userId: outsiderId, roles: ['READER'] });
 const list = (args = {}, context = ctx()) => (resolvers.Query as any).agentTasks(null, { appRef: appId, ...args }, context);
 const titles = (rows: any[]) => rows.map(row => row.title).sort();
 async function task(title: string, extra: Record<string, unknown> = {}) {

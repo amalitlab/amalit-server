@@ -25,7 +25,7 @@ afterAll(() => server.stop());
 
 const HOUR = 3_600_000;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let appId: string, agentId: string, memberId: string;
 const w: Record<string, string> = {};

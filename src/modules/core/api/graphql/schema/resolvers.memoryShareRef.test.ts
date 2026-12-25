@@ -16,7 +16,7 @@ const M = resolvers.Mutation as any;
 let org: { id: string };
 let owner: { id: string };
 let grantee: { id: string; handle: string; email: string };
-const asOwner = (): Context => ({ db, userId: owner.id, roles: ['READER'] });
+const asOwner = (): Context => ({ workerCredential: null, db, userId: owner.id, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

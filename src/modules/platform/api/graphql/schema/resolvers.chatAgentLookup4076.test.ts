@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, orgId: string, appId: string, agentId: string, systemId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 /** Seed an Agent system memory whose conversation `flow` has stages [step, <own>] and a prompt naming the Agent. */
 async function seedScript(sysId: string, label: string, own: string) {

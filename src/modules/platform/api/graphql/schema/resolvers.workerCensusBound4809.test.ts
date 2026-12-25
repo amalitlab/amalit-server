@@ -15,7 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;
-const ctx = (): Context => ({ db, userId: f.holder.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: f.holder.id, roles: ['READER'] });
 const remove = () => M.deleteWorker({}, { workerRef: f.target.id, confirmNoExternalAttribution: true }, ctx());
 const preview = () => Q.deleteWorkerPreview({}, { workerRef: f.target.id }, ctx());
 async function refusal(p: Promise<unknown>) {

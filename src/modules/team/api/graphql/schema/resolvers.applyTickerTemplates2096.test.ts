@@ -18,7 +18,7 @@ let orgId: string;
 let appId: string;
 let agentId: string;
 
-const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const asUser = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -219,7 +219,7 @@ describe('#2096 who may run it', () => {
     const before = await snapshot();
     expect(await refusal(apply(worker.id, member))).toBe('FORBIDDEN');
     expect(await refusal(apply(worker.id, outsider))).toBe('WORKER_NOT_FOUND');
-    expect(await refusal(apply(worker.id, { db, roles: [] } as Context))).toBe('WORKER_NOT_FOUND');
+    expect(await refusal(apply(worker.id, { workerCredential: null, db, roles: [] } as Context))).toBe('WORKER_NOT_FOUND');
     expect(await snapshot()).toEqual(before);
   });
 

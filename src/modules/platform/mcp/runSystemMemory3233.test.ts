@@ -14,7 +14,7 @@ let org: { id: string }; let app: { id: string }; let appKey: { id: string }; le
 let agents: Array<{ id: string; systemMemoryId: string }>;
 const makeUser = () => db.user.create({ data: { id: generateId(), handle: `run-${generateId().toLowerCase()}`, roles: ['READER'] } });
 const ctx = (userId: string) => ({ db, userId, roles: ['READER'] }) as unknown as Context;
-const run = (onBehalf: boolean) => ({ appId: app.id, ...(onBehalf ? { userId: member.id } : {}), roles: [], clientId: `run:${generateId()}` }) as AuthContext;
+const run = (onBehalf: boolean) => ({ appId: app.id, ...(onBehalf ? { userId: member.id } : {}), roles: [], clientId: `run:${generateId()}`, workerCredential: null }) as AuthContext;
 beforeEach(async () => {
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'Run folds', urn: `run-${generateId().toLowerCase()}.example` } });
@@ -103,8 +103,8 @@ describe.each([false, true])('#3233 run on-behalf-of=%s', onBehalf => {
     await db.agentMemoryItem.create({ data: { agentId: a.id, memoryId: item.id, role: 'read-write' } });
     expect((await getPrincipalAppMemoryAccess(db, run(onBehalf))).has(item.id)).toBe(false);
     // #6690: an organization App's key reads every installed licensed Agent's system memory; a session-bound key does not.
-    expect(await canReadMemory(db, { appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(true);
-    expect(await canReadMemory(db, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(false);
-    expect(await canReadMemory(db, { userId: member.id, roles: [], clientId: `user:${member.id}` } as AuthContext, a.systemMemoryId)).toBe(true);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(true);
+    expect(await canReadMemory(db, { workerCredential: null, appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(false);
+    expect(await canReadMemory(db, { workerCredential: null, userId: member.id, roles: [], clientId: `user:${member.id}` } as AuthContext, a.systemMemoryId)).toBe(true);
   });
 });

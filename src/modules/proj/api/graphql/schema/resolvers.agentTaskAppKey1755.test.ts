@@ -35,8 +35,8 @@ let keyX: { id: string };
 let agentId: string;
 let anne: { id: string };
 
-const userCtx = (): Context => ({ db, userId: member.id, roles: ['READER'] });
-const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra });
+const userCtx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
+const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], workerCredential: null, ...extra });
 
 beforeEach(async () => {
   await cleanDb(db);

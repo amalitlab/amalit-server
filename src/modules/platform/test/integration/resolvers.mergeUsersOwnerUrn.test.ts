@@ -20,7 +20,7 @@ let source: { id: string };
 let target: { id: string };
 
 function ctxFor(userId: string): Context {
-  return { db, userId, roles: ['READER'] };
+  return { workerCredential: null, db, userId, roles: ['READER'] };
 }
 
 beforeEach(async () => {

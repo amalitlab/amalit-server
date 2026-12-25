@@ -16,7 +16,7 @@ let appA: { id: string; urn: string; name: string };
 let appB: typeof appA;
 let hiddenApp: typeof appA;
 let agentId: string;
-const ctx = (appId?: string): Context => ({ db, userId: user.id, appId, roles: ['READER'] });
+const ctx = (appId?: string): Context => ({ workerCredential: null, db, userId: user.id, appId, roles: ['READER'] });
 const start = (workerRef: string, c: Context = ctx(), extra = {}) =>
   M.startSession({}, { input: { id: generateId(), tool: 'vitest', workerRef, ...extra } }, c);
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {

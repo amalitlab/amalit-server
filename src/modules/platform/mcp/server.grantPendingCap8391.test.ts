@@ -129,6 +129,8 @@ async function gql(key: string, session: string | null, i: Record<string, unknow
 }
 /** The worker arm: the bound worker session asks for itself. */
 const workerAsk = () => gql(memberKey, workerSession, input({ holderKind: 'WORKER', holderRef: w.workerId }));
+/** The worker arm for its role agent: a different holder, so it is never a #8390 twin of {@link workerAsk}. */
+const workerAskForAgent = () => gql(memberKey, workerSession, input({ holderKind: 'AGENT', holderRef: w.agentId }));
 /** The manager arm on GraphQL. */
 const managerAsk = (over: Record<string, unknown> = {}) => gql(managerKey, null, input({ appRef: w.appId, holderKind: 'WORKER', holderRef: holderWorkerId, ...over }));
 /** The manager arm on MCP. */
@@ -158,7 +160,7 @@ describe('the cap on each arm: the grant past it is refused GRANT_LIMIT_REACHED,
     const ok = await workerAsk();
     expect(ok.errors, JSON.stringify(ok.errors)).toBeUndefined();
     expect(await count()).toBe(PER_REQUESTER);
-    const r = await workerAsk();
+    const r = await workerAskForAgent();
     expect(gqlCode(r)).toBe('GRANT_LIMIT_REACHED');
     expect(r.errors[0].message).toBe(LIMIT_TEXT);
     expect(r.errors[0].message).not.toMatch(/\d/);
@@ -200,6 +202,18 @@ describe('the cap on each arm: the grant past it is refused GRANT_LIMIT_REACHED,
   });
 });
 
+describe('with #8390: a repeated ask at the cap gets its pending twin back, never the cap refusal', () => {
+  it('worker arm at 50: asking again for the same holder, action and values returns the existing grant and writes nothing', async () => {
+    await seed(PER_REQUESTER - 1, { worker: w.workerId, user: memberId });
+    const first = await workerAsk();
+    expect(first.errors, JSON.stringify(first.errors)).toBeUndefined();
+    const again = await workerAsk();
+    expect(again.errors, JSON.stringify(again.errors)).toBeUndefined();
+    expect(again.data.createGrant.id).toBe(first.data.createGrant.id);
+    expect(await count()).toBe(PER_REQUESTER);
+  });
+});
+
 describe('the App cap: 500 live pending in the App, whoever asked', () => {
   it('500 pending from other requesters refuse a worker with none of its own, with the SAME text as its own cap (no hint whose queue is full)', async () => {
     for (let i = 0; i < PER_APP / PER_REQUESTER; i += 1) {
@@ -233,13 +247,13 @@ describe('only live pending grants count; install-written ones never do', () => 
     await seed(PER_REQUESTER - 1, { worker: w.workerId, user: memberId });
     const last = await workerAsk();
     expect(last.errors).toBeUndefined();
-    expect(gqlCode(await workerAsk())).toBe('GRANT_LIMIT_REACHED');
+    expect(gqlCode(await workerAskForAgent())).toBe('GRANT_LIMIT_REACHED');
     const res = await fetch(`${base}/graphql`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${memberKey}`, 'x-hadron-session': workerSession },
       body: JSON.stringify({ query: 'mutation($r:ID!){withdrawGrant(ref:$r){id state}}', variables: { r: last.data.createGrant.id } }),
     }).then((x) => x.json() as Promise<any>);
     expect(res.data?.withdrawGrant?.state, JSON.stringify(res.errors)).toBe('WITHDRAWN');
-    const again = await workerAsk();
+    const again = await workerAskForAgent();
     expect(again.errors, JSON.stringify(again.errors)).toBeUndefined();
   });
 

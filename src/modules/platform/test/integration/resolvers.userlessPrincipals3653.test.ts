@@ -20,9 +20,9 @@ import { mintAppRun, RunLaunchDeniedError } from '../../jobs/appRuns.js';
 const SENTINEL = 'SYNTHETIC ORG BRIEFING 3653';
 const mutation = resolvers.Mutation as any;
 let ownerId: string, outsiderId: string, orgId: string, agentId: string, appId: string, otherAppId: string, systemMemoryId: string;
-const person = (userId = ownerId): Context => ({ db, userId, roles: ['READER'] });
+const person = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const appKey = (id = appId, sessionId?: string): Context =>
-  ({ db, appId: id, roles: [], ...(sessionId ? { sessionId } : {}) }) as Context;
+  ({ db, appId: id, roles: [], ...(sessionId ? { sessionId } : {}), workerCredential: null }) as Context;
 const revokeOwnerLicence = () =>
   db.agentSubscription.update({ where: { userId_agentId: { userId: ownerId, agentId } }, data: { revokedAt: new Date() } });
 const endOwnerMembership = () =>

@@ -154,7 +154,17 @@ export async function sessionCredentialAgentsReached<A extends { id: string; org
  */
 export async function sessionCredentialAgentWhere(db: OwnerDb, credentialId: string): Promise<Prisma.AgentWhereInput | null> {
   const where = await sessionCredentialAppWhere(db, credentialId);
-  if (!where) return null;
+  return where ? agentsOfAppOwnerWhere(where) : null;
+}
+
+/** The owner of a worker session credential's own App, as {@link sessionCredentialAppWhere} answers it. */
+export type CredentialAppOwnerWhere = NonNullable<Awaited<ReturnType<typeof sessionCredentialAppWhere>>>;
+
+/**
+ * hadron-internal#207: {@link sessionCredentialAgentWhere} for an owner already read: the Agents of that owner, and those
+ * installed in a live App of it.
+ */
+export function agentsOfAppOwnerWhere(where: CredentialAppOwnerWhere): Prisma.AgentWhereInput {
   return { OR: [where, { appAgents: { some: { app: { ...where, deletedAt: null, uninstalledAt: null } } } }] };
 }
 

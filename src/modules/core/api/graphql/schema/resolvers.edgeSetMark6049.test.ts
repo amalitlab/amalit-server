@@ -22,8 +22,8 @@ const M = resolvers.Mutation as any;
 const R = resolvers as any;
 let userId: string, otherId: string, orgId: string, memoryId: string, otherMemoryId: string, siblingMemoryId: string;
 let source: any, a: any, b: any, foreign: any;
-const ctx = (): Context => ({ db, userId, roles: [] });
-const otherCtx = (): Context => ({ db, userId: otherId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
+const otherCtx = (): Context => ({ workerCredential: null, db, userId: otherId, roles: [] });
 
 /** The marker as a reader of the node sees it, through the node read's own field resolver. */
 async function mark(node: { id: string }, as: () => Context = ctx): Promise<number | null> {
@@ -355,7 +355,7 @@ describe('#6049 a node read never returns a marker newer than the edges it retur
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });
-    const result = await server.executeOperation({ query, variables: { ref: source.id } }, { contextValue: { db: racing, userId, roles: [] } as Context });
+    const result = await server.executeOperation({ query, variables: { ref: source.id } }, { contextValue: { workerCredential: null, db: racing, userId, roles: [] } as Context });
     expect(result.body.kind).toBe('single');
     const single = (result.body as { singleResult: { data?: any; errors?: unknown } }).singleResult;
     expect(single.errors).toBeUndefined();

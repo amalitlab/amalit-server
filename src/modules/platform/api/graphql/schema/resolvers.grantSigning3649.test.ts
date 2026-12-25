@@ -158,7 +158,7 @@ describe('R2p: refusals before any write, typed, and one answer for unknown and 
 
   it('FORBIDDEN while impersonating, before any read, even for a grant the person could read', async () => {
     const g = await held();
-    const ctx = { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
+    const ctx = { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
     for (const [query, variables] of [[REQUEST, { g }], [WITHDRAW, { id: 'AAAAAAAAAAAAAAAAAAAAAA' }]] as const) {
       const a = await runAsActor({ workerId: w.workerId, agentId: w.agentId, userId: w.userId }, () =>
         direct.executeOperation({ query, variables }, { contextValue: ctx }));
@@ -180,7 +180,7 @@ describe('R3p: a worker may ask, never sign; an App key reads no grant and canno
 
   it('an App key gets GRANT_NOT_FOUND and records nothing', async () => {
     const g = await held();
-    const a = await direct.executeOperation({ query: REQUEST, variables: { g } }, { contextValue: { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
+    const a = await direct.executeOperation({ query: REQUEST, variables: { g } }, { contextValue: { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
     if (a.body.kind !== 'single') throw new Error('incremental');
     expect(a.body.singleResult.errors?.[0]?.extensions?.code).toBe('GRANT_NOT_FOUND');
     expect(await requestCount()).toBe(0);

@@ -58,7 +58,7 @@ const OTHER_STARTED = 'task.start.other-started' as TaskWarningCode;
 const PARENT_ENDED = 'task.start.parent-ended' as TaskWarningCode;
 const CHILDREN_ENDED = 'task.progress.children-ended' as TaskWarningCode;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asWorker = (w: { id: string }, fn: () => Promise<any>) => runAsActor({ workerId: w.id, agentId: teamAgentId }, fn);
 const codes = (c: Context) => (c.taskWarnings ?? []).map((w) => w.warning.code as string);
 const worker = (name: string, appId = app.id) =>

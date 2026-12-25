@@ -23,7 +23,7 @@ import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { signWakeProof } from '../../lib/tickers/wakeProof.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const as = (userId: string): Context => ({ db, userId, roles: [] });
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const text = (r: { content: Array<{ text: string }> }) => r.content[0].text;
 const code = (t: string) => /^\[([a-z_]+)\]/.exec(t)?.[1].toUpperCase() ?? 'NO_ERROR';
 
@@ -64,7 +64,7 @@ async function keyedConnection(userId: string) {
   const mcp = createTestableMcpServer(auth, { sessionId: `k-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
   // #3082: amalit_task_create / amalit_ack_wakes / amalit_set_worker_reports_to are disabled on MCP, so those pins call the
   // resolver with the same Context the MCP wrapper built (userId + apiKeyId, the presented session as sessionId).
-  const gql = (sessionId?: string): Context => ({ db, userId, apiKeyId: userApiKey.id, roles: ['READER'], ...(sessionId ? { sessionId } : {}) });
+  const gql = (sessionId?: string): Context => ({ db, userId, apiKeyId: userApiKey.id, roles: ['READER'], ...(sessionId ? { sessionId } : {}), workerCredential: null });
   return { mcp, gql, revoke: () => M.revokeUserApiKey(null, { id: userApiKey.id }, as(userId)) };
 }
 

@@ -19,7 +19,7 @@ let holder: { id: string };
 let other: { id: string };
 let app: { id: string };
 let worker: { id: string };
-const ctx = (userId = holder.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = holder.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function session(extra: Record<string, unknown> = {}) {
   return db.session.create({ data: {
     id: generateId(), appId: app.id, workerId: worker.id, userId: holder.id,
@@ -97,7 +97,7 @@ describe('#1036 no-reap hard expiry', () => {
   });
   it('MCP whoami reports hard expiry, not a resumable idle lapse', async () => {
     const row = await session();
-    const tool = createTestableMcpServer({ userId: holder.id, roles: ['READER'], clientId: `user:${holder.id}` });
+    const tool = createTestableMcpServer({ workerCredential: null, userId: holder.id, roles: ['READER'], clientId: `user:${holder.id}` });
     const out = await tool.callToolText('amalit_whoami', {});
     expect(out).toContain(row.id);
     expect(out).toContain('liveness: EXPIRED');

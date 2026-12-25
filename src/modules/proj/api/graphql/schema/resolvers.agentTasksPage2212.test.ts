@@ -23,8 +23,8 @@ import { ensureProjectZero } from '../../../lib/agentTasks/projectZero.js';
 import { FULL_ADMISSION_TABLES } from '../../../../../composition/api/graphql/fullAdmissionTables.js';
 
 let appId: string; let otherAppId: string; let userId: string; let outsiderId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
-const outsider = (): Context => ({ db, userId: outsiderId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const outsider = (): Context => ({ workerCredential: null, db, userId: outsiderId, roles: ['READER'] });
 type Page = { items: Array<{ id: string; title: string }>; total: number; hasMore: boolean };
 const page = (args: Record<string, unknown> = {}, context = ctx()): Promise<Page> =>
   (resolvers.Query as any).agentTasksPage(null, { appRef: appId, ...args }, context);
@@ -167,7 +167,7 @@ describe('#2212 A3 agentTasksPage', () => {
   it('the App\'s own live key reads the page; another App\'s key gets APP_NOT_FOUND like an absent App', async () => {
     await task('k1'); await task('k2');
     const mk = async (app: string) => (await db.appKey.create({ data: { id: generateId(), appId: app, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } })).id;
-    const keyCtx = (app: string, keyId: string): Context => ({ db, appId: app, appKeyId: keyId, roles: [] } as Context);
+    const keyCtx = (app: string, keyId: string): Context => ({ workerCredential: null, db, appId: app, appKeyId: keyId, roles: [] } as Context);
     const own = await page({}, keyCtx(appId, await mk(appId)));
     expect(own).toMatchObject({ total: 2, hasMore: false });
     expect(own.items.map((i) => i.title).sort()).toEqual(['k1', 'k2']);

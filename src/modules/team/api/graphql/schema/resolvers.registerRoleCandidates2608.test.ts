@@ -21,7 +21,7 @@ let teamAgentId: string;
 let teamMemoryId: string;
 
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const worker = (name: string, agentId = teamAgentId) =>
   db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name, slug: name.toLowerCase().replaceAll(' ', '-') }, select: { id: true } });
 

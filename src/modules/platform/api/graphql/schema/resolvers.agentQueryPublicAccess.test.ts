@@ -26,7 +26,7 @@ const Q = resolvers.Query as any;
 const A = resolvers.Agent as any;
 
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context =>
-  ({ db, userId, roles });
+  ({ workerCredential: null, db, userId, roles });
 
 let orgA: { id: string; urn: string };
 let orgB: { id: string; urn: string };

@@ -15,7 +15,7 @@ const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const bare = (m: { urn: string }, loc: string) => `hrn:node:${m.urn.replace(/^hrn:mem:/, '')}:${loc}`;
 const mk = (memoryId: string, loc: string, opts: { content?: string } = {}) =>
   createDbNode(db, { memoryId, loc, content: opts.content });

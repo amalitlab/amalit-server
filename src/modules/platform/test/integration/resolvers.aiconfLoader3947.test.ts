@@ -31,7 +31,7 @@ beforeEach(async () => {
   admin = await db.user.create({ data: { id: generateId(), githubId: 394_700 + Math.floor(Math.random() * 1000), githubUsername: `aiconf3947-${suffix}`, roles: ['ADMIN'] } });
 });
 
-const adminCtx = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const adminCtx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 
 /** A ctx whose db counts finds per owner model, so a pin can name the statements a wave costs. */
 function countingCtx(): { c: Context; reads: Record<string, number> } {
@@ -51,7 +51,7 @@ function countingCtx(): { c: Context; reads: Record<string, number> } {
       return ['organization', 'app', 'agent', 'hadronServer'].includes(String(p)) ? wrap(String(p), v) : v;
     },
   });
-  return { c: { db: proxied, userId: admin.id, roles: ['ADMIN'] }, reads };
+  return { c: { workerCredential: null, db: proxied, userId: admin.id, roles: ['ADMIN'] }, reads };
 }
 
 /** Three orgs, each with one App and one Agent: three distinct owners per kind. */

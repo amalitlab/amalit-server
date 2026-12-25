@@ -13,7 +13,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 
 const M = resolvers.Mutation as any;
 let org: any, user: any, agent: any, app: any, systemMemoryId: string;
-const ctx = (): Context => ({ db, roles: ['READER'], userId: user.id });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: user.id });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 
 const provenance = (): CompiledProvenance => ({
@@ -171,7 +171,7 @@ describe('#3096 client-reported chat model', () => {
     expect(await db.quotaCounter.findMany()).toEqual(beforeQuota);
     expect(await db.creditLedgerEntry.findMany()).toEqual(beforeCredit);
     const outsider = await db.user.create({ data: { githubId: 93096001, githubUsername: 'model-outsider', roles: ['READER'] } });
-    const outsiderCtx: Context = { db, userId: outsider.id, roles: ['READER'] };
+    const outsiderCtx: Context = { workerCredential: null, db, userId: outsider.id, roles: ['READER'] };
     const denied = await code(M.startChat({}, { agentRef: agent.id, appRef: app.id, llmModel: 'ADMIN' }, outsiderCtx));
     expect(denied).toBe(await code(M.startChat({}, { agentRef: agent.id, appRef: app.id }, outsiderCtx)));
     expect(denied).not.toBe('RESOLVED');
@@ -181,7 +181,7 @@ describe('#3096 client-reported chat model', () => {
     await compiled('Model={{session.llmModel}}.');
     const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await chatNodeByLocOrThrow(db, start.chatId);
-    const base = await serveChatPrompt(db, agent, app.id, null, {db,userId:user.id,roles:['ADMIN']});
+    const base = await serveChatPrompt(db, agent, app.id, null, { workerCredential: null,db,userId:user.id,roles:['ADMIN']});
     const one = { ...base, variables: { ...base.variables, 'session.llmModel': 'X', 'session.llmModel.source': 'client-reported' } };
     const two = { ...base, variables: { ...base.variables, 'session.llmModel': 'Y', 'session.llmModel.source': 'client-reported' } };
     await Promise.all([recordChatServedIfChanged(db, chat.id, agent.id, app.id, one), recordChatServedIfChanged(db, chat.id, agent.id, app.id, two)]);

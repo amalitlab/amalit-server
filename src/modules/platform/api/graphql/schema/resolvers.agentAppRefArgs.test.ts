@@ -28,8 +28,8 @@ let outsider: { id: string };
 let agent: { id: string; urn: string };
 let memory: { id: string; urn: string };
 
-const adminCtx = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
-const outsiderCtx = (): Context => ({ db, userId: outsider.id, roles: ['READER'] });
+const adminCtx = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
+const outsiderCtx = (): Context => ({ workerCredential: null, db, userId: outsider.id, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

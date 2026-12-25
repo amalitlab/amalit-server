@@ -20,7 +20,7 @@ import * as secretValues from '../../../lib/secrets/appSecrets.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let ownerId: string, appId: string, secretId: string, workerId: string;
-const ctx = (): Context => ({ db, userId: ownerId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: ownerId, roles: [] });
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
 const reveal = (clientId: string) => runAsActor({ workerId, agentId: null }, () => resolvers.Mutation.revealSecret({}, { clientId }, ctx()));
 const failure = (p: Promise<unknown>) => p.then(() => 'OK', e => e.extensions?.code ?? e.code ?? String(e));

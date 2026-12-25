@@ -85,7 +85,7 @@ describe('listMemoryAssets', () => {
 
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id },
     );
     expect(result.total).toBe(2);
@@ -107,7 +107,7 @@ describe('listMemoryAssets', () => {
     });
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memoryRow.urn },
     );
     expect(result.total).toBe(2);
@@ -124,7 +124,7 @@ describe('listMemoryAssets', () => {
     });
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: `urn:memory:${memoryRow.urn}` },
     );
     expect(result.total).toBe(1);
@@ -139,7 +139,7 @@ describe('listMemoryAssets', () => {
     }
     const page1 = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, count: 2 },
     );
     expect(page1.total).toBe(5);
@@ -148,7 +148,7 @@ describe('listMemoryAssets', () => {
 
     const page2 = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, skip: 4, count: 2 },
     );
     expect(page2.assets).toHaveLength(1);
@@ -161,7 +161,7 @@ describe('listMemoryAssets', () => {
 
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, mimeType: 'image/png' },
     );
     expect(result.total).toBe(1);
@@ -174,14 +174,14 @@ describe('listMemoryAssets', () => {
 
     const defaultResult = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id },
     );
     expect(defaultResult.total).toBe(1);
 
     const includeDeleted = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, includeDeleted: true },
     );
     expect(includeDeleted.total).toBe(2);
@@ -191,7 +191,7 @@ describe('listMemoryAssets', () => {
     await expect(
       listMemoryAssets(
         db,
-        { userId: user.id },
+        { workerCredential: null, userId: user.id },
         { memoryId: 'no-such-memory' },
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
@@ -206,7 +206,7 @@ describe('listMemoryAssets', () => {
     await expect(
       listMemoryAssets(
         db,
-        { userId: otherUser.id },
+        { workerCredential: null, userId: otherUser.id },
         { memoryId: memory.id },
       ),
     ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'memory not found' });
@@ -224,7 +224,7 @@ describe('listMemoryAssets', () => {
 
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id },
     );
     expect(result.total).toBe(2);
@@ -240,7 +240,7 @@ describe('listMemoryAssets', () => {
 
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, mine: true },
     );
     expect(result.total).toBe(1);
@@ -265,7 +265,7 @@ describe('listMemoryAssets', () => {
 
     const result = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id },
     );
     expect(result.total).toBe(1);
@@ -274,7 +274,7 @@ describe('listMemoryAssets', () => {
     // ...but `mine` still excludes them — NULL is not the caller.
     const mine = await listMemoryAssets(
       db,
-      { userId: user.id },
+      { workerCredential: null, userId: user.id },
       { memoryId: memory.id, mine: true },
     );
     expect(mine.total).toBe(0);

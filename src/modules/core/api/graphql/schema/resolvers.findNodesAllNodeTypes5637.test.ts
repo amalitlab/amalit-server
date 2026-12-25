@@ -32,7 +32,7 @@ const stub: EmbeddingClient = {
   },
 };
 
-const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-5637' });
+const admin = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: 'admin-5637' });
 const Q = resolvers.Query as any;
 const findNodes = (args: Record<string, unknown>, ctx: Context = admin()) => Q.findNodes(null, args, ctx);
 const locs = (res: any) => res.hits.map((h: any) => h.node.loc).sort();

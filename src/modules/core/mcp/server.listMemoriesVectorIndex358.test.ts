@@ -32,7 +32,7 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const list = (who: string) => createTestableMcpServer({ userId: users[who], roles: ['READER'] }).callToolText('amalit_list_memories', {});
+const list = (who: string) => createTestableMcpServer({ workerCredential: null, userId: users[who], roles: ['READER'] }).callToolText('amalit_list_memories', {});
 
 describe('#358 amalit_list_memories vector index line', () => {
   it('a manager sees the counts, and never the error text', async () => {
@@ -65,7 +65,7 @@ describe('#358 amalit_list_memories vector index line', () => {
       data: Array.from({ length: 51 }, (_, i) => ({ id: generateId(), urn: `w358b.example:m${String(i).padStart(2, '0')}`, name: `m${i}`, class: 'knowledge', organizationId: second.id, visibility: 'ORGANIZATION', vectorIndexEnabled: true })) as never,
     });
     const raw = vi.spyOn(db, '$queryRaw');
-    const text = await createTestableMcpServer({ userId: both.id, roles: ['READER'] }).callToolText('amalit_list_memories', {});
+    const text = await createTestableMcpServer({ workerCredential: null, userId: both.id, roles: ['READER'] }).callToolText('amalit_list_memories', {});
     expect((text.match(/Vector index: 0 indexed, 0 waiting, 0 failed/g) ?? []).length).toBe(51);
     // the 51 are one batch of 50 and one of 1; the memory the user only writes ('w358.example:km') has no line.
     expect(raw.mock.calls.filter((c) => JSON.stringify(c).includes('node_embeddings'))).toHaveLength(2);

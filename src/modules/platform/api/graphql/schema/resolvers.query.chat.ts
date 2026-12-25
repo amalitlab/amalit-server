@@ -440,7 +440,7 @@ async function toChatMessages(ctx: Context, memoryId: string, rows: ChatTranscri
  */
 async function transcriptHasMore(
   tx: Prisma.TransactionClient,
-  window: Prisma.NodeWhereInput,
+  cursorWhere: Prisma.NodeWhereInput,
   page: ChatTranscriptRow[],
   extra: ChatTranscriptRow | undefined,
   take: number,
@@ -449,7 +449,7 @@ async function transcriptHasMore(
   const lowest = page.at(-1)?.seq;
   if (lowest == null || extra === undefined) return false;
   if (extra.seq == null || extra.seq < lowest) return true;
-  const below = await tx.node.findFirst({ where: { AND: [window, beforeSeqWhere(lowest)] }, select: { id: true } });
+  const below = await tx.node.findFirst({ where: { AND: [cursorWhere, beforeSeqWhere(lowest)] }, select: { id: true } });
   return below !== null;
 }
 
@@ -530,12 +530,12 @@ export const chatQueries = {
       const take = pageTake(limit);
       const memoryId = await chatTranscriptHost(ctx, chatId);
       const chat = chatMessagesWhere(memoryId, chatId);
-      const window = { ...chat, ...beforeSeqWhere(beforeSeq) };
+      const cursorWhere = { ...chat, ...beforeSeqWhere(beforeSeq) };
       const { total, rows, hasMore } = await ctx.db.$transaction(async (tx) => {
         const total = await tx.node.count({ where: chat });
-        const read = await tx.node.findMany({ where: window, orderBy: CHAT_TRANSCRIPT_ORDER, take: take + 1, select: CHAT_TRANSCRIPT_SELECT });
+        const read = await tx.node.findMany({ where: cursorWhere, orderBy: CHAT_TRANSCRIPT_ORDER, take: take + 1, select: CHAT_TRANSCRIPT_SELECT });
         const rows = read.slice(0, take);
-        return { total, rows, hasMore: await transcriptHasMore(tx, window, rows, read[take], take) };
+        return { total, rows, hasMore: await transcriptHasMore(tx, cursorWhere, rows, read[take], take) };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
       return { items: await toChatMessages(ctx, memoryId, rows), total, hasMore };
     },

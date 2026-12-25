@@ -35,7 +35,7 @@ afterAll(async () => {
   await closeServerIfStarted(httpServer);
 });
 let userId: string, foreignOrgId: string, memoryId: string, memoryUrn: string, foreignMemoryId: string, foreignMemoryUrn: string;
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 const fields = `kind position text targetUrn pinnedRevision newerRevision overriddenNodeLoc workerField`;
 const pageSelection = `items { ${fields} } total nextCursor`;
 const M = resolvers.Mutation as any;
@@ -210,7 +210,7 @@ describe('#2048 S11a scope and audience', () => {
     const row = { id: prompt.id, memoryId, content: prompt.content, role: 'boot-prompt', nodeType: null };
     const reader = await db.user.create({ data: { handle: 'lint2048-foreign-manager', roles: [] } });
     await db.orgMember.create({ data: { organizationId: foreignOrgId, userId: reader.id, role: 'ADMIN' } });
-    const asReader = await lintSourceWarnings({ db, userId: reader.id, roles: [] }, row);
+    const asReader = await lintSourceWarnings({ workerCredential: null, db, userId: reader.id, roles: [] }, row);
     expect(asReader).toEqual([expect.objectContaining({ kind: 'RETIRED_TARGET', targetUrn: `hrn:node:${foreignMemoryUrn}:policy` })]);
     const asOutsider = await lintSourceWarnings(ctx(), row);
     expect(asOutsider).toEqual([expect.objectContaining({ kind: 'BROKEN_INCLUDE', targetUrn: null })]);
@@ -233,8 +233,8 @@ describe('#2048 S11a source-content read gate on the id-based projection', () =>
     await target();
     const prompt = await source('{{> part signed}}');
     const outsider = await db.user.create({ data: { handle: 'lint2048-outsider', roles: [] } });
-    expect(await lintWarningPageForNodeId({ db, userId: outsider.id, roles: [] }, prompt.id)).toBeNull();
-    expect(await lintWarningPageForNodeId({ db, userId: outsider.id, roles: [] }, { memoryId, loc: 'prompt' })).toBeNull();
+    expect(await lintWarningPageForNodeId({ workerCredential: null, db, userId: outsider.id, roles: [] }, prompt.id)).toBeNull();
+    expect(await lintWarningPageForNodeId({ workerCredential: null, db, userId: outsider.id, roles: [] }, { memoryId, loc: 'prompt' })).toBeNull();
     expect(await lintWarningPageForNodeId(ctx(), prompt.id)).toMatchObject({ total: 1 });
   });
 });

@@ -208,7 +208,7 @@ export async function sessionScopedMemoryIds(
  * that NAMES a session, not for a read gate, whose refusal must stay the unknown-memory answer (D4).
  */
 async function liveBinding(db: DbClient, appId: string, sessionId: string): Promise<boolean> {
-  return (await loadSessionBinding(db, { appId }, sessionId)).binding !== null;
+  return (await loadSessionBinding(db, { workerCredential: null, appId }, sessionId)).binding !== null;
 }
 
 /**

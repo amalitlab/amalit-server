@@ -34,7 +34,7 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId, agentId: agent.id } });
   const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: agent.id, name: 'Clock', slug: 'clock' } });
   workerId = worker.id;
-  ctx = { db, userId, roles: ['ADMIN'] };
+  ctx = { workerCredential: null, db, userId, roles: ['ADMIN'] };
 });
 
 // A textless v3 wake keeps its identity across a fresh issue after the floor (#2072).

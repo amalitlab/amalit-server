@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const M = resolvers.Mutation as any;
 let userId: string, orgId: string, memoryId: string, a: any, b: any, c: any;
 const cNode = { get id() { return c.id as string; } };
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const file = (rel: string) => readFileSync(new URL(`../../../prisma/${rel}`, import.meta.url), 'utf8');
 
 beforeEach(async () => {
@@ -147,7 +147,7 @@ describe('#6834 item 2: label-less types that derive one loc keep refusing, and 
   });
 
   it('MCP amalit_create_edge answers [edge_loc_conflict] with the same guidance and keeps the first edge', async () => {
-    const client = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+    const client = createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
     expect(await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has space' })).toMatch(/^Edge /);
     const refused = await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has-space' });
     expect(refused).toContain('[edge_loc_conflict]');

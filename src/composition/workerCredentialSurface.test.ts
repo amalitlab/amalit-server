@@ -113,7 +113,7 @@ describe('#1880 S3: the closed table', () => {
   });
 
   it('leaves every other caller alone', () => {
-    expect(workerCredentialToolRefusal({}, 'amalit_start_session', {})).toBeNull();
+    expect(workerCredentialToolRefusal({ workerCredential: null }, 'amalit_start_session', {})).toBeNull();
   });
 
   it('keeps `required` to the rule\'s own argument, never MCP\'s session (#7701 item 5, F7)', () => {

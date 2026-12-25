@@ -23,7 +23,7 @@ let app: { id: string };
 let user: { id: string };
 let agent: { id: string };
 let liam: { id: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 
 beforeEach(async () => {
   await cleanDb(db);

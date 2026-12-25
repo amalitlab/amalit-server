@@ -55,7 +55,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'ext-org', urn: 'ext-org' } });
   const admin = await db.user.create({ data: { githubId: 16001, githubUsername: 'ext-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-  ctx = { db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` };
+  ctx = { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id, clientId: `user:${admin.id}` };
   memoryId = (await resolvers.Mutation.createMemory({}, { orgRef: org.id, name: 'extmem' }, ctx)).id;
 });
 

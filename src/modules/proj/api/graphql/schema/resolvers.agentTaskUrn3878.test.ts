@@ -47,8 +47,8 @@ let appY: { id: string; urn: string };
 let keyX: { id: string };
 let keyY: { id: string };
 
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
-const keyCtx = (app: { id: string }, key: { id: string }): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
+const keyCtx = (app: { id: string }, key: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] });
 const user = (githubId: number) => db.user.create({ data: { id: generateId(), githubId, githubUsername: `u${githubId}-${generateId().slice(0, 6)}`, roles: ['READER'] }, select: { id: true } });
 const urnOf = (t: any, c: Context = as(alice)) => T.urn!(t, {}, c) as Promise<string | null>;
 const resolve = (urn: string, c: Context) => Q.resolveUrn({}, { urn }, c);
@@ -113,7 +113,7 @@ describe('#3878 AgentTask.urn: computed, all lower case', () => {
   it('a stored App urn that cannot compose a fixed-arity URN gives null, not a wrong address', async () => {
     const { nested } = await seed();
     await db.app.update({ where: { id: appX.id }, data: { urn: 'nocolon' } });
-    expect(await T.urn!(nested, {}, { db, userId: alice.id, roles: ['READER'] })).toBeNull();
+    expect(await T.urn!(nested, {}, { workerCredential: null, db, userId: alice.id, roles: ['READER'] })).toBeNull();
   });
 });
 
@@ -146,7 +146,7 @@ describe('#3878 resolveUrn agenttask arm', () => {
     // The run arm's team-read decision (cor:agt:050:23) is the real gate's: a RUNNING scheduled run of the App, whose
     // automation holds the team snapshot grant or has had it revoked. The pin compares the arm with Query.agentTask.
     const run = await seedScheduledRun(db, { id: appX.id, organizationId: org.id });
-    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] };
+    const runCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [true, false]) {
       await (granted ? grantTeamSnapshot : revokeTeamSnapshot)(db, run, alice.id);
       const direct = await Q.agentTask({}, { ref: nested.id }, runCtx);
@@ -162,7 +162,7 @@ describe('#3878 resolveUrn agenttask arm', () => {
     await revokeTeamSnapshot(db, run, alice.id);
     const other = await seedScheduledRun(db, { id: appX.id, organizationId: org.id });
     await grantTeamSnapshot(db, other, alice.id);
-    const otherCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: `run:${other.runId}`, roles: [] };
+    const otherCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: org.id, clientId: `run:${other.runId}`, roles: [] };
     expect((await Q.agentTask({}, { ref: nested.id }, runCtx))?.id ?? null, "S6: another automation's grant, direct").toBeNull();
     expect((await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx))?.id ?? null, "S6: another automation's grant, by URN").toBeNull();
     // The other automation's grant is live: its own run reads the App's task (S5), so the refusals above are the gate's.

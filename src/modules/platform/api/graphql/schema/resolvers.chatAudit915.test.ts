@@ -14,9 +14,9 @@ const M = resolvers.Mutation;
 let orgId: string, appId: string;
 let alice: { id: string }, bob: { id: string }, outsider: { id: string };
 let actors: { workerId: string; agentId: string }[];
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 // Existing internal no-user branch: privileged App/system context, not a new public App-key entitlement.
-const systemCtx = (): Context => ({ db, appId, roles: ['ADMIN'] });
+const systemCtx = (): Context => ({ workerCredential: null, db, appId, roles: ['ADMIN'] });
 
 beforeEach(async () => {
   await cleanDb(db);

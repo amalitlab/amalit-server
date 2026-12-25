@@ -139,7 +139,7 @@ describe('#3278 userless run item admission', () => {
     expect(await rejection(amalitReadNode.execute({ ...f.tool, run: backedRun, principal: onBehalf }, { urn: urn(f.read) }))).toMatchObject({ message: expect.stringContaining('not readable') });
   });
   it('CONTROL: bare App keys still refuse non-PUBLIC items and retain PUBLIC read-only', async () => {
-    const key = { appId: f.app.id, roles: [], clientId: 'app-key' };
+    const key = { workerCredential: null, appId: f.app.id, roles: [], clientId: 'app-key' };
     expect(await canReadMemory(db, key, f.read.id)).toBe(false);
     expect(await canReadMemory(db, key, f.write.id)).toBe(false);
     expect(await canReadMemory(db, key, f.publicMemory.id)).toBe(true);

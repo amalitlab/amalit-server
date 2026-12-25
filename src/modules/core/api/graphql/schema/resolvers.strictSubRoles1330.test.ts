@@ -18,7 +18,7 @@ import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 
 let admin: { id: string };
 let memoryId: string;
-const ctx = (): Context => ({ db, roles: [], userId: admin.id }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, roles: [], userId: admin.id }) as Context;
 
 beforeEach(async () => {
   await cleanDb(db);

@@ -21,7 +21,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
 let orgId: string, memoryId: string;
 let users: string[];
-const ctx = (id: string): Context => ({ db, userId: id, roles: [] });
+const ctx = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: [] });
 const author = () => users[0]!;
 const mk = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: `m3541 ${loc}`, content: 'sparsemark3541', ...extra } });

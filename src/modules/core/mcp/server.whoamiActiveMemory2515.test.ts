@@ -15,7 +15,7 @@ let other: { id: string };
 let memA: { id: string; urn: string; name: string };
 let memB: { id: string; urn: string; name: string };
 
-const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const auth = (userId: string): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 async function privateMem(userId: string, slug: string, name: string) {
   const org = await db.organization.create({ data: { id: generateId(), urn: `wam-${slug}`, name: `Org ${slug}` } });
@@ -100,7 +100,7 @@ describe('#2515 — amalit_whoami active memory report', () => {
   });
 
   it('leaves the refusals alone: no report on impersonation or unauthenticated', async () => {
-    const out = await createTestableMcpServer({ roles: [], clientId: 'anon' } as AuthContext).callToolText('amalit_whoami', {});
+    const out = await createTestableMcpServer({ workerCredential: null, roles: [], clientId: 'anon' } as AuthContext).callToolText('amalit_whoami', {});
     expect(out).not.toContain('active memory:');
   });
 

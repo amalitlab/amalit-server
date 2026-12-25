@@ -217,7 +217,41 @@ function declaredParameters(parameters: unknown): Array<{ name: string; type: st
  * refused call leaves no row. The caller holds the authority anchors (see the module comment).
  */
 export async function createPendingGrant(tx: Prisma.TransactionClient, args: CreateGrantArgs): Promise<string> {
+  return (await writePendingGrant(tx, args, false)).id;
+}
+
+/**
+ * #8390 (cor:acl:140:01, QAAN = A): ask for a pending grant, at most ONE per (App, holder, action, values). The same judgement and
+ * refusals as {@link createPendingGrant}, all before any write; then, under a lock the install path shares, a pending twin (not signed,
+ * not revoked or withdrawn, holder not departed, not past its expiry) is returned with `existing: true` and NOTHING is written. The caller
+ * projects the id under its OWN read gate. The twin path writes nothing at all (no row, and createGrant records no event), so a caller
+ * that gets `existing: true` has no creation side effect to skip. The terms of the second ask (dates, count, reason) are not compared: the ruled key is
+ * holder, action and values. Secret read-client issuance keeps {@link createPendingGrant}: each client owns its grant.
+ */
+export async function askPendingGrant(tx: Prisma.TransactionClient, args: CreateGrantArgs): Promise<{ id: string; existing: boolean }> {
+  return writePendingGrant(tx, args, true);
+}
+
+/** The pending twin of a grant ask, judged the way the install path judges it (installRequests.ts) and the lifecycle reads `pending` (cor:acl:140:03). */
+async function findPendingTwin(tx: Prisma.TransactionClient, appId: string, holder: { kind: GrantHolderKind; id: string }, action: string, values: unknown): Promise<string | null> {
+  const column = holder.kind === 'user' ? Prisma.sql`user_id` : holder.kind === 'agent' ? Prisma.sql`agent_id` : holder.kind === 'worker' ? Prisma.sql`worker_id` : Prisma.sql`grantee_app_id`;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT id FROM grants WHERE app_id = ${appId} AND ${column} = ${holder.id} AND action = ${action}
+      AND action_values = ${JSON.stringify(values)}::jsonb
+      AND activated_at IS NULL AND revoked_at IS NULL AND holder_departed_at IS NULL
+      AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
+    ORDER BY created_at, id LIMIT 1`);
+  return rows[0]?.id ?? null;
+}
+
+async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrantArgs, reuse: boolean): Promise<{ id: string; existing: boolean }> {
   const { appId, requester, holder } = args;
+  // One ask per (App, holder) at a time, after the caller's authority anchors and before this writer's own row locks, so two concurrent asks cannot both find no twin. An agent holder takes the
+  // install path's own key, so an ask and an install of the same agent serialize too.
+  if (reuse) {
+    const key = holder.kind === 'agent' ? `grant-request-install:${appId}:${holder.id}` : `grant-ask:${appId}:${holder.kind}:${holder.id}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+  }
 
   // A run asks (#3753): the run row, locked FOR SHARE after the caller's anchors, must be RUNNING in this App and name this agent, so a run
   // that finished first is seen here and one that finishes next waits for this transaction. No person or worker is read or credited.
@@ -472,8 +506,14 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     throw new GrantCreateRefusal('GRANT_TERMS_INVALID', 'MAX_USES_OUTSIDE_ACTION_LIMIT');
   }
 
-  // #8391: the cap, judged LAST, after every other refusal and immediately before the insert (the first write), so a refused ask writes
-  // nothing. An install's ask (an agent requester) is neither counted nor refused.
+  // #8390: a pending twin is returned FIRST and nothing is written, so a repeated ask at the cap gets its existing grant back and never
+  // GRANT_LIMIT_REACHED (merge order agreed with #8390, team chat #204324).
+  if (reuse) {
+    const twin = await findPendingTwin(tx, appId, holder, action.name, values);
+    if (twin) return { id: twin, existing: true };
+  }
+  // #8391: the cap, judged LAST, after every other refusal and the twin lookup, immediately before the insert (the first write), so a
+  // refused ask writes nothing. An install's ask (an agent requester) is neither counted nor refused.
   if (!agentAsker && (await pendingCapReached(tx, appId, person ?? run!, holder))) throw new GrantCreateRefusal('GRANT_LIMIT_REACHED');
 
   const id = generateId();
@@ -491,7 +531,7 @@ export async function createPendingGrant(tx: Prisma.TransactionClient, args: Cre
     VALUES (${id}, ${appId}, ${userId}, ${agentId}, ${workerId}, ${granteeAppId}, ${asker.userId}, ${asker.workerId}, ${asker.sessionId}, ${asker.runId}, ${asker.agentId},
             ${action.name}, ${JSON.stringify(values)}::jsonb, ${startsAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${expiresAt?.toISOString() ?? null}::timestamptz AT TIME ZONE 'UTC', ${maxUses}, ${args.reason},
             (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`;
-  return id;
+  return { id, existing: false };
 }
 
 /**

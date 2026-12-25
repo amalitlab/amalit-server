@@ -180,7 +180,7 @@ async function mcp(c: Case, loc: string): Promise<unknown> {
   if (c.skill !== undefined) params.skill = c.skill;
   const u = users[c.who ?? 'admin'];
   const before = await totals();
-  const text = await createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('amalit_create_task', params);
+  const text = await createTestableMcpServer({ workerCredential: null, userId: u.id, roles: [], clientId: `user:${u.id}` }).callToolText('amalit_create_task', params);
   // The tool answers in text either way: it wrote when the counts moved (a node already at the loc is not its write).
   const after = await totals();
   if (after.nodes !== before.nodes || after.edges !== before.edges) return { wrote: await written(mem.id, loc) };

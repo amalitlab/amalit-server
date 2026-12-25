@@ -12,7 +12,7 @@ let orgId: string;
 let src: { id: string; urn: string };
 let dst: { id: string; urn: string };
 
-const as = (): Context => ({ db, userId: admin.id, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const node = (memoryId: string, loc: string) => db.node.create({

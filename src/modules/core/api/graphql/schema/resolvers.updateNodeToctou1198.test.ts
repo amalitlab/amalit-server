@@ -86,7 +86,7 @@ let orgId: string;
 let memoryId: string;
 let adminId: string;
 
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` });
 
 async function seed(loc: string, name = 'before') {
   return resolvers.Mutation.createNode({}, { input: { memoryRef: memoryId, loc, name } as never }, ctx());

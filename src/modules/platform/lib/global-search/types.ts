@@ -7,6 +7,8 @@
  * `SearchPrincipal` with its own access gate, then hands it to `globalSearch`.
  */
 
+import type { CredentialAppOwnerWhere } from '../auth/sessionCredentialReach.js';
+
 /** Entity types v1 global search can return. */
 export const ALL_ENTITY_TYPES = [
   'organization',
@@ -131,6 +133,13 @@ export interface SearchPrincipal {
    * enter it, whatever their number. Unset ⇒ no narrowing (a platform admin); `{ id: { in: [] } }` ⇒ nothing.
    */
   taskAppScope?: Record<string, unknown>;
+  /**
+   * hadron-internal#207 (cor:dmo:050:12): set for a worker session's credential, the owner of its own App (an organization,
+   * or a person with no organization), as `sessionCredentialAppWhere` answers it. Every kind then keeps only what belongs
+   * to that owner, AND-ed onto its own scope so it only narrows (`entities.ts` says how, kind by kind). `null`: a
+   * credential that reaches no owner, which finds nothing. Unset ⇒ not a credential; nothing changes.
+   */
+  credentialOwner?: CredentialAppOwnerWhere | null;
 }
 
 /** Keep only valid `SearchEntityType` values (defensive: MCP bypasses zod). */

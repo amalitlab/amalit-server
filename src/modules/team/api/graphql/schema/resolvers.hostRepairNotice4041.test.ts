@@ -30,7 +30,7 @@ let key: { id: string };
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000);
 const send = (reports: unknown[]) =>
-  M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
+  M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
 const dark = (worker: string, extra: Record<string, unknown> = {}) => ({
   worker, status: 'dark', prompt: 'unknown', reason: 'bare_shell', lastTurnAt: null, checkedAt: ago(1), ...extra,
 });
@@ -61,7 +61,7 @@ beforeEach(async () => {
   await M.registerHost(
     {},
     { input: { appRef: app.id, label: 'Orca One', pollIntervalSeconds: 60, workers: [lead, kit, solo].map((x) => ({ worker: x.id, family: 'claude' })) } },
-    { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context,
+    { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context,
   );
 });
 

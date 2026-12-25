@@ -26,8 +26,8 @@ let outsider: { id: string };
 let app: { id: string; urn: string };
 let otherApp: { id: string };
 let keyId: string;
-const user = (): Context => ({ db, userId: member.id, roles: ['READER'] });
-const key = (): Context => ({ db, appId: app.id, appKeyId: keyId, roles: [] });
+const user = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
+const key = (): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: keyId, roles: [] });
 type Row = { id: string; createdAt: Date };
 const ids = (rows: Row[]) => rows.map((r) => r.id);
 

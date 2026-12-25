@@ -98,7 +98,7 @@ async function setupFixture(): Promise<Fixture> {
 }
 
 function adminCtx(userId: string): Context {
-  return { db, roles: ['ADMIN'], userId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId };
 }
 
 // ─────────────────────────────────────────────────────────────────────────

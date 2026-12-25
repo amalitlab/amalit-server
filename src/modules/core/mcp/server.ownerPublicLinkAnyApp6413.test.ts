@@ -61,8 +61,8 @@ const auditCount = (id: string) => db.assetPublicLinkAudit.count({ where: { asse
 
 /** The two ways the owner calls as themselves, with App B selected. */
 const OWNER_CREDENTIALS = {
-  'sign-in': (): AuthContext => ({ userId: owner.id, appId: appB.id, signInCredential: true, roles: ['READER'], clientId: `user:${owner.id}` }),
-  'user key': (): AuthContext => ({ userId: owner.id, appId: appB.id, apiKeyId: ownerKeyId, roles: ['READER'], clientId: `user:${owner.id}` }),
+  'sign-in': (): AuthContext => ({ workerCredential: null, userId: owner.id, appId: appB.id, signInCredential: true, roles: ['READER'], clientId: `user:${owner.id}` }),
+  'user key': (): AuthContext => ({ workerCredential: null, userId: owner.id, appId: appB.id, apiKeyId: ownerKeyId, roles: ['READER'], clientId: `user:${owner.id}` }),
 } as const;
 
 const viaMcp = (auth: AuthContext, asset: string, enabled: boolean) =>
@@ -102,13 +102,13 @@ describe.each(['personal', 'private'] as const)('#6413: the owner\'s %s asset in
 
   // Every other caller keeps today's answer. Each starts from the state its switch would change, so a pass would show.
   const STILL_REFUSED: Array<[string, () => AuthContext]> = [
-    ['another user (sign-in)', () => ({ userId: other.id, appId: appB.id, signInCredential: true, roles: ['READER'], clientId: `user:${other.id}` })],
+    ['another user (sign-in)', () => ({ workerCredential: null, userId: other.id, appId: appB.id, signInCredential: true, roles: ['READER'], clientId: `user:${other.id}` })],
     ['an impersonation of the owner', () => ({ ...OWNER_CREDENTIALS['sign-in'](), impersonation: { sessionId: generateId(), actorUserId: other.id, orgId: org.id, expiresAt: new Date(Date.now() + 3_600_000) } })],
     ['a bound worker session on App B', () => ({ ...OWNER_CREDENTIALS['user key'](), sessionId: generateId() })],
     ['a per-request bound session on App B', () => ({ ...OWNER_CREDENTIALS['user key'](), requestSession: { sessionId: generateId(), refused: false } })],
     ['a refused session binding on App B', () => ({ ...OWNER_CREDENTIALS['user key'](), sessionBindingRefused: true })],
-    ['a pure App key of App B', () => ({ appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` })],
-    ['an App key of App B carrying the owner', () => ({ userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` })],
+    ['a pure App key of App B', () => ({ workerCredential: null, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` })],
+    ['an App key of App B carrying the owner', () => ({ workerCredential: null, userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` })],
     ['a run of App B for the owner', () => runAuthContext({ id: generateId(), appId: appB.id, userId: owner.id, organizationId: org.id })],
   ];
 

@@ -98,7 +98,7 @@ describe('#3921 a materialised set for every caller class', () => {
   });
 
   it('a userless, App-less context gets a bounded list, not read-all (#3705)', async () => {
-    const ids = await getAccessibleMemoryIds({ db, roles: [] } as Context);
+    const ids = await getAccessibleMemoryIds({ workerCredential: null, db, roles: [] } as Context);
     expect(Array.isArray(ids)).toBe(true);
     expect(ids).not.toContain(othersPersonal);
   });
