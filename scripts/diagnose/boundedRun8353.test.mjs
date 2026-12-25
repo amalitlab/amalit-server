@@ -4,6 +4,8 @@
 // pipes, keeps the call (and the whole vitest shard) waiting. Two pins:
 //  1. the helper itself: a child that ignores TERM and a grandchild that holds its output are gone at the cap;
 //  2. no diagnose test calls child_process.spawnSync directly (the files the issue names, and any later one).
+// The scan in 2 names `spawnSync` only: `execSync`, `execFileSync`, `exec` and `spawn` are not scanned (#8480; snapshot2675.test.mjs
+// uses an execFileSync, which is its own conversion).
 import { test, expect, vi } from 'vitest';
 import { readdirSync, readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -41,6 +43,64 @@ test('a run that hit the cap, or could not start, throws instead of reading as a
 test('a runner that dies before the command finishes throws, it is not an ordinary exit', () => {
   // The output files cannot be created in a directory that is not there: the runner crashes before it starts the command.
   expect(() => boundedRun('true', [], { dir: '/nonexistent/bounded8353' })).toThrow(/runner died before the command finished/);
+});
+
+// #8480: the runner's crash reason keeps the END of its stderr (the Error line), not the Node source preamble at the start.
+test('a runner that dies says why: the reason is in the message, not cut off after the preamble', () => {
+  // Both ends mention ENOENT on some hosts, so the token that pins the END is Node's own last line of a crash, `Node.js v<version>`.
+  expect(() => boundedRun('true', [], { dir: '/nonexistent/bounded8480' })).toThrow(/ENOENT[\s\S]*Node\.js v\d/);
+});
+
+// #8480: a run that is stopped says by what. All three read `timedOut: true`; none is an ordinary exit.
+test('the cap is reported as reason "cap"', () => {
+  const r = boundedSpawnSync('bash', ['-c', 'sleep 30'], { timeout: 500, allowTimeout: true });
+  expect(r).toMatchObject({ timedOut: true, reason: 'cap' });
+});
+
+test('the outer backstop is reported as the backstop, not as a failure to start', () => {
+  // The cap is far off and the backstop is brought forward below it, so spawnSync's own timeout fires first.
+  const t0 = Date.now();
+  const r = boundedSpawnSync('bash', ['-c', 'sleep 30'], { timeout: 20_000, backstopSlackMs: -19_000, allowTimeout: true });
+  expect(r).toMatchObject({ timedOut: true, reason: 'backstop' });
+  expect(Date.now() - t0).toBeLessThan(10_000);
+  expect(() => boundedSpawnSync('bash', ['-c', 'sleep 30'], { timeout: 20_000, backstopSlackMs: -19_000 })).toThrow(/outer backstop/);
+});
+
+test('a runner stopped from outside with TERM is reported as killed, and its group goes with it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bounded8480t-'));
+  try {
+    const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; kill -TERM $PPID; sleep 30`], { timeout: 20_000, allowTimeout: true });
+    expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
+    const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(alive(), `background child ${pid} outlived the TERM to its runner`).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  expect(() => boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000 })).toThrow(/killed from outside \(SIGTERM\)/);
+});
+
+test('a runner killed from outside with KILL is reported as killed (its group is not taken down: a header limit)', () => {
+  // $PPID is the runner. The sleep outlives it for a moment and ends on its own.
+  const r = boundedSpawnSync('bash', ['-c', 'kill -KILL $PPID; sleep 2'], { timeout: 20_000, allowTimeout: true });
+  expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGKILL' });
+});
+
+// #8480: pins what the header says. A command killed by a signal is status 128 and signal null.
+test('a command killed by a signal reads as status 128 with signal null', () => {
+  expect(boundedSpawnSync('bash', ['-c', 'kill -KILL $$'])).toMatchObject({ status: 128, signal: null, timedOut: false, reason: null });
+});
+
+// #8480: the group is killed again when the command exits, so nothing it started is left (the header's claim, which had no test).
+test('a background child of a command that exits normally is gone when the run returns', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bounded8480-'));
+  try {
+    const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; exit 0`]);
+    expect(r).toMatchObject({ status: 0, timedOut: false });
+    const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(alive(), `background child ${pid} outlived the command`).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a command that finishes returns its status and both streams, as spawnSync does', () => {

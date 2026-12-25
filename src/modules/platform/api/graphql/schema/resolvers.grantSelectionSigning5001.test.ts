@@ -7,7 +7,7 @@
 import { ApolloServer } from '@apollo/server';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -177,7 +177,7 @@ describe('P15 (race): the reach is judged again under the transaction\'s anchors
     await blocker.connect();
     try {
       await blocker.query('BEGIN');
-      const pid = (await blocker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+      const pid = await backendPid(blocker);
       await blocker.query('SELECT id FROM apps WHERE id = $1 FOR UPDATE', [w.appId]);
       const call = asWorker(REQUEST, { g: [a, b] });
       await waitForLockWaitersBlockedBy(db, pid, 1);

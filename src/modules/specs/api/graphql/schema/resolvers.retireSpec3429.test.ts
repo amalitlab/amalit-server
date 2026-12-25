@@ -8,7 +8,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
 import { generateDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
@@ -356,14 +356,14 @@ describe('#3429 authoring (acceptance 4)', () => {
 async function holding(work: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void>) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let ready!: () => void;
-  const readyP = new Promise<void>((r) => { ready = r; });
-  let pid = 0;
+  let ready!: (pid: number) => void;
+  const readyP = new Promise<number>((r) => { ready = r; });
   const tx = db.$transaction(async (t) => {
-    [{ pid }] = await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-    await work(t); ready(); await gate;
+    const holderPid = await backendPid(t);
+    await work(t); ready(holderPid); await gate;
   }, { timeout: 30_000 });
-  await readyP;
+  // A `work` that throws ends the transaction before `ready`: surface that instead of waiting for a barrier that never opens.
+  const pid = await Promise.race([readyP, tx.then(() => { throw new Error('holding: the transaction ended before it held its locks'); })]);
   return { release, done: tx, blocks: () => waitForLockWaitersBlockedBy(db, pid) };
 }
 const stillPending = async (p: Promise<unknown>, ms = 400) => {

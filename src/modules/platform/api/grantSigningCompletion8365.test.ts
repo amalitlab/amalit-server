@@ -19,7 +19,7 @@ import { resolvers, type Context as GqlContext } from '../../../composition/api/
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
-import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
+import { lockWaitersBehind, backendPid } from '../../../shared/test/lockWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
@@ -148,7 +148,7 @@ async function blocker(): Promise<{ c: Client; pid: number }> {
   const c = new Client({ connectionString: process.env.DATABASE_URL });
   await c.connect();
   await c.query('BEGIN');
-  return { c, pid: (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number };
+  return { c, pid: await backendPid(c) };
 }
 
 /** Pause the completion right after it locked the grant row (after its membership locks); resolves `held` with its backend pid. */
@@ -160,7 +160,7 @@ function pauseAfterGrantLock() {
   const real = grantLocks.lockGrantForSigning;
   vi.spyOn(grantLocks, 'lockGrantForSigning').mockImplementation(async (tx, id, appIdArg) => {
     const out = await real(tx, id, appIdArg);
-    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const pid = await backendPid(tx);
     held(pid);
     await gate;
     return out;
@@ -291,7 +291,7 @@ describe('#8365 item 3: lockAppManagerMemberships on an App with no organization
     const pidP = new Promise<number>((r) => { pid = r; });
     const tx = db.$transaction(async (t) => {
       await lockAppManagerMemberships(t, owner.id, { id: appId, organizationId: null, ownerUserId: null });
-      pid((await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
+      pid(await backendPid(t));
       await gate;
     });
     try {
@@ -622,7 +622,7 @@ describe('#8417: lockAppManagerMemberships on an organization-less App owned by 
     const pidP = new Promise<number>((r) => { pid = r; });
     const tx = db.$transaction(async (t) => {
       await lockAppManagerMemberships(t, owner.id, { id: userApp.id, organizationId: null, ownerUserId: owner.id });
-      pid((await t.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid);
+      pid(await backendPid(t));
       await gate;
     });
     tx.catch(() => undefined);
