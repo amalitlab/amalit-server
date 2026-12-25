@@ -25,7 +25,7 @@ let mem: { id: string; urn: string };
 let sourceMem: { id: string; urn: string };
 
 const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: admin.id }) as Context;
-const auth = (): AuthContext => ({ userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], clientId: `user:${admin.id}` });
 
 async function memory(name: string) {
   return db.memory.create({

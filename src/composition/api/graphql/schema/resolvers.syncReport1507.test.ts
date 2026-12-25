@@ -12,7 +12,7 @@ it('admits the report with the shared memory-record gate and conceals a forged u
   const report = JSON.stringify({ version: 1, outcome: 'partial', recordedAt: '2026-10-24T00:00:00.000Z', entries: [{ kind: 'protected', loc: 'private-file', code: 'PROTECTED_LOC' }] });
   await db.memory.update({ where: { id: graph.id }, data: { lastSyncReport: report } });
   const field = resolvers.Memory.lastSyncReport;
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
   expect(await field({ id: graph.id }, {}, ctx(owner.id))).toBe(report);
   expect(await field({ id: graph.id, lastSyncReport: report } as { id: string }, {}, ctx(stranger.id))).toBeNull();
   await db.memory.update({ where: { id: graph.id }, data: { deletedAt: new Date() } });

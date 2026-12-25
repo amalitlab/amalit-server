@@ -115,9 +115,9 @@ describe('who sees which rows', () => {
     }
     // A pure App key, a run principal and an impersonated session, even if a worker were published for them.
     const ctxs: Context[] = [
-      { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
-      { db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
-      { db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
+      { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, appId: w.appId, clientId: `run:${generateId()}`, roles: [] } as Context,
+      { workerCredential: null, db, userId: w.userId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context,
     ];
     for (const contextValue of ctxs) {
       const run = async (query: string, variables: Record<string, unknown>) => runAsActor({ workerId: w.workerId, agentId: w.agentId, userId: w.userId }, async () => {
@@ -237,7 +237,7 @@ describe('allows reads the ACTION\'s limits (#4163)', () => {
 
 describe('the projection', () => {
   const type = async (name: string) => {
-    const a = await direct.executeOperation({ query: 'query($n:String!){__type(name:$n){fields{name type{kind name ofType{kind name ofType{kind name ofType{kind name}}}}}}}', variables: { n: name } }, { contextValue: { db, roles: [] } as Context });
+    const a = await direct.executeOperation({ query: 'query($n:String!){__type(name:$n){fields{name type{kind name ofType{kind name ofType{kind name ofType{kind name}}}}}}}', variables: { n: name } }, { contextValue: { workerCredential: null, db, roles: [] } as Context });
     if (a.body.kind !== 'single') throw new Error('incremental');
     return (a.body.singleResult.data as any).__type as { fields: Array<{ name: string; type: any }> } | null;
   };

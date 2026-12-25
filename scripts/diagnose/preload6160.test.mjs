@@ -3,7 +3,7 @@
 // was swallowed, and every sample read `mcp: 'not sampled'`. This is a real process: tsx registered, the preload
 // loaded, a stand-in entry named index.ts kept alive for a few samples.
 import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,8 +20,8 @@ test('after tsx is registered the preload samples the MCP registry, not "not sam
     const entry = join(dir, 'index.ts');
     writeFileSync(entry, 'setTimeout(() => {}, 6000);\n');
     const samples = join(dir, 'samples.jsonl');
-    const r = spawnSync(process.execPath, ['--import', 'tsx', '--import', join(here, 'preload.mjs'), entry], {
-      cwd: repo, encoding: 'utf8', timeout: 60_000,
+    const r = boundedSpawnSync(process.execPath, ['--import', 'tsx', '--import', join(here, 'preload.mjs'), entry], {
+      cwd: repo, timeout: 60_000,
       env: { ...process.env, DIAG_SAMPLES_PATH: samples, DIAG_SAMPLE_MS: '200', AMALIT_DIAG_KEY: 'synthetic-not-a-key' },
     });
     expect(r.status, r.stderr).toBe(0);

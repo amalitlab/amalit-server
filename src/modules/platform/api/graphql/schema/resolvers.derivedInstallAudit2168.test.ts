@@ -9,7 +9,7 @@ import {typeDefs} from '../../../../../composition/api/graphql/schema/typeDefs.j
 const server=new ApolloServer<Context>({typeDefs,resolvers});
 let foreignOrgId:string;
 let app:{id:string},admin:{id:string},stranger:{id:string},physical:{id:string},derived:{id:string},hidden:{id:string};
-const ctx=():Context=>({db,userId:admin.id,roles:['READER']});
+const ctx=():Context=>({ workerCredential: null,db,userId:admin.id,roles:['READER']});
 beforeEach(async()=>{
  await cleanDb(db);
  const org=await db.organization.create({data:{name:'Audit',urn:`audit-${generateId().toLowerCase()}.example`}});

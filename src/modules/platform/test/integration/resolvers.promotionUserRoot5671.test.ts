@@ -93,7 +93,7 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
     await promote();
     const { urn } = await stored();
     const stranger = await db.user.create({ data: { id: generateId(), handle: 'stranger5671' } });
-    const ctx: Context = { db, userId: stranger.id, roles: [] };
+    const ctx: Context = { workerCredential: null, db, userId: stranger.id, roles: [] };
     const answer = async (ref: string) => {
       try {
         return { data: await resolvers.Query.memory({}, { ref }, ctx) };
@@ -108,7 +108,7 @@ describe('#5671 encrypted promotion roots the URN under the promoting user', () 
     expect(await answer(`hrn:mem:${OLD_URN}`)).toEqual(missing);
     expect(await answer(`hrn:mem:${urn}`)).toEqual(missing);
     // Control: the owner reads it through the old address.
-    await expect(resolvers.Query.memory({}, { ref: `hrn:mem:${OLD_URN}` }, { db, userId: owner.id, roles: [] }))
+    await expect(resolvers.Query.memory({}, { ref: `hrn:mem:${OLD_URN}` }, { workerCredential: null, db, userId: owner.id, roles: [] }))
       .resolves.toMatchObject({ id: memoryId });
   }, 60_000);
 

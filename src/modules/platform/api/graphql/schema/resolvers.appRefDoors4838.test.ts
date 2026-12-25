@@ -59,7 +59,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
 function ctx(userId?: string, appId?: string): Context {
-  return { db, userId, appId, roles: userId ? ['READER'] : [] };
+  return { workerCredential: null, db, userId, appId, roles: userId ? ['READER'] : [] };
 }
 
 /**

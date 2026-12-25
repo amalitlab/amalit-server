@@ -32,7 +32,7 @@ const stubClient: EmbeddingClient = {
 
 let admin: { id: string };
 let memory: { id: string };
-const as = (): Context => ({ db, userId: admin.id, roles: ['ADMIN'] });
+const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] });
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, args, as());
 
 beforeEach(async () => {

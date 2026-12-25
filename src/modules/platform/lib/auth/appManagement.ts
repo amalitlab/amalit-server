@@ -94,8 +94,9 @@ const PLATFORM_ADMIN_NOT_ON_ORG_APP: ReadonlySet<AppManagerAct> = new Set<AppMan
 /**
  * The caller fields this predicate reads — a structural slice of the GraphQL Context. `workerCredential` is a worker
  * session's credential (#1880): with it, the caller manages only Apps of the owner of the credential's own App
- * ({@link credentialAppsReached}). A context built by hand from the caller's keeps it (a spread does); one that leaves
- * it out judges another person (a grant's issuer) and says so where it is built.
+ * ({@link credentialAppsReached}). The field is REQUIRED (#8140): a context built by hand from the caller's keeps it (a spread
+ * does), and one that judges another person (a grant's issuer) sets it to `null` and says so where it is built, so a
+ * context that silently drops the credential no longer compiles.
  */
 export type AppManagerCaller = {
   db: Pick<PrismaClient, 'orgMember' | 'appMember' | 'workerSessionCredential' | 'app'>;
@@ -103,7 +104,7 @@ export type AppManagerCaller = {
   impersonation?: unknown;
   roles?: readonly string[];
   clientId?: string | null;
-  workerCredential?: Readonly<{ id: string }>;
+  workerCredential: Readonly<{ id: string }> | null;
 };
 
 /** The caller fields the identity-only part of the predicate reads. */
@@ -369,9 +370,10 @@ export async function appManagerUserIds(
   return [...new Set(out)];
 }
 
-/** Hold deciding manager memberships (#3307); worker writes call after assignment locks, before worker rows.
- * Self-leave deletes
- * an AppMember without the App authority anchor, so the anchor alone does not fence that revocation. */
+/** Hold deciding manager memberships (#3307); worker writes call after assignment locks, before worker rows. A role change
+ * (ensureAppMember's GraphQL door) holds the authority anchors shared, so this row lock is what orders it against the caller's
+ * decision; the doors that delete the row (leaveApp, removeAppMember, an org departure, a merge, an erasure) take an exclusive
+ * anchor first (#8365). Guards a null `userId` and a null organization itself. */
 export async function lockAppManagerMemberships(tx: Prisma.TransactionClient, userId: string | undefined, app: ManagedApp): Promise<void> {
   if (!userId) return;
   await tx.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${userId} FOR SHARE`;

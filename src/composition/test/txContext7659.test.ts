@@ -10,7 +10,7 @@
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { withoutRequestCaches, type AuthRequest, type TxContext } from '../../modules/auth/lib/auth/authRequest.js';
 import {
@@ -22,6 +22,9 @@ import {
 import { isClient, requireClient, requireTransaction } from '../../shared/integrations/db/dbClient.js';
 import { isRequestContext, requireRequestContext, type ContextBase } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { ensurePeriodGrant } from '../../modules/billing/lib/metering/periodGrant.js';
+import type { OwnerRef } from '../../modules/auth/lib/owner.js';
+import { admitOnHolderRight } from '../../modules/platform/api/graphql/schema/appAccessGate.js';
+import { finalAutomationGrantAdmission } from '../../modules/platform/api/graphql/schema/automationGrantInstruction.js';
 
 /** Compile-time pins. Never called: vitest does not typecheck, `pnpm tsc --noEmit` does. */
 export async function compileTimePins(ctx: AuthRequest, tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]): Promise<void> {
@@ -36,8 +39,19 @@ export async function compileTimePins(ctx: AuthRequest, tx: Parameters<Parameter
     txCtx.db.$extends({});
     // @ts-expect-error ... no $on (#7856 item 3)
     txCtx.db.$on('query', () => undefined);
+    // #8360 item 1: owner and date are built valid and typed on their own, and a control call with a full client carries no directive,
+    // so the one directive below can only be satisfied by the `db` argument: a wrong owner or date shape is an error elsewhere.
+    const owner: OwnerRef = { userId: 'u' };
+    const now: Date = new Date();
+    await ensurePeriodGrant(ctx.db, owner, now);
     // @ts-expect-error ensurePeriodGrant takes a full client: its write must never run in a transaction (#7856 item 4, cor:dmo:170:12)
-    await ensurePeriodGrant(txCtx.db, { userId: 'u' }, new Date());
+    await ensurePeriodGrant(txCtx.db, owner, now);
+    // The parameter itself: a full client is assignable to it, a transaction client is not.
+    const fullClient: Parameters<typeof ensurePeriodGrant>[0] = ctx.db;
+    void fullClient;
+    // @ts-expect-error a transaction client is not an ensurePeriodGrant client
+    const txClient: Parameters<typeof ensurePeriodGrant>[0] = txCtx.db;
+    void txClient;
   }, async () => undefined);
   await withAuthorizedMemoryTx(ctx, 'm', [], async (txCtx) => {
     // @ts-expect-error the memory variant hands out a TxContext too
@@ -85,8 +99,8 @@ describe('#7856 the guards that tell a request from a transaction', () => {
     expect(isClient(fake(true))).toBe(true);
     expect(isClient(fake(false))).toBe(false);
     expect(isClient({ $transaction: 1 } as never)).toBe(false);
-    expect(isRequestContext({ db: fake(true) } as ContextBase)).toBe(true);
-    expect(isRequestContext({ db: fake(false) } as ContextBase)).toBe(false);
+    expect(isRequestContext({ db: fake(true), workerCredential: null } as ContextBase)).toBe(true);
+    expect(isRequestContext({ db: fake(false), workerCredential: null } as ContextBase)).toBe(false);
   });
 
   it('requireRequestContext throws for a transaction context and returns a request context as it is', async () => {
@@ -105,6 +119,39 @@ describe('#7856 the guards that tell a request from a transaction', () => {
   });
 });
 
+describe('#8360 item 3: the two requireTransaction call sites refuse a full-client context', () => {
+  const app = { id: 'app-1' } as never;
+  const refusal = /transaction client is required/;
+
+  it('admitOnHolderRight throws for a context whose db is the full client, before it asks anything', async () => {
+    const holderRight = vi.fn(() => true);
+    const full = { db, userId: 'u', sessionId: 's' } as unknown as ContextBase;
+    await expect(admitOnHolderRight(full, app, { kind: 'user', userId: 'u' } as never, { claim: null } as never, holderRight)).rejects.toThrow(refusal);
+    expect(holderRight).not.toHaveBeenCalled();
+  });
+
+  it('finalAutomationGrantAdmission throws for a full-client context when the admission is an instructed worker', async () => {
+    const full = { db, userId: 'u', sessionId: 's' } as unknown as ContextBase;
+    const expected = { kind: 'instructed-worker', userId: 'u', workerId: 'w' } as never;
+    await expect(finalAutomationGrantAdmission(full, app, null, async () => true, expected)).rejects.toThrow(refusal);
+  });
+
+  it('control: the same instructed-worker call on a transaction context is not refused for its client', async () => {
+    await db.$transaction(async (tx) => {
+      const txCtx = { db: tx, userId: 'u', sessionId: null } as unknown as ContextBase;
+      const expected = { kind: 'instructed-worker', userId: 'u', workerId: 'w' } as never;
+      // It may refuse for another reason (no such app); only the client guard is under test here.
+      // Capture the outcome, so the assertion below runs whether the call throws or resolves.
+      const outcome = await finalAutomationGrantAdmission(txCtx, app, null, async () => true, expected).then(
+        () => ({ threw: false as const }),
+        (e: Error) => ({ threw: true as const, message: e.message }),
+      );
+      // One unconditional assertion: a resolved call carries no message, so only a throw can be the guard's refusal.
+      expect(outcome.threw ? outcome.message : '').not.toMatch(refusal);
+    });
+  });
+});
+
 /** Every non-test source file under src/, as [path, text]. */
 function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
   return readdirSync(dir).flatMap((name) => {
@@ -113,6 +160,24 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
     return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [[p, readFileSync(p, 'utf8')] as [string, string]] : [];
   });
 }
+
+/** Files that still hold a rebuilt context, and the most sites each may hold (see the test below). Filled from the repository at the time of #8360. Lower a number when a site goes; delete the entry when the last one goes. */
+const KNOWN_REBUILT: Record<string, number> = {
+  'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 3,
+  'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
+  'src/modules/core/lib/signing/requestCeremony.ts': 2,
+  'src/modules/core/lib/signing/requests.ts': 1,
+  'src/modules/platform/api/graphql/schema/resolvers.secret.ts': 3,
+  'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 1,
+  'src/modules/platform/lib/secrets/changeRequests.ts': 1,
+  'src/modules/platform/lib/secrets/readClientReveal.ts': 2,
+  'src/modules/platform/lib/signing/grantCeremony.ts': 1,
+  'src/modules/platform/lib/workerSessionCredential.ts': 1,
+  'src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts': 1,
+  'src/modules/team/api/graphql/schema/resolvers.ticker.ts': 1,
+  'src/modules/team/lib/tickers/tickActions.ts': 1,
+};
 
 describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   it('only the extended client definition in db/client.ts casts to PrismaClient (a cast split over two lines counts too)', () => {
@@ -127,26 +192,18 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
     expect(sites).toEqual([]);
   });
 
-  it('a rebuilt transaction context `{ ...ctx, db: tx } as Context` may only fall in number: these files still hold one, no new file may (#7856 item 2)', () => {
-    const rebuilt = /db:\s*(?:tx|lockedTx)\s*(?:,[^}]*)?\}\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/;
-    const known = [
-      'src/modules/core/controller/operations/assetMemoryWriteGate.ts',
-      'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts',
-      'src/modules/core/lib/signing/requestCeremony.ts',
-      'src/modules/core/lib/signing/requests.ts',
-      'src/modules/platform/api/graphql/schema/resolvers.secret.ts',
-      'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts',
-      'src/modules/platform/lib/secrets/changeRequests.ts',
-      'src/modules/platform/lib/secrets/readClientReveal.ts',
-      'src/modules/platform/lib/signing/grantCeremony.ts',
-      'src/modules/platform/lib/workerSessionCredential.ts',
-      'src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts',
-      'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts',
-      'src/modules/team/api/graphql/schema/resolvers.ticker.ts',
-      'src/modules/team/lib/tickers/tickActions.ts',
-    ];
-    const sites = sources().flatMap(([p, text]) => (!/\/test\//.test(p) && rebuilt.test(text) ? [p.replace(/^.*\/src\//, 'src/')] : []));
-    expect(sites.filter((f) => !known.includes(f))).toEqual([]);
+  it('a rebuilt transaction context `{ ...ctx, db: tx } as Context` may only fall: per file its count never rises, no new file holds one, and no entry is stale (#7856 item 2, #8360 item 2)', () => {
+    // A best-effort regex (a nested paren or another variable name than tx/lockedTx escapes it); `no-restricted-syntax` would be firmer.
+    const rebuilt = /db:\s*(?:tx|lockedTx)\s*(?:,[^}]*)?\}\s*\)?\s*as\s+(?:unknown\s+as\s+)?Context\b/g;
+    const found: Record<string, number> = {};
+    for (const [p, text] of sources()) {
+      if (/\/test\//.test(p)) continue;
+      const n = text.match(rebuilt)?.length ?? 0;
+      if (n > 0) found[p.replace(/^.*\/src\//, 'src/')] = n;
+    }
+    expect(Object.keys(found).filter((f) => !(f in KNOWN_REBUILT)), 'a file with a rebuilt context that is not on the list').toEqual([]);
+    expect(Object.entries(found).filter(([f, n]) => n > (KNOWN_REBUILT[f] ?? 0)).map(([f, n]) => `${f}: ${n} > ${KNOWN_REBUILT[f] ?? 0}`), 'a file holds more rebuilt contexts than before').toEqual([]);
+    expect(Object.keys(KNOWN_REBUILT).filter((f) => !(f in found)), 'a stale entry: the file no longer holds one, delete it from the list').toEqual([]);
   });
 
   it('the monitor acknowledgement builds its transaction context with withoutRequestCaches (the advanceChannelReadState site)', () => {

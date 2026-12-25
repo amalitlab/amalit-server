@@ -27,7 +27,7 @@ let user: { id: string };
 let outsider: { id: string };
 let worker: { id: string };
 let agentId: string;
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 const create = (c = ctx(), input = {}) => M.createAgentTask({}, { input: { appRef: app.id, title: 'Synthetic task', status: 'BACKLOG', ...input } }, c);
 const history = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'task.warning' }, orderBy: { createdAt: 'asc' } });
 const flush = (c: Context, errored = new Set<string>()) => (warnings as any).flushTaskWarningHistory(c, errored);

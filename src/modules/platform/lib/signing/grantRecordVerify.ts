@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { storedAssertionVerifies, type AssertionParts, type VerifierCredential } from '../../../auth/lib/signing/verify.js';
 import { grantSignaturePayloadBytes, type GrantSignaturePayloadInput } from './grantPayload.js';
-import { GRANT_SELECTION_PAYLOAD_V1, grantSelectionPayloadBytes } from './grantSelectionPayload.js';
+import { ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS, grantSelectionPayloadBytes } from './grantSelectionPayload.js';
 
 /** A stored grant signature record, as re-verification needs it (#3649 slice D). */
 export interface StoredGrantSignature extends AssertionParts, GrantSignaturePayloadInput {
@@ -26,7 +26,7 @@ export interface StoredGrantSignature extends AssertionParts, GrantSignaturePayl
 
 /** The payload bytes a stored grant record signed, by its payload version; a throw (or null) means the record cannot verify. */
 function storedGrantPayload(record: StoredGrantSignature): Buffer | null {
-  if (record.payloadVersion === GRANT_SELECTION_PAYLOAD_V1) {
+  if (ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS.includes(record.payloadVersion)) {
     const sel = record.selection;
     if (!sel || !sel.items.some((i) => i.grantId === record.grantId && i.version === record.recordVersion && i.termsHash === record.termsHash)) return null;
     return grantSelectionPayloadBytes(record.payloadVersion, {

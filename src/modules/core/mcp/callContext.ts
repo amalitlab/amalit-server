@@ -18,20 +18,20 @@ import { mcpReadsTask } from './taskReadGate.js';
  * What every context here carries from the connection's caller — appId + sessionId are load-bearing (#206). `sessionId` is set
  * twice on purpose: by `mcpContextSessionFields` and again by the last spread, `mcpDelegatedPrincipal`, which copies the projected
  * principal (#7770). Either alone delivers it, so dropping one changes no value; `callContext7770.test.ts` pins the values and
- * fails only when both go.
+ * fails only when both go. The explicit `workerCredential` follows that spread (the projected principal copies the same value, #8140): before it, tsc names it overwritten (TS2783).
  */
 const callerCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
   clientId: auth.clientId ?? undefined,
   userId: auth.userId ?? undefined,
-  workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
   ...mcpContextSessionFields(auth),
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
+  workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
 });
 
 /** GraphQL Context for the scope tools. */
@@ -63,7 +63,6 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   ...(canReplay ? { governedCanReplay: canReplay } : {}),
   clientId: auth.clientId ?? undefined,
   userId: auth.userId ?? undefined,
-  workerCredential: auth.workerCredential,
   // #1868: the presented hdr_user_ key, for any gate on the door's path that
   // re-checks it (consistency with the other delegating contexts).
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
@@ -72,6 +71,7 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
+  workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
 });
 
 /** The GraphQL context of the object and edge tools. */

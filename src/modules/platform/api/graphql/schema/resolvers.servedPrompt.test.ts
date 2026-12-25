@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { pageOf } from './resolvers.servedPrompt.js';
 
 const R = resolvers as any;
-const ctxFor = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 describe('served-prompt record reads (#2047)', () => {
   let appId: string;

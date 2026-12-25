@@ -18,7 +18,7 @@ let liveSubscription: string;
 let laterSubscription: string;
 let deletedMemory: string;
 
-const ctx = (p: Principal): Context => ({ db, userId: users[p], roles: p === 'platformAdmin' ? ['ADMIN'] : ['READER'] });
+const ctx = (p: Principal): Context => ({ workerCredential: null, db, userId: users[p], roles: p === 'platformAdmin' ? ['ADMIN'] : ['READER'] });
 
 async function query(p: Principal, source: string, variables: Record<string, unknown> = {}) {
   const result = await server.executeOperation({ query: source, variables }, { contextValue: ctx(p) });

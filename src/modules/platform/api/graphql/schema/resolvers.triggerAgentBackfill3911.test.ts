@@ -27,7 +27,7 @@ let orgId: string;
 let adminId: string;
 let agentA: string;
 let agentB: string;
-const ctx = (): Context => ({ db, roles: ['READER'], userId: adminId });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['READER'], userId: adminId });
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 
 async function agent(name: string) {

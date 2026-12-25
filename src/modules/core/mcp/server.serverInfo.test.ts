@@ -157,6 +157,7 @@ describe('amalit_set_active_memory — includes deployment info in success messa
   it('success message names the bound server URL and version', async () => {
     vi.stubEnv('BASE_URL', 'https://beta.hadronmemory.com');
     const auth: AuthContext = {
+      workerCredential: null,
       userId: admin.id,
       roles: ['ADMIN'],
       clientId: `user:${admin.id}`,
@@ -189,6 +190,7 @@ describe('amalit_server_info — returns server identity (#187 / #190)', () => {
   it('returns server URL and version with no other side data', async () => {
     vi.stubEnv('BASE_URL', 'https://gamma.hadronmemory.com');
     const auth: AuthContext = {
+      workerCredential: null,
       userId: admin.id,
       roles: ['ADMIN'],
       clientId: `user:${admin.id}`,
@@ -209,6 +211,7 @@ describe('amalit_server_info — returns server identity (#187 / #190)', () => {
     );
 
     const auth: AuthContext = {
+      workerCredential: null,
       userId: admin.id,
       roles: ['ADMIN'],
       clientId: `user:${admin.id}`,
@@ -231,6 +234,7 @@ describe('amalit_server_info — returns server identity (#187 / #190)', () => {
     // the transcript-reader use case (inspecting a failed-auth session)
     // even after transport auth succeeds.
     const auth: AuthContext = {
+      workerCredential: null,
       roles: [],
       clientId: 'anonymous',
     };

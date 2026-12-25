@@ -11,7 +11,7 @@ import { memoryQueries } from './resolvers.query.memory.js';
 import type { Context } from './resolvers.helpers.js';
 
 const memoryEdges = (args: Record<string, unknown>, c: Context) => (memoryQueries as any).memoryEdges(null, args, c);
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let reader: { id: string }; // member of org A only
 let both: { id: string }; // member of org A and org B

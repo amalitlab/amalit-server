@@ -27,7 +27,7 @@ import type { Prisma, Secret } from '../../../../../generated/prisma/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { assertOneRevealPerOperation, type RevealOperationInfo } from '../../../lib/secrets/revealOperationGuard.js';
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
-import { pageArgs, pageEnvelope, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -64,6 +64,7 @@ import { stageSecretChange, requireStagingPerson, changeSnapshot, changeSnapshot
 import { withAuthorizedTx, assertAuthorityAnchorsLive } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
+import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
 import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
@@ -145,6 +146,7 @@ function unknownOwnerType(_ownerType: never): never {
   throw forbiddenError();
 }
 
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { loadLiveApp, appMember, appManager, requireAppMember, appAnchors } from '../../../lib/secrets/access.js';
 
 /** The WRITES rate identity every App secret write admits under, shared with withdrawSecretChangeRequest (#4717 item 5). */
@@ -239,11 +241,13 @@ export const secretMutations = {
     if (!found || found.ownerType !== 'app' || !(await canSeeSecretOwner(ctx, 'app', found.ownerId))) throw notFound();
     const app = await loadLiveApp(ctx, found.ownerId);
     if (!app) throw notFound();
-    return deliverStaged(await withAuthorizedTx<SecretRow | GraphQLError>(ctx, appAnchors(app), async (txCtx) => {
-      await requirePersonOnlyAct(txCtx, 'secret.change', needsPasskey);
-      if (protect) await requireAppMember(txCtx, found.ownerId);
-      else if (!(await appManager(txCtx, found.ownerId))) throw forbiddenError();
-    }, async (tx) => {
+    const gate = async (c: ContextBase) => {
+      await requirePersonOnlyAct(c, 'secret.change', needsPasskey);
+      if (protect) await requireAppMember(c, found.ownerId);
+      else if (!(await appManager(c, found.ownerId))) throw forbiddenError();
+    };
+    await judgeBeforeAnchoring(ctx, gate);
+    return deliverStaged(await withAuthorizedTx<SecretRow | GraphQLError>(ctx, appAnchors(app), gate, async (tx) => {
       if (!(await lockSecretRow(tx, found.id))) throw notFound();
       const secret = await tx.secret.findUniqueOrThrow({ where: { id: found.id } });
       if (protect && secret.protected) throw badInput('Secret is already protected.');
@@ -360,16 +364,26 @@ function notFound(): GraphQLError {
   return new GraphQLError('Secret not found.', { extensions: { code: 'NOT_FOUND' } });
 }
 
+/**
+ * Run the door's gate once on the pooled connection before the App's authority anchors are taken (hadron-internal#216).
+ * The same gate runs again inside `withAuthorizedTx` and decides. This pass reads only: no lock, no advisory key.
+ */
+async function judgeBeforeAnchoring(ctx: Context, gate: (c: ContextBase) => Promise<void>): Promise<void> {
+  await gate(withoutRequestCaches(ctx));
+}
+
 async function createAppSecret(ctx: Context, appId: string, name: string, args: CreateSecretArgs) {
   await admitOperationRate(ctx, ctx.db, 'WRITES', appRateIdentity(ctx));
   const app = await loadLiveApp(ctx, appId);
   if (!app) throw authorizationDenied();
   const actor = secretActorOf(ctx);
+  const gate = (c: ContextBase) => requireAppMember(c, appId).then(() => undefined);
+  await judgeBeforeAnchoring(ctx, gate);
   try {
     return deliverStaged(await withAuthorizedTx<SecretRow | GraphQLError>(
       ctx,
       appAnchors(app),
-      async (txCtx) => { await requireAppMember(txCtx, appId); },
+      gate,
       async (tx) => {
         if (!SECRET_NAME_RE.test(name)) {
           throw badInput('name must be lowercase [a-z0-9-], start alphanumeric, max 64 chars.');
@@ -425,13 +439,15 @@ async function updateAppSecret(ctx: Context, found: SecretRow, args: UpdateSecre
     throw badInput('Pass metadata and/or value.');
   }
   const actor = secretActorOf(ctx);
+  const gate = async (c: ContextBase) => {
+    await requireAppMember(c, found.ownerId);
+    if (args.protected === false && !(await appManager(c, found.ownerId))) throw forbiddenError();
+  };
+  await judgeBeforeAnchoring(ctx, gate);
   const result = await withAuthorizedTx<SecretRow | GraphQLError>(
     ctx,
     appAnchors(app),
-    async (txCtx) => {
-      await requireAppMember(txCtx, found.ownerId);
-      if (args.protected === false && !(await appManager(txCtx, found.ownerId))) throw forbiddenError();
-    },
+    gate,
     async (tx) => {
       // The secret row's lock serializes stores: two racing value changes end at n+1 and n+2, never a duplicate or a gap.
       if (!(await lockSecretRow(tx, found.id))) throw notFound();
@@ -525,15 +541,17 @@ async function deleteAppSecret(ctx: Context, found: SecretRow) {
   const app = await loadLiveApp(ctx, found.ownerId);
   if (!app) throw notFound();
   const actor = secretActorOf(ctx);
+  const gate = async (c: ContextBase) => {
+    const userId = await requirePersonOnlyAct(c, 'secret.delete', found.protected ? needsPasskey : () => forbiddenError());
+    const manager = (await appManager(c, found.ownerId)) !== null;
+    const creator = found.createdBy === userId && (await appMember(c, found.ownerId)) !== null;
+    if (!manager && !creator) throw forbiddenError();
+  };
+  await judgeBeforeAnchoring(ctx, gate);
   const result = await withAuthorizedTx<boolean | GraphQLError>(
     ctx,
     appAnchors(app),
-    async (txCtx) => {
-      const userId = await requirePersonOnlyAct(txCtx, 'secret.delete', found.protected ? needsPasskey : () => forbiddenError());
-      const manager = (await appManager(txCtx, found.ownerId)) !== null;
-      const creator = found.createdBy === userId && (await appMember(txCtx, found.ownerId)) !== null;
-      if (!manager && !creator) throw forbiddenError();
-    },
+    gate,
     async (tx) => {
       if (!(await lockSecretRow(tx, found.id))) throw notFound();
       const secret = await tx.secret.findUnique({ where: { id: found.id } });
@@ -579,6 +597,25 @@ function asTime(v: Date | string | null | undefined): Date | null {
 }
 
 /**
+ * The agent holder to anchor under its own authority anchor, after the App's (every door orders them so), or null. Only for a caller
+ * the issuer rule admits, naming a live agent installed and licensed in the secret's App; anything else is not anchored and falls
+ * through to the in-transaction gates, which give every refusal (same code, text and order). This judgement throws nothing: an issuer
+ * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock. Judged on
+ * the pooled connection without the request's caches, as judgeBeforeAnchoring does (hadron-internal#216): reads only, no lock.
+ */
+async function anchorableHolderAgent(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
+  try {
+    await requireSecretReadClientIssuer(withoutRequestCaches(ctx), secretId, autoDelete);
+  } catch (error) {
+    if (error instanceof GraphQLError) return null;
+    throw error;
+  }
+  const live = await ctx.db.agent.findFirst({ where: { id: agentId, deletedAt: null }, select: { id: true } });
+  if (!live || !(await isAgentInstalledAndLicensed(ctx.db, appId, agentId))) return null;
+  return agentId;
+}
+
+/**
  * Issue a read client (cor:sec:060:01): the pending `secret.reveal` grant and its client row, in ONE transaction. Only a person
  * acting as themselves, who manages the App or wrote the current version (`requireSecretReadClientIssuer`, judged under the
  * secret row's lock so a newer version cannot slip in). The grant still needs the issuer's passkey signature, which judges the
@@ -605,10 +642,8 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   if (!found || found.ownerType !== 'app') throw denied();
   const app = await loadLiveApp(ctx, found.ownerId);
   if (!app) throw denied();
-  // An agent holder is anchored under its own authority anchor, after the App's (every door orders them so), only if it exists and is not
-  // deleted: an unknown id falls through to the one GRANT_HOLDER_NOT_ALLOWED inside the transaction (as createAsManager does).
   const agentAnchor = input.holderKind === 'AGENT' && typeof input.holderRef === 'string'
-    && (await ctx.db.agent.findFirst({ where: { id: input.holderRef, deletedAt: null }, select: { id: true } })) ? input.holderRef : null;
+    ? await anchorableHolderAgent(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
   try {
     return await withAuthorizedTx(
       ctx,

@@ -27,7 +27,7 @@ let memId: string;
 const nodeIds: string[] = [];
 
 const call = (args: Record<string, unknown>): Promise<string> =>
-  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_find_nodes', {
+  createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_find_nodes', {
     memoryUrn: MEM,
     brief: true,
     ...args,

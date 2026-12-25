@@ -104,7 +104,7 @@ describe('#5015 createAssetReferenceNode at the owner\'s nodes limit', () => {
     await db.asset.create({ data: { id: assetId, memoryId: mU, filename: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: 2048,
       storageKey: `key-${assetId}`, scanStatus: 'CLEAN', uploadedBy: u } });
     await capAtCurrent({ userId: u });
-    await expect(createAssetReferenceNode(db, { userId: u, roles: ['READER'] as never }, ctx() as never,
+    await expect(createAssetReferenceNode(db, { workerCredential: null, userId: u, roles: ['READER'] as never }, ctx() as never,
       { assetRef: assetId, nodeUrn: 'hrn:node:co5015-u:u:files:plan' }))
       .rejects.toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'nodes', ownerType: 'user', callerCanManageOwner: true } });
     expect(await db.node.count({ where: { memoryId: mU, loc: 'files:plan' } })).toBe(0);

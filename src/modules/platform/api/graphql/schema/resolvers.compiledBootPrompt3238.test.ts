@@ -9,7 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { compileBootPromptMutations } from './resolvers.mutation.compileBootPrompt.js';
 
-const ctx = (userId: string, roles: Context['roles'] = []): Context => ({ db, userId, roles, clientId: `user:${userId}` });
+const ctx = (userId: string, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, userId, roles, clientId: `user:${userId}` });
 const direct = (id: string, caller: Context) => resolvers.Query.node({}, { ref: id, raw: true }, caller);
 // Isolate the returned node: pointer validation has its own read gate and is outside this row.
 const compile = (id: string, caller: Context) => compileBootPromptMutations.compileAgentBootPrompt({}, { agentRef: id, setPointer: false }, caller);

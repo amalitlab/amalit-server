@@ -73,7 +73,7 @@ describe('a typed refusal further up still applies, and no answer carries the ma
         query: 'mutation($c: JSON!) { createDashboardWidgetPreset(type: USAGE_ACTIVITY, name: "taken", config: $c) { id } }',
         variables: { c: { windowDays: 30 } },
       },
-      { contextValue: { db, userId, roles: ['READER'] } },
+      { contextValue: { workerCredential: null, db, userId, roles: ['READER'] } },
     );
     await create();
     const seen = breakTheMapper();
@@ -94,7 +94,7 @@ describe('a typed refusal further up still applies, and no answer carries the ma
     for (const [loc, seq, deletedAt] of [['qa:messages:003-live', 3, null], ['qa:messages:004-gone', 4, new Date()]] as const) {
       await db.node.create({ data: { memoryId: memory.id, loc, name: loc, nodeType: 'chat-message', content: 'seeded', seq, deletedAt, createdBy: userId } });
     }
-    const srv = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+    const srv = createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
     const seen = breakTheMapper();
     const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${memory.urn}:qa:messages:006-next`,

@@ -17,7 +17,7 @@ const N = (resolvers as unknown as {
 }).Node;
 let orgId: string, userId: string, appId: string, runId: string, nodeId: string;
 afterEach(() => vi.useRealTimers());
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 beforeEach(async () => {
     await cleanDb(db);
     vi.clearAllMocks();

@@ -28,6 +28,12 @@ import { computeDueWakes, readsMessages, workerStanding, type WorkerStanding } f
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
+// #8382: the rows test seeds 20,000 messages (and their index entries); the NEXT test's `beforeEach` cleanDb then has to remove
+// them, and on a loaded shard that outran the 10 s default hook timeout (PR #8371, test-related 7/12: "Hook timed out in
+// 10000ms" at the cleanDb line, 3312 of 3313 tests passed). The rows test already allows itself 300 s; its cleanup gets a
+// bound of the same order of safety, for this file only (a global number would hide a hung hook in every other file).
+vi.setConfig({ hookTimeout: 120_000 });
+
 const M = resolvers.Mutation as any;
 const now = new Date();
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };

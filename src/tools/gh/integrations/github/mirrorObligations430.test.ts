@@ -52,7 +52,7 @@ import { writeNodeToGit } from './writeNodeToGit.js';
 import { settleMirrorObligations, takeAttemptSeq, type MirrorObligationRef } from './mirrorObligations.js';
 
 describe('psqlEnvFromUrl (#4978)', () => {
-  it('moves the credentials into PG* variables and ignores every query parameter', () => {
+  it('moves the credentials into PG* variables and ignores the query parameters Prisma uses, schema and the pool settings (#8372)', () => {
     expect(psqlEnvFromUrl('postgresql://u%40x:p%2Fw%3Ad@db.example:6543/my%20db?schema=public&connection_limit=5&pool_timeout=3')).toEqual({
       PGHOST: 'db.example', PGPORT: '6543', PGUSER: 'u@x', PGPASSWORD: 'p/w:d', PGDATABASE: 'my db',
     });
@@ -156,13 +156,29 @@ let legacyClient: pg.Client | null = null;
  * its locks before the next test's cleanDb. Ending the socket alone is not enough: a backend in the middle of a long
  * statement keeps its locks until the statement ends.
  */
-async function releaseLegacyTable(): Promise<void> {
+async function releaseLegacyTable(
+  terminate: (pid: number) => Promise<boolean> = async (pid) => {
+    const res = await db.$queryRawUnsafe<{ pg_terminate_backend: boolean }[]>('SELECT pg_terminate_backend($1::int, 10000)', pid);
+    return res[0]?.pg_terminate_backend === true;
+  },
+): Promise<void> {
   const client = legacyClient;
   if (!client) return;
   legacyClient = null;
   const pid = (client as unknown as { processID?: number }).processID;
-  if (pid) await db.$queryRawUnsafe('SELECT pg_terminate_backend($1::int, 10000)', pid);
-  await client.end().catch(() => {});
+  let gone: boolean;
+  try {
+    // #8472: a client with no process id has no backend we can terminate, so the release cannot say its locks are gone.
+    if (!pid) throw new Error('releaseLegacyTable: the legacy client has no process id, so its backend cannot be terminated');
+    gone = await terminate(pid);
+  } finally {
+    // #8472: also when the terminate itself rejected, so the socket is never left open.
+    await client.end().catch(() => {});
+  }
+  // #8345: false means the backend was still there after the 10 s wait, or that no backend has this pid (pg_terminate_backend
+  // answers false for a pid that no longer exists too); its locks may still be held, so fail here, in afterEach, rather than
+  // let the next test meet the lock.
+  if (!gone) throw new Error(`releaseLegacyTable: pg_terminate_backend(${pid}) did not end the backend within 10 s (or no such backend); its locks may still be held`);
 }
 
 const rows = () => db.gitMirrorObligation.findMany({ where: { memoryId }, orderBy: [{ nodeId: 'asc' }, { kind: 'asc' }, { removeLoc: 'asc' }] });
@@ -549,4 +565,39 @@ describe('a failed mirror attempt leaves a redacted obligation (#430)', () => {
     expect(await db.gitMirrorObligation.count()).toBe(0);
     expect(await abandoned).toBeInstanceOf(Error); // the abandoned body ends on its released connection
   }, 30_000);
+
+  it('(o) a backend that survives pg_terminate_backend fails the release loudly, and a gone one does not (#8345)', async () => {
+    // pg_terminate_backend($1, 10000) returns false when the backend is still there after the wait. The release used to
+    // ignore that and let the next test meet the lock. A pid no backend owns makes the real call answer false too.
+    const fake = (ended: { n: number }) => ({ processID: 2147483647, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    const stuckEnds = { n: 0 };
+    legacyClient = fake(stuckEnds);
+    await expect(releaseLegacyTable(async () => false)).rejects.toThrow(/pg_terminate_backend.*2147483647/);
+    expect(stuckEnds.n).toBe(1); // the socket is still ended, and the slot is cleared so afterEach does not fail twice
+    expect(legacyClient).toBeNull();
+    const goneEnds = { n: 0 };
+    legacyClient = fake(goneEnds);
+    await expect(releaseLegacyTable(async () => true)).resolves.toBeUndefined();
+    expect(goneEnds.n).toBe(1);
+    legacyClient = fake({ n: 0 });
+    // The real call, on a pid that is no backend: false, whose message must say it may be no backend at all (#8472).
+    await expect(releaseLegacyTable()).rejects.toThrow(/did not end the backend.*or no such backend/);
+  });
+
+  it('(p) a rejected terminate still ends the client, and a client with no process id is refused, not read as released (#8472)', async () => {
+    const ended = { n: 0 };
+    const client = (pid: number | undefined) => ({ processID: pid, end: async () => { ended.n += 1; } }) as unknown as pg.Client;
+    // A terminate that rejects (the pooled query failed) must not skip client.end().
+    legacyClient = client(2147483647);
+    await expect(releaseLegacyTable(async () => { throw new Error('terminate transport failure'); })).rejects.toThrow('terminate transport failure');
+    expect(ended.n).toBe(1);
+    expect(legacyClient).toBeNull();
+    // No process id: nothing to terminate, so the release cannot say the backend is gone. It ends the socket and says so.
+    legacyClient = client(undefined);
+    let asked = 0;
+    await expect(releaseLegacyTable(async () => { asked += 1; return true; })).rejects.toThrow(/no process id/);
+    expect(asked).toBe(0);
+    expect(ended.n).toBe(2);
+    expect(legacyClient).toBeNull();
+  });
 });

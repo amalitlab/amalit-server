@@ -98,7 +98,7 @@ describe('#4845 miscastHasReferences, driven with a recording db', () => {
 // ---- integration ----------------------------------------------------------------------------------------------------------
 const BOUND_MS = 1500;
 let f: any;
-const ctx = (): Context => ({ db, userId: f.holder.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: f.holder.id, roles: ['READER'] });
 const remove = () => M.deleteWorker({}, { workerRef: f.target.id, confirmNoExternalAttribution: true }, ctx());
 const preview = () => Q.deleteWorkerPreview({}, { workerRef: f.target.id }, ctx());
 async function refusal(p: Promise<unknown>) {

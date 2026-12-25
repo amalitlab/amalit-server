@@ -22,7 +22,7 @@ function countingCtx(): { ctx: Context; ops: () => number } {
   const counted = db.$extends({
     query: { async $allOperations({ args, query }) { n++; return query(args); } },
   }) as unknown as Context['db'];
-  return { ctx: { db: counted, userId: user.id, roles: ['READER'] }, ops: () => n };
+  return { ctx: { workerCredential: null, db: counted, userId: user.id, roles: ['READER'] }, ops: () => n };
 }
 
 async function app(name: string) {

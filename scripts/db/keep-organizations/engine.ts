@@ -129,11 +129,12 @@ export interface Plan extends RenamePlan {
   movedHash: string;
 }
 /**
- * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now
- * and
- * former (matched anywhere in a value), and the handles of the people who do not stay in full (matched only as the
- * first
- * part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
+ * What names an organization or a person that goes: an organization's id (matched as a whole value); its URNs, now and
+ * former (matched as a URN segment, #8342: a bare root without `.` or `:`, such as `company`, only in a root's place,
+ * since in prose it is a word; a URN that contains a `.` also after a `.` on its left, so a host under a removed domain
+ * counts; `orgUrnPatterns` in apply.ts); and the handles of the people who do not stay in full (matched only as the
+ * first part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word). An
+ * empty URN is refused, as it would match every value (#8359).
  */
 export interface Removed {
   ids: string[];

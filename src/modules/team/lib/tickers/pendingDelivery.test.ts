@@ -37,7 +37,7 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId: app.id, agentId: id(4) } });
   await db.appMember.create({ data: { appId: app.id, userId: id(3), role: 'member' } });
   await db.appKey.create({ data: { id: id(11), appId: app.id, keyHash: 'pending-fixture', keyPreview: 'test' } });
-  ctx = { db, appId: app.id, appKeyId: id(11), roles: [] };
+  ctx = { workerCredential: null, db, appId: app.id, appKeyId: id(11), roles: [] };
   await db.memory.create({ data: { id: id(6), organizationId: id(1), name: 'Pending host', urn: 'pending.example:shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: id(4) } });
   await db.node.create({ data: { id: id(7), memoryId: id(6), loc: 'chat:team', name: 'Team', nodeType: 'chat' } });
   await db.channel.create({ data: { id: channelId, memoryId: id(6), loc: 'chat:team', name: 'Team', chatRootNodeId: id(7), incarnation: 1 } });
@@ -113,7 +113,7 @@ describe('complete metadata-only pending enumeration', () => {
   it.each(['caller', 'holder'])('omits channels denied to the %s without exposing counts', async reason => {
     await messages(1);
     await db.memory.update({ where: { id: id(6) }, data: { class: 'private', userId: reason === 'caller' ? id(3) : id(2), userMemoryOfAgentId: id(4), sharedMemoryOfAgentId: null } });
-    const person: Context = { db, userId: id(2), roles: ['READER'] };
+    const person: Context = { workerCredential: null, db, userId: id(2), roles: ['READER'] };
     expect(await enumerate({ ctx: reason === 'caller' ? ctx : person })).toEqual({ items: [], complete: true, nextAfter: null });
   });
   it('selects the live host registration and active workers only', async () => {

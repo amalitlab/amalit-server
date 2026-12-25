@@ -167,7 +167,7 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
  * records), through the same helpers the field resolvers use, inside one opened request store.
  */
 describe('#5989 the operation\'s one row when no door recorded', () => {
-  const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
+  const ctxFor = (): Context => ({ workerCredential: null, db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
   const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, fn);
 
   it('two field reads and no door leave exactly one read row with no count', async () => {

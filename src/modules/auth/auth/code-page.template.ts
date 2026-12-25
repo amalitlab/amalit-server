@@ -99,8 +99,11 @@ ${HADRON_HEADER_STYLE}
       var status = document.getElementById('status');
       var copy = document.getElementById('copy');
       copy.hidden = false;
-      // The whole value stays visible at any width (#8250): the field grows to its text.
-      field.style.height = 'auto'; field.style.height = field.scrollHeight + 2 + 'px';
+      // The whole value stays visible at any width (#8250): the field grows to its text, and again when a resize
+      // rewraps it (#8265). The 2 is the 1px top and bottom border that box-sizing: border-box counts in the height.
+      function grow() { field.style.height = 'auto'; field.style.height = field.scrollHeight + 2 + 'px'; }
+      grow();
+      window.addEventListener('resize', grow);
       field.addEventListener('focus', function () { field.select(); });
       copy.addEventListener('click', function () {
         function byHand() { field.focus(); field.select(); status.textContent = '{{byHand}}'; }

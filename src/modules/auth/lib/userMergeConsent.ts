@@ -6,7 +6,7 @@ import type { Prisma, PrismaClient, Role } from '../../../generated/prisma/index
 import { resolveUserRef } from './entityRef/userRef.js';
 import type { AuthRequest } from './auth/authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
-import { orgRoleAtLeast } from './auth/orgRole.js';
+import { ROLE_ORDER, orgRoleAtLeast } from './auth/orgRole.js';
 import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 
@@ -20,6 +20,9 @@ const digest = (proof: string) => createHash('sha256').update(proof).digest('hex
 const denied = () => new GraphQLError('Both accounts must approve this merge after a fresh login. Request new consent.',
   { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
 
+/** The org roles {@link orgRoleAtLeast} ranks at ADMIN or above, read from {@link ROLE_ORDER} so the two never drift. */
+const ORG_SUPPORT_ROLES = (Object.keys(ROLE_ORDER) as Role[]).filter(r => orgRoleAtLeast(r, 'ADMIN'));
+
 /**
  * amalit-server#8145, org support (cor:api:010:02 'Who May Call It'; Holger, 2026-12-23, QYH A): is `actorUserId` an
  * org ADMIN or OWNER of an org where BOTH accounts are live members? Every membership is read through
@@ -28,17 +31,21 @@ const denied = () => new GraphQLError('Both accounts must approve this merge aft
  */
 export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionClient, actorUserId: string,
   sourceUserId: string, targetUserId: string): Promise<boolean> {
-  const rows = await db.orgMember.findMany({
-    where: { userId: { in: [actorUserId, sourceUserId, targetUserId] }, ...LIVE_ORG_MEMBERSHIP },
-    select: { organizationId: true, userId: true, role: true },
+  // #8394: one statement asks for one such org, instead of loading every membership of the three and judging in memory.
+  // Each of the three memberships is live by the whole of LIVE_ORG_MEMBERSHIP, joined by AND and never copied in part or
+  // spread, so a condition the shared predicate gains reaches all three and none of its keys is overwritten here. The
+  // actor's role is one orgRoleAtLeast(role, 'ADMIN') admits.
+  const liveIn = (userId: string) => ({ members: { some: { AND: [{ userId }, LIVE_ORG_MEMBERSHIP] } } });
+  const found = await db.orgMember.findFirst({
+    where: {
+      AND: [
+        { userId: actorUserId, role: { in: ORG_SUPPORT_ROLES }, organization: { AND: [liveIn(sourceUserId), liveIn(targetUserId)] } },
+        LIVE_ORG_MEMBERSHIP,
+      ],
+    },
+    select: { organizationId: true },
   });
-  const orgs = new Map<string, Map<string, Role>>();
-  for (const r of rows) {
-    const members = orgs.get(r.organizationId) ?? new Map<string, Role>();
-    members.set(r.userId, r.role);
-    orgs.set(r.organizationId, members);
-  }
-  return [...orgs.values()].some(m => orgRoleAtLeast(m.get(actorUserId), 'ADMIN') && m.has(sourceUserId) && m.has(targetUserId));
+  return found !== null;
 }
 
 /**
@@ -48,10 +55,53 @@ export async function isMergeOrgSupport(db: PrismaClient | Prisma.TransactionCli
  * started a merge executes it), so a starter who has since lost that standing cannot spend the proof.
  */
 export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionClient, actor: { id: string; roles: Role[] },
-  sourceUserId: string, targetUserId: string): Promise<boolean> {
+  sourceUserId: string, targetUserId: string, { lock = false }: { lock?: boolean } = {}): Promise<boolean> {
   if (actor.id === sourceUserId || actor.id === targetUserId) return true;
   if (actor.roles.some(r => r === 'ADMIN' || r === 'OWNER')) return true;
+  if (lock) {
+    // Only the merge transaction can hold the lock to commit; a lock taken on the pool would end with its statement.
+    if ('$transaction' in db) throw new Error('mayStartUserMerge: lock needs the merge transaction, not the pool client');
+    await lockMergeOrgSupportStanding(db, actor.id, sourceUserId, targetUserId);
+  }
   return isMergeOrgSupport(db, actor.id, sourceUserId, targetUserId);
+}
+
+/**
+ * amalit-server#8395 (cor:api:010:02 'Executing it'; option A): hold an org-support starter's standing for the rest of the
+ * merge transaction. Only an org with a membership row for all three of the starter and both accounts can make the starter
+ * org support, and a row added meanwhile can only add standing, so only those orgs and the three users' rows in them are
+ * locked, orgs first, each in id order: the order membership writes take them (the org's anchor row in withAuthorizedTx,
+ * then the member row). A concurrent demotion, removal or org deletion then waits for the merge or is seen by it. Revoked
+ * rows and deleted orgs are locked too: their state is part of the judgement.
+ *
+ * Each row is locked at the strength the merge will later need, so the merge never upgrades a lock it holds (a shared
+ * lock upgraded while another holder does the same deadlocks: deleteOrganization holds its org FOR SHARE, then asks FOR
+ * UPDATE). The merge rewrites an org row whose audit columns name the source (FOR NO KEY UPDATE), and moves or deletes
+ * both accounts' membership rows and rewrites any naming the source in its audit columns (FOR UPDATE); the rest are
+ * only read (FOR SHARE).
+ */
+export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, actorUserId: string, sourceUserId: string,
+  targetUserId: string): Promise<void> {
+  const userIds = [actorUserId, sourceUserId, targetUserId];
+  const orgs = await tx.$queryRaw<Array<{ id: string; rewritten: boolean }>>`
+    SELECT o.id, (${sourceUserId} IN (o.created_by, o.updated_by, o.deleted_by)) IS TRUE AS rewritten FROM organizations o
+     WHERE o.id IN (SELECT organization_id FROM org_members WHERE user_id = ANY(${userIds}::text[])
+                     GROUP BY organization_id HAVING count(DISTINCT user_id) = 3)
+     ORDER BY o.id`;
+  for (const org of orgs) {
+    if (org.rewritten) await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR NO KEY UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${org.id} FOR SHARE`;
+  }
+  if (orgs.length === 0) return;
+  const members = await tx.$queryRaw<Array<{ id: string; written: boolean }>>`
+    SELECT m.id, (m.user_id IN (${sourceUserId}, ${targetUserId})
+                  OR ${sourceUserId} IN (m.created_by, m.updated_by, m.deleted_by)) IS TRUE AS written FROM org_members m
+     WHERE m.organization_id = ANY(${orgs.map((o) => o.id)}::text[]) AND m.user_id = ANY(${userIds}::text[])
+     ORDER BY m.id`;
+  for (const m of members) {
+    if (m.written) await tx.$queryRaw`SELECT id FROM org_members WHERE id = ${m.id} FOR UPDATE`;
+    else await tx.$queryRaw`SELECT id FROM org_members WHERE id = ${m.id} FOR SHARE`;
+  }
 }
 
 /**
@@ -97,6 +147,21 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
 }
 
 /**
+ * amalit-server#8394 (item 6 of #8373): the ONE gate of the three merge doors (begin, approve, execute), which
+ * hrn:node:hadronmemory.com:specs:cor:api:010:02 'Who May Call It' makes person-only: "Never an App key, an App, an
+ * impersonated session, or a session bound to a worker". It is the shared person gate ({@link requirePersonAsThemselves}:
+ * no user, an impersonation, a run principal, a worker credential, a bound or ambiguous MCP worker, a refused session
+ * binding, a worker-bound session row), plus the three credential shapes that gate admits and a merge still refuses:
+ * an API key (`apiKeyId`, OAuth client keys included), an App (`appId`), and any session-bound caller (`sessionId`,
+ * a session with no worker included: only an unbound sign-in credential merges accounts). All refuse FORBIDDEN, before
+ * any proof or ref is read. Returns the person's user id.
+ */
+export async function requireMergePerson(ctx: AuthRequest): Promise<string> {
+  if (ctx.apiKeyId || ctx.appId || ctx.sessionId) throw forbiddenError();
+  return requirePersonAsThemselves(ctx, forbiddenError);
+}
+
+/**
  * A signed login callback claim, not JWT issuance/refresh, proves re-authentication.
  *
  * amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
@@ -107,13 +172,12 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
  * MERGE_CONSENT_REQUIRED stays the answer for a problem with the proof or the fresh login.
  */
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
-  if (!ctx.userId || ctx.apiKeyId || ctx.appId || ctx.impersonation || ctx.sessionId) throw forbiddenError();
-  await requirePersonAsThemselves(ctx, forbiddenError);
+  const userId = await requireMergePerson(ctx);
   const login = ctx.login;
   if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
-  if (!hint || (ctx.userId !== hint.sourceUserId && ctx.userId !== hint.targetUserId)) throw denied();
+  if (!hint || (userId !== hint.sourceUserId && userId !== hint.targetUserId)) throw denied();
   // Only a party with signed login evidence reaches ref resolution. Conceal missing or
   // mismatched refs with the same consent refusal; reveal no account metadata.
   let sourceId: string, targetId: string;
@@ -133,7 +197,7 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     const [{ now }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
     if (!consent || consent.sourceUserId !== sourceId || consent.targetUserId !== targetId || accounts.length !== 2 || consent.consumedAt || consent.scope !== SCOPE ||
       consent.expiresAt <= now || login.at < consent.createdAt.getTime() || login.at > now.getTime()) throw denied();
-    const source = ctx.userId === consent.sourceUserId;
+    const source = userId === consent.sourceUserId;
     // First approval is sealed; a later call cannot replace its identity/time.
     if (source ? consent.sourceLoginAt : consent.targetLoginAt) return true;
     await tx.userMergeConsent.update({ where: { id: consent.id }, data: source
@@ -202,11 +266,11 @@ export async function sweepRetiredMergeConsents(db: PrismaClient,
 
 /**
  * amalit-server#8145 (QYI A: only whoever started a merge executes it): the ordered pair of the consent `proof` names,
- * if `requestedBy` started it, in any state; else null. Execution asks this before it resolves any account reference,
+ * scoped to the caller: only if `requestedBy` is the one who started it, in any state; else null. Execution asks this before it resolves any account reference,
  * so a caller holding no proof of its own learns nothing about the refs it names. Spending the proof still judges
  * the approvals, the expiry and single use ({@link consumeUserMergeConsent}).
  */
-export async function ownMergeConsentPair(db: PrismaClient, proof: string, requestedBy: string) {
+export async function requestedMergePair(db: PrismaClient, proof: string, requestedBy: string) {
   return db.userMergeConsent.findFirst({ where: { proofHash: digest(proof), requestedBy, scope: SCOPE },
     select: { sourceUserId: true, targetUserId: true } });
 }

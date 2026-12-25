@@ -1519,7 +1519,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: hadron-grant-signature-v1."
+    "The payload version the signer signs: hadron-grant-signature-v1. It also verifies as amalit-grant-signature-v1; new requests still report hadron-grant-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -1557,7 +1557,7 @@ const restTypeDefs = `#graphql
     id: ID!
     "The items in ascending grant id order (the order the signed bytes list them)."
     items: [GrantSigningRequest!]!
-    "The payload version the signer signs: hadron-grant-selection-signature-v1."
+    "The payload version the signer signs: hadron-grant-selection-signature-v1. It also verifies as amalit-grant-selection-signature-v1; new requests still report hadron-grant-selection-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningSelectionState!
@@ -6111,7 +6111,7 @@ const restTypeDefs = `#graphql
     startsAt: DateTime
     "Not usable after this time; must follow startsAt when both are given."
     expiresAt: DateTime
-    "At most this many uses once signed; a positive integer."
+    "At most this many uses once signed; a positive integer, at most 2,147,483,647 (a larger count is refused: GRANT_TERMS_INVALID / MAX_USES_TOO_LARGE)."
     maxUses: Int
     "Why the grant is asked for: at most 2,000 Unicode characters (code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Shown to the signer as the requester's words, labelled as theirs."
     reason: String!
@@ -8132,6 +8132,16 @@ const restTypeDefs = `#graphql
     """
     mcpServerTools(ref: ID!): [McpServerTool!]
 
+    """
+    #2213 S5 (amalit-server#8378) — \`mcpServerTools\` as a page: the same answers in the same order, before the tool is
+    called and before anything is counted (null for a missing server and for a non-member alike; MCP_SERVER_DISABLED for a
+    member of a disabled server, so a non-member learns nothing about \`enabled\`). \`total\` counts only the ADMISSIBLE tools
+    (allowlist, name grammar, length: what a run can call). Ordered by \`name\`; a duplicate upstream name keeps the first and
+    drops the rest before counting. The old field keeps the upstream's own order, and the page does not: a client that shows the
+    upstream's order must not read it from the page. A page past the end is an empty page, not null. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    mcpServerToolsPage(ref: ID!, limit: Int, offset: Int): McpServerToolPage
+
     """Your own change request; null for every other caller. hrn:node:hadronmemory.com:specs:cor:sec:070:02"""
     secretChangeRequest(id: ID!): SecretChangeRequest
     """
@@ -8242,6 +8252,13 @@ const restTypeDefs = `#graphql
     ): [ExchangeMessage!]!
     exchangeFolders(connectionId: ID!): [ExchangeFolder!]!
 
+    """
+    #2213 S5 (amalit-server#8378) — \`exchangeFolders\` as a page: the same owner-only gate and refusals, in the same order,
+    before the tool is called. Ordered by \`id\` (unique). The old field keeps the tool's own order, and the page does not: a
+    client that shows the tool's order must not read it from the page. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    exchangeFoldersPage(connectionId: ID!, limit: Int, offset: Int): ExchangeFolderPage!
+
     # ── Calendar reads (hadrontool-google-cal) ─────────────────────────
     # Owner-only for interactive users; App/headless callers need a
     # ConnectionGrant covering calendar.read (calendar.freebusy for
@@ -8249,6 +8266,13 @@ const restTypeDefs = `#graphql
 
     "Calendars the connected account can see. Grant scope: calendar.read."
     calendars(connectionRef: ID!): [CalendarInfo!]!
+
+    """
+    #2213 S5 (amalit-server#8378) — \`calendars\` as a page: the same gate (owner-only; an App needs a grant covering
+    calendar.read) and refusals, in the same order, before the tool is called. Ordered by \`id\` (unique). The old field keeps
+    the tool's own order, and the page does not: a client that shows the tool's order must not read it from the page. \`total\` counts the rows the provider tool returned for this request. Paging bounds the response, not the tool call: each request calls the tool once and nothing is cached, so two pages may come from different replies and \`total\` can change between them. If the tool limits its reply, \`hasMore: false\` means the tool sent no more, not that the account holds no more. A client that wants the whole list should ask for the cap (200) rather than loop with the default of 20. Sizes as \`tickersPage\` (default 20, 0 counts only, over 200 is served as 200); offset only, no cursor (hrn:node:hadronmemory.com:specs:cor:api:120:04).
+    """
+    calendarsPage(connectionRef: ID!, limit: Int, offset: Int): CalendarInfoPage!
 
     """
     Events in a time window (recurring events expand to instances, ordered
@@ -8778,6 +8802,14 @@ const restTypeDefs = `#graphql
     resolveAiServiceConfigs(appRef: ID, agentRef: ID): [AiServiceConfig!]!
 
     """
+    #8375 (#2213 S4, hrn:node:hadronmemory.com:specs:cor:api:120:04): \`resolveAiServiceConfigs\` as a page. The same read gate, refusals
+    (an Agent not installed in the App answers as no such Agent) and per-row masking, answered before anything is counted. The rows are
+    the deduped set (innermost owner wins per name) in \`name\` order, which is unique after the dedup, so an offset is repeatable;
+    \`total\` counts every config the caller may list, masked rows included. Offset paging only, no cursor.
+    """
+    resolveAiServiceConfigsPage(appRef: ID, agentRef: ID, limit: Int, offset: Int): AiServiceConfigPage!
+
+    """
     #3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): what a chat of this App may choose from — the App's OWN enabled AI configs plus one
     \`default\` entry, which resolves through the App -> Agent -> Org -> Host walk at turn time (a person's App reaches only its own and its Agent's configurations, #5075). Send an entry's
     \`value\` back as the chat's aiConfigChoice. Never a key, key preview, params or endpoint. Any App member, or the owner of a personal App, may
@@ -8870,6 +8902,34 @@ const restTypeDefs = `#graphql
         so paging can skip the sibling. See #992 for the underlying gap.
     """
     chatHistory(chatId: String!, limit: Int, beforeSeq: Int): [ChatMessage!]!
+
+    """
+    #2212 A4 (hrn:node:hadronmemory.com:specs:cor:api:120:04): chatHistory as a page. The same gate and refusals as
+    chatHistory (unauthenticated; Forbidden for an impersonated session; chat not found when no chat you may read
+    matches; Forbidden when its memory is not readable), the same window (the newest limit messages, after beforeSeq),
+    the same order (oldest-first within the page) and the same messages. As there, an encrypted chat without a session
+    key answers SESSION_EXPIRED when the page would return a message, and each message returned is recorded as read. A
+    call that returns no message (limit: 0, an empty chat, or a cursor with nothing below it) decrypts nothing: it
+    answers items: [] with total and hasMore (counts, no content) and raises no SESSION_EXPIRED, as chatHistory(limit: 0)
+    raises none.
+
+    total counts every message of the chat you may read, messages without a seq included. beforeSeq does not change
+    it: it is a position, not a filter.
+
+    hasMore is true only if passing the lowest seq on this page as beforeSeq would return at least one message this
+    page did not. A page that reaches the messages with no seq (pre-#919 transcripts; they are the oldest,
+    hrn:node:hadronmemory.com:specs:cor:cht:050:02) offers no such cursor, so it answers false even when older
+    seq-less messages exist: they are counted in total and readable through chatHistory
+    (hrn:node:hadronmemory.com:specs:cor:cht:050:01: a cursor is not a completeness guarantee). Two legacy messages
+    sharing a seq (#992) can be split: when the page's lowest message shares its seq with an older one, the cursor at
+    that seq excludes the older one, so paging skips it; hasMore then says only whether messages below that seq remain.
+    The skipped message is counted in total and readable through chatHistory.
+
+    Capped, where chatHistory is not: default page 20, limit: 0 is count-only (no messages; hasMore says whether this
+    cursor has any), a negative limit is 0, and a limit over 200 is served as 200, never refused. There is no offset
+    and no nextCursor: page back with beforeSeq.
+    """
+    chatHistoryPage(chatId: String!, limit: Int, beforeSeq: Int): ChatMessagePage!
 
     """
     Read a team App's chat (#939), seq-ordered ascending, as a uniform
@@ -10914,14 +10974,14 @@ const restTypeDefs = `#graphql
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
     that App. So does an administrator of the memory's organization (an ADMIN or OWNER member), for that organization's
     shared memories only (knowledge, group and app), never a personal or private memory, even one anchored in the
-    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). No link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). The App's manager has a say only over a link of that memory in that App; with none, they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The memory is judged first. A caller with authority over a link in a live App
     needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
     soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
     #5276: name the App with exactly one of 'appRef' and 'linkHandle' (a row's handle from Memory.appLinksPage, which detaches an
     App you may not see); both or neither is BAD_USER_INPUT. A handle that is not this memory's (edited, forged, or from another
-    memory) is answered as an unknown App is. A handle whose links are already gone is success.
+    memory) is answered as an unknown App is. A handle whose links are already gone is success for the owner and the organization administrator.
     """
     detachMemoryFromApp(memoryRef: ID!, appRef: ID, linkHandle: String): Boolean!
 
@@ -13893,6 +13953,13 @@ const restTypeDefs = `#graphql
     nextCursor: String
   }
 
+  "#2212 A4 — one page of a chat's messages, oldest-first, counted over the whole chat. See chatHistoryPage for hasMore."
+  type ChatMessagePage {
+    items: [ChatMessage!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
   type ChatPage {
     items: [Chat!]!
@@ -13917,6 +13984,27 @@ const restTypeDefs = `#graphql
   "#2212 — one page of usage events in the caller's readable memories."
   type UsageEventPage {
     items: [UsageEvent!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the folders the provider tool returned for a mailbox, by id."
+  type ExchangeFolderPage {
+    items: [ExchangeFolder!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the calendars the provider tool returned for an account, by id."
+  type CalendarInfoPage {
+    items: [CalendarInfo!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#2213 S5 — one page of the admissible tools an external MCP server advertises, by name."
+  type McpServerToolPage {
+    items: [McpServerTool!]!
     total: Int!
     hasMore: Boolean!
   }
@@ -13956,6 +14044,13 @@ const restTypeDefs = `#graphql
     hasMore: Boolean!
     "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
     nextCursor: String
+  }
+
+  "#8375 (#2213 S4) — one page of the masked AI configs a chat context can resolve."
+  type AiServiceConfigPage {
+    items: [AiServiceConfig!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   "#2213 — one page of the caller's own user API keys."

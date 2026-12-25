@@ -21,7 +21,7 @@ describe('MCP amalit_search excludes agentTask on the registered tool (#3945, #3
   let user: { id: string };
   let handle: string;
   let taskId: string;
-  const gqlCtx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+  const gqlCtx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 
   beforeEach(async () => {
     await cleanDb(db);
@@ -39,7 +39,7 @@ describe('MCP amalit_search excludes agentTask on the registered tool (#3945, #3
   });
 
   it('neither lists: the registered entityTypes schema accepts the seven non-task values and rejects agentTask', () => {
-    const schema = createTestableMcpServer({ userId: user.id, roles: ['READER'] }).toolParamSchema('amalit_search', 'entityTypes');
+    const schema = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'] }).toolParamSchema('amalit_search', 'entityTypes');
     expect(schema.parse(SEVEN)).toEqual(SEVEN);
     for (const t of SEVEN) expect(schema.parse([t])).toEqual([t]);
     expect(() => schema.parse(['agentTask'])).toThrow();
@@ -52,7 +52,7 @@ describe('MCP amalit_search excludes agentTask on the registered tool (#3945, #3
   });
 
   it('nor returns: the handler, with no entityTypes, returns no task for that exact handle', async () => {
-    const text = await createTestableMcpServer({ userId: user.id, roles: ['READER'] }).callToolText('amalit_search', { query: handle });
+    const text = await createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'] }).callToolText('amalit_search', { query: handle });
     // The tool echoes the query back in its empty answer, so assert on hit lines and the title, not on the handle text.
     expect(text).not.toContain('[agentTask]');
     expect(text).not.toContain('mcp invisible');

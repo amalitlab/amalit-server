@@ -39,7 +39,7 @@ async function fixture(kind: 'ROW' | 'DERIVED' | 'absent', licensed = true, cust
     memoryId = memory.id;
     await db.node.create({ data: { memoryId, loc: 'source', name: 'Source', content: 'before' } });
   }
-  const context = (who = manager.id): Context => ({ db, userId: who, roles: ['READER'] });
+  const context = (who = manager.id): Context => ({ workerCredential: null, db, userId: who, roles: ['READER'] });
   const input = { install: { appRef: app.id, agentRef: target.id }, loc: 'source', content: 'after' };
   return { holder, owner, importer, manager, member, stranger, app, target, parent, memoryId, context, input };
 }
@@ -113,7 +113,7 @@ it('withInstallMemory create:false holds the owner-org anchor before any work ca
 it.each(['app-key', 'run'] as const)('%s cannot reach typed install refusals or write through an update', async kind => {
   const f = await fixture('DERIVED', false, false);
   const ctx = kind === 'run' ? { ...f.context(), clientId: `run:${generateId()}`, appId: f.app.id }
-    : { db, roles: [], appId: f.app.id, appKeyId: generateId() } as Context;
+    : { workerCredential: null, db, roles: [], appId: f.app.id, appKeyId: generateId() } as Context;
   await refuses(f, 'FORBIDDEN', ctx);
 });
 it('physical-row licence behavior remains unchanged on an already customised install', async () => {

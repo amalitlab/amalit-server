@@ -18,7 +18,7 @@ let app: { id: string };
 let holderAgentId: string;
 let holderMemoryId: string;
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const pick = (userId: string, extra: Record<string, unknown> = {}, appId = app.id, code = CODE) =>
   (resolvers.Query as any).registerRolePick({}, { appRef: appId, code, ...extra }, ctx(userId));
 const ids = (r: any) => r.entries.map((e: any) => `${e.kind}:${e.id}`);

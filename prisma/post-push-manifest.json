@@ -1660,6 +1660,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_grant_item_tag_matches_selection",
+      "kind": "function",
+      "file": "grant-selection-signing-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_grant_link_merged",
       "kind": "function",
       "file": "grant-invariants.sql",
@@ -2632,6 +2638,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "wake_ceiling_episodes_worker_id_ended_at_idx",
+      "kind": "index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "git_mirror_attempt_seq",
       "kind": "sequence",
       "file": "git-mirror-obligation-invariants.sql",
@@ -3133,6 +3145,12 @@
       "name": "grant_signing_requests.grant_signing_request_guard",
       "kind": "trigger",
       "file": "grant-signing-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "grant_signing_requests.grant_signing_request_selection_tag",
+      "kind": "trigger",
+      "file": "grant-selection-signing-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

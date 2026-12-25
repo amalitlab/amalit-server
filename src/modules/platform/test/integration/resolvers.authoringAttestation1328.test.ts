@@ -25,7 +25,7 @@ let userId: string;
 let memoryId: string;
 let taskId: string;
 let configId: string;
-const ctx = (): Context => ({ db, roles: [], userId }) as Context;
+const ctx = (): Context => ({ workerCredential: null, db, roles: [], userId }) as Context;
 /** The server-derived portal signal. Set only by the /graphql Apollo context. */
 const portal = (): Context => ({ ...ctx(), portalHumanUserId: userId }) as Context;
 const claim = (revision = 1) => ({ task: taskId, revision });

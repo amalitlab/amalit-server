@@ -37,7 +37,7 @@ let calendar: { id: string; urn: string };
 let notes: { id: string; urn: string };
 
 function adminCtx(userId: string, organizationId?: string): Context {
-  return { db, roles: ['ADMIN'], userId, organizationId };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId, organizationId };
 }
 
 async function subscribe(orgId: string, ...agentIds: string[]): Promise<void> {

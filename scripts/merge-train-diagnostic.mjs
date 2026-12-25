@@ -21,8 +21,14 @@
  * - A command nested in another with no break or quote keeps the outer command's exception unless it is one of
  *   `NESTED_PASSWORD_COMMANDS`, a closed list.
  * - A secret piped into `--password-stdin` (`echo S | docker login --password-stdin`) is an argument of `echo`, which no rule names.
- * - A letters-only `Basic` value is redacted only if it decodes to printable ASCII `user:password`, or has the shape the rules below name.
+ * - A `Basic` value (any case of the word) that is neither long enough for the shapes the rules below name nor decodes to printable ASCII
+ *   `user:password` is printed: a short word with a digit, `+` or `/` that is not base64 of a pair is prose.
+ * - After `redis-cli` on a line, the word `auth` in any case and everything after it is redacted, prose (`redis-cli: auth is not set`) included (#8287).
+ * - A client's name more than 240 characters before a spaced `-p` or `-u` is not known, and that flag is redacted; an attached `-pX` reads the whole
+ *   command before it for a mysql-family name (#8287).
  * - Cost: a long run of short flags costs a few microseconds per character, many times a line without them. It is linear, so it is not cached.
+ *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287). An
+ *   input over the bound prints nothing of itself, `tail: true` included: a build log over a million units says why it failed in no message.
  */
 
 /** The longest diagnostic printed, in characters. */
@@ -31,7 +37,7 @@ export const DIAGNOSTIC_LIMIT = 1000;
  * The longest input read, in UTF-16 units, judged before NFKC, which can make one character eighteen (#8173). A longer input is not printed at
  * all: a cut before redaction could part a secret from the name or the `BEGIN` line that identifies it.
  */
-export const INPUT_LIMIT = 4_000_000;
+export const INPUT_LIMIT = 1_000_000;
 
 /** Terminal control sequences: CSI (`ESC [ ... final`), OSC (`ESC ] ... BEL` or `ESC \`) and two-character escapes. */
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
@@ -126,7 +132,7 @@ const COLOUR = /\x1b\[[0-9;:]*m/g;
  */
 const LINE_JOINERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}]/u;
 /** Commands that take a password, and `login`: after one of these words no `-p` or `-u` exception applies, whatever command runs it (#8173). */
-const NESTED_PASSWORD_COMMANDS = new Set(['sshpass', 'curl', 'mongo', 'mongosh', 'mongodump', 'mongorestore', 'redis-cli', 'htpasswd', 'login']);
+const NESTED_PASSWORD_COMMANDS = new Set(['sshpass', 'curl', 'mongo', 'mongosh', 'mongodump', 'mongorestore', 'mongoimport', 'mongoexport', 'redis-cli', 'htpasswd', 'login']);
 /** The options of a wrapper that take no value, the only ones read past before the command: `sudo -E mkdir -p x`, `env -i git push -u`. */
 const WRAPPER_FLAGS = new Set(['-E', '-i', '-n', '-H', '-S', '-b', '-k', '-P', '-v']);
 /** Commands whose `-p` is `--parents`, `--preserve` or `--partial`, and whose `-u` is `--unique`, `--update` or an upstream. A closed list: add one here with its pin. */
@@ -232,10 +238,37 @@ function redactShortFlags(text, { keeps = true } = {}) {
     if (keeps && !cut && keepsShortFlag(flag, value, segment)) return match;
     return `${pre}${flag}${gap}[REDACTED]`;
   });
-  const beforeAttached = context(text);
+  // The attached form is read against the whole command before it, not the last 240 characters: `mycli <long options> -pSECRET` (#8287). The first
+  // mysql-family word of each command is found once, so the cost stays the text's length.
+  const attached = mysqlWordIndex(text);
   return text.replace(new RegExp(`(^|\\s)-p(?=\\S)(?!-)(${FLAG_VALUE})`, 'g'), (match, pre, value, offset) =>
-    // Any word of the segment: `docker exec db mysql -pSECRET` runs mysql, and redacting more is the safe side here.
-    beforeAttached(offset + pre.length).segment.split(/\s+/).some((word) => MYSQL_FAMILY.test(commandWord(word))) ? `${pre}-p[REDACTED]` : match);
+    // Any word of the command: `docker exec db mysql -pSECRET` runs mysql, and redacting more is the safe side here.
+    attached(offset + pre.length) ? `${pre}-p[REDACTED]` : match);
+}
+
+/**
+ * For each command of the text (see `COMMAND_BREAK`), where its first mysql-family word starts; the answer is whether one starts before an index
+ * in the same command. A word is read whole, so the flag's own word is never one.
+ */
+function mysqlWordIndex(text) {
+  const starts = [0];
+  for (const m of text.matchAll(COMMAND_BREAK)) starts.push(m.index + m[0].length);
+  const first = new Array(starts.length).fill(Infinity);
+  const segmentOf = (index) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= index) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  };
+  for (const word of text.matchAll(/\S+/g)) {
+    if (!MYSQL_FAMILY.test(commandWord(word[0]))) continue;
+    const segment = segmentOf(word.index);
+    first[segment] = Math.min(first[segment], word.index);
+  }
+  return (index) => first[segmentOf(index)] < index;
 }
 
 /**
@@ -251,16 +284,62 @@ function redactClientSecrets(line) {
     rest.replace(new RegExp(`(\\s)(${flag}\\s+)(${FLAG_VALUE})`, 'g'), (match, pre, head, value) =>
       skipsFlag && FLAG_SHAPED.test(value) ? match : `${pre}${head}[REDACTED]`);
   after(/(?<![\w-])redis-cli(?![\w-])/, flagValue('-a', false));
+  // `redis-cli AUTH [user] password`: the command's own arguments, to the end of the line (#8287).
+  after(/(?<![\w-])redis-cli(?![\w-])/, (rest) => rest.replace(/(\sAUTH\s+)\S.*$/i, '$1[REDACTED]'));
   // psql's `-W` asks for a prompt and takes no value; a word typed after it is taken for the password it was meant to be.
   after(/(?<![\w-])(?:psql|pg_dump|pg_dumpall|pg_restore)(?![\w-])/, flagValue('-W', true));
   // htpasswd's batch mode takes the password as its last argument: everything after the flag goes, the file and user with it.
-  after(/(?<![\w-])htpasswd(?![\w-])/, (rest) => rest.replace(/(\s-(?=[A-Za-z0-9]*b)[A-Za-z0-9]+)\s+\S.*$/, '$1 [REDACTED]'));
+  // `.htpasswd` in a path is a file, not the client (#8287): no `.` before the name, and no `.` and word after it (`htpasswd.bak`).
+  after(/(?<![\w.-])htpasswd(?![\w-]|\.\w)/, (rest) => rest.replace(/(\s-(?=[A-Za-z0-9]*b)[A-Za-z0-9]+)\s+\S.*$/, '$1 [REDACTED]'));
   // A here-string is the password of `--password-stdin`, to the end of the line.
   if (line.includes('--password-stdin')) line = line.replace(/<<<.*$/, '<<<[REDACTED]');
   return line;
 }
 
-/** A `Basic` value of letters only that decodes to a printable `user:password`; a word of prose decodes to bytes that are not text. */
+/**
+ * The input of `--password-stdin` that stands on the lines after it (#8287): the body of a here-document (`<<EOF`, `<<-EOF`, `<<'EOF'`) to the line that is
+ * its tag, or to the end of the text; and the rest of a quoted here-string (`<<< "a` ... `b"`, `'...'`, `$'...'`) to the line that closes it, or to the end.
+ * The line that holds the flag is left for `redactClientSecrets`, which takes its own here-string. Text after a closing quote on its line goes with it:
+ * the safe side. A text with no `--password-stdin` is returned as it is.
+ */
+function redactStdinBodies(text) {
+  if (!text.includes('--password-stdin')) return text;
+  const lines = text.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    out.push(lines[i]);
+    if (!lines[i].includes('--password-stdin')) continue;
+    const doc = /(?<!<)<<(?!<)-?[ \t]*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(lines[i]);
+    if (doc) {
+      let end = i + 1;
+      while (end < lines.length && lines[end].trim() !== doc[2]) end += 1;
+      if (end > i + 1) out.push('[REDACTED]');
+      i = end - 1;
+      continue;
+    }
+    const str = /<<<[ \t]*(?:\$(?=')|(?=["']))(["'])/.exec(lines[i]);
+    if (!str) continue;
+    // Read the quote the way the shell does: a backslash takes the next character in `"..."` and `$'...'`, not in `'...'`.
+    const escapes = str[1] === '"' || lines[i][str.index + str[0].length - 2] === '$';
+    let end = i;
+    let at = str.index + str[0].length;
+    let closed = false;
+    for (; end < lines.length && !closed; end += 1, at = 0) {
+      for (; at < lines[end].length; at += 1) {
+        if (escapes && lines[end][at] === '\\') at += 1;
+        else if (lines[end][at] === str[1]) { closed = true; break; }
+      }
+      if (closed) break;
+    }
+    if (end > i) {
+      out.push('[REDACTED]');
+      i = Math.min(end, lines.length - 1);
+    }
+  }
+  return out.join('\n');
+}
+
+/** A `Basic` value (base64, any length from four) that decodes to a printable `user:password`; a word of prose decodes to bytes that are not text. */
 function redactBasicPair(match, encoded) {
   return /^[\x20-\x7e]*:[\x20-\x7e]*$/.test(Buffer.from(encoded, 'base64').toString('latin1')) ? 'Basic [REDACTED]' : match;
 }
@@ -328,13 +407,17 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     .replace(/\bBearer(?:\s*[:=]\s*|\s+)\S+/gi, 'Bearer [REDACTED]')
     // A bare `Basic <base64>`: eight or more base64 characters with a digit, `+`, `/` or `=` in them, so prose (`Basic installation`)
     // stays; and a digit-less one of sixteen or more letters with at least three capitals, which prose does not have.
-    .replace(/\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g, 'Basic [REDACTED]')
-    .replace(/\bBasic\s+(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}/g, 'Basic [REDACTED]')
-    .replace(/\bBasic\s+([A-Za-z]{4,}={0,2})(?![A-Za-z0-9+/=])/g, redactBasicPair)
+    // The word is read in any case (`basic <base64>`, #8287); only the word is, so the capitals of the second rule still tell a value from prose.
+    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g, 'Basic [REDACTED]')
+    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}/g, 'Basic [REDACTED]')
+    // Any shorter run: only if it decodes to a printable `user:password` (a short value with a digit, `+` or `/` as well, #8287).
+    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/g, redactBasicPair)
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\S+/g, redactUserinfo)
     .replace(TOKENS, '[REDACTED]')
+    // The lines after a `--password-stdin` line that are its input (a here-document, a quoted here-string over several lines, #8287); the line itself is the next rule's.
+    .replace(/[\s\S]*/, redactStdinBodies)
     // Before the flag rules: `--password-stdin` is a secret name, and they would take `<<<` for its value and leave the secret.
     .replace(/[^\n]+/g, redactClientSecrets);
   // A flag and its value after a space: `--password X`, `--password "two words"`, `--pass X`, `--db_pass X` (a quote does not hide its tail).

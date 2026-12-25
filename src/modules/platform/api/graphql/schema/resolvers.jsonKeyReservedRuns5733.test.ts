@@ -38,7 +38,7 @@ let taskUrn: string;
 let entryUrn: string;
 let targetMemoryId: string;
 
-const ctx = (userId = adminId): Context => ({ db, roles: ['READER'], userId, clientId: `user:${userId}` });
+const ctx = (userId = adminId): Context => ({ workerCredential: null, db, roles: ['READER'], userId, clientId: `user:${userId}` });
 const answer = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => `${e?.extensions?.code ?? e?.name}: ${e?.message}`);
 const reserved = (p: Promise<unknown>, path: string) =>
   p.then(

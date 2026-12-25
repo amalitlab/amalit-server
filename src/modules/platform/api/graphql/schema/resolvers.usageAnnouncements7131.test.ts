@@ -20,7 +20,7 @@ let admin: { id: string };
 let agent: { id: string };
 let appId: string;
 
-const ctxFor = (userId: string): Context => ({ db, roles: ['READER'], userId });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, roles: ['READER'], userId });
 
 beforeEach(async () => {
   await cleanDb(db);

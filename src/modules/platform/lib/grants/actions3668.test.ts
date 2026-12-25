@@ -97,7 +97,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
   const server = new ApolloServer<Context>({ typeDefs, resolvers });
   beforeAll(() => server.start());
   afterAll(() => server.stop());
-  const ctx: Context = { db, userId: 'u', roles: ['ADMIN'] };
+  const ctx: Context = { workerCredential: null, db, userId: 'u', roles: ['ADMIN'] };
   const run = async (query: string) => {
     const r = await server.executeOperation({ query }, { contextValue: ctx });
     if (r.body.kind !== 'single') throw new Error('single result expected');

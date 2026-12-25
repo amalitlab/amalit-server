@@ -38,7 +38,7 @@ let reader: string;
 let engineer: { id: string; urn: string; mem: string; memUrn: string };
 let backend: { id: string; urn: string; mem: string; memUrn: string };
 
-const auth = (): AuthContext => ({ userId: reader, roles: ['READER'], clientId: `user:${reader}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` });
 const call = (tool: string, params: Record<string, unknown>) => createTestableMcpServer(auth()).callToolText(tool, params);
 const childUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
 const baseUrn = (loc: string) => `hrn:node:${engineer.memUrn}:${loc}`;
@@ -147,7 +147,7 @@ describe('ruling 6 — a write at an inherited loc through the child never write
     // writer here before, no longer writes an Agent's instructions by that role).
     const adminId = (await db.user.create({ data: { handle: `effmcp-admin-${n}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: adminId, role: 'ADMIN' } });
-    const admin = createTestableMcpServer({ userId: adminId, roles: ['READER'], clientId: `user:${adminId}` });
+    const admin = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['READER'], clientId: `user:${adminId}` });
     // An update through the child names no node of the child's own: nothing to update, and never the base.
     expect(await admin.callToolText('amalit_update_node', { urn: childUrn('processes:release'), content: 'CHILD EDIT' })).toMatch(/not found/i);
     // Creating the loc in the child writes the child's own node.

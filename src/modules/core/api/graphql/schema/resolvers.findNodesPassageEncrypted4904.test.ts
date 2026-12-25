@@ -90,7 +90,7 @@ describe('#5094 passages of an encrypted memory (GraphQL)', () => {
 
   it('a caller who cannot read the memory gets the same concealed empty answer as for a missing one', async () => {
     const stranger = await db.user.create({ data: { id: generateId(), handle: 'stranger-5094', roles: [] } });
-    const ctx: Context = { db, roles: [], userId: stranger.id } as Context;
+    const ctx: Context = { workerCredential: null, db, roles: [], userId: stranger.id } as Context;
     const hidden = await run(Q, ctx, { ref: [encId], g: 'chunk' });
     const missing = await run(Q, ctx, { ref: [generateId()], g: 'chunk' });
     expect(JSON.stringify(hidden)).toBe(JSON.stringify(missing));

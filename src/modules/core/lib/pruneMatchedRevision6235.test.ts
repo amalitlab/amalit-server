@@ -31,7 +31,7 @@ let appId: string, agentId: string, workerId: string;
 
 interface NodeResolvers { content(node: unknown, args: object, ctx: Context, info: object): Promise<string> }
 const nodeResolvers = (resolvers as unknown as { Node: NodeResolvers }).Node;
-const as = (): Context => ({ db, userId: adminId, roles: [] });
+const as = (): Context => ({ workerCredential: null, db, userId: adminId, roles: [] });
 
 const mk = (loc: string, content = 'A') =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: `Title ${loc}`, abstract: `Abstract ${loc}`, content } });

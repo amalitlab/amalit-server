@@ -13,7 +13,7 @@ const schema = buildSchema(typeDefs);
 let app: { id: string };
 let member: { id: string };
 let outsider: { id: string };
-const ctx = (): Context => ({ db, userId: member.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
 const run = (source: string, contextValue = ctx()) => graphql({ schema, source, contextValue,
   fieldResolver: (parent, args, context, info) => {
     const fields = (info.parentType.name === 'Query' ? settledTeamEventQueries(resolvers.Query, db) : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;
@@ -86,10 +86,10 @@ describe('AgentTeamEvent.taskHandle (#4135)', () => {
   it('admits the App own key, and preserves the complete outsider refusal when requesting the new field', async () => {
     const t = await task(); await event(t.id);
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: generateId(), keyPreview: '4135' } });
-    const response = await run(query(), { db, appId: app.id, appKeyId: key.id, roles: [] });
+    const response = await run(query(), { workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] });
     expect(response.errors).toBeUndefined();
     expect((response.data?.agentTeamEventsPage as any).events[0].taskHandle).toBe(t.handle);
-    const outsiderCtx: Context = { db, userId: outsider.id, roles: ['READER'] };
+    const outsiderCtx: Context = { workerCredential: null, db, userId: outsider.id, roles: ['READER'] };
     const old = await run(query('id taskId'), outsiderCtx);
     const next = await run(query(), outsiderCtx);
     expect(old.errors?.[0]?.extensions.code).toBe('APP_NOT_FOUND');

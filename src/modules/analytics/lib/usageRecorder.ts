@@ -93,6 +93,8 @@ export interface UsagePrincipal {
   appKeyId?: string | null;
   /** Present and truthy only on the GraphQL side, during admin impersonation. */
   impersonation?: unknown;
+  /** The worker session's credential the caller carries, `null` when it carries none (#8140): session activity reads it. */
+  workerCredential: Readonly<{ id: string; sessionId: string; workerId: string }> | null;
 }
 
 /**

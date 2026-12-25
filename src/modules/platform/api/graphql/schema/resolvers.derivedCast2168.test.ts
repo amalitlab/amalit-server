@@ -18,7 +18,7 @@ let user: { id: string },
   app: { id: string },
   parent: { id: string },
   role: { id: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 async function agent(name: string, personaRole: string) {
   const a = await M.createAgent(
     {},

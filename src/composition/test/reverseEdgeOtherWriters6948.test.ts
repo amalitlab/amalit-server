@@ -28,7 +28,7 @@ let server: ApolloServer<Context>;
 
 const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
-  return { db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
+  return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
 const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
 const edgeUrnOf = (loc: string, mem = memoryUrn) => `hrn:edge:${short(mem)}:${loc}`;
@@ -44,7 +44,7 @@ async function gql(query: string, variables: Record<string, unknown>) {
 const reverseWarnings = (r: { extensions?: Record<string, unknown> }) =>
   ((r.extensions?.warnings ?? []) as Warning[]).filter(w => w.code.startsWith('edge.create.reverse'));
 const UPDATE = 'mutation($ref: String!, $edges: [NodeEdgeInput!]) { updateNode(input: { ref: $ref, edges: $edges }) { id } }';
-const mcp = () => createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
 const mcpWarnings = (text: string) => text.split('Warning [edge.create.reverse-').length - 1;
 
 beforeEach(async () => {

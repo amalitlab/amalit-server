@@ -80,7 +80,7 @@ const bind = (name: string, _liveUntil: Date) => {
   return db.session.create({ data: { id: generateId(), appId: app.id, userId: user.id, workerId: w[name].id, agentId: agent.id, type: 'DEVELOPER', startedAt, updatedAt: startedAt } });
 };
 const exemptEndedAt = async (name: string) => (await db.workerWakeSettings.findUniqueOrThrow({ where: { workerId: w[name].id } })).exemptEndedAt?.getTime();
-const holderCtx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const holderCtx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 const M = resolvers.Mutation as any;
 const atClock = async <T>(at: Date, fn: () => Promise<T>): Promise<T> => {
   vi.useFakeTimers({ toFake: ['Date'] });

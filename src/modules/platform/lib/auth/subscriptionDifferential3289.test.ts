@@ -20,7 +20,7 @@ const loaded = () => db.memory.findUniqueOrThrow({ where: { id: memory }, select
 const link = (role: 'read' | 'read-write', org: string | null = b) =>
   db.$transaction(tx => subscribedAgentMemoryAdmitted(tx, org, memory, role));
 async function canonicalWrite() {
-  try { await requireMemoryWriteAccess({ db, userId: consumer, roles: [] } as Context, memory); return true; }
+  try { await requireMemoryWriteAccess({ workerCredential: null, db, userId: consumer, roles: [] } as Context, memory); return true; }
   catch (error) {
     if ((error as { extensions?: { code?: string } }).extensions?.code !== 'FORBIDDEN') throw error;
     return false;

@@ -61,6 +61,15 @@ describe('amalit_create_grant (#3753)', () => {
     expect(await events()).toHaveLength(0);
   });
 
+  it('#8390: a second identical ask, from the same run or a fresh run of the same agent, answers the existing grant and writes nothing', async () => {
+    const run = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
+    const first = await ask(run);
+    expect((await ask(run, { reason: 'other wording' })).id).toBe(first.id);
+    const fresh = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
+    expect((await ask(fresh)).id).toBe(first.id);
+    expect(await rows()).toHaveLength(1);
+  });
+
   it('B18: the run column is append-only: the guard refuses changing or clearing it', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const { id } = await ask(run);

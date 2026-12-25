@@ -16,12 +16,14 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { subscribedAgentMemoryAdmitted } from '../../../../core/lib/auth/memorySubscriptionAccess.js';
 import { type Context,
   type AgentMemoryRole,
   AGENT_INCLUDE,
+  canReadMemoryRecord,
   holdsContentReadIndependently,
   parseAgentMemoryRole,
   requireAgentAccess,
@@ -29,9 +31,12 @@ import { type Context,
   requireMemoryWriteAccess,
   userPrincipalOnly, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
-import { lockAppInstallation } from '../../../lib/appInstallations.js';
+import { listUnfilteredAppInstallations, lockAppInstallation } from '../../../lib/appInstallations.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { assertLinkAllowedForPublicAgent, isExcludedFromCoveredSet } from '../../../lib/agentPublicCongruence.js';
+
+/** A memory row as the gates below read it. */
+type MemoryRow = Prisma.MemoryGetPayload<{ include: { organization: { select: { deletedAt: true } } } }>;
 
 /**
  * The same-App attach (#1357; Holger's ruling, 2026-09-26): an appropriately
@@ -70,7 +75,10 @@ async function sameAppAttachAdmitted(
   ctx: ContextBase,
   agent: { id: string; organizationId: string | null; ownerUserId: string | null },
   memory: { appId: string | null; class: string; organizationId: string | null; ownerUserId: string | null; userMemoryOfAgentId: string | null },
+  // `false` for the read on the pooled connection before any anchor: the same conditions, with no row lock.
+  lock: boolean,
 ): Promise<boolean> {
+  const share = lock ? Prisma.sql`FOR SHARE` : Prisma.empty;
   if (memory.appId == null) return false;
   if (memory.class !== 'knowledge' && memory.class !== 'group') return false;
   // Legacy knowledge/group holdings with this pointer are creator-scoped,
@@ -92,12 +100,12 @@ async function sameAppAttachAdmitted(
   // AppAgent join. Lock and recheck lifecycle inside the attach transaction:
   // the earlier lookup identifies the row, not its authoritative live state.
   const liveApp = await ctx.db.$queryRaw<{ id: string }[]>`
-    SELECT id FROM apps WHERE id = ${app.id} AND deleted_at IS NULL AND uninstalled_at IS NULL FOR SHARE
+    SELECT id FROM apps WHERE id = ${app.id} AND deleted_at IS NULL AND uninstalled_at IS NULL ${share}
   `;
   if (liveApp.length === 0) return false;
   if (app.organizationId != null) {
     const liveOrg = await ctx.db.$queryRaw<{ id: string }[]>`
-      SELECT id FROM organizations WHERE id = ${app.organizationId} AND deleted_at IS NULL FOR SHARE
+      SELECT id FROM organizations WHERE id = ${app.organizationId} AND deleted_at IS NULL ${share}
     `;
     if (liveOrg.length === 0) return false;
   }
@@ -105,7 +113,7 @@ async function sameAppAttachAdmitted(
   // survive. Hold that lifecycle row through the attach decision too.
   if (agent.organizationId != null && agent.organizationId !== app.organizationId) {
     const liveAgentOrg = await ctx.db.$queryRaw<{ id: string }[]>`
-      SELECT id FROM organizations WHERE id = ${agent.organizationId} AND deleted_at IS NULL FOR SHARE
+      SELECT id FROM organizations WHERE id = ${agent.organizationId} AND deleted_at IS NULL ${share}
     `;
     if (liveAgentOrg.length === 0) return false;
   }
@@ -115,7 +123,9 @@ async function sameAppAttachAdmitted(
   // that re-activates if the agent is reinstalled. The lock makes that delete
   // wait for this transaction instead. No deadlock: uninstall takes no memory
   // or agent lock.
-  const installed = await lockAppInstallation(ctx.db as Prisma.TransactionClient,app.id,agent.id);
+  const installed = lock
+    ? await lockAppInstallation(ctx.db as Prisma.TransactionClient, app.id, agent.id)
+    : (await listUnfilteredAppInstallations(ctx.db, app.id, agent.id))[0];
   if (!installed) return false;
   // The join can outlive a revoked/expired install license. Lock that row and
   // evaluate the same lifecycle predicate as the App access fold, so a revoke
@@ -125,7 +135,7 @@ async function sameAppAttachAdmitted(
     if (app.ownerUserId !== agent.ownerUserId) {
       const license = await ctx.db.$queryRaw<LifecycleLike[]>`
         SELECT activated_at AS "activatedAt", revoked_at AS "revokedAt", expires_at AS "expiresAt"
-        FROM agent_subscriptions WHERE user_id = ${app.ownerUserId} AND agent_id = ${agent.id} FOR SHARE
+        FROM agent_subscriptions WHERE user_id = ${app.ownerUserId} AND agent_id = ${agent.id} ${share}
       `;
       if (!license[0] || !isLifecycleActive(license[0])) return false;
     }
@@ -150,6 +160,36 @@ async function sameAppAttachAdmitted(
     }
   }
   return managesApp(ctx, app, 'content');
+}
+
+/** The read an attach needs: the caller's own content read, or the same-App branch (#1357), for `read` only. */
+async function attachRead(
+  ctx: ContextBase,
+  agent: Parameters<typeof sameAppAttachAdmitted>[1],
+  memory: Parameters<typeof sameAppAttachAdmitted>[2] & { id: string },
+  rawRole: string | null | undefined,
+  lock: boolean,
+): Promise<{ canRead: boolean; sameAppRead: boolean }> {
+  const independentlyReadable = await holdsContentReadIndependently(ctx, memory.id);
+  // The ONE route by which App reach may admit an attach (#1357).
+  const sameAppRead = (rawRole ?? 'read') === 'read' && (await sameAppAttachAdmitted(ctx, agent, memory, lock));
+  return { canRead: independentlyReadable || sameAppRead, sameAppRead };
+}
+
+/**
+ * The named memory, judged on the pooled connection before any anchor or row lock (hadron-internal#219): a memory that
+ * is missing, deleted, in a deleted organization or not admitted answers `MEMORY_NOT_FOUND` (cor:api:140:03). The
+ * gate inside the transaction runs as before and stays the authority.
+ */
+async function requireNameableMemory(
+  ctx: Context,
+  memoryId: string,
+  ref: string,
+  admits: (c: ContextBase, memory: MemoryRow) => Promise<boolean>,
+): Promise<void> {
+  const c = withoutRequestCaches(ctx);
+  const memory = await c.db.memory.findUnique({ where: { id: memoryId }, include: { organization: { select: { deletedAt: true } } } });
+  if (!memory || memory.deletedAt || memory.organization?.deletedAt || !(await admits(c, memory))) throw new MemoryNotFoundError(ref);
 }
 
 /**
@@ -206,16 +246,11 @@ export async function requireAgentMemoryGrant(
   rawRole: string | null | undefined,
   ref: string,
 ): Promise<AgentMemoryRole> {
-  // The role the caller asked for, defaulted as parseAgentMemoryRole does; it
-  // only selects the same-App branch here and is validated after concealment.
-  const asked = rawRole ?? 'read';
   // Also a KNOWN mutation survivor (harness #8), for #7's reason: `self` feeds
   // only the write check below, which no reachable caller depends on today.
   const self = userPrincipalOnly(ctx);
-  const independentlyReadable = await holdsContentReadIndependently(ctx, memory.id);
-  // The ONE route by which App reach may admit an attach (#1357).
-  const sameAppRead = asked === 'read' && (await sameAppAttachAdmitted(ctx, agent, memory));
-  const canRead = independentlyReadable || sameAppRead;
+  // The role asked for only selects the same-App branch here; it is validated after concealment.
+  const { canRead, sameAppRead } = await attachRead(ctx, agent, memory, rawRole, true);
   // Existence-hiding first: every refusal below this line is addressed to
   // someone who already knows the memory exists.
   if (!canRead) throw new MemoryNotFoundError(ref);
@@ -404,8 +439,9 @@ export const agentMemoryMutations = {
       // the caller can't read answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+      // cor:api:140:02: the right on the Agent is judged before the memory ref is resolved.
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
       // #1349: the role is validated before anything is stored (the column is
       // a free String, so an unknown value used to persist as an inert grant)
       // — by the gate below, AFTER its concealment decision (@copilot, PR #1357).
@@ -414,6 +450,8 @@ export const agentMemoryMutations = {
       // memory's visibility and tenancy, the agent's visibility — is re-read
       // under those locks, so no concurrent narrowing or publication can be
       // stale by the time the grant is persisted.
+      await requireNameableMemory(ctx, resolvedMemoryId, memoryRef,
+        async (c, memory) => (await attachRead(c, agent, memory, role, false)).canRead);
       let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
       let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
       await withAuthorizedMemoryTx(
@@ -480,8 +518,9 @@ export const agentMemoryMutations = {
       // #1944: an Agent the caller can't read answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+      // cor:api:140:02: the right on the Agent is judged before the memory ref is resolved.
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
       // #1349: re-role is its own escalation path — an existing `read` row
       // becomes the write cap here — so the NEW role gets the same memory-side
       // gate as a fresh attach, not merely the agent gate. The new role is
@@ -490,6 +529,8 @@ export const agentMemoryMutations = {
       // same reason as addMemoryToAgent: a re-role to `read-write` racing an
       // `updateAgent(visibility: PUBLIC)` could otherwise leave a PUBLIC agent
       // holding write knowledge, with both guards having passed.
+      await requireNameableMemory(ctx, resolvedMemoryId, memoryRef,
+        async (c, memory) => (await attachRead(c, agent, memory, keepRole ? 'read' : role, false)).canRead);
       let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
       let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
       const updated = await withAuthorizedMemoryTx(
@@ -550,8 +591,15 @@ export const agentMemoryMutations = {
       // #1944: an Agent the caller can't read answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+      // cor:api:140:02: the right on the Agent is judged before the memory ref is resolved.
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
+      // The Agent's admin may always take away a link it holds; without one, only a memory the caller can open is named.
+      await requireNameableMemory(ctx, resolvedMemoryId, memoryRef, async (c, memory) =>
+        (await c.db.agentMemoryItem.findUnique({
+          where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
+          select: { agentId: true },
+        })) !== null || canReadMemoryRecord(c, memory));
       let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
       await withAuthorizedMemoryTx(
         ctx, resolvedMemoryId,
@@ -567,9 +615,12 @@ export const agentMemoryMutations = {
           }
           await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
         },
-        (tx) => tx.agentMemoryItem.delete({
-          where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
-        }).then(() => undefined),
+        async (tx) => {
+          const { count } = await tx.agentMemoryItem.deleteMany({ where: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } });
+          if (count === 0) {
+            throw new GraphQLError('No grant exists for this agent and memory.', { extensions: { code: 'NOT_FOUND' } });
+          }
+        },
         { lockMode: 'exclusive', afterLock: async (tx) => {
           lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
         } },

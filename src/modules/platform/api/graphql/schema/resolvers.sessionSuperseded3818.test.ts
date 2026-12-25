@@ -26,7 +26,7 @@ import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../comp
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 let owner: { id: string }, stranger: { id: string }, app: { id: string }, worker: { id: string };
-const ctx = (userId = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 async function bind(force = false) {
   return M.startSession({}, { input: { id: generateId(), workerRef: worker.id, tool: 'codex', force } }, ctx());
 }
@@ -197,7 +197,7 @@ it('answers another person naming a superseded session on the Apollo envelope as
 
 it('keeps MCP end id as an explicit historical target, without presenting it as an execution binding', async () => {
   const { a, b } = await displaced();
-  const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
+  const mcp = createTestableMcpServer({ workerCredential: null, userId: owner.id, roles: ['READER'] });
   const text = await mcp.callToolText('amalit_end_session', { id: a.id, summary: 'late MCP attribution' });
   expect(text).toContain('ALREADY ended');
   expect(await db.session.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ endReason: 'superseded', supersededBySessionId: b.id, summary: 'late MCP attribution' });
@@ -205,7 +205,7 @@ it('keeps MCP end id as an explicit historical target, without presenting it as 
 
 it('keeps SESSION_SUPERSEDED structured on an MCP core acting-session refusal', async () => {
   const { a, b } = await displaced();
-  const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
+  const mcp = createTestableMcpServer({ workerCredential: null, userId: owner.id, roles: ['READER'] });
   const result = await mcp.callTool('amalit_update_node_data', { node: generateId(), data: {}, session: a.id }) as any;
   expect(result.isError).toBe(true);
   expect(result.structuredContent.error).toMatchObject({ code: 'SESSION_SUPERSEDED', sessionId: b.id, startedAt: b.startedAt.toISOString() });
@@ -343,12 +343,12 @@ it.each([undefined, 'invalid-credential'])('keeps anonymous/refused credentials 
 });
 it.each([{}, { clientId: 'machine' }, { userId: 'actor', impersonation: {} as any }])('does not look up a binding for an ineligible principal (%j)', async principal => {
   const lookup = vi.spyOn(db.session, 'findUnique').mockRejectedValue(new Error('synthetic session-store fault'));
-  try { await expect(validateSessionBinding(db, principal, generateId())).resolves.toBeNull(); }
+  try { await expect(validateSessionBinding(db, { workerCredential: null, ...principal }, generateId())).resolves.toBeNull(); }
   finally { lookup.mockRestore(); }
 });
 it.each([{}, { clientId: 'machine' }, { userId: 'actor', impersonation: {} as any }])('does not classify supersession state for an ineligible acting principal (%j)', async principal => {
   const lookup = vi.spyOn(db.session, 'findUnique').mockRejectedValue(new Error('synthetic session-store fault'));
-  try { await expect(refuseSupersededSession({ db, ...principal }, generateId())).resolves.toBeUndefined(); }
+  try { await expect(refuseSupersededSession({ db, workerCredential: null, ...principal }, generateId())).resolves.toBeUndefined(); }
   finally { lookup.mockRestore(); }
 });
 

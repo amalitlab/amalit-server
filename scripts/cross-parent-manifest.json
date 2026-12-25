@@ -188,6 +188,7 @@
     "HomeAssistantOp": "value",
     "EmailDraftInfo": "value",
     "CalendarInfo": "value",
+    "ExchangeFolder": "value",
     "CalendarEventTime": "value",
     "CalendarAttendee": "value",
     "CalendarPerson": "value",
@@ -291,6 +292,9 @@
     "SessionPage": "envelope",
     "UsageEventPage": "envelope",
     "ExchangeConnectionPage": "envelope",
+    "ExchangeFolderPage": "envelope",
+    "CalendarInfoPage": "envelope",
+    "McpServerToolPage": "envelope",
     "DashboardWidgetPresetPage": "envelope",
     "DashboardWidgetPage": "envelope",
     "AppKeyPage": "envelope",
@@ -617,6 +621,13 @@
       "resolver": "src/modules/billing/api/graphql/schema/resolvers.metering.ts::aiModelPrices",
       "target": "AiModelPrice"
     },
+    "AiServiceConfigPage.items": {
+      "class": "parent-implies-child",
+      "audience": "any member of the App (or the owner of a person's App, or a platform admin) through requireAiConfigPickerAccess, run once before the Agent is resolved; an Agent not installed in the App answers as no such Agent; each row is the masked picker view, params and apiKeyPreview nulled unless canManageResolvedConfig (#8375)",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.agent.ts::readGatedAiServiceConfigs",
+      "gate": "requireAiConfigPickerAccess",
+      "target": "AiServiceConfig"
+    },
     "AiServiceConfigsPage.items": {
       "class": "parent-implies-child",
       "audience": "owner admins of the filtered owner (requireAiConfigOwnerAdmin) or a platform admin; aiServiceConfig(ref) uses the same gate; carries hasApiKey/apiKeyPreview only",
@@ -916,6 +927,12 @@
       "audience": "callers who passed the App's task gate (participant or the App's live key via withReadableApp); Query.agentTasksPage reads through the same agentTaskListWhere as Query.agentTasks, and task reads are App-wide for that audience",
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
       "target": "AgentTask"
+    },
+    "ChatMessagePage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.chat.ts::chatTranscriptHost",
+      "gate": "chatTranscriptHost",
+      "target": "ChatMessage"
     },
     "ChatPage.items": {
       "class": "self-gated",

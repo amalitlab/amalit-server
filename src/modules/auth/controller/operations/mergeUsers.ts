@@ -401,11 +401,12 @@ export async function mergeUsers(
   db: PrismaClient,
   { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
 ): Promise<User> {
-  // Defense-in-depth: the sole production caller (the mergeUsers resolver)
-  // already rejects source === target with MERGE_SOURCE_EQUALS_TARGET, but this
-  // operation is exported — guard here too so a direct or future caller can't
-  // clear every unique field and then tombstone a single account by merging it
-  // into itself.
+  // The sole production caller (the mergeUsers resolver) never reaches here with
+  // source === target: it refuses any pair outside the consent proof with
+  // MERGE_CONSENT_REQUIRED (#8392), and no proof names one account twice
+  // (beginUserMergeConsent refuses that). This operation is exported, so this is
+  // the same-user guard of its own: a direct or future caller can't clear every
+  // unique field and then tombstone a single account by merging it into itself.
   if (sourceUserId === targetUserId) {
     throw new Error('mergeUsers: source and target must be different users');
   }
@@ -547,9 +548,10 @@ async function runMergeTxn(
     // Execution authority is independent of whether global roles transfer. amalit-server#8145 (cor:api:010:02; QYI A):
     // only whoever started the merge executes it; the proof binds its requester (consumeUserMergeConsent below), and
     // the starter must still have the standing that let it start (a holder, a platform admin, or an org admin of an
-    // org both accounts are live members of), judged here under the account locks.
+    // org both accounts are live members of), judged here under the account locks. #8395 (option A): an org-support
+    // starter's org and membership rows are locked too, so that standing holds until the merge commits.
     const actorRow = actorUserId ? await tx.user.findUnique({ where: { id: actorUserId } }) : null;
-    if (!actorRow || actorRow.deletedAt || !(await mayStartUserMerge(tx, actorRow, sourceUserId, targetUserId)))
+    if (!actorRow || actorRow.deletedAt || !(await mayStartUserMerge(tx, actorRow, sourceUserId, targetUserId, { lock: true })))
       throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
     // A passkey's owner never changes (cor:aut:040:05), so a merge can't carry one. While the source holds a live
     // (unrevoked) passkey the merge is refused; the user revokes them first (Holger, 2026-10-21, team chat #29507).

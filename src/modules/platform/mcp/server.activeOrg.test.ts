@@ -148,7 +148,7 @@ describe('amalit_set_active_org', () => {
   });
 
   it('an AppKey caller is refused: its organization is the credential', async () => {
-    const srv = createTestableMcpServer({ appId: appInA.id, roles: [] } as AuthContext, {
+    const srv = createTestableMcpServer({ workerCredential: null, appId: appInA.id, roles: [] } as AuthContext, {
       sessionId: `ao-mcp-${generateId()}`,
       clientKey: 'app-key-1',
     });
@@ -176,7 +176,7 @@ describe('amalit_server_info membership listing (#1372)', () => {
   });
 
   it('a pure App-key caller gets its credential org, not a user-membership listing', async () => {
-    const srv = createTestableMcpServer({ appId: appInA.id, roles: [] } as AuthContext, {
+    const srv = createTestableMcpServer({ workerCredential: null, appId: appInA.id, roles: [] } as AuthContext, {
       sessionId: `ao-mcp-${generateId()}`,
       clientKey: 'si-app-key',
     });

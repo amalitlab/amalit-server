@@ -354,6 +354,7 @@ const READ_DOORS: Door[] = [
   g('channelMessageSearch', 'query($r: ID!) { channelMessageSearch(channelRef: $r, query: "needle") { items { nodeId seq } } }', (t) => ({ r: t.channelId }),
     { reach: (out) => out.includes('"nodeId"') }),
   g('chatHistory', 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', (t) => ({ r: t.chatId })),
+  g('chatHistoryPage', 'query($r: String!) { chatHistoryPage(chatId: $r) { total items { role content seq } } }', (t) => ({ r: t.chatId })),
   g('chatServedPrompts', 'query($r: ID!) { chatServedPrompts(chatId: $r) { total items { id variables } } }', (t) => ({ r: t.chatNodeId })),
   g('chatEffectiveToolChoice', 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', (t) => ({ r: t.chatId }),
     { reach: (out) => out.includes('"chatEffectiveToolChoice":') && !out.includes('"errors"') }),
@@ -509,7 +510,7 @@ interface TeamDoor {
   vars: (ids: { channelId: string; logId: string; chatId: string; chatNodeId: string }) => Record<string, unknown>;
   /** The person reads the team-space target through the same call. */
   person: (out: string, team: TeamIds) => boolean;
-  /** The session key reads its OWN session memory's target through the same call; absent where the door refuses every App key at sign-in (chatHistory and chatEffectiveToolChoice answer an App key UNAUTHENTICATED; chatServedPrompts an empty page). */
+  /** The session key reads its OWN session memory's target through the same call; absent where the door refuses every App key at sign-in (chatHistory, chatHistoryPage and chatEffectiveToolChoice answer an App key UNAUTHENTICATED; chatServedPrompts an empty page). */
   positive?: (out: string, t: Target) => boolean;
   /** A refusal code the key must get for the team-space target (a missing target gets the same text). */
   code?: string;
@@ -525,6 +526,8 @@ const TEAM_DOORS: TeamDoor[] = [
     // No positive control: the door answers an App key an empty page by design (only whoever MANAGES the App reads a chat's records, cor:agt:040:03).
     person: (out, team) => out.includes(`${team.mark}P`) },
   { name: 'chatHistory', query: 'query($r: String!) { chatHistory(chatId: $r) { role content seq } }', vars: (i) => ({ r: i.chatId }),
+    person: (out, team) => out.includes(`${team.mark}X`) },
+  { name: 'chatHistoryPage', query: 'query($r: String!) { chatHistoryPage(chatId: $r) { total items { role content seq } } }', vars: (i) => ({ r: i.chatId }),
     person: (out, team) => out.includes(`${team.mark}X`) },
   { name: 'chatEffectiveToolChoice', query: 'query($r: String!) { chatEffectiveToolChoice(chatId: $r) }', vars: (i) => ({ r: i.chatId }),
     // The App has a default AI config (seeded in the team-space setup), so the person's answer carries a VALUE: a null or an error is the chat not reached.
@@ -761,10 +764,12 @@ const NOT_READ_DOORS: Record<string, string> = {
   calendarEvents: EXTERNAL_CONNECTION('calendar events'),
   calendarSchedule: EXTERNAL_CONNECTION('a calendar schedule'),
   calendars: EXTERNAL_CONNECTION('calendars'),
+  calendarsPage: EXTERNAL_CONNECTION('calendars'),
   driveFile: EXTERNAL_CONNECTION('a Drive file'),
   driveFileExport: EXTERNAL_CONNECTION('a Drive file export'),
   driveFiles: EXTERNAL_CONNECTION('Drive files'),
   exchangeFolders: EXTERNAL_CONNECTION('mail folders'),
+  exchangeFoldersPage: EXTERNAL_CONNECTION('mail folders'),
   exchangeMessages: EXTERNAL_CONNECTION('mail messages'),
   connectionGrants: NOT_CONTENT('a connection (its grants; the caller\'s own, narrowed by connectionRef)'),
   // #5614: a cursor on a registered Channel and the register's own rows: neither returns a message or a node.
@@ -789,6 +794,7 @@ const NOT_READ_DOORS: Record<string, string> = {
   impersonationSession: NOT_CONTENT('an impersonation session'),
   mcpServer: NOT_CONTENT('a registered MCP server'),
   mcpServerTools: NOT_CONTENT('a registered MCP server (its tools)'),
+  mcpServerToolsPage: NOT_CONTENT('a registered MCP server (its tools)'),
   memoryConfigTemplate: NOT_CONTENT('a memory configuration template'),
   organization: NOT_CONTENT('an organization'),
   principalGrant: NOT_CONTENT('a principal grant'),

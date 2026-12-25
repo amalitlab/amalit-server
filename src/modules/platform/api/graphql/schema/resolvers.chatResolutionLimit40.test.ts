@@ -14,7 +14,7 @@ import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../..
 let alice: { id: string };
 let agent: { id: string };
 let systemMemoryId: string;
-const ctxFor = (userId: string): Context => ({ db, roles: ['READER'], userId });
+const ctxFor = (userId: string): Context => ({ workerCredential: null, db, roles: ['READER'], userId });
 // loc-scope-ok: deliberately every memory; a refused startChat must leave no chat root anywhere.
 const chatRoots = () => db.node.count({ where: { loc: { startsWith: 'chats:' }, NOT: { loc: { contains: ':messages' } } } });
 
