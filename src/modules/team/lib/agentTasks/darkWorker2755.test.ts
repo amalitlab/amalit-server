@@ -59,7 +59,7 @@ const mkWorker = (name: string, reportsTo: string | null) =>
 /** A live session started `minutesAgo` minutes before NOW and touched at NOW. */
 const bind = (name: string, minutesAgo = 120) =>
   db.session.create({
-    data: { id: generateId(), appId: app.id, userId: user.id, workerId: w[name].id, agentId: agent.id, type: 'DEVELOPER', startedAt: at(minutesAgo), updatedAt: at(Math.min(45, minutesAgo)) },
+    data: { id: generateId(), appId: app.id, userId: user.id, workerId: w[name].id, agentId: agent.id, type: 'DEVELOPER', startedAt: at(minutesAgo), updatedAt: NOW },
   });
 const assign = (name: string, minutesAgo: number) =>
   db.agentTask.create({ data: { appId: app.id, title: 'T', ownerUserId: user.id, assigneeWorkerId: w[name].id, assignedAt: at(minutesAgo) } });
@@ -136,7 +136,7 @@ describe('#2755 OVERDUE raises one task-less alarm per episode', () => {
     expect(await db.darkWorkerEpisode.count({ where: { workerId: w.Liam.id, endedAt: null } })).toBe(0);
     expect(await db.darkWorkerEpisode.count({ where: { workerId: w.Liam.id, endedAt: { not: null } } })).toBe(1);
     const later = new Date(NOW.getTime() + 60 * MIN);
-    await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: new Date(later.getTime() - 45 * MIN) } }); // live, and quiet past the window
+    await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: later } });
     expect(await evaluateDarkWorkers(db, later)).toHaveLength(1);
     expect(await alarms('Liam')).toHaveLength(2);
   });
@@ -213,7 +213,7 @@ describe('#2755 the stall evaluator tick runs it', () => {
 describe('#2755 escalation, acknowledgement and delivery', () => {
   const later = new Date(NOW.getTime() + 31 * MIN);
   /** Keep Liam live and silent at `later`, so he is still OVERDUE then. */
-  const stillDark = () => db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: new Date(later.getTime() - 45 * MIN) } }); // live, and quiet past the window
+  const stillDark = () => db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: later } });
   async function twoOwners() {
     await db.worker.update({ where: { id: w.Ada.id }, data: { reportsToWorkerId: w.Tove.id } });
     await liamOverdue();
@@ -291,7 +291,7 @@ describe('#6057 a dark episode posts nothing in the team channel (Holger, 2026-1
     await checked('Liam', 0);
     await evaluateDarkWorkers(db, NOW);
     const later = new Date(NOW.getTime() + 60 * MIN);
-    await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: new Date(later.getTime() - 45 * MIN) } }); // live, and quiet past the window
+    await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: later } });
     await evaluateDarkWorkers(db, later);
     expect(await alarms('Liam')).toHaveLength(2);
     expect(await posts()).toEqual([]);

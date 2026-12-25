@@ -18,8 +18,8 @@
  *      host-operation settle so an operation timed out this pass ends its
  *      reset in the same pass.
  *   7. (#2755) raise the dark-worker alarm for each worker that is OVERDUE or has a wake unacknowledged past the
- *      App's window, unless its session shows activity inside that window (#2813, #8598), once per episode, and end the
- *      episodes that cleared (cor:agt:100:06, Proposed).
+ *      App's window, once per episode, and end the episodes that cleared (cor:agt:100:06, Proposed). OVERDUE is exempt for
+ *      a worker that is only waiting (#8598, see darkWorker.ts).
  *   8. (#2763, #4375) raise the lead-cadence alarm for each lead that made no assignment for 60 minutes while a
  *      worker under it was free for work, once per episode (cor:agt:050:31).
  *   9. (#3819 slice 1) open and end the saturation episodes, raising one task-less, chain-less alarm per episode for a

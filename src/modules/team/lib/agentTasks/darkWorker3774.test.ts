@@ -43,7 +43,7 @@ beforeEach(async () => {
     select: { id: true },
   });
   // Liam is OVERDUE: a live session, a task, last checked 40 minutes ago (limit 25).
-  await db.session.create({ data: { id: generateId(), appId: app.id, userId: user.id, workerId: liam.id, agentId: agent.id, type: 'DEVELOPER', startedAt: at(120), updatedAt: at(45) } });
+  await db.session.create({ data: { id: generateId(), appId: app.id, userId: user.id, workerId: liam.id, agentId: agent.id, type: 'DEVELOPER', startedAt: at(120), updatedAt: NOW } });
   await db.agentTask.create({ data: { appId: app.id, title: 'T', ownerUserId: user.id, assigneeWorkerId: liam.id, assignedAt: at(100) } });
   await db.channelReadState.create({ data: { workerId: liam.id, channelId: channel.id, appId: app.id, lastSeenSeq: 0, lastCheckedAt: at(40) } });
 });
