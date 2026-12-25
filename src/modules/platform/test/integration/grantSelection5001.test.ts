@@ -9,7 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
-import { checkBlocks, pre8231SigningSql, tagTieBlock } from '../../../../shared/test/pre8231SigningSql.js';
+import { checkBlocks, pre8231SigningSql, pre8528GrantSigningSql, tagTieBlock } from '../../../../shared/test/pre8231SigningSql.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';
 import { GRANT_SELECTION_CAP } from '../../lib/signing/grantSelectionPayload.js';
@@ -91,7 +91,7 @@ describe('parity', () => {
   it('the new migration ends with the selection invariants file and holds the two others whole, each exactly once, after the DDL they guard, in the order the dependency needs', () => {
     const read = (p: string) => readFileSync(new URL(`../../../../../${p}`, import.meta.url), 'utf8');
     const migration = read('prisma/migrations/20261125130000_grant_selection_signing/migration.sql');
-    const signing = pre8231SigningSql(read('prisma/grant-signing-invariants.sql'), 4);
+    const signing = pre8528GrantSigningSql(pre8231SigningSql(read('prisma/grant-signing-invariants.sql'), 4));
     const registration = read('prisma/passkey-registration-invariants.sql');
     const currentSelection = read('prisma/grant-selection-signing-invariants.sql');
     const selection = pre8231SigningSql(currentSelection, 2);

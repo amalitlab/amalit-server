@@ -5918,8 +5918,8 @@ const restTypeDefs = `#graphql
 
   """
   #4173 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): where a grant stands, worked out from its record on every read and never stored. An
-  ended grant keeps its first end. A grant withdrawn before #4173 shipped reads REVOKED (its withdrawal was not recorded separately). No
-  name exists yet for an end from a deleted secret or from protection being turned on.
+  ended grant keeps its first end. A grant withdrawn before #4173 shipped reads REVOKED (its withdrawal was not recorded separately). #8528:
+  an end from a deleted App secret is SECRET_DELETED; an end from protection being turned on reads REVOKED (as built).
   """
   enum GrantState {
     "Asked for and not yet signed. Allows nothing."
@@ -5936,6 +5936,8 @@ const restTypeDefs = `#graphql
     WITHDRAWN
     "The holder went (a person erased, a worker retired, an agent or App deleted)."
     HOLDER_GONE
+    "#8528: the App secret the grant names was deleted. Ends a pending or an active secret.reveal or secret.use grant; an earlier end stands."
+    SECRET_DELETED
   }
 
   """
