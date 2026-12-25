@@ -70,6 +70,11 @@ describe('#7535 the refusal is one line on screen', () => {
   }, 90_000);
 });
 
+/** Does this vitest config text list `src/shared/test/globalSetup.ts` under `globalSetup`? */
+function registersGlobalSetup(config: string): boolean {
+  return /^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m.test(config);
+}
+
 describe('#7535 globalSetup calls the gate', () => {
   const source = readFileSync(new URL('./globalSetup.ts', import.meta.url), 'utf8');
   const at = (needle: RegExp) => {
@@ -80,7 +85,18 @@ describe('#7535 globalSetup calls the gate', () => {
 
   it('the vitest config registers that file as a globalSetup', () => {
     const config = readFileSync(new URL('../../../vitest.config.ts', import.meta.url), 'utf8');
-    expect(config).toMatch(/^\s*globalSetup:\s*\[[^\]]*src\/shared\/test\/globalSetup\.ts['"][^\]]*\]/m);
+    expect(registersGlobalSetup(config)).toBe(true);
+  });
+
+  // #8509: the pin reads the config's text, so a commented-out entry must not satisfy it.
+  it.each([
+    ['a live entry in a multi-line array', true, `  globalSetup: [\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['a live entry beside a comment that names another file', true, `  globalSetup: [\n    // './src/other.ts'\n    './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with // inside a multi-line array', false, `  globalSetup: [\n    // './src/shared/test/globalSetup.ts',\n  ],`],
+    ['an entry commented out with /* */ inside the array', false, `  globalSetup: [/* './src/shared/test/globalSetup.ts' */],`],
+    ['the whole line commented out', false, `  // globalSetup: ['./src/shared/test/globalSetup.ts'],`],
+  ])('a config with %s registers it: %s', (_what, registered, config) => {
+    expect(registersGlobalSetup(config)).toBe(registered);
   });
 
   it('calls the gate after the host test hold and before anything is provisioned', () => {
