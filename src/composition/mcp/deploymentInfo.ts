@@ -742,9 +742,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `mcpServerToolsPage(ref, limit, offset): McpServerToolPage`, each `{ items, total, hasMore }`, offset only. The same gates and refusals as `exchangeFolders`, `calendars` and `mcpServerTools`. Folders and
 // calendars are ordered by `id`, tools by `name` (a duplicate upstream name keeps the first); `total` counts what the provider tool returned for the request (for MCP, the admissible tools only), and each page request
 // calls the tool once. The three old fields are unchanged and still unpaged, in the tool's own order. No migration, no MCP change.
-// 0.131.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// 0.133.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
 // alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.131.0';
+export const HADRON_SERVER_VERSION = '0.133.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
