@@ -3361,6 +3361,8 @@ export function createMcpServerInstance(
       const resolverCtx = args.session && auth.userId
         ? { ...chatCtx(), sessionId: undefined }
         : chatCtx();
+      // #8803: this tool is switched off (#3082) and its text prints the exact `total`, so no `countAll: false` here; if it is
+      // switched back on, pass it and reword that line (src/composition/test/mcpChatReadsDisabled8803.test.ts fails until then).
       const page = await resolvers.Query.channelMessages(
         {},
         { channelRef, replyToSeq: args.replyToSeq ?? null, sinceSeq: args.sinceSeq ?? null, beforeSeq: args.beforeSeq ?? null, mentionsRef: args.mentions ?? null, teamHeadRef: args.teamHeadRef ?? null, untagged: args.untagged ?? null, limit: args.limit ?? null, offset: args.offset ?? null, expectedIncarnation: args.expectedIncarnation ?? null },
@@ -3938,6 +3940,8 @@ export function createMcpServerInstance(
           ? (await resolveAppRef(db, appRef)).id
           : null;
         const captured = pilotAppId ? await locateTeamChatChannel(resolverCtx, pilotAppId) : null;
+        // #8803: this tool is switched off (#3082) and its text prints the exact `total`, so no `countAll: false` here; if it is
+        // switched back on, pass it and reword that line (src/composition/test/mcpChatReadsDisabled8803.test.ts fails until then).
         const page = await resolvers.Query.teamChatMessages(
           {},
           {

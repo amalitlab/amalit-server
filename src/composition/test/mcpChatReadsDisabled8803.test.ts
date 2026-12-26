@@ -12,8 +12,15 @@ import { createMcpServerInstance } from '../mcp/server.js';
 import { DISABLED_TEAM_TOOLS } from '../../shared/mcp/disabledTools.js';
 
 describe('#8803: the MCP chat reads stay switched off, so their exact count is not in use', () => {
-  it('amalit_channel_read and amalit_team_chat_read are registered through off()', () => {
-    createMcpServerInstance({ appKeyId: 'k', appId: 'a', roles: [] } as never, () => undefined, null);
+  it('amalit_channel_read and amalit_team_chat_read are registered through off() and not with the SDK', () => {
+    const instance = createMcpServerInstance({ appKeyId: 'k', appId: 'a', roles: [] } as never, () => undefined, null) as unknown as {
+      _registeredTools?: Record<string, unknown>;
+    };
     expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_channel_read', 'amalit_team_chat_read']));
+    // What tools/list serves: a live tool is here, the two chat reads are not.
+    const live = Object.keys(instance._registeredTools ?? {});
+    expect(live).toContain('amalit_whoami');
+    expect(live).not.toContain('amalit_channel_read');
+    expect(live).not.toContain('amalit_team_chat_read');
   });
 });
