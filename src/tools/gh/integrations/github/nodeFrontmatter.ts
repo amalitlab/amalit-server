@@ -1,5 +1,5 @@
 import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
-import { join, dirname } from 'path';
+import { join } from 'path';
 import { parse, stringify } from 'yaml';
 import { slugRootLoc } from './rootPages.js';
 
