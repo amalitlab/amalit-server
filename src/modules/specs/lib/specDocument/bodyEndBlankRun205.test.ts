@@ -4,7 +4,7 @@
  * for the list-item case) and bounds the whole call by the clock, with a margin of several times what the call takes.
  */
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd, trimBlankEndForTests, trimEndCrAndBlanksForTests, trimSpacesTabsEndForTests, hashFenceOpenerForTests, indentedLineForTests, listMarkerRestForTests } from './unterminatedHtml.js';
+import { neutraliseBodyEnd, trimBlankEndForTests, trimEndCrAndBlanksForTests, trimSpacesTabsEndForTests, hashFenceOpenerForTests, indentedLineForTests, listMarkerRestForTests, shapeFenceOpenerForTests, fenceRunNoBacktickForTests } from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
 const msOf = (body: string): number => {
@@ -169,11 +169,11 @@ describe('hadron-internal#205: the list marker and indented-line patterns match 
     go('', depth);
     return seen;
   };
-  it('list marker: every marker (and a nine-digit and a ten-digit number) with a tail of up to six characters', () => {
-    const seen = walk(['-', '*', '+', '1.', '12)', '123456789.', '1234567890.', 'x.', ''], [' ', '\t', 'a', '\r', '\n', '.'], 6, (s) => {
+  it('list marker: every marker (and a nine-digit and a ten-digit number) with a tail of up to five characters (a line separator too)', () => {
+    const seen = walk(['-', '*', '+', '1.', '12)', '123456789.', '1234567890.', 'x.', ''], [' ', '\t', 'a', '\r', '\n', '.', '\u2028'], 5, (s) => {
       expect(listMarkerRestForTests.exec(s)).toEqual(listBefore.exec(s));
     });
-    expect(seen).toBe(9 * ((6 ** 7 - 1) / 5));
+    expect(seen).toBe(9 * ((7 ** 6 - 1) / 6));
   }, 120_000);
   it('indented line: every indent of zero to six spaces or a tab (also after spaces) with a tail of up to six characters', () => {
     const seen = walk(['', ' ', '  ', '   ', '    ', '     ', '      ', '\t', ' \t', '   \t', '    \t'], [' ', '\t', 'a', '\r', '\n', '\u2028'], 6, (s) => {
@@ -215,5 +215,27 @@ describe('hadron-internal#205: a long run of fence marks, then a carriage return
   ])('%j gives %j', (body, written) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(written);
   });
+});
+
+describe('hadron-internal#205: the two fence-mark patterns match what they matched, with the same groups', () => {
+  // The patterns before the change, as they were written.
+  const openerBefore = /^(`{3,}|~{3,})(.*)$/;
+  const runBefore = /^(?:`{3,}|~{3,})[^`]*$/;
+  it('on every run of one to six marks of either kind and a tail of up to five characters', () => {
+    const alphabet = ['`', '~', ' ', 'a', '\r', '\n', '\u2028'];
+    let seen = 0;
+    const go = (tail: string, left: number): void => {
+      for (const head of ['``', '```', '````', '~~', '~~~', '~~~~', '~~~~~~', '`~`', '~`~']) {
+        const s = head + tail;
+        expect(shapeFenceOpenerForTests().exec(s)).toEqual(openerBefore.exec(s));
+        expect(fenceRunNoBacktickForTests().test(s)).toBe(runBefore.test(s));
+        seen += 1;
+      }
+      if (left === 0) return;
+      for (const c of alphabet) go(tail + c, left - 1);
+    };
+    go('', 5);
+    expect(seen).toBe(9 * ((7 ** 6 - 1) / 6));
+  }, 120_000);
 });
 

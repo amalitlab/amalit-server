@@ -2558,7 +2558,20 @@ const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
 /** #7583 — a fence's closer: a run indented at most three columns with nothing but blanks after it (CommonMark 4.5; four columns or a tab is code). */
 const SHAPE_FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 /** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
-const SHAPE_FENCE_OPENER = /^(`{3,}|~{3,})(.*)$/;
+/**
+ * hadron-internal#205 — a line that opens a fence: a run of three or more of one fence character, then the rest (the info string, which may hold the other
+ * character). What `/^(`{3,}|~{3,})(.*)$/` gave, with the same groups: the run is the whole run of its character (`(?!`)` after it), so a carriage return
+ * that fails the match does not give the run back one character at a time while `.*` takes it again (time quadratic in the run).
+ */
+const SHAPE_FENCE_OPENER = /^(`{3,}(?!`)|~{3,}(?!~))(.*)$/;
+/**
+ * hadron-internal#205 — a run of backticks or of three tildes or more, then no backtick to the end: what `/^(?:`{3,}|~{3,})[^`]*$/` gave. After three
+ * tildes `[^`]*` takes the rest of the tildes itself, so a backtick that fails the match does not make the run be given back one tilde at a time.
+ */
+const FENCE_RUN_NO_BACKTICK = /^(?:`{3,}[^`]*|~{3}[^`]*)$/;
+/** Test seams for the two patterns above, compared with the ones they replaced (bodyEndBlankRun205.test.ts). */
+export const shapeFenceOpenerForTests = () => SHAPE_FENCE_OPENER;
+export const fenceRunNoBacktickForTests = () => FENCE_RUN_NO_BACKTICK;
 const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
 const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
 const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
@@ -2887,7 +2900,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
       continue;
     }
     if (line.trim() === '') continue;
-    const opener = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const opener = SHAPE_FENCE_OPENER.exec(line);
     if (opener) {
       if (opener[1]![0] === '`' && opener[2]!.includes('`')) return 'cannot-tell';
       open = { ch: opener[1]![0]!, len: opener[1]!.length };
@@ -2898,7 +2911,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
     // What follows the indent is judged as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
     const indented = legacy ? null : INDENTED_LINE.exec(line);
     const unindented = indented ? indented[1]! : line;
-    if (indented && (unindented === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(unindented))) continue;
+    if (indented && (unindented === '' || FENCE_RUN_NO_BACKTICK.test(unindented))) continue;
     if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(unindented)) return 'cannot-tell';
   }
   return open !== null ? 'open' : 'not-open';
