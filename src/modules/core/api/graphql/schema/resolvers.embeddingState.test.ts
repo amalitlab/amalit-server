@@ -27,8 +27,8 @@
  *     no per-field resolver has crept back (one would silently take over the
  *     coercion and re-open the #204 bug surface on these three fields).
  *
- *   - embeddingError (String) and embeddingAttempts (Int!) are served by
- *     the default GraphQL field resolver — Prisma returns the right
+ *   - embeddingAttempts (Int!) is served by
+ *     the default GraphQL field resolver (embeddingError has its own resolver: a code, never the stored text) — Prisma returns the right
  *     shapes natively. We pin that explicitly below so a future
  *     contributor who adds a resolver for either field (e.g. to mask
  *     credentials in the error message) is forced to remove the
@@ -76,9 +76,11 @@ describe('Node embedding-state — default-resolver fields stay on the default p
   // embeddingAttempts on read — they must update this test to
   // acknowledge the behavior change. Prisma returns the right shapes
   // natively today (string + int), so the default resolver is correct.
-  it('resolvers.Node.embeddingError is undefined (default field resolver applies)', () => {
+  // embeddingError is the exception: it has a resolver, and that resolver is what keeps stored text off the API
+  // (a code, never the text: cor:api:260:01). The fixture pins live in embeddingErrorCode136.test.ts (composition tests).
+  it('resolvers.Node.embeddingError is served by the code resolver', () => {
     const node = resolvers.Node as Record<string, unknown>;
-    expect(node.embeddingError).toBeUndefined();
+    expect(typeof node.embeddingError).toBe('function');
   });
 
   it('resolvers.Node.embeddingAttempts is undefined (default field resolver applies)', () => {

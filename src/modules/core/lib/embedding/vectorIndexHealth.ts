@@ -15,40 +15,14 @@
  * (`memoryIsVectorIndexed`) is all zeros and its nodes are not scanned (disabling indexing clears the markers; a
  * stale one left on a memory that is not indexed is the one case where `failed` and the validator can differ).
  *
- * `lastError` is a CODE from a closed list, never the stored text: `embedding_error` is `String(err)` of whatever the
- * embedding attempt threw (the endpoint URL in "HTTP 502 from <url>", fetch and AWS messages, a database error that can
- * quote a statement), so it is not safe to hand on, even to a manager.
+ * `lastError` is a CODE from a closed list. `embedding_error` holds a code too (errorCode.ts), and every read passes it
+ * through `vectorIndexErrorCode`, so a row written before that (the text of whatever the attempt threw) reads `unknown`.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { embeddingEligibleSql } from '../../services/embedding/rawChat.js';
-import { FRESH_PLAINTEXT_REQUIRED } from '../../services/embedding/obligation.js';
 
-export const VECTOR_INDEX_ERROR_CODES = [
-  'timeout',
-  'http-4xx',
-  'http-5xx',
-  'dimension-mismatch',
-  'encrypted-no-plaintext',
-  'bad-response',
-  'unknown',
-] as const;
-export type VectorIndexErrorCode = (typeof VECTOR_INDEX_ERROR_CODES)[number];
-
-/** The code for a stored `embedding_error`. Anchored on the writers' own prefixes; anything else is `unknown`. */
-export function vectorIndexErrorCode(stored: string | null | undefined): VectorIndexErrorCode | null {
-  const text = stored?.trim();
-  if (!text) return null;
-  if (text === FRESH_PLAINTEXT_REQUIRED) return 'encrypted-no-plaintext';
-  if (/^(?:\w+: )?EMBEDDING_DIMENSION_MISMATCH:/.test(text)) return 'dimension-mismatch';
-  if (/^(?:\w+: )?EMBEDDING_REQUEST_FAILED: /.test(text)) {
-    const rest = text.replace(/^(?:\w+: )?EMBEDDING_REQUEST_FAILED: /, '');
-    if (/^query embed timed out after \d+ms$/.test(rest)) return 'timeout';
-    const status = /^HTTP (\d{3}) from /.exec(rest)?.[1];
-    if (status) return status.startsWith('4') ? 'http-4xx' : status.startsWith('5') ? 'http-5xx' : 'unknown';
-    if (rest === 'response was not valid JSON' || rest === 'response had no recognizable embeddings' || rest === 'SageMaker response had no Body' || rest === 'unrecognized SageMaker Body shape') return 'bad-response';
-  }
-  return 'unknown';
-}
+export { VECTOR_INDEX_ERROR_CODES, vectorIndexErrorCode, type VectorIndexErrorCode } from './errorCode.js';
+import { type VectorIndexErrorCode, vectorIndexErrorCode } from './errorCode.js';
 
 export type VectorIndexHealth = {
   indexed: number;

@@ -130,7 +130,7 @@ export const INSTALL_REVIEWED_NO_LOAD_FIELDS: Readonly<Record<string, string>> =
   abstractOriginHash: 'absent on the sparse parent; default resolution yields null',
   embeddingPendingAt: 'absent on the sparse parent; default resolution yields null',
   embeddingFailedAt: 'absent on the sparse parent; default resolution yields null',
-  embeddingError: 'absent on the sparse parent; default resolution yields null',
+  embeddingError: 'absent on the sparse parent; the code resolver reads only the parent and yields null',
   tokens: 'absent on the sparse parent; default resolution yields null',
   properties: 'absent on the sparse parent; default resolution yields null',
   data: 'absent on the sparse parent; default resolution yields null',

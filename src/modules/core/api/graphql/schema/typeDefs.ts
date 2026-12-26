@@ -871,17 +871,18 @@ export const coreTypeDefs = `#graphql
     (deterministic 4xx, dimension mismatch, encrypted-no-plaintext)
     clear embeddingPendingAt — recovery is the retryFailedEmbeddings
     mutation. The portal renders this as a red badge with the
-    embeddingError message inline so users with an empty index can
+    embeddingError code inline so users with an empty index can
     distinguish "nothing matched" from "every embed failed".
     System-managed.
     """
     embeddingFailedAt: DateTime
     """
-    Spec 033 — last embed error message (diagnosability; also surfaced
-    by amalit_validate). Common values: encrypted-no-plaintext (#206),
-    embedding-endpoint-unreachable, dimension-mismatch. Null when no
-    failure has been recorded since the most recent success or revoke.
-    System-managed.
+    Spec 033 — why the last embed attempt failed, as a code and never
+    the error text (also surfaced by amalit_validate): timeout, http-4xx,
+    http-5xx, dimension-mismatch, encrypted-no-plaintext, bad-response
+    or unknown. The same for every reader. The cause is in the server
+    log. Null when no failure has been recorded since the most recent
+    success or revoke. System-managed.
     """
     embeddingError: String
     """

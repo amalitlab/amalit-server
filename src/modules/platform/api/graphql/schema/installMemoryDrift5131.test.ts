@@ -147,12 +147,12 @@ describe('#5131 install-concealment field drift pin', () => {
     dbAccesses.length = 0;
 
     // Raw `undefined` is what default resolution of an absent property returns; GraphQL
-    // renders it null. The reasons in INSTALL_REVIEWED_NO_LOAD_FIELDS describe the field
+    // renders it null (embeddingError's own resolver returns null for the absent column). The reasons in INSTALL_REVIEWED_NO_LOAD_FIELDS describe the field
     // value the caller sees; this pin asserts the raw resolver output.
     const expected: Record<string, unknown> = {
       deletedAt: undefined, alias: undefined, description: undefined, abstract: undefined,
       abstractOriginHash: undefined, embeddingPendingAt: undefined, embeddingFailedAt: undefined,
-      embeddingError: undefined, tokens: undefined, properties: undefined, data: undefined,
+      embeddingError: null, tokens: undefined, properties: undefined, data: undefined,
       seq: undefined, ownerRepo: undefined, isRunnable: undefined, role: undefined,
       llmModel: undefined, aiAgent: undefined, content: undefined,
       name: LOC, embeddingAttempts: 0, tags: [], specLint: null,

@@ -134,7 +134,7 @@ export class SageMakerEmbeddingClient implements EmbeddingClient {
         ? await this.sdk.send(command, { abortSignal: signal })
         : await this.sdk.send(command);
     } catch (err) {
-      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`);
+      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`, { code: 'timeout' });
       // AWS SDK errors carry a `name` (e.g. "ValidationException",
       // "ModelError", "ServiceUnavailable"). Including it in the
       // wrapped message keeps diagnostic info available on
@@ -142,13 +142,17 @@ export class SageMakerEmbeddingClient implements EmbeddingClient {
       // object with a message (common when errors cross VM contexts
       // or are deserialized), and unknown. `retryable` feeds the
       // worker's give-up-vs-backoff decision (#882).
+      const awsStatus = (err as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata?.httpStatusCode;
+      const awsName = (err as { name?: unknown } | null)?.name;
       throw new EmbeddingRequestError(formatAwsError(err), {
         retryable: isAwsErrorRetryable(err),
+        ...(typeof awsStatus === 'number' ? { status: awsStatus } : {}),
+        ...(typeof awsName === 'string' ? { exception: awsName } : {}),
       });
     }
 
     if (!response.Body) {
-      throw new EmbeddingRequestError('SageMaker response had no Body');
+      throw new EmbeddingRequestError('SageMaker response had no Body', { code: 'bad-response' });
     }
 
     let body: unknown;
@@ -156,9 +160,10 @@ export class SageMakerEmbeddingClient implements EmbeddingClient {
       const text = await streamToString(response.Body);
       body = JSON.parse(text);
     } catch (err) {
-      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`);
+      if (signal?.aborted) throw new EmbeddingRequestError(`query embed timed out after ${this.queryTimeoutMs}ms`, { code: 'timeout' });
       throw new EmbeddingRequestError(
         `response was not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        { code: 'bad-response' },
       );
     }
 
@@ -166,6 +171,7 @@ export class SageMakerEmbeddingClient implements EmbeddingClient {
     if (vectors === null) {
       throw new EmbeddingRequestError(
         'SageMaker response had no recognizable embeddings (expected TEI 2D array, Ollama {embeddings}, or OpenAI {data})',
+        { code: 'bad-response' },
       );
     }
     validateVectorShape(vectors, texts.length, this.dim);
@@ -204,7 +210,7 @@ async function streamToString(body: unknown): Promise<string> {
   const reader = (body as { getReader?: () => ReadableStreamDefaultReader<Uint8Array> })
     .getReader?.();
   if (!reader) {
-    throw new EmbeddingRequestError('unrecognized SageMaker Body shape');
+    throw new EmbeddingRequestError('unrecognized SageMaker Body shape', { code: 'bad-response' });
   }
   const chunks: Uint8Array[] = [];
   let total = 0;
