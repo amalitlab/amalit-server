@@ -29,7 +29,7 @@ const mk = (loc: string, content: string | null, extra: Record<string, unknown> 
 async function readUnder(loc: string, limits: Partial<ResolutionLimits> = {}, requestMaxBytes?: number) {
   setResolutionLimits({ limits, requestMaxBytes });
   try {
-    const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+    const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
     const content = (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
     return { content, limit: null as string | null, message: null as string | null };
   } catch (e) {

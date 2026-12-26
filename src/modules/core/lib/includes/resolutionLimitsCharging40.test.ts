@@ -30,7 +30,7 @@ const snapshot = (nodeId: string, revNo: number, content: string, extra: Record<
 async function readUnder(loc: string, limits: Partial<ResolutionLimits> = {}) {
   setResolutionLimits({ limits });
   try {
-    const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+    const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
     const content = (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
     return { content, limit: null as string | null };
   } catch (e) {

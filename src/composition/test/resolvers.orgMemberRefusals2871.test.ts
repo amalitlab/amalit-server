@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -114,9 +114,10 @@ describe('#2871 org-member refusals are typed', () => {
     let held!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const locked = new Promise<void>((resolve) => { held = resolve; });
+    let holderPid!: number;
     const revoker = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
-      held();
+      holderPid = await backendPid(tx); held();
       await gate;
       await tx.orgMember.updateMany({
         where: { organizationId: orgId, userId: adminId }, data: { deletedAt: new Date() },
@@ -126,7 +127,7 @@ describe('#2871 org-member refusals are typed', () => {
     let outcome: Promise<{ code?: string; message: string }> | undefined;
     try {
       outcome = refusal(() => M[mutation](null, { orgRef: orgId, userRef: userId, role: 'ADMIN' }, ctx(adminId)));
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       release();
       await revoker;
       const result = await outcome;

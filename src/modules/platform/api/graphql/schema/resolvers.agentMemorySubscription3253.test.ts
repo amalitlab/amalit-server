@@ -68,7 +68,7 @@ for (const op of ['addMemoryToAgent', 'updateAgentMemoryRole']) {
 it('unactivated and unlicensed subscription counts exactly like read (0089)', async () => {
   await subscribe('CONTRIBUTOR', { activated: false });
   await db.memory.update({ where: { id: memory }, data: { requiresLicense: true } });
-  expect(await getOrgReadableMemoryIds(db, reader, memory)).toContain(memory);
+  expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).toContain(memory);
   expect(await outcome(link('read-write'))).toEqual({ code: 'ADMITTED', reason: undefined });
 });
 
@@ -85,7 +85,7 @@ for (const bad of ['deleted', 'other-org', 'caller-org-only', 'org-less-agent', 
       ...(['other-org', 'caller-org-only'].includes(bad) ? { organizationId: c } : {}),
     });
     expect(await refusal(link())).toBe(baseline);
-    if (bad !== 'org-less-agent') expect(await getOrgReadableMemoryIds(db, reader, memory)).not.toContain(memory);
+    if (bad !== 'org-less-agent') expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).not.toContain(memory);
     expect(await item()).toBeNull();
   });
 }
@@ -118,7 +118,7 @@ for (const kind of ['personal', 'private', 'group', 'system', 'app', 'app-scoped
     if (kind === 'app-scoped') expect(JSON.parse(baseline).extensions.reason).toBe('APP_SCOPED_ATTACH');
     await subscribe('CONTRIBUTOR');
     expect(await refusal(link('read', 'addMemoryToAgent', admin))).toBe(baseline);
-    expect(await getOrgReadableMemoryIds(db, reader, memory)).not.toContain(memory);
+    expect(await getOrgReadableMemoryIds(db, reader, { onlyMemoryId: memory })).not.toContain(memory);
     expect(await item()).toBeNull();
   });
 }

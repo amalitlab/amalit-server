@@ -2,7 +2,7 @@
  * #2822 (QIG, QIH, QII = A): three "name already held" answers are typed `CONFLICT`, never an internal error.
  * hrn:node:hadronmemory.com:specs:cor:api:260:01 (site 1), hrn:node:hadronmemory.com:specs:cor:dmo:010:04 (site 2),
  * hrn:node:hadronmemory.com:specs:cor:dmo:060:09 (site 3).
- * Site 2 since hadron-internal#71 (QACZ = A): a rename onto a held address answers MEMORY_NAME_UNAVAILABLE, not CONFLICT.
+ * Site 2 since hadron-internal#71: a rename onto a held address answers MEMORY_NAME_UNAVAILABLE, not CONFLICT.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -209,7 +209,7 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
     expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).pendingEdgeCount, 'the source memory still counts the removed rows').toBe(0);
   });
 
-  it('a live holder answers MEMORY_NAME_UNAVAILABLE, naming no URN (hadron-internal#71, QACZ = A)', async () => {
+  it('a live holder answers MEMORY_NAME_UNAVAILABLE, naming no URN (hadron-internal#71)', async () => {
     await memory('target');
     const mover = await memory('mover');
     const r = await refusal(rename(mover, 'target'));

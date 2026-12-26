@@ -134,13 +134,54 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
 }
 
 /**
- * hadron-internal#248 (cor:acl:140:05): a `secret.reveal` grant held by a person who no longer takes part in the grant's App is
- * not signed either, at the same four doors, however the row came to be. {@link workerAskedForPerson} or this: a pending row is
- * judged again here and nothing about it is changed; a manager clears it with revokeGrant. A signed row is not read here.
+ * hadron-internal#248 (cor:acl:140:05): a `secret.reveal` grant held by a person who does not take part in the grant's App.
+ * Judged by the one predicate `issueSecretReadClient` uses, at the same four signing doors as {@link workerAskedForPerson}; a pending row
+ * is judged again here and nothing about it is changed. A signed row is not read here.
  */
-export async function grantNotSignable(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
-  if (workerAskedForPerson(g)) return true;
+export async function personHolderOutsideApp(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
   return g.action === 'secret.reveal' && g.user_id !== null && !(await personTakesPartInApp(tx, g.user_id, g.app_id));
+}
+
+/** A grant no one may sign: a worker session asked for it for a person (#121), or its person holder does not take part in the App (#248). A manager clears it with revokeGrant. */
+export async function grantNotSignable(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
+  return workerAskedForPerson(g) || (await personHolderOutsideApp(tx, g));
+}
+
+/**
+ * hadron-internal#247: the one sentence a signing view carries when the viewer, who may issue the grant, cannot sign it, and the way out
+ * (cor:acl:140:05: `revokeGrant` ends a grant at once, for whoever manages the App; a decline needs the signing ceremony, which is
+ * minted only for a grant that can be signed). It names no node, holder or term, so it adds nothing to what the view already shows.
+ */
+export const UNSIGNABLE_REASON = {
+  WORKER_ASKED: 'A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
+  HOLDER_NOT_IN_APP: 'The person this grant is held by no longer takes part in the App, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
+  UNREADABLE: 'You cannot sign this grant: you cannot read everything it refers to, or its text cannot be written from its values; someone who can may sign it, or someone who manages the App can clear it with revokeGrant.',
+} as const;
+
+/** How a signing request ends (the states of `effectiveRequestState`, upper-cased, and the grant moving on under it). */
+export type EndedState = 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'STALE' | 'WITHDRAWN';
+
+/**
+ * Why a request that has ended cannot be signed. None says a new request will work: it will only while the grant itself is still
+ * pending, so each says that, and none advises revokeGrant (an ended grant needs no clearing).
+ */
+export const ENDED_REASON: Record<EndedState, string> = {
+  COMPLETED: 'This grant was already signed through this request, so there is nothing more to sign.',
+  DECLINED: 'This request was declined, so it can no longer be signed; if the grant is still pending, a new signature request can be asked.',
+  EXPIRED: 'This request or the grant itself has expired, so it can no longer be signed through it; if the grant is still pending, a new signature request can be asked.',
+  STALE: 'The grant changed, ended or was revoked after this was requested, so it can no longer be signed through this request; if it is still pending, a new signature request can be asked.',
+  WITHDRAWN: 'The person who asked withdrew this request, so it can no longer be signed; if the grant is still pending, a new signature request can be asked.',
+};
+
+/** The answer for a request that ended: its state and the sentence that goes with it. */
+export const endedAnswer = (state: string) => ({ outcome: 'ended' as const, state, unsignableReason: ENDED_REASON[state as EndedState] ?? null });
+
+
+/** The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. */
+export async function unsignableReasonOf(tx: Prisma.TransactionClient, g: GrantRow, summary: string | null): Promise<string | null> {
+  if (workerAskedForPerson(g)) return UNSIGNABLE_REASON.WORKER_ASKED;
+  if (await personHolderOutsideApp(tx, g)) return UNSIGNABLE_REASON.HOLDER_NOT_IN_APP;
+  return summary === null ? UNSIGNABLE_REASON.UNREADABLE : null;
 }
 
 export interface GrantRow {
@@ -209,11 +250,13 @@ export interface GrantCeremonyView {
   expiresAt: string | null;
   maxUses: number | null;
   requestExpiresAt: string;
+  /** hadron-internal#247: why this viewer cannot sign it (one sentence; a worker-asked or unreadable grant names `revokeGrant`), or null when they can; `canSign` is exactly `unsignableReason === null`. Only ever on a view the issuer gate admitted. */
+  unsignableReason: string | null;
 }
 
 export type GrantProofResult =
   | { outcome: 'open'; view: GrantCeremonyView; canSign: boolean; /** For the route's cookie; never in the body. */ sessionNonce?: string }
-  | { outcome: 'ended'; state: string };
+  | { outcome: 'ended'; state: string; /** hadron-internal#247: the sentence for this state. */ unsignableReason: string | null };
 
 export async function requesterOf(tx: Prisma.TransactionClient, r: { requesterUserId: string | null; requesterAppId: string | null; requesterWorkerId: string | null }) {
   const [user, app, worker] = await Promise.all([
@@ -391,11 +434,11 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
 
     const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT hadron_signing_now() AS now`;
     const state = effectiveRequestState(row, now);
-    if (state !== 'open') return { outcome: 'ended' as const, state: state.toUpperCase() };
+    if (state !== 'open') return endedAnswer(state.toUpperCase());
     const g = await readGrant(tx, row.grantId, grantApp.appId);
     if (!g) throw new CeremonyRefused();
     const ended = grantEnded(g, row, now);
-    if (ended) return { outcome: 'ended' as const, state: ended };
+    if (ended) return endedAnswer(ended);
 
     const app = await tx.app.findUnique({ where: { id: g.app_id }, select: { urn: true } });
     if (!app) throw new CeremonyRefused();
@@ -413,6 +456,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
       expiresAt: g.expires_at?.toISOString() ?? null,
       maxUses: g.max_uses,
       requestExpiresAt: row.expiresAt.toISOString(),
+      unsignableReason: await unsignableReasonOf(tx, g, summary),
     };
     // As node signing: the signing ceremony is bound to a FRESH server-chosen browser nonce (no fixation), and a newer proof
     // in this browser retires this person's earlier GRANT_SIGN ceremony. Only GRANT_SIGN rows of THIS prover: a node proof
@@ -423,9 +467,10 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
     await tx.$executeRaw`UPDATE passkey_ceremonies SET consumed_at = (clock_timestamp() AT TIME ZONE 'UTC')
       WHERE purpose = 'GRANT_SIGN' AND user_id = ${cred.owner_id}
         AND browser_nonce_hash IN (${a.browserNonceHash}, ${sha256Hex(sessionNonce)}) AND consumed_at IS NULL`;
-    if (summary === null || (await grantNotSignable(tx, g))) return { outcome: 'open' as const, view, canSign: false };
+    // One judgement: the reason and `canSign` can not drift apart.
+    if (view.unsignableReason !== null) return { outcome: 'open' as const, view, canSign: false };
     let challenge: Buffer;
-    try { challenge = grantSigningChallenge(row); } catch { return { outcome: 'ended' as const, state: 'STALE' }; }
+    try { challenge = grantSigningChallenge(row); } catch { return endedAnswer('STALE'); }
     await tx.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind)
       VALUES (${randomBytes(32).toString('base64url')}, 'GRANT_SIGN', ${sha256Hex(sessionNonce)}, ${sha256Hex(challenge)},
               (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(secs => ${GRANT_SIGN_TTL_SECONDS}), ${cred.owner_id}, 'sign')`;

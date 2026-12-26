@@ -7,7 +7,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
@@ -45,7 +45,7 @@ beforeEach(async () => {
 });
 
 /** Wraps `db` so the FIRST `tx.node.create` matching `when` can be held: `onCreated` fires once the row exists (or, with `before`, just before). */
-function holdingNodeCreate(when: (args: any) => boolean, hold: { reached: () => void; released: Promise<void>; before?: boolean }) {
+function holdingNodeCreate(when: (args: any) => boolean, hold: { reached: (holderPid: number) => void; released: Promise<void>; before?: boolean }) {
   return new Proxy(db, { get(t, p) {
     const real = Reflect.get(t, p) as unknown;
     if (p !== '$transaction') return typeof real === 'function' ? real.bind(t) : real;
@@ -54,9 +54,9 @@ function holdingNodeCreate(when: (args: any) => boolean, hold: { reached: () => 
       if (q !== 'node') return typeof inner === 'function' ? inner.bind(x) : inner;
       return new Proxy(inner, { get: (n, m) => typeof (n as any)[m] !== 'function' ? (n as any)[m] : m !== 'create' ? (n as any)[m].bind(n) : async (args: any) => {
         if (!when(args)) return (n as any).create(args);
-        if (hold.before) { hold.reached(); await hold.released; return (n as any).create(args); }
+        if (hold.before) { hold.reached(await backendPid(tx)); await hold.released; return (n as any).create(args); }
         const row = await (n as any).create(args);
-        hold.reached();
+        hold.reached(await backendPid(tx));
         await hold.released;
         return row;
       } });
@@ -75,14 +75,14 @@ async function expectBothWritten() {
 
 it('the worklog door held right after its node insert, then a post that resumes the same lapsed session: both commit, no deadlock', async () => {
   await lapse();
-  let reached!: () => void;
+  let reached!: (holderPid: number) => void;
   let release!: () => void;
-  const atRecorded = new Promise<void>((r) => { reached = r; });
+  const atRecorded = new Promise<number>((r) => { reached = r; });
   const released = new Promise<void>((r) => { release = r; });
   const recorded = settle(record(2, holdingNodeCreate(isWorklog, { reached, released }) as typeof db));
-  await atRecorded;
+  const holderPid = await atRecorded;
   const posted = settle(post('resumes'));
-  await waitForLockWaiters(db, 1);
+  await waitForLockWaitersBlockedBy(db, holderPid);
   release();
   expect([await recorded, await posted]).toEqual(['ok', 'ok']);
   await expectBothWritten();
@@ -90,14 +90,14 @@ it('the worklog door held right after its node insert, then a post that resumes 
 
 it('the reverse interleaving: the post held right before its message insert (Session row and fence taken), then the worklog door: both commit, no deadlock', async () => {
   await lapse();
-  let reached!: () => void;
+  let reached!: (holderPid: number) => void;
   let release!: () => void;
-  const atInsert = new Promise<void>((r) => { reached = r; });
+  const atInsert = new Promise<number>((r) => { reached = r; });
   const released = new Promise<void>((r) => { release = r; });
   const posted = settle(post('resumes', holdingNodeCreate(isMessage, { reached, released, before: true }) as typeof db));
-  await atInsert;
+  const holderPid = await atInsert;
   const recorded = settle(record(2));
-  await waitForLockWaiters(db, 1);
+  await waitForLockWaitersBlockedBy(db, holderPid);
   release();
   expect([await posted, await recorded]).toEqual(['ok', 'ok']);
   await expectBothWritten();
