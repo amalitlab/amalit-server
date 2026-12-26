@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -43,6 +43,7 @@ async function snapshot(...agents: Array<{ id: string; systemMemoryId: string }>
 function pauseWrite(model: 'agent', operation: 'update') {
   let release!: () => void;
   let signal!: () => void;
+  let pid: number | undefined;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const held = new Promise<void>(resolve => { signal = resolve; });
   const wrapped = new Proxy(db, { get(target, property) {
@@ -56,6 +57,7 @@ function pauseWrite(model: 'agent', operation: 'update') {
           return async (args: any) => {
             const invoke = Reflect.get(d, method) as (args: unknown) => Promise<unknown>;
             const result = await invoke.call(d, args);
+            pid = await backendPid(t as never);
             signal();
             await gate;
             return result;
@@ -65,7 +67,9 @@ function pauseWrite(model: 'agent', operation: 'update') {
       return callback(proxied);
     }, options);
   } });
-  return { ctx: { ...ctx(), db: wrapped }, held, release };
+  /** The backend of the paused transaction: the holder a lock barrier waits behind (#8542). */
+  const holderPid = () => { if (pid === undefined) throw new Error('pauseWrite: nothing is paused yet'); return pid; };
+  return { ctx: { ...ctx(), db: wrapped }, held, release, holderPid };
 }
 
 /** Capture errors immediately so a controlled competing refusal cannot be unhandled. */
@@ -138,7 +142,7 @@ describe('S8 races: set-base against retiring the same base', () => {
     await pause.held;
     const retiring = resultOf(deleteAgent(base.id));
     try {
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, pause.holderPid());
       pause.release();
       expect((await setting).ok).toBe(true);
       expect((await retiring).error).toMatchObject({ extensions: { code: 'AGENT_IN_USE' } });
@@ -160,7 +164,7 @@ describe('S8 races: set-base against retiring the same base', () => {
     await pause.held;
     const setting = resultOf(setBase(child.id, base.id));
     try {
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, pause.holderPid());
       pause.release();
       expect((await retiring).ok).toBe(true);
       expect((await setting).ok).toBe(false);

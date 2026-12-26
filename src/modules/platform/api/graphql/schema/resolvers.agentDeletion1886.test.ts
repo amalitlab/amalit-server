@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -162,6 +162,7 @@ describe('#1886 Agent retirement dependencies', () => {
 function pauseWrite(model: 'agent' | 'appAgent' | 'agentImport' | 'app', operation: 'update' | 'create') {
   let release!: () => void;
   let signal!: () => void;
+  let pid: number | undefined;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const held = new Promise<void>(resolve => { signal = resolve; });
   const wrapped = new Proxy(db, { get(target, property) {
@@ -175,6 +176,7 @@ function pauseWrite(model: 'agent' | 'appAgent' | 'agentImport' | 'app', operati
           return async (args: any) => {
             const invoke = Reflect.get(d, method) as (args: unknown) => Promise<unknown>;
             const result = await invoke.call(d, args);
+            pid = await backendPid(t as never);
             signal();
             await gate;
             return result;
@@ -184,7 +186,9 @@ function pauseWrite(model: 'agent' | 'appAgent' | 'agentImport' | 'app', operati
       return callback(proxied);
     }, options);
   } });
-  return { ctx: { ...ctx(), db: wrapped }, held, release };
+  /** The backend of the paused transaction: the holder a lock barrier waits behind (#8542). */
+  const holderPid = () => { if (pid === undefined) throw new Error('pauseWrite: nothing is paused yet'); return pid; };
+  return { ctx: { ...ctx(), db: wrapped }, held, release, holderPid };
 }
 
 /** Capture errors immediately so a controlled competing refusal cannot be unhandled. */
@@ -220,7 +224,7 @@ describe('#1886 writer-coordinated races', () => {
       await pause.held;
       const insertion = resultOf(f.write(ctx()));
       try {
-        await waitForLockWaiters(db);
+        await waitForLockWaitersBlockedBy(db, pause.holderPid());
         pause.release();
         expect((await deletion).ok).toBe(true);
         expect((await insertion).ok).toBe(false);
@@ -240,7 +244,7 @@ describe('#1886 writer-coordinated races', () => {
       await pause.held;
       const deletion = resultOf(M.deleteAgent(null, { ref: f.target.id }, ctx()));
       try {
-        await waitForLockWaiters(db);
+        await waitForLockWaitersBlockedBy(db, pause.holderPid());
         pause.release();
         expect((await insertion).ok).toBe(true);
         expect((await deletion).error).toMatchObject({ extensions: { code: 'AGENT_IN_USE' } });
