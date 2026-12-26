@@ -60,7 +60,9 @@ const activate = (id: string) => setGrant(id, `activated_at = created_at + inter
 const event = (secretId: string, kind: string, at: Date, clientId: string | null = null, outcome = 'OK') =>
   db.secretEvent.create({ data: { ownerType: 'app', ownerId: appId, secretId, secretName: 'n', kind, outcome, clientId, at } });
 const gone = (secretId: string) => db.$executeRawUnsafe('DELETE FROM secrets WHERE id = $1', secretId);
-const backdate = (id: string, at: Date) => setGrant(id, 'created_at = $2', at);
+// A Date bound to a timestamp column follows the DATABASE SESSION's time zone (a non-UTC runner shifted it by an hour, #8597 train 300); bind it as UTC.
+const CREATED_AT_UTC = "created_at = ($2::timestamptz AT TIME ZONE 'UTC')";
+const backdate = (id: string, at: Date) => setGrant(id, CREATED_AT_UTC, at);
 const stamp = async (id: string) => (await db.grant.findUniqueOrThrow({ where: { id } })).secretDeletedAt;
 const state = async (id: string) => (await db.$queryRaw<Array<{ s: string }>>(Prisma.sql`SELECT ${grantStateSql('g')} AS s FROM grants g WHERE g.id = ${id}`))[0]!.s;
 const run = () => pg.query(sql());
@@ -80,7 +82,7 @@ describe('migration 20261225190000: end the grants that name a deleted secret', 
     const s4 = await secret(); const g4 = await noClient(s4); await backdate(g4, hours(-5)); await gone(s4);
     // 5: created AFTER the event: stamped at its own creation, never before it.
     const created5 = hours(-1);
-    const s5 = await secret(); const g5 = (await withClient(s5)).grantId; await setGrant(g5, 'created_at = $2', created5); await event(s5, 'DELETE', D); await gone(s5);
+    const s5 = await secret(); const g5 = (await withClient(s5)).grantId; await setGrant(g5, CREATED_AT_UTC, created5); await event(s5, 'DELETE', D); await gone(s5);
     const before = new Date(Date.now() - 1000);
     await run();
     near(await stamp(g1), D); near(await stamp(g2), D);
