@@ -995,7 +995,7 @@ const resumeRefused = (dormant: boolean) =>
  * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none.
  */
 const sessionDrivenElsewhere = (e: DrivenElsewhere) => {
-  // #8738: the stored host is echoed without control characters (output only; the stored value and the comparison are unchanged).
+  // #8738: the stored host is echoed without control characters (output only: the stored value is not rewritten and the stored-value comparison is as it was; `hostAsShown` names the one amendment).
   const drivenFrom = e.drivenFrom === null ? null : hostAsShown(e.drivenFrom);
   return new GraphQLError(
     (e.changed
