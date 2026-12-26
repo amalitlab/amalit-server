@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -207,4 +207,95 @@ it('checks every staged mode after an ordinary raw diff exceeds the default Git 
   await expect(refuseStagedCheckoutLinks(checkout)).resolves.toBeUndefined();
   execFileSync('git', ['-C', checkout, 'update-index', '-z', '--index-info'], { input: `120000 ${oid}\tzz-last-link\0` });
   await expect(refuseStagedCheckoutLinks(checkout)).rejects.toThrow('Checkout path refused');
+});
+
+/** Every entry under `dir`, with its bytes or link target, in a stable order: "unchanged" means this snapshot is equal. */
+function snapshotTree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string, prefix: string) => {
+    for (const name of io.readdirSync(current).sort()) {
+      const path = join(current, name), shown = prefix + name;
+      const stat = io.lstatSync(path);
+      if (stat.isSymbolicLink()) out[shown] = `link:${io.readlinkSync(path)}`;
+      else if (stat.isDirectory()) { out[shown] = 'dir'; walk(path, `${shown}/`); }
+      else out[shown] = `file:${readFileSync(path).toString('hex')}`;
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+/** Make directory reads come back in name order, so "later in the walk" does not depend on the host's order. */
+function readEntriesInNameOrder(): void {
+  const real = io.readdirSync;
+  vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof io.readdirSync>) => {
+    const entries = real(...args);
+    return Array.isArray(entries) ? [...entries].sort() : entries;
+  }) as typeof io.readdirSync);
+}
+
+describe('a checkpoint copy judges both trees before it writes anything', () => {
+  it.each(['an existing destination', 'a missing destination'] as const)('a linked entry later in the source tree: refused, %s unchanged', which => {
+    const { root } = fixture(), source = join(root, 'source'), destination = join(root, 'destination'), outside = join(root, 'outside');
+    mkdirSync(source); mkdirSync(outside);
+    writeFileSync(join(source, 'a-file'), 'NEW'); writeFileSync(join(source, 'b-file'), 'NEW');
+    symlinkSync(outside, join(source, 'zz-link'));
+    writeFileSync(join(outside, 'sentinel'), 'PRECIOUS');
+    if (which === 'an existing destination') { mkdirSync(destination); writeFileSync(join(destination, 'a-file'), 'ORIGINAL'); }
+    readEntriesInNameOrder();
+    expect(io.readdirSync(source)).toEqual(['a-file', 'b-file', 'zz-link']);
+    const before = which === 'an existing destination' ? snapshotTree(destination) : null, outsideBefore = snapshotTree(outside);
+    expect(() => copyCheckoutPath(root, source, destination)).toThrowError(UnsafeCheckoutPathError);
+    if (before) expect(snapshotTree(destination)).toEqual(before); else expect(existsSync(destination)).toBe(false);
+    expect(snapshotTree(outside)).toEqual(outsideBefore);
+  });
+  it('a linked entry already in the destination tree: refused before any entry is copied', () => {
+    const { root } = fixture(), source = join(root, 'source'), destination = join(root, 'destination'), outside = join(root, 'outside');
+    mkdirSync(source); mkdirSync(join(source, 'zz-dir')); mkdirSync(destination); mkdirSync(outside);
+    writeFileSync(join(source, 'a-file'), 'NEW'); writeFileSync(join(source, 'zz-dir', 'inner'), 'NEW');
+    writeFileSync(join(destination, 'kept'), 'ORIGINAL');
+    symlinkSync(outside, join(destination, 'zz-dir'));
+    writeFileSync(join(outside, 'sentinel'), 'PRECIOUS');
+    readEntriesInNameOrder();
+    const before = snapshotTree(destination), outsideBefore = snapshotTree(outside);
+    expect(() => copyCheckoutPath(root, source, destination)).toThrowError(UnsafeCheckoutPathError);
+    expect(snapshotTree(destination)).toEqual(before);
+    expect(snapshotTree(outside)).toEqual(outsideBefore);
+  });
+});
+
+/** Run `body` as if the platform defined the no-follow open flag as `value` (undefined: not defined at all). */
+function withNoFollowFlag(value: number | undefined, body: () => void): void {
+  const original = Object.getOwnPropertyDescriptor(io, 'constants')!;
+  Object.defineProperty(io, 'constants', { ...original, value: { ...io.constants, O_NOFOLLOW: value } });
+  try { body(); } finally { Object.defineProperty(io, 'constants', original); }
+}
+describe('a platform without the no-follow open flag is refused, never run implicitly', () => {
+  const refused = (run: () => unknown) => {
+    let error: unknown;
+    try { run(); } catch (err) { error = err; }
+    expect(error).toBeInstanceOf(UnsafeCheckoutPathError);
+    expect(error).toMatchObject({ code: 'UNSAFE_PATH', message: 'Checkout path refused' });
+  };
+  it.each([undefined, 0])('read, write and copy are refused with the flag at %s, and nothing is written', value => {
+    const { root } = fixture(), checkout = join(root, 'checkout');
+    mkdirSync(checkout); writeFileSync(join(checkout, 'ok.md'), 'ordinary');
+    const before = snapshotTree(root);
+    withNoFollowFlag(value, () => {
+      refused(() => readCheckoutFile(checkout, join(checkout, 'ok.md')));
+      refused(() => writeCheckoutFile(checkout, join(checkout, 'fresh', 'deeper', 'new.md'), 'x'));
+      refused(() => writeCheckoutFile(checkout, join(checkout, 'ok.md'), 'overwritten'));
+      refused(() => copyCheckoutPath(root, join(checkout, 'ok.md'), join(root, 'copied', 'ok.md')));
+      refused(() => copyCheckoutPath(root, checkout, join(root, 'copied-tree')));
+    });
+    expect(snapshotTree(root)).toEqual(before);
+  });
+  it('with the flag defined, the same calls work as before', () => {
+    const { root } = fixture(), checkout = join(root, 'checkout');
+    mkdirSync(checkout); writeFileSync(join(checkout, 'ok.md'), 'ordinary');
+    expect(readCheckoutFile(checkout, join(checkout, 'ok.md'))).toBe('ordinary');
+    writeCheckoutFile(checkout, join(checkout, 'fresh', 'new.md'), 'x');
+    expect(readFileSync(join(checkout, 'fresh', 'new.md'), 'utf8')).toBe('x');
+    copyCheckoutPath(root, checkout, join(root, 'copied-tree'));
+    expect(readFileSync(join(root, 'copied-tree', 'fresh', 'new.md'), 'utf8')).toBe('x');
+  });
 });

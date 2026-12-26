@@ -6,7 +6,7 @@ import { checkoutFailureText } from './checkoutFailureText.js';
 /** Restricted confinement: real Git adapters, private DB, synthetic sentinels. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as checkoutIO from 'node:fs';
 import * as cloneIO from 'fs';
@@ -692,3 +692,45 @@ it.each(['incremental', 'bulk'] as const)('%s still removes an ordinary obsolete
   expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n')).not.toContain('a/README.md');
   expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
 });
+
+
+/**
+ * The sync entry point, not the helper alone: an organization directory that is a link, and a checkout whose directory or
+ * parent became a link after it was cloned, are refused; nothing is written through the link and nothing is imported.
+ */
+it.each(['organization directory, first clone', 'organization directory over an existing checkout', 'checkout directory over an existing checkout'] as const)(
+  'sync refuses a linked %s', async kind => {
+    const outside = mkdtempSync(join(tmpdir(), 'hadron-sync-link-'));
+    const org = join(env.root, 'checkout-fixture-org');
+    try {
+      publishFixture(seed => writeFileSync(join(seed, 'first.md'), '---\nname: First\n---\nfirst'));
+      let watched = outside;       // where a write through the link would land
+      let tip = '';
+      if (kind !== 'organization directory, first clone') {
+        expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+        expect(await db.node.findFirst({ where: { memoryId, loc: 'first' } })).toMatchObject({ content: 'first' });
+        tip = git(checkout(), 'rev-parse', 'HEAD');
+        if (kind === 'organization directory over an existing checkout') {
+          renameSync(org, join(outside, 'moved-org'));
+          symlinkSync(join(outside, 'moved-org'), org);
+          watched = join(outside, 'moved-org');
+        } else {
+          renameSync(checkout(), join(outside, 'moved-checkout'));
+          symlinkSync(join(outside, 'moved-checkout'), checkout());
+          watched = join(outside, 'moved-checkout');
+        }
+        publishFixture(seed => writeFileSync(join(seed, 'second.md'), '---\nname: Second\n---\nsecond'));
+        await db.node.deleteMany({ where: { memoryId } });
+      } else {
+        symlinkSync(outside, org);
+      }
+      const before = readdirSync(watched).sort();
+      const result = await syncGraphFromGithub(await memory());
+      expect(result.error).toBeDefined();
+      expect(readdirSync(watched).sort()).toEqual(before);
+      expect(existsSync(join(watched, 'second.md'))).toBe(false);
+      if (tip) expect(git(kind === 'checkout directory over an existing checkout' ? watched : join(watched, 'fixture'), 'rev-parse', 'HEAD')).toBe(tip);
+      expect(await db.node.count({ where: { memoryId } })).toBe(0);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
+  },
+);
