@@ -227,7 +227,7 @@ describe('#8799 BLIND P2-1: the record holds only the metadata columns, so a cop
 describe('#8799 BLIND P2-5: a run, a worker credential and an App key open nothing on any door', () => {
   const callers = (): Array<[string, Context]> => [
     ['a run', asPat({ clientId: 'run:01a2b0000000000000000000000000aa' } as never)],
-    ['a worker credential', asPat({ workerCredential: { workerId: 'w', appId: app.id } } as never)],
+    ['a worker credential', asPat({ workerCredential: { id: '01a2b0000000000000000000000000cc' } } as never)],
     ['an App key', asPat({ appId: app.id, appKeyId: 'k' } as never)],
   ];
 
@@ -243,6 +243,24 @@ describe('#8799 BLIND P2-5: a run, a worker credential and an App key open nothi
       expect(await Q.resolveUrn({}, { urn: 'hrn:mem:lee8700:k' }, c), who).toBeNull();
       expect(await Q.resolveUrn({}, { urn: 'hrn:app:lee8700:l' }, c), who).toBeNull();
     }
+  });
+
+  it('effectiveAccess and effectiveAccesses: the self-audit stays NOT_FOUND for them, impersonation and a stale role (LOCAL P3)', async () => {
+    // Impersonation meets the audit's impersonation-scope gate first (#875, FORBIDDEN, before any open check); the others
+    // the open check, which the metadata opening no longer passes for them (NOT_FOUND).
+    const refused: Array<[string, Context, string]> = [
+      ...callers().map(([who, c]) => [who, c, 'NOT_FOUND'] as [string, Context, string]),
+      ['impersonation', asPat({ impersonation: { orgId: org.id, actorUserId: kim.id, sessionId: 's' } as never }), 'FORBIDDEN'],
+    ];
+    const code = async (fn: () => Promise<unknown>) => { try { await fn(); return 'answered'; } catch (e: any) { return e?.extensions?.code ?? String(e); } };
+    for (const [who, c, refusal] of refused) {
+      expect(await code(() => Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:mem:lee8700:k' }, c)), who).toBe(refusal);
+      // effectiveAccesses answers a resource the caller cannot open with a null entry (or refuses the call outright).
+      const many = await Q.effectiveAccesses({}, { user: pat.id, resources: ['hrn:mem:lee8700:g'] }, c).catch((e: any) => e?.extensions?.code);
+      expect(many === refusal || (Array.isArray(many) && many.length === 1 && many[0] === null), `${who}: ${JSON.stringify(many)}`).toBe(true);
+    }
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
+    expect(await code(() => Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:mem:lee8700:k' }, asPat()))).toBe('NOT_FOUND');
   });
 
   it('the predicates refuse them before reading the stored role', async () => {
