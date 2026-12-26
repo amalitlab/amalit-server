@@ -27,7 +27,7 @@ const M = resolvers.Mutation as any;
 const A = (resolvers as any).App;
 
 let orgId: string, appId: string, appUrn: string, otherOrgAppId: string, userAppId: string, agentId: string;
-let member: string, stranger: string, platformAdmin: string, userOwner: string, userAppMember: string;
+let member: string, outsideOwner: string, stranger: string, platformAdmin: string, userOwner: string, userAppMember: string;
 
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, userId, roles } as Context);
 const appRow = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true } });
@@ -47,7 +47,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const user = async (roles: Array<'READER' | 'ADMIN'> = ['READER']) =>
     (await db.user.create({ data: { handle: `m5978-${generateId().slice(-10)}`, roles } })).id;
-  [member, stranger, platformAdmin, userOwner, userAppMember] = await Promise.all([user(), user(), user(['ADMIN']), user(), user()]);
+  [member, stranger, platformAdmin, userOwner, userAppMember, outsideOwner] = await Promise.all([user(), user(), user(['ADMIN']), user(), user(), user()]);
   const org = await db.organization.create({ data: { name: 'Gone', urn: `gone-${generateId()}.example` } });
   orgId = org.id;
   appUrn = `${org.urn}:team`;
@@ -55,9 +55,13 @@ beforeEach(async () => {
   const other = await db.organization.create({ data: { name: 'Live', urn: `live-${generateId()}.example` } });
   otherOrgAppId = (await db.app.create({ data: { name: 'Other', urn: `${other.urn}:team`, organizationId: other.id } })).id;
   userAppId = (await db.app.create({ data: { name: 'Mine', urn: `mine-${generateId()}:mine`, ownerUserId: userOwner } })).id;
-  // The member is in neither organization: only the owner-role AppMember row can admit them.
+  // hadron-internal#125: an owner of an org App is a live member of it (a contributor, so only the owner-role row admits them).
+  await db.orgMember.create({ data: { organizationId: orgId, userId: member, role: 'CONTRIBUTOR' } });
+  await db.orgMember.create({ data: { organizationId: other.id, userId: member, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId, userId: member, role: 'owner' } });
   await db.appMember.create({ data: { appId: otherOrgAppId, userId: member, role: 'owner' } });
+  // outsideOwner holds the same owner-role row but is in neither organization.
+  await db.appMember.create({ data: { appId, userId: outsideOwner, role: 'owner' } });
   await db.appMember.create({ data: { appId: userAppId, userId: userAppMember, role: 'owner' } });
   agentId = (await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: orgId } })).id;
 });
@@ -71,6 +75,13 @@ describe('#5978 managesApp and managesAppBatch directly', () => {
     expect(await managesApp(ctx(member), app)).toBe(false);
     expect(await managesApp(ctx(member), app)).toBe(await managesApp(ctx(stranger), app));
     expect((await managesAppBatch(ctx(member), [app])).get(appId)).toBe(false);
+  });
+
+  it('hadron-internal#125 pin: an owner-role row of a person outside the organization manages nothing, live organization or not', async () => {
+    const app = await appRow(appId);
+    expect(await managesApp(ctx(outsideOwner), app)).toBe(false);
+    expect((await managesAppBatch(ctx(outsideOwner), [app])).get(appId)).toBe(false);
+    expect(await managesApp(ctx(outsideOwner), app)).toBe(await managesApp(ctx(stranger), app));
   });
 
   it('the batch judges each App on its own organization: the live org\'s App stays managed in the same call', async () => {

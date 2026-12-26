@@ -2140,7 +2140,7 @@ const restTypeDefs = `#graphql
     hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
     owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
     one who just set the window through updateApp; and a user who reads an organization's App without reading the
-    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    organization (an outside member; an owner role does not count there, hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A plain member reads the same window as
     TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int

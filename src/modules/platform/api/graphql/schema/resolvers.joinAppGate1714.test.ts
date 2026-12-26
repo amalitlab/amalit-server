@@ -152,6 +152,7 @@ describe('#1718: who manages members (callerManagesAppMembers)', () => {
 
   it('an owner-role AppMember CAN promote to owner and add a new member', async () => {
     const coOwner = await mkUser();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: coOwner.id, role: 'READER' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId: app.id, userId: coOwner.id, role: 'owner' } });
     const newcomer = await mkUser();
     await db.orgMember.create({ data: { organizationId: org.id, userId: stranger.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
