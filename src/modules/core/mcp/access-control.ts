@@ -981,7 +981,9 @@ export async function canReadMemory(
   // two the key carries is memoized (a caller-supplied access map or a write destination changes the answer); anything else asks as before.
   const { explicitRef, withoutShare, access, destination, ...rest } = opts;
   if (access === undefined && destination === undefined && Object.keys(rest).length === 0) {
-    return memoizedMemoryRead(db, auth, `${memoryId}|${explicitRef ? 1 : 0}|${withoutShare ? 1 : 0}`, () => canReadMemoryAsked(db, auth, memoryId, opts));
+    // Keyed on the caller the gate judges (`gateCaller`: a pure App key's binding, read for this request), not on the raw connection object.
+    const caller = gateCaller(auth);
+    return memoizedMemoryRead(db, caller, `${memoryId}|${explicitRef ? 1 : 0}|${withoutShare ? 1 : 0}`, () => canReadMemoryAsked(db, caller, memoryId, opts));
   }
   return canReadMemoryAsked(db, auth, memoryId, opts);
 }

@@ -109,6 +109,19 @@ describe('the batch link cap counts what the read shows', () => {
     await held(BATCH_READ_MAX_EDGES + 1, middle.mem);
     const refused = await batch([childUrn('processes:release')]);
     expect(refused.content.map((c) => c.text ?? '').join('')).toContain('exceeds the link cap');
+  }, 60_000); // 2001 stored links: heavy under a loaded parallel run
+});
+
+describe('an endpoint the child overrides resolves to the child\'s node, never the base\'s', () => {
+  it('an edge held in the middle to a base node the child overrides: GraphQL, the MCP read and the count hand over the child\'s node only', async () => {
+    await db.node.create({ data: { memoryId: child.mem, loc: 'notes:base', name: 'override', content: 'o' } });
+    await edge('release', 'baseNote', 'to-overridden', middle.mem);
+    const release = await Q.node({}, { ref: 'processes:release', memoryRef: child.mem }, gctx());
+    const targets = await Promise.all((await N.outgoingEdges(release, {}, gctx())).map((e: any) => E.target(e, {}, gctx())));
+    expect(targets.map((t: any) => t.memoryId)).toEqual([child.mem]); // the child's node
+    const out = await mcp('amalit_get_node', { urn: childUrn('processes:release') });
+    expect(out).toContain(childUrn('notes:base'));
+    expect(out).not.toContain(baseUrn('notes:base'));
   });
 });
 

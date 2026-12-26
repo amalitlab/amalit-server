@@ -46,7 +46,10 @@ describe('gate asks per tool call', () => {
       const arg = a as { where?: { id?: string }; select?: Record<string, unknown> };
       return arg?.where?.id === id && arg.select !== undefined && 'userMemoryOfAgentId' in arg.select;
     }).length;
-    for (const m of [shared1, shared2, shared3]) expect(asksFor(m), `asks for ${m}`).toBeLessThanOrEqual(1);
+    for (const m of [shared1, shared2, shared3]) {
+      expect(asksFor(m), `asks for ${m}`).toBeGreaterThanOrEqual(1); // the count is real: a refactor of the row read must not make it 0
+      expect(asksFor(m), `asks for ${m}`).toBeLessThanOrEqual(1);
+    }
   });
 });
 
