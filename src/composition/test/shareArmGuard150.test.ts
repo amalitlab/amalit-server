@@ -127,7 +127,7 @@ describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller'
   it('names granteeShareAccess only in its own file, in MCP\'s gate and inside granteeShareAccessFor', () => {
     const { uses, visited, files } = scanSource(new Set([LIB, MCP_GATE]));
     // A positive control: a scan that visits nothing, or skips more than it should, would pass on an empty list. The floor
-    // sits near the real count (about 1,400 files), so a walk that drops a whole module fails; the named files prove the
+    // sits near the real count (about 1,200 files), so a walk that drops a whole module fails; the named files prove the
     // GraphQL doors are in the walk, not only the tree's size.
     expect(visited, 'the scan walked the source tree').toBeGreaterThan(1000);
     expect(files, 'the scan reached the GraphQL wrapper').toContain(HELPERS);
