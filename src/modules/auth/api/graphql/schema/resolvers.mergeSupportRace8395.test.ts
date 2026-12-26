@@ -8,11 +8,13 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { orgMutations } from './resolvers.mutation.org.js';
-import { approveUserMergeConsent, mayStartUserMerge } from '../../../lib/userMergeConsent.js';
-import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { approveUserMergeConsent, lockMergeOrgSupportStanding, mayStartUserMerge } from '../../../lib/userMergeConsent.js';
+import { AUDIT_USER_COLUMNS, mergeUsers } from '../../../controller/operations/mergeUsers.js';
+import { isDeadlock } from '../../../../../shared/lib/serializableRetry.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
 beforeEach(() => cleanDb(db));
@@ -121,10 +123,14 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     // The merge rewrites this org's audit column (created_by = source), so it must not hold the row only FOR SHARE.
     if (sourceCreated) await db.organization.update({ where: { id: s.orgId }, data: { createdBy: s.source.id } });
     const admin = await db.user.create({ data: { handle: 'r8395-admin', roles: ['ADMIN'] } });
-    let attempts = 0;
+    let deadlocks = 0;
     const { outcome, deletion } = await withConsentHeld(s.proof, async (release) => {
-      // A merge deadlock is re-run now (#8420 item 4), so "never deadlocks" is the count of the merge's attempts, not its outcome.
-      const mergeDb = new Proxy(db, { get: (t, k, r) => { if (k === '$transaction') attempts++; return Reflect.get(t, k, r); } });
+      // A merge deadlock is re-run now (#8420 item 4), so "never deadlocks" is the count of the merge's attempts that ended
+      // in 40P01, not its outcome. Other re-runs (40001) are not counted. A test cannot force the merge to be the victim
+      // from the production side, so a count of 0 says nothing about the re-run: mergeUsers.retry.test.ts pins that.
+      const mergeDb = new Proxy(db, { get: (t, k, r) => k !== '$transaction' ? Reflect.get(t, k, r)
+        : (...a: Parameters<typeof db.$transaction>) => (Reflect.apply(t.$transaction, t, a) as Promise<unknown>)
+          .catch((e: unknown) => { if (isDeadlock(e)) deadlocks++; throw e; }) });
       const merge = mergeUsers(mergeDb, { sourceUserId: s.source.id, targetUserId: s.target.id, actorUserId: s.support.id, consentProof: s.proof })
         .then(() => 'OK', (e: { code?: string; meta?: { code?: string }; extensions?: { code?: string } }) =>
           String(e.extensions?.code ?? e.meta?.code ?? e.code ?? e));
@@ -137,7 +143,7 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     });
     expect(['OK', 'FORBIDDEN']).toContain(outcome);
     expect(deletion).toBe('DELETED');
-    expect(attempts).toBe(1);
+    expect(deadlocks).toBe(0);
     if (outcome === 'FORBIDDEN') expect(await db.userMerge.count()).toBe(0);
   }, 30_000);
 
@@ -190,6 +196,12 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
       db.orgMember.update({ where: { organizationId_userId: { organizationId: s.orgId, userId: s.support.id } }, data: { role: 'READER' } })],
     ['the org is deleted', (s: Awaited<ReturnType<typeof supportMerge>>) =>
       db.organization.update({ where: { id: s.orgId }, data: { deletedAt: new Date() } })],
+    ...(['source', 'target'] as const).flatMap((who) => [
+      [`the ${who} account's membership is revoked`, (s: Awaited<ReturnType<typeof supportMerge>>) =>
+        db.orgMember.update({ where: { organizationId_userId: { organizationId: s.orgId, userId: s[who].id } }, data: { deletedAt: new Date() } })],
+      [`the ${who} account's membership row is removed`, (s: Awaited<ReturnType<typeof supportMerge>>) =>
+        db.orgMember.delete({ where: { organizationId_userId: { organizationId: s.orgId, userId: s[who].id } } })],
+    ] as const),
   ])('%s before the merge starts: the merge is refused with nothing moved', async (_n, revoke) => {
     const s = await supportMerge();
     await revoke(s);
@@ -198,6 +210,27 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
     expect(await db.userMerge.count()).toBe(0);
     expect((await db.user.findUniqueOrThrow({ where: { id: s.source.id } })).deletedAt).toBeNull();
   });
+
+  // The lock's column lists are written by hand in its SQL. Every audit column the merge rewrites on these two tables
+  // must lock its row strongly, or the merge upgrades a shared lock (deadlock). A column added to the table fails here.
+  it.each((['organizations', 'org_members'] as const).flatMap((table) =>
+    AUDIT_USER_COLUMNS[table].map((column) => [table, column] as const)))(
+    'the lock holds a %s row more than FOR SHARE when %s names the source', async (table, column) => {
+      const s = await supportMerge();
+      // The starter's own membership row: the merge neither moves nor deletes it, so only the audit column marks it written.
+      const where = table === 'organizations' ? Prisma.sql`id = ${s.orgId}`
+        : Prisma.sql`organization_id = ${s.orgId} AND user_id = ${s.support.id}`;
+      const from = Prisma.raw(table);
+      const shareable = () => db.$queryRaw`SELECT 1 FROM ${from} WHERE ${where} FOR SHARE NOWAIT`.then(() => true,
+        (e: { meta?: { code?: string } }) => { if (e.meta?.code === '55P03') return false; throw e; });
+      const probe = () => db.$transaction(async (tx) => {
+        await lockMergeOrgSupportStanding(tx, s.support.id, s.source.id, s.target.id);
+        return shareable(); // a second connection
+      });
+      expect(await probe()).toBe(true); // nothing names the source yet: held shared
+      await db.$executeRaw`UPDATE ${from} SET ${Prisma.raw(column)} = ${s.source.id} WHERE ${where}`;
+      expect(await probe()).toBe(false);
+    });
 
   it('refuses to lock on the pool client, where the lock would not last to the merge\'s commit', async () => {
     const s = await supportMerge();
