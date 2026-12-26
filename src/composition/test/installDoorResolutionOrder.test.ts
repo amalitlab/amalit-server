@@ -10,7 +10,7 @@
  *
  * Contract rows: a stranger gets the one unknown-App answer (APP_NOT_FOUND) for real/real, missing/real, real/missing
  * and missing/missing, by URN and by id; a manager's missing Agent is AGENT_NOT_FOUND; a member who reaches the App
- * without managing it is FORBIDDEN for an installed Agent; an uninstalled,
+ * without managing it is FORBIDDEN whatever the Agent ref names; an uninstalled,
  * org-deleted or App-deleted App refuses a stranger with the same answer as a missing App, whatever the Agent.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -27,6 +27,7 @@ const contextFor = (userId?: string): Context => ({ db, userId, roles: ['READER'
 const UNKNOWN_APP = 'APP_NOT_FOUND';
 const MISSING_APP_REF = 'mf-org.com:no-such-app';
 const MISSING_AGENT_REF = 'hrn:agent:mf-org.com:no-such-agent';
+const CANARY_AGENT_REF = 'hdr_user_CANARY0123456789abcdef'; // no URN grammar admits it
 
 type Person = { id: string };
 let org: { id: string; urn: string };
@@ -122,8 +123,17 @@ describe.each(DOORS)('%s: a caller who reaches the App', (door) => {
     await expectRefusedWithoutWriting(door, manager, app.urn, MISSING_AGENT_REF, 'AGENT_NOT_FOUND');
   });
 
-  it('a member without manage gets FORBIDDEN for an installed Agent', async () => {
-    await expectRefusedWithoutWriting(door, member, app.urn, agent.id, 'FORBIDDEN');
+  // hadron-internal#208: the manage check precedes the Agent resolution, so a member cannot tell an Agent that exists
+  // (this App's, or another tenant's) from one that does not, or from a ref that does not parse.
+  it('a member without manage gets one FORBIDDEN answer whatever the Agent ref names', async () => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other-org.com' } });
+    const otherAdmin = await db.user.create({ data: { id: generateId(), githubId: 904_704, githubUsername: 'ido-4', roles: ['READER'] }, select: { id: true } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: otherAdmin.id, role: 'ADMIN' } });
+    const foreign = await Mutations.createAgent!({}, { orgRef: other.id, name: 'Foreign Agent' }, contextFor(otherAdmin.id)) as { id: string };
+    const installed = await expectRefusedWithoutWriting(door, member, app.urn, agent.id, 'FORBIDDEN');
+    for (const agentRef of [foreign.id, MISSING_AGENT_REF, generateId(), CANARY_AGENT_REF]) {
+      expect(await expectRefusedWithoutWriting(door, member, app.urn, agentRef, 'FORBIDDEN')).toEqual(installed);
+    }
   });
 });
 
