@@ -18,6 +18,7 @@ import { thresholdRoles } from '../../../../auth/lib/auth/billingRole.js';
 import { agentQueries } from './resolvers.query.agent.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.org.js';
+import { platformAdminActsOnUserOwnedMemory } from '../../../../core/lib/auth/platformAdminMemoryActs.js';
 
 /**
  * May this caller OPEN the resolved resource? (`cor:acl:060:01`, amended
@@ -78,6 +79,25 @@ async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, r
  */
 function resourceNotFound(): GraphQLError {
   return new GraphQLError('Resource not found', { extensions: { code: 'NOT_FOUND', subject: 'resource' } });
+}
+
+/**
+ * #8701 (#1734 acceptance 7; hrn:node:hadronmemory.com:specs:cor:acl:010:01 R2): a platform ADMIN or OWNER asking about
+ * THEMSELVES on a memory a person owns that the role lets them act on (a knowledge or group memory, never a personal or
+ * private one or a chat holding) is admitted to the audit, which then reports manage without read or write
+ * (`PLATFORM_ROLE`). They cannot open the record (`memory(ref)` stays null), so without this the self-audit answered
+ * `NOT_FOUND`. The same predicate the delete gate asks (`platformAdminActsOnUserOwnedMemory`), so the two cannot drift:
+ * only as themselves (not under impersonation, as a run, or as an App key, which has no user) and judged on the STORED
+ * role, never the token's, so a demoted admin with a live token still gets `NOT_FOUND`
+ * (hrn:node:hadronmemory.com:hadron-server:findings:token-role-precheck-answers-before-live-role-gate). Only a memory: a
+ * node is content, and its `NOT_FOUND` stays. A worker session's credential is not the admin acting as themselves.
+ */
+function adminAuditsOwnManagedMemory(ctx: Context, subjectUser: AuditSubject, auditsSelf: boolean, resolved: ResolvedResource): boolean {
+  if (!auditsSelf || resolved.kind !== 'memory' || ctx.workerCredential) return false;
+  return platformAdminActsOnUserOwnedMemory(
+    { userId: ctx.userId, impersonation: ctx.impersonation, clientId: ctx.clientId, roles: thresholdRoles(subjectUser.roles) ?? [] },
+    resolved.memory,
+  );
 }
 
 /** The `FORBIDDEN` the audit's caller gates answer, one text for every one of them. */
@@ -194,7 +214,9 @@ async function admitAudit(
   // Agent the caller can't open used to answer FORBIDDEN (callerCanAudit)
   // where an absent one answers NOT_FOUND, an existence oracle.
   const concealed = memoryShaped || resolved.kind === 'agent';
-  if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved, recordBatch))) return 'NOT_FOUND';
+  if ((concealed || auditsSelf) && !adminAuditsOwnManagedMemory(ctx, subjectUser, auditsSelf, resolved) && !(await callerCanOpenResource(ctx, resolved, recordBatch))) {
+    return 'NOT_FOUND';
+  }
   // Who may CALL this — the same visibility bar as the underlying grant
   // tables. A non-privileged caller gets FORBIDDEN, never a silent empty
   // result, so the audit command can't probe access it isn't allowed to.
