@@ -126,7 +126,7 @@ import {
 import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
-import { memoryNameUnavailable, refuseLateMemoryAddressHolder } from '../../../lib/memoryNameUnavailable.js';
+import { memoryNameUnavailable, refuseLateMemoryAddressHolder, requireMemoryAddressReclaim } from '../../../lib/memoryNameUnavailable.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
@@ -734,8 +734,9 @@ export const memoryMutations = {
       const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47).
-          if (existing.userId === null && !userOwned) await requireOrgAction(ctx, resolvedOrgId!, 'memory.create');
+          // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47); a
+          // caller without it gets MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254).
+          if (existing.userId === null && !userOwned) await requireMemoryAddressReclaim(ctx, resolvedOrgId!);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
@@ -1181,8 +1182,8 @@ export const memoryMutations = {
           const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
           if (holder && holder.id !== id) {
             if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
-              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
-              if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
+              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does; without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254). Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
+              if (holder.userId === null) await requireMemoryAddressReclaim(txCtx, memory.organizationId!);
               await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
               throw memoryNameUnavailable();
@@ -1546,8 +1547,9 @@ export const memoryMutations = {
       const existing = await ctx.db.memory.findUnique({ where: { urn: newUrn } });
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
-          if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
+          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78);
+          // without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254).
+          if (existing.userId === null) await requireMemoryAddressReclaim(ctx, targetOrgId);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
@@ -1788,8 +1790,9 @@ export const memoryMutations = {
       const existing = await ctx.db.memory.findUnique({ where: { urn: newUrn } });
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
-          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
-          if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
+          // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78);
+          // without it, MEMORY_NAME_UNAVAILABLE (hadron-internal#254).
+          if (existing.userId === null) await requireMemoryAddressReclaim(ctx, targetOrgId);
           // #1468 — refused for a stamped corpus still holding a spec.
           const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
