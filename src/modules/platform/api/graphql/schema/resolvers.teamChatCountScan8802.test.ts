@@ -207,6 +207,7 @@ describe('#8802: every other filtered read counts in batches, never the whole ra
   it('a mentions read with a reply filter (an envelope filter on a plain channel) counts only the thread', async () => {
     const parent = await humanSays(manager.id, 'thread start');
     await humanSays(manager.id, 'reply one @liam', parent.seq);
+    await humanSays(manager.id, 'outside the thread @liam'); // mentions Liam but is no reply: the reply filter excludes it
     await filler(1200);
     await humanSays(manager.id, 'reply two @liam', parent.seq);
     await filler(50);
@@ -244,4 +245,53 @@ describe('#8802: every other filtered read counts in batches, never the whole ra
     expect(page.items.map((m: any) => m.seq)).toEqual([last.seq]);
     expect(page.items[0].urn).toEqual(expect.stringContaining(':messages:'));
   }, 120_000);
+});
+
+describe('#8802: the SQL count selects exactly the rows the in-memory filter does', () => {
+  /** A message row with a hand-made envelope, at the next seq. */
+  async function raw(data: Record<string, unknown>, label: string): Promise<number> {
+    const top = (await db.node.aggregate({ where: { memoryId: memory.id, nodeType: 'chat-message' }, _max: { seq: true } }))._max.seq ?? 0;
+    const seq = top + 1;
+    const n = String(seq).padStart(3, '0');
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `${channel.loc}:messages:${n}-e`, name: n, nodeType: 'chat-message', seq, messageChannelId: channel.id, content: label, data: data as never } });
+    return seq;
+  }
+
+  it('edge envelopes: a stamped and an unstamped broadcast, a string stamp, a team-tag broadcast, an own post, a non-array mentions', async () => {
+    const env = (extra: Record<string, unknown>) => ({ authorWorkerId: rook.id, authorName: 'Rook', mentions: [], ...extra });
+    const want: number[] = [];
+    want.push(await raw(env({ mentions: ['liam'] }), 'direct'));
+    await raw(env({ mentions: ['all'] }), 'unstamped broadcast');
+    want.push(await raw(env({ mentions: ['all'], broadcastWakes: true }), 'stamped all'));
+    want.push(await raw(env({ mentions: ['team'], broadcastWakes: true }), 'stamped team'));
+    await raw(env({ mentions: ['team'], broadcastWakes: true, teamTagsVersion: 1 }), 'stamped team under v1 tags: not a broadcast');
+    want.push(await raw(env({ mentions: ['all'], broadcastWakes: true, teamTagsVersion: 1 }), 'stamped all under v1 tags'));
+    await raw(env({ mentions: ['all'], broadcastWakes: 'true' }), 'string stamp');
+    want.push(await raw(env({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: [liam.id] }), 'v1 broadcast ids name Liam'));
+    await raw(env({ mentions: [], teamTagsVersion: 1, teamBroadcastWorkerIds: [rook.id] }), 'v1 broadcast ids name Rook');
+    await raw({ authorWorkerId: liam.id, mentions: ['liam'] }, 'Liam\'s own post');
+    await raw({ authorWorkerId: liam.id, mentions: ['all'], broadcastWakes: true }, 'Liam\'s own stamped broadcast');
+    await raw({ mentions: 'liam' }, 'mentions is not an array');
+    await raw({ mentions: [5, null, 'rook'] }, 'mentions holds non-strings');
+    want.push(await raw({ mentions: [5, 'liam'] }, 'a string among non-strings'));
+    want.push(await raw({ mentions: ['liam'] }, 'a human\'s post, no author'));
+    await raw({}, 'no envelope fields');
+    const sql = await Q.channelMessages({}, { channelRef: channel.id, mentionsRef: liam.id, limit: 100 }, ctx(liam.holder), WITH_TOTAL);
+    const memory_ = await Q.channelMessages({}, { channelRef: channel.id, mentionsRef: liam.id, limit: 100 }, ctx(liam.holder), ITEMS_ONLY);
+    expect(sql.items.map((m: any) => m.seq)).toEqual(want);
+    expect(sql.total).toBe(want.length);
+    expect(memory_.items.map((m: any) => m.seq)).toEqual(want);
+  });
+});
+
+describe('#8802: the SQL count leaves out what a read never shows', () => {
+  it('a deleted message is not counted and not returned', async () => {
+    const a = await humanSays(manager.id, 'one @liam');
+    const gone = await humanSays(manager.id, 'two @liam');
+    const c = await humanSays(manager.id, 'three @liam');
+    await db.node.updateMany({ where: { memoryId: memory.id, nodeType: 'chat-message', seq: gone.seq }, data: { deletedAt: new Date() } });
+    const page = await Q.channelMessages({}, { channelRef: channel.id, mentionsRef: liam.id, limit: 10 }, ctx(liam.holder), WITH_TOTAL);
+    expect(page.items.map((m: any) => m.seq)).toEqual([a.seq, c.seq]);
+    expect(page.total).toBe(2);
+  });
 });

@@ -65,7 +65,7 @@ import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';
-import { reachesWorker } from '../../../lib/mentionReach.js';
+import { reachesWorker, mentionReachSql } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
 import { recordCheckMiss, stampChannelResponse } from '../../../lib/channelReadState.js';
@@ -1428,6 +1428,13 @@ export async function postSystemNotice(
 export const CHAT_FILTER_SCAN = { batch: 200, maxBatch: 51200 };
 
 /**
+ * #8802 (cor:api:120:04) — rows per query of the counting scan: a filtered read that selects `total` and cannot count in SQL
+ * (an envelope filter next to the mentions filter, or an encrypted channel, whose filter must decrypt) walks its range in
+ * keyset batches of this many rows, so it never holds the range. Mutable only so a test can exercise batch boundaries.
+ */
+export const CHAT_COUNT_SCAN = { batch: 1000 };
+
+/**
  * #2980 — the rows strictly past `after` in the read order (seq, createdAt, loc; descending when `backward`). A
  * keyset, not a Prisma cursor: it needs no row to still exist, and the three keys order every message totally
  * (loc is unique in a memory), so no row is read twice or skipped between batches.
@@ -1665,30 +1672,80 @@ async function readChannelRoot(
       (replyToSeq == null || msg.replyToSeq === replyToSeq) &&
       (!mentionsRef || (workerId !== null ? reachesWorker(msg, [workerId], tokens) : msg.mentions.some((t) => tokens.includes(t)))) && (!teamFiltered || !memEncInfo.isEncrypted || (selectedHeads.length > 0 ? !!msg.teamTags?.some(t => selectedHeads.includes(t.headId)) : untagged === false ? !!msg.teamTags?.length : !msg.teamTags?.length));
     type Hit = { row: MessageRow; msg: TeamChatMessageOut };
-    let page: Hit[];
+    // #8802: a row that is only COUNTED or SCANNED is read in its light form (no URN is emitted for it); only the rows the
+    // page returns are projected in full, after the page is known.
+    const light = (r: MessageRow): TeamChatMessageOut => projectMessage(r, memEncInfo, null, metadataVisible);
+    const full = (rows: MessageRow[]): Hit[] => rows.map((row) => ({ row, msg: projectMessage(row, memEncInfo, memBareUrn, metadataVisible) }));
+    let pageRows: MessageRow[];
     let total: number;
-    if (opts.countAll !== false || take === 0) {
-      // An exact `total` needs every match in the range (and `limit: 0` is a pure count), so this path scans the
-      // whole range. Scanned ASCENDING regardless of paging direction; the direction is applied to the RESULT below.
-      const rows = await ctx.db.node.findMany({ where, orderBy, select });
-      const matching = rows
-        .map((r) => ({ row: r, msg: projectMessage(r, memEncInfo, memBareUrn, metadataVisible) }))
-        .filter((m) => matches(m.msg));
-      page =
-        take === 0
-          ? []
-          : backward
-            ? matching.slice(Math.max(0, matching.length - take))
-            : matching.slice(skip, skip + take);
-      total = matching.length;
+    // #8802: a mentions read on a plain channel with no other filter counts and selects in SQL: one count, one page of ids.
+    // The predicate is `mentionReachSql` (the SQL twin of `reachesWorker`) plus the worker's own-post exclusion, or, for a
+    // user ref, its handle among the stored mentions.
+    const sqlCountable = mentionsRef != null && !memEncInfo.isEncrypted && envelopeFilters.length === 0;
+    if (sqlCountable) {
+      const own = workerId !== null ? Prisma.sql`ARRAY[${workerId}]::text[]` : null;
+      const reach = workerId !== null
+        ? Prisma.sql`((n.data->'authorWorkerId') IS DISTINCT FROM to_jsonb(${workerId}::text) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`, own!)})`
+        : Prisma.sql`(jsonb_typeof(n.data->'mentions') = 'array' AND (n.data->'mentions') ?| ${tokens}::text[])`;
+      const inRange = Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
+        AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
+        ${sinceSeq != null || beforeSeq != null
+          ? Prisma.sql`${sinceSeq != null ? Prisma.sql`AND n.seq > ${sinceSeq}` : Prisma.empty} ${beforeSeq != null ? Prisma.sql`AND n.seq < ${beforeSeq}` : Prisma.empty}`
+          : Prisma.sql`AND n.seq IS NOT NULL`}
+        AND ${reach}`;
+      const order = backward ? Prisma.sql`n.seq DESC, n.created_at DESC, n.loc DESC` : Prisma.sql`n.seq ASC, n.created_at ASC, n.loc ASC`;
+      const selectIds = async (limit: number, off: number): Promise<string[]> => limit <= 0 ? [] : (await ctx.db.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT n.id FROM nodes n WHERE ${inRange} ORDER BY ${order} LIMIT ${limit} OFFSET ${off}`)).map((r) => r.id);
+      let pageIds: string[];
+      if (opts.countAll !== false || take === 0) {
+        total = Number((await ctx.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM nodes n WHERE ${inRange}`))[0]!.n);
+        pageIds = await selectIds(take, backward ? 0 : skip);
+      } else {
+        // #2980: nobody shows `total`: read only as far as the page needs; a forward page reads one match past itself.
+        const want = backward ? take : skip + take + 1;
+        const found = await selectIds(want, 0);
+        total = found.length;
+        pageIds = backward ? found.slice(0, take) : found.slice(skip, skip + take);
+      }
+      pageRows = pageIds.length === 0 ? [] : await ctx.db.node.findMany({ where: { AND: [where, { id: { in: pageIds } }] }, orderBy, select });
+    } else if (opts.countAll !== false || take === 0) {
+      // An exact `total` needs every match in the range (and `limit: 0` is a pure count). #8802: walked ascending in keyset
+      // batches, never the whole range at once; only the page's rows are kept. The direction is applied to the result.
+      const keep: MessageRow[] = [];
+      let matched = 0;
+      let after: { seq: number | null; createdAt: Date; loc: string } | null = null;
+      for (;;) {
+        const rows: MessageRow[] = await ctx.db.node.findMany({
+          where: after ? { AND: [where, keysetPast(after, false)] } : where,
+          orderBy,
+          select,
+          take: CHAT_COUNT_SCAN.batch,
+        });
+        for (const r of rows) {
+          if (!matches(light(r))) continue;
+          const at = matched++;
+          if (take === 0) continue;
+          if (backward) {
+            keep.push(r);
+            if (keep.length > take) keep.shift();
+          } else if (at >= skip && at < skip + take) {
+            keep.push(r);
+          }
+        }
+        if (rows.length < CHAT_COUNT_SCAN.batch) break;
+        const last = rows[rows.length - 1]!;
+        after = { seq: last.seq, createdAt: last.createdAt, loc: last.loc };
+      }
+      pageRows = keep;
+      total = matched;
     } else {
       // #2980: nobody will see `total`, so read only as far as the page needs: batches in the paging direction,
-      // stopping once the page is known. Same rows, same order and the same filter as the full scan above, so
+      // stopping once the page is known. Same rows, same order and the same filter as the counting scan above, so
       // `items` are identical (offset is ignored backward, as there). A forward page reads one match past itself, so
       // a full page still says whether more exist: the own-read advance (#2018) reads only forward pages. A
       // backward page stops at `take`; nothing reads its total.
       const want = backward ? take : skip + take + 1;
-      const found: Hit[] = [];
+      const found: MessageRow[] = [];
       let after: { seq: number | null; createdAt: Date; loc: string } | null = null;
       let batch = CHAT_FILTER_SCAN.batch;
       for (;;) {
@@ -1699,8 +1756,7 @@ async function readChannelRoot(
           take: batch,
         });
         for (const r of rows) {
-          const msg = projectMessage(r, memEncInfo, memBareUrn, metadataVisible);
-          if (matches(msg)) found.push({ row: r, msg });
+          if (matches(light(r))) found.push(r);
           if (found.length >= want) break;
         }
         if (found.length >= want || rows.length < batch) break;
@@ -1708,9 +1764,10 @@ async function readChannelRoot(
         after = { seq: last.seq, createdAt: last.createdAt, loc: last.loc };
         batch = Math.min(batch * 4, Math.max(CHAT_FILTER_SCAN.maxBatch, CHAT_FILTER_SCAN.batch));
       }
-      page = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
+      pageRows = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
       total = found.length;
     }
+    const page = full(pageRows);
     await touchChatDeliverySession(page.length);
     const out = { items: page.map((m) => m.msg), total };
     // #2018: the own-read advance moves marks only for the worker this page was filtered by.
