@@ -91,6 +91,7 @@ describe('#223: an entry neither the caller nor the run can read answers as a mi
       expect(want).toMatchObject({ name: 'NodeNotFoundError' });
       for (const e of [f.loose, f.plain, f.foreign]) expect(await answer(importTask(f, who.ctx, e, who.own)), e.urn).toEqual(want);
     }
+    // loc-scope-ok: counts every memory on purpose, to show the refused import wrote no node anywhere.
     expect(await db.node.count({ where: { loc: { startsWith: 'clips:c' } } })).toBe(0);
     expect(await db.appRun.count()).toBe(0);
   });
