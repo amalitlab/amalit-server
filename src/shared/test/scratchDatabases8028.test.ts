@@ -383,6 +383,11 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     expect(skipSites(text).other).not.toEqual([]);
   });
 
+  // The guard is the first statement: after other statements it is a skip that follows work, not a guard on the hook.
+  it.each(['beforeAll', 'afterEach'])('refuses the guard in %s when another statement comes first', (hook) => {
+    expect(skipSites(`${hook}(async () => { await f(); if (!caps.createRole) return; });`).other).not.toEqual([]);
+  });
+
   it.each(['beforeAll', 'afterAll', 'beforeEach', 'afterEach'])('admits the guard in %s', (hook) => {
     expect(skipSites(`${hook}(async () => { if (!caps.createRole) return; await f(); });`)).toEqual({ sites: [], other: [] });
   });

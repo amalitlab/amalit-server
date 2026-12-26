@@ -53,3 +53,34 @@ describe.skipIf(!caps.superuser)('#8238 item 6: the parameter grants the role ch
     }
   });
 });
+
+// The PUBLIC arm (`x.grantee = 0`): a grant to PUBLIC reaches every role, the train's too. It is not granted on the real
+// cluster, whose parameter catalog is shared by every test that runs at the same time (the real-catalog checks of
+// merge-train8028.test.ts read it too). The SQL runs against a session-local table of the catalog's shape that shadows
+// `pg_parameter_acl` (a temp object found first because `pg_catalog` is named after `pg_temp` in the search path), so
+// this runs under any role, the train's included.
+describe('#8238 item 6 (F1 of the LOCAL seat): a grant to PUBLIC is read as a grant to the role', () => {
+  it('refuses a PUBLIC grant on another parameter, and admits the host step\'s SET on session_replication_role', async () => {
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    // As a role that is not a superuser, whoever runs this: a superuser is a member of every role (PUBLIC's id 0 too), which
+    // would hide the arm. `pg_monitor` is predefined, so it needs no CREATEROLE to exist.
+    const reach = async () => (await client.query(boundary.ROLE_REACH_SQL.replaceAll('session_user', "'pg_monitor'::name"))).rows[0].json_build_object;
+    const acl = (privilege: string) => `ARRAY[makeaclitem(0::oid, 10::oid, '${privilege}', false)]`;
+    try {
+      await client.query('SET search_path = pg_temp, pg_catalog');
+      await client.query('CREATE TEMP TABLE pg_parameter_acl (parname text, paracl aclitem[])');
+      // The control: an empty shadow reaches no parameter, so a refusal below is the PUBLIC grant's doing.
+      expect(await reach()).toMatchObject({ parameters: [] });
+      await client.query(`INSERT INTO pg_parameter_acl VALUES ('session_replication_role', ${acl('SET')})`);
+      expect(await reach()).toMatchObject({ parameters: [] });
+      await client.query(`INSERT INTO pg_parameter_acl VALUES ('work_mem', ${acl('ALTER SYSTEM')})`);
+      expect(await reach()).toMatchObject({ parameters: ['work_mem'] });
+      await client.query(`INSERT INTO pg_parameter_acl VALUES ('archive_command', ${acl('SET')})`);
+      expect(await reach()).toMatchObject({ parameters: ['archive_command', 'work_mem'] });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
