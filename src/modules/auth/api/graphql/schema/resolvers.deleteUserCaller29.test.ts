@@ -16,7 +16,9 @@ import { credentialContextOf } from '../../../test/credentialContext.js';
 import { bearerRequest, portalPersonCtx } from '../../../test/portalPerson.js';
 import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
-import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
+import { requireFreshPortalPerson, freshSignInRequired } from '../../../lib/auth/freshPortalSignIn.js';
+import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 
 const REFUSAL = 'FRESH_SIGN_IN_REQUIRED';
@@ -41,6 +43,17 @@ const key = async (userId: string, input: { issuedVia?: string; oauthScopes?: ('
 const keyCtx = async (rawKey: string) => credentialContextOf(bearerRequest(rawKey), db);
 const without = <T extends object>(o: T, k: keyof T) => { const c = { ...o }; delete c[k]; return c; };
 
+/** A worker held by `holderId`, with a live session row bound to it (a `sessions` row with a `workerId`). */
+async function workerSessionRow(holderId: string) {
+  const tag = generateId().slice(0, 8).toLowerCase();
+  const org = await db.organization.create({ data: { id: generateId(), name: `I246 Org ${tag}`, urn: `i246-${tag}.test` } });
+  const app = await db.app.create({ data: { organizationId: org.id, name: 'I246 App', urn: `i246-${tag}.test:app` } });
+  const agent = await db.agent.create({ data: { organizationId: org.id, name: 'I246 Agent', urn: `i246-${tag}.test:agent` } });
+  const worker = await db.worker.create({ data: { appId: app.id, agentId: agent.id, name: 'I246 Worker', slug: `i246-${tag}`, heldByUserId: holderId, signature: '', trailer: '' } });
+  const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: holderId, tool: 'vitest' } });
+  return { agent, worker, session };
+}
+
 /** Every caller the door refuses, each built for the user `id` (a real credential where the credential step makes one). */
 const REFUSED: Array<[string, (id: string) => Promise<Partial<AuthRequest>>]> = [
   ['a personal API key', async (id) => keyCtx((await key(id)).rawKey)],
@@ -54,6 +67,10 @@ const REFUSED: Array<[string, (id: string) => Promise<Partial<AuthRequest>>]> = 
   ['a sign-in by a method no login callback writes', async (id) => ({ userId: id, roles: [], signInCredential: true, portalHumanUserId: id, login: { at: Date.now() - MINUTE, method: 'dev' } } as never)],
   ['a fresh sign-in bound to a session', async (id) => ({ ...(await portalPersonCtx(db, id)), sessionId: 'i29-session' })],
   ['a worker session credential', async (id) => ({ userId: id, roles: [], sessionId: 'i29-wsc', workerCredential: { id: 'c', sessionId: 'i29-wsc', workerId: 'w' } } as never)],
+  // The first carries no `sessionId`, so the door's own first line does not catch it: the person gate does. The second sets one,
+  // so the first line refuses it; the person gate's own row read is pinned directly, below.
+  ['a worker credential with no session id', async (id) => ({ ...(await portalPersonCtx(db, id)), workerCredential: { id: 'c', sessionId: 'i29-wsc', workerId: 'w' } } as never)],
+  ['a fresh sign-in whose session row is a worker\'s', async (id) => ({ ...(await portalPersonCtx(db, id)), sessionId: (await workerSessionRow(id)).session.id })],
   ['an impersonation', async (id) => ({ ...(await portalPersonCtx(db, id)), impersonation: { sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 3600_000) } } as never)],
   ['a run principal', async (id) => ({ ...(await portalPersonCtx(db, id)), clientId: 'run:i29' })],
   ['a fresh sign-in with an App selected', async (id) => ({ ...(await portalPersonCtx(db, id)), appId: 'i29-app' } as never)],
@@ -78,6 +95,41 @@ describe('internal#29: deleteUser refuses every caller but a person on a fresh p
     expect(await codeOf(deleteUser(await build(admin.id), { userRef: target.id, reason: 'i29 admin path' }))).toBe(REFUSAL);
     expect(await isLive(target.id)).toBe(true);
     expect(await isLive(admin.id)).toBe(true);
+  });
+});
+
+// The worker shapes the person gate reads from the request's published actor, not from the context.
+describe('hadron-internal#246: a worker acting through the published actor is refused, self path and admin path', () => {
+  const SHAPES: Array<[string, (id: string, call: () => Promise<unknown>) => Promise<unknown>]> = [
+    ['a bound MCP worker', async (id, call) => { const w = await workerSessionRow(id); return runAsActor({ workerId: w.worker.id, agentId: w.agent.id }, call); }],
+    ['an ambiguous MCP actor', (_id, call) => requestActorStorage.run({ workerId: null, agentId: null, ambiguousSessionIds: ['s1', 's2'] }, call)],
+  ];
+  it.each(SHAPES)('self path, %s: refused, account intact', async (_label, shape) => {
+    const me = await makeUser();
+    const ctx = await portalPersonCtx(db, me.id);
+    expect(await codeOf(shape(me.id, () => deleteUser(ctx) as Promise<unknown>) as Promise<unknown>)).toBe(REFUSAL);
+    expect(await isLive(me.id)).toBe(true);
+  });
+  it.each(SHAPES)('admin names another, %s: refused, both accounts intact', async (_label, shape) => {
+    const admin = await makeUser(['ADMIN']);
+    const target = await makeUser();
+    const ctx = await portalPersonCtx(db, admin.id);
+    expect(await codeOf(shape(admin.id, () => deleteUser(ctx, { userRef: target.id, reason: 'i246 admin path' }) as Promise<unknown>) as Promise<unknown>)).toBe(REFUSAL);
+    expect(await isLive(target.id)).toBe(true);
+    expect(await isLive(admin.id)).toBe(true);
+  });
+});
+
+describe('hadron-internal#246: the person gate reads the session row itself', () => {
+  // The door refuses any `sessionId` on its first line, so a worker's session row never reaches the person gate through
+  // it. The gate is pinned on its own: a context with only a session id, whose row belongs to a worker.
+  it('a session row with a worker is refused; a row with none is not', async () => {
+    const me = await makeUser();
+    const { session } = await workerSessionRow(me.id);
+    const plain = await db.session.create({ data: { id: generateId(), userId: me.id, tool: 'vitest' } });
+    const refuse = () => freshSignInRequired();
+    expect(await codeOf(requirePersonAsThemselves({ db, userId: me.id, sessionId: session.id } as never, () => refuse()))).toBe(REFUSAL);
+    expect(await requirePersonAsThemselves({ db, userId: me.id, sessionId: plain.id } as never, () => refuse())).toBe(me.id);
   });
 });
 
@@ -126,6 +178,18 @@ describe('internal#29 controls: a person on a fresh portal sign-in', () => {
     expect(await isLive(me.id)).toBe(false);
   });
 
+  it('switches off: a sign-in one second inside the ten minutes (9:59) deletes', async () => {
+    const me = await makeUser();
+    expect(await deleteUser(await portalPersonCtx(db, me.id, { ageMs: 10 * MINUTE - 1_000 }))).toBe(true);
+    expect(await isLive(me.id)).toBe(false);
+  });
+
+  it('a sign-in one second past the ten minutes (10:01) is refused, account intact', async () => {
+    const me = await makeUser();
+    expect(await codeOf(deleteUser(await portalPersonCtx(db, me.id, { ageMs: 10 * MINUTE + 1_000 })))).toBe(REFUSAL);
+    expect(await isLive(me.id)).toBe(true);
+  });
+
   it('switches off: a platform admin deletes another account with a reason', async () => {
     const admin = await makeUser(['ADMIN']);
     const target = await makeUser();
@@ -154,9 +218,18 @@ describe('internal#29: a passkey completion is judged on its staged credential, 
     ['an App', { appId: 'a' }],
     ['a session', { sessionId: 's' }],
     ['an impersonation', { impersonation: { sessionId: 'imp', actorUserId: 'x', orgId: 'o', expiresAt: new Date(Date.now() + 60_000) } }],
+    ['a worker credential', { workerCredential: { id: 'c', sessionId: 'i246-s', workerId: 'w' } }],
+    ['a run principal', { clientId: 'run:i246' }],
   ])('%s: refused', async (_label, extra) => {
     const me = await makeUser();
     const e = await requireFreshPortalPerson({ db, userId: me.id, actConfirmation: completion, ...extra } as never).catch((x) => x as Refusal);
+    expect((e as Refusal).extensions?.code).toBe(REFUSAL);
+  });
+
+  it('a bound MCP worker is refused on a completion too', async () => {
+    const me = await makeUser();
+    const w = await workerSessionRow(me.id);
+    const e = await runAsActor({ workerId: w.worker.id, agentId: w.agent.id }, () => requireFreshPortalPerson({ db, userId: me.id, actConfirmation: completion } as never)).catch((x) => x as Refusal);
     expect((e as Refusal).extensions?.code).toBe(REFUSAL);
   });
 
