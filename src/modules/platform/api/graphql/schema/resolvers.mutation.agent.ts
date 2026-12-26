@@ -103,6 +103,7 @@ import type { TxContext } from '../../../../auth/lib/auth/authRequest.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
+import { removeAgentLinksOfMemory } from '../../../lib/agentMemoryLinkCascade.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
@@ -1509,6 +1510,8 @@ export const agentMutations = {
           await tx.memory.updateMany({ where: { id: agent.systemMemoryId }, data: { deletedAt } });
           // #5124: the system memory's files go with it, at the same instant.
           await softDeleteMemoryAssets(tx, agent.systemMemoryId, deletedAt);
+          // #8736: no Agent keeps a link to the tombstoned system memory.
+          await removeAgentLinksOfMemory(tx, agent.systemMemoryId);
         }
       }, {
         // An exclusive authority bracket prevents two deleters from upgrading

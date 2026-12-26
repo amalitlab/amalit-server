@@ -146,6 +146,7 @@ describe('the slots of `auth`', () => {
       detachOwnerFromLedger: ['billing'],
       endPersonGrants: ['platform'],
       removeOrganizationChatTools: ['platform'],
+      removeOrganizationAgentMemoryLinks: ['platform'],
       endDepartedMemberGrants: ['platform'],
       personAccessReduced: ['platform'],
       checkWorkerSessionCredential: ['platform'],
