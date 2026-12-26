@@ -5,11 +5,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb, createDbNode } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 const QUERY = `query($m: ID!, $limit: Int, $offset: Int) { memoryEdges(memoryRef: $m, limit: $limit, offset: $offset) { total nextCursor edges { id loc sourceId targetId } } }`;
 
