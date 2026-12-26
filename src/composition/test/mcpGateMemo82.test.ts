@@ -99,6 +99,19 @@ describe('what the memo keys on', () => {
     });
   });
 
+  it('is keyed on the caller the gate judges: a pure App key whose binding is refused between two asks is judged afresh', async () => {
+    const org = await db.organization.create({ data: { name: 'gm82org', urn: `gm82org-${generateId().slice(-6)}.example` } });
+    const app = await db.app.create({ data: { name: 'gm82app', urn: `${org.urn}:app`, organizationId: org.id } });
+    // The key reaches its own App's memory as a holder: the arm a refused binding closes.
+    const open = await db.memory.create({ data: { id: generateId(), name: 'appmem', urn: `${org.urn}:appmem`, class: 'app', appId: app.id, organizationId: org.id } as never });
+    const key = { workerCredential: null, appId: app.id, roles: [], clientId: `app:${app.id}`, requestSession: { sessionId: undefined, refused: false } } as unknown as AuthContext;
+    await withMemoryAccessMemo(async () => {
+      expect(await canReadMemory(db, key, open.id)).toBe(true);
+      (key as { requestSession?: unknown }).requestSession = { sessionId: undefined, refused: true }; // the request's binding is refused mid-call: gateCaller now yields another caller object
+      expect(await canReadMemory(db, key, open.id)).toBe(false);
+    });
+  });
+
   it('outside a tool call nothing is kept', async () => {
     expect(await canReadMemory(db, auth, shared1)).toBe(true);
     await db.memoryShare.deleteMany({ where: { memoryId: shared1, granteeId: reader } });

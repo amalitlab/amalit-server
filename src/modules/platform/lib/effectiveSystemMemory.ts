@@ -452,7 +452,7 @@ export async function resolveInheritedEdges(db: InheritedEdgeDb, args: Inherited
       if (!inChain.has(endpoint.memoryId)) {
         if (await args.canReadMemory(endpoint.memoryId)) {
           const row = bounded ? await readEndpoint(endpoint.id) : endpoint;
-          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt ) out.push({ edge, endpoint: row });
+          if (row && row.memoryId === endpoint.memoryId && row.loc === endpoint.loc && !row.deletedAt) out.push({ edge, endpoint: row });
         }
         checkLimit();
         continue;
