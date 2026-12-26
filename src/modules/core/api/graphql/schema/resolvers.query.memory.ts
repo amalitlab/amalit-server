@@ -112,7 +112,6 @@ async function graphCursorWindow(
   return { window, memoryId };
 }
 
-/** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
 /**
  * The memories named by the live nodes at either end of a live edge of `memoryId`, by one grouped read in the database (not
  * a row per node deduplicated here), so the cost follows the number of memories and not the number of edges.
@@ -134,6 +133,7 @@ async function accessibleMemoryIdsInChunks(ctx: Context, ids: readonly string[])
   return out;
 }
 
+/** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
 const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string, take: number, offset: number): ListWindow =>
   ({ take, offset, after: null, scope: `${list}:${memoryId}`, order: 'loc-asc-id-asc' });
 
@@ -886,8 +886,9 @@ export const memoryQueries = {
       // memory's node page — that legitimate dangling is dropped client-side.)
       // A row carries the raw ids of its source and its target, so a row is listed only when the caller may also read the
       // memory of each end: the rule Edge.source and Edge.target apply (#781), asked of the shared read gate for the memories
-      // named here. The source is normally in this memory, but a node moved to another memory can leave a row recorded
-      // under the old one, so the source is asked like the target.
+      // named here: the source is asked like the target.
+      // The memories at the ends are looked up once; only the caller's reach over them is read again below, so a memory
+      // that gains an edge end during the read is left out of every pass (fewer rows, never more).
       const endMemories = await edgeEndMemoryIds(ctx, resolvedId);
       const readEnds = async () => new Set([resolvedId, ...await accessibleMemoryIdsInChunks(ctx, endMemories.filter((id) => id !== resolvedId))]);
       // The reach is read once before the count and the page and once after them: if it moved in between (a revocation, or
@@ -915,7 +916,7 @@ export const memoryQueries = {
         ]);
         const now = await readEnds();
         if (now.size === reach.size && [...now].every((id) => reach.has(id))) break;
-        if (pass >= 2) return { edges: [], total: 0 };
+        if (pass >= 2) return { edges: [], total: 0, nextCursor: null };
         reach = now;
       }
       const page = listPage(edges, cursor?.window ?? graphOffsetWindow('memoryEdges', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));

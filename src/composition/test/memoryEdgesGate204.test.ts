@@ -62,8 +62,8 @@ describe('memoryEdges: the source of a row must be readable too', () => {
   it('leaves out a row whose source node now sits in a memory the caller cannot read; a caller who can read it keeps the row', async () => {
     const moved = await createDbNode(db, { loc: 'moved', memoryId: memA.id });
     await edge('e.keep', a1.id, a2.id);
-    await edge('e.moved', moved.id, a2.id); // recorded under memA
-    await db.node.update({ where: { id: moved.id }, data: { memoryId: memB.id } }); // the node left memA; the row's memory did not follow
+    await edge('e.moved', moved.id, a2.id);
+    await db.node.update({ where: { id: moved.id }, data: { memoryId: memB.id } }); // the source now sits in memB
     const mine = await ask(as(reader.id), { m: memA.id });
     expect(locs(mine.page)).toEqual(['e.keep']);
     expect(mine.page?.total).toBe(1);
@@ -89,6 +89,32 @@ describe('memoryEdges: the reach a page is cut from is the reach at the end of t
     expect(revoked).toBe(true); // CONTROL: the revocation happened between the first read of the reach and the page
     expect(locs(r.page)).toEqual(['e.same']);
     expect(r.page?.total).toBe(1);
+  });
+
+  it('answers the empty page, in the one response shape, when the reach keeps moving on every pass', async () => {
+    await edge('e.cross', a1.id, b1.id);
+    await edge('e.same', a1.id, a2.id);
+    const realCount = db.edge.count.bind(db.edge);
+    let calls = 0;
+    vi.spyOn(db.edge, 'count').mockImplementation(((args: unknown) => (async () => {
+      calls += 1;
+      if (calls % 2 === 1) await db.orgMember.deleteMany({ where: { organizationId: orgB.id, userId: both.id } });
+      else await db.orgMember.create({ data: { id: generateId(), organizationId: orgB.id, userId: both.id, role: 'READER' } });
+      return realCount(args as never);
+    })()) as never);
+    const r = await ask(as(both.id), { m: memA.id });
+    expect(calls).toBe(3); // CONTROL: three passes were cut, each from a reach that had just moved
+    expect(r.page).toEqual({ total: 0, nextCursor: null, edges: [] });
+  });
+
+  it('asks the gate about every chunk of end memories, not only the first 500', async () => {
+    const many = Array.from({ length: 501 }, (_, i) => ({ id: generateId(), organizationId: orgA.id, urn: `${orgA.urn}:m${i}`, name: `m${i}`, class: 'knowledge' as const, visibility: 'ORGANIZATION' as const }));
+    await db.memory.createMany({ data: many as never });
+    const nodes = many.map((m, i) => ({ id: generateId(), memoryId: m.id, loc: `x${i}`, name: `x${i}`, content: '' }));
+    await db.node.createMany({ data: nodes as never });
+    await db.edge.createMany({ data: nodes.map((n, i) => ({ id: generateId(), memoryId: memA.id, loc: `m.${String(i).padStart(3, '0')}`, name: `m${i}`, sourceId: a1.id, targetId: n.id })) as never });
+    const r = await ask(as(reader.id), { m: memA.id, limit: 1 });
+    expect(r.page?.total).toBe(501); // every end memory is the caller's: one dropped chunk would show as a smaller total
   });
 });
 
