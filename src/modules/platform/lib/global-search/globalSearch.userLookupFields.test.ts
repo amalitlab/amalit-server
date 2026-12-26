@@ -37,12 +37,13 @@ const asAdmin = () => principalOf({ id: admin.id, orgs: [], admin: true });
 
 const users = async (query: string, p: SearchPrincipal = asViewer()) =>
   (await globalSearch(db, { query, fields: [...ALL_FIELDS], entityTypes: ['user'], limit: 50 }, p)).hits;
-const handles = async (query: string, p?: SearchPrincipal) => {
+const handlesInOrder = async (query: string, p?: SearchPrincipal) => {
   const hits = await users(query, p);
   const rows = await db.user.findMany({ where: { id: { in: hits.map((h) => h.id) } }, select: { id: true, handle: true } });
   const byId = new Map(rows.map((r) => [r.id, r.handle]));
-  return hits.map((h) => byId.get(h.id)).sort();
+  return hits.map((h) => byId.get(h.id));
 };
+const handles = async (query: string, p?: SearchPrincipal) => (await handlesInOrder(query, p)).sort();
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -174,5 +175,40 @@ describe('a term is a literal', () => {
     expect(await handles('%')).toEqual([]);
     expect(await handles('lit@ul_test')).toEqual([]);
     expect(await handles('ul-lit_a')).toEqual([]);
+  });
+
+  it('the page is the first twenty by handle, in handle order, whatever the names sort like', async () => {
+    // Names sort opposite to handles, so an order by name would pick and arrange a different twenty.
+    await Promise.all(Array.from({ length: 25 }, (_, i) => {
+      const n = String(i).padStart(2, '0');
+      return mk({ handle: `ord-${n}`, name: `Name ${String(99 - i).padStart(2, '0')}` });
+    }));
+    expect(await handlesInOrder('ord-')).toEqual(Array.from({ length: 20 }, (_, i) => `ord-${String(i).padStart(2, '0')}`));
+  });
+
+  it('an email pattern with % or _ is a character: twenty-five addresses it would match as a pattern leave the viewer\'s match on the page', async () => {
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `aa-pat-${i}`, email: `pat${i}@pat-ul.test` })));
+    await mk({ handle: 'ul-pat-visible', githubUsername: 'x%@pat-ul.test' });
+    expect(await handles('%@pat-ul.test')).toEqual(['ul-pat-visible']);
+    expect(await handles('pat_@pat-ul.test')).toEqual([]);
+  });
+
+  it('an address with _ and + is found by itself, in any case', async () => {
+    await mk({ handle: 'ul-under', email: 'first_last+tag@ul-under.test' });
+    expect(await handles('FIRST_LAST+TAG@ul-under.test')).toEqual(['ul-under']);
+    expect(await handles('first_last+tag@ul-under.tes')).toEqual([]);
+  });
+
+  it('an exact handle is not cut off by twenty-five longer handles that sort before it', async () => {
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `abob-${i}` })));
+    await mk({ handle: 'bob' });
+    expect(await handles('bob')).toContain('bob');
+  });
+
+  it('an email hit by a stranger carries neither name nor email', async () => {
+    await mk({ handle: 'ul-mailhit', name: 'Mia Mail', email: 'Mia.Mail@ul-hit.test' });
+    const hits = await users('mia.mail@ul-hit.test');
+    expect(await handles('mia.mail@ul-hit.test')).toEqual(['ul-mailhit']);
+    expect(JSON.stringify(hits)).not.toMatch(/Mia Mail|Mia\.Mail@/);
   });
 });
