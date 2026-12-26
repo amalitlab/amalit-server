@@ -26,6 +26,12 @@ import * as teamChat from './resolvers.teamChat.js';
 import { withUrnTextBudget, urnTextUsed } from '../../../../../shared/lib/urnTextBudget.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// Passthrough spies on the URN emitters, to count the URNs a read emits (QA F1, #8816).
+vi.mock('../../../../../shared/lib/urnEmit.js', async (orig) => {
+  const m = await orig<typeof import('../../../../../shared/lib/urnEmit.js')>();
+  return { ...m, safeNodeUrnV2: vi.fn(m.safeNodeUrnV2), nodeUrnRoundTrips: vi.fn(m.nodeUrnRoundTrips) };
+});
+import * as urnEmit from '../../../../../shared/lib/urnEmit.js';
 
 const Q = resolvers.Query as any;
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
@@ -313,4 +319,54 @@ describe('#8802: the SQL count leaves out what a read never shows', () => {
     expect(page.items.map((m: any) => m.seq)).toEqual([a.seq, b.seq]);
     expect(page.total).toBe(2);
   });
+
+  // QA F2 (P3, #8816): the SQL's `seq IS NOT NULL` floor for an unbounded range, as the Prisma `where` has it.
+  it('an unbounded read does not count a message row with no seq', async () => {
+    const a = await humanSays(manager.id, 'one @liam');
+    const src = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, nodeType: 'chat-message', seq: a.seq } });
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `${channel.loc}:messages:noseq-${generateId()}`, name: 'noseq', nodeType: 'chat-message', seq: null, messageChannelId: channel.id, content: src.content, data: src.data as never } });
+    const page = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, limit: 10 }, ctx(liam.holder), WITH_TOTAL);
+    expect(page.items.map((m: any) => m.seq)).toEqual([a.seq]);
+    expect(page.total).toBe(1);
+  });
+});
+
+// QA F1 (P2, #8816): since the URN text budget no longer charges emission from stored rows (main b6dfddc18), the budget
+// pins above are regression pins only. What the PR still removes is the work: no URN is composed for a row that is only
+// counted or scanned. Counted by spying on the emitters; red if the light read emits one.
+describe('#8802: a URN is emitted only for the rows a read returns', () => {
+  const emitted = () => (urnEmit.safeNodeUrnV2 as unknown as { mock: { calls: unknown[] } }).mock.calls.length
+    + (urnEmit.nodeUrnRoundTrips as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+  const reset = () => { (urnEmit.safeNodeUrnV2 as any).mockClear(); (urnEmit.nodeUrnRoundTrips as any).mockClear(); };
+
+  it('the SQL count (plain channel)', async () => {
+    await humanSays(manager.id, 'early @liam');
+    await filler(600);
+    await humanSays(manager.id, 'late @liam');
+    reset();
+    const page = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, limit: 1 }, ctx(liam.holder), WITH_TOTAL);
+    expect(page.total).toBe(2);
+    expect(emitted()).toBeLessThanOrEqual(4); // one returned row: a round-trip check and an emit, with room for the channel's own URN
+  }, 60_000);
+
+  it('the keyset counting scan (encrypted channel)', async () => {
+    await humanSays(manager.id, 'early @liam');
+    await filler(600);
+    await humanSays(manager.id, 'late @liam');
+    await seal();
+    reset();
+    const page = await Q.channelMessages({}, { channelRef: channel.id, mentionsRef: liam.id, limit: 1 }, ctx(liam.holder), WITH_TOTAL);
+    expect(page.total).toBe(2);
+    expect(emitted()).toBeLessThanOrEqual(4);
+  }, 120_000);
+
+  it('the no-total batch scan (the CLI read)', async () => {
+    await humanSays(manager.id, 'early @liam');
+    await filler(600);
+    await humanSays(manager.id, 'late @liam');
+    reset();
+    const page = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, limit: 1 }, ctx(liam.holder), ITEMS_ONLY);
+    expect(page.items).toHaveLength(1);
+    expect(emitted()).toBeLessThanOrEqual(4);
+  }, 60_000);
 });
