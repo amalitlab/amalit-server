@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
@@ -154,29 +155,46 @@ async function inheritedWorld(tag: string) {
   return { eng, grand, release, hidden, seen, outside, inherited, auth };
 }
 
-describe('batchShownLinkCount, an inherited node whose links end in a base the caller cannot read (#2854, SEC F3)', () => {
-  it('a budget hit before the concealment is not a refusal: links into an unreadable chain base count as 0, shown ones are counted', async () => {
+describe('batchShownLinkCount, an inherited node whose links end in a base the caller cannot read (#2854, SEC F3; hadron-internal#82)', () => {
+  // hadron-internal#82 (cor:dmo:050:14, Decided): the chain's own memories come through the child, so a link held in or ending in a chain base
+  // the caller cannot read in their own right is SHOWN, and so counted: the count is the number of edges GraphQL's `Node.outgoingEdges` lists for
+  // the same reader. (Before #82 these two cases counted such links as 0, which was MCP's alone: GraphQL showed them.)
+  const graphqlCount = async (w: Awaited<ReturnType<typeof inheritedWorld>>) => {
+    const ctx = { workerCredential: null, db, userId: w.auth.userId, roles: ['READER'] } as never;
+    return ((await ((resolvers as any).Node.outgoingEdges(await w.inherited(), {}, ctx))) as unknown[]).length;
+  };
+
+  it('links into a chain base the caller cannot read come through the child: shown ones and those are counted, as GraphQL lists them', async () => {
     const w = await inheritedWorld('f3');
     await links(w.eng.mem, w.release.id, w.hidden.id, 8, 'hid');
     await links(w.eng.mem, w.release.id, w.seen.id, 3, 'seen');
     const inherited = await w.inherited();
-    // Budget 5: the 8 hidden + 3 seen edges overflow it before the concealment; only the 3 seen are shown.
-    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 5 })).toBe(3);
-    // More SHOWN links than the budget (3 > 2): the hit is real, so the count exceeds the budget (the walk stops there).
-    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 2 })).toBeGreaterThan(2);
-    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 3 })).toBe(3); // exactly at the budget is not over
-    expect(await batchShownLinkCount(w.auth, inherited as never)).toBe(3);
+    expect(await graphqlCount(w)).toBe(11);
+    expect(await batchShownLinkCount(w.auth, inherited as never)).toBe(11);
+    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 11 })).toBe(11); // exactly at the budget is not over
+    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 5 })).toBe(6); // the walk stops at the first one past it
   }, 170_000);
 
-  it('edges HELD in the unreadable chain base to a readable node OUTSIDE the chain are not counted (#6905: `shown(edge, row)` on the outside-chain branch)', async () => {
+  it('edges HELD in a chain base the caller cannot read, to a readable node outside the chain, come through the child too', async () => {
     const w = await inheritedWorld('o6905');
-    // 8 edges held in the unreadable base, ending on a node outside the chain that the reader CAN read: the holder check
-    // passes (a chain memory) and so does the endpoint's `canReadMemory`, so only `shown(edge, row)` keeps them out of the budget.
     await links(w.grand.mem, w.release.id, w.outside.id, 8, 'held');
     await links(w.eng.mem, w.release.id, w.outside.id, 3, 'seen');
     const inherited = await w.inherited();
-    // Budget 5 sits between the 3 shown and the 11 total: with the guard the answer is the 3 shown; without it 11 > 5 reports over budget (6).
-    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 5 })).toBe(3);
+    expect(await graphqlCount(w)).toBe(11);
+    expect(await batchShownLinkCount(w.auth, inherited as never)).toBe(11);
+    expect(await batchShownLinkCount(w.auth, inherited as never, { remaining: 5 })).toBe(6);
+  }, 170_000);
+
+  it('an edge held in, or ending in, a memory OUTSIDE the chain that the caller cannot read is never counted (the one thing that is still refused)', async () => {
+    const w = await inheritedWorld('x82');
+    const closed = await db.memory.create({ data: { class: 'knowledge', organizationId: (await db.organization.create({ data: { name: 'closed82', urn: `closed82-${generateId().slice(-6)}.example` } })).id, name: 'Closed', urn: `closed82-${generateId().slice(-6)}:c`, visibility: 'ORGANIZATION' } as never });
+    const closedNode = await db.node.create({ data: { memoryId: closed.id, loc: 'docs:closed', name: 'closed', content: 'b' } });
+    await links(w.eng.mem, w.release.id, closedNode.id, 4, 'toclosed'); // ends outside the chain, unreadable
+    await links(closed.id, w.release.id, w.seen.id, 4, 'heldclosed'); // held outside the chain, unreadable
+    await links(w.eng.mem, w.release.id, w.seen.id, 2, 'seen');
+    const inherited = await w.inherited();
+    expect(await graphqlCount(w)).toBe(2);
+    expect(await batchShownLinkCount(w.auth, inherited as never)).toBe(2);
   }, 170_000);
 
   it('a budget with more shown links than remaining + 1 stops the walk at exactly remaining + 1 (#6905)', async () => {

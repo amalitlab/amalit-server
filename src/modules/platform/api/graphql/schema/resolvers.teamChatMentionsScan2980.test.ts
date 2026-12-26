@@ -367,3 +367,57 @@ describe('the own-read advance still sees a partial forward page as partial (#20
     expect(delivered).toBe(b.seq);
   });
 });
+
+// amalit-server#8803: the run tool's chat read (`readChatPageWithoutAdvancing`) is a caller with no GraphQL selection, so
+// `selectsField` could not say it never shows `total` and it took the counting branch. The tool reads only `total > messages`
+// (hasMore), which the bounded scan's lower bound answers the same way.
+describe('#8803: the run tool\'s filtered read does not scan the whole range', () => {
+  // Built inside each test: the ids exist only after beforeEach.
+  const KINDS = ['by App', 'by Channel'] as const;
+  const addressOf = (kind: (typeof KINDS)[number]): { appRef: string } | { channelRef: string; withinAppId: string } =>
+    kind === 'by App' ? { appRef: app.id } : { channelRef: channel.id, withinAppId: app.id };
+
+  it.each(KINDS)('%s: a forward mentions page over a long history reads a bounded number of rows', async (kind) => {
+    const address = addressOf(kind);
+    await humanSays(manager.id, 'first @liam');
+    await humanSays(manager.id, 'second @liam');
+    await filler(3000);
+    const { ctx: counted, rows } = countingCtx(ctx(liam.holder));
+    const page = await teamChat.readChatPageWithoutAdvancing(counted, address, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
+    expect(page.items).toHaveLength(1);
+    // One batch reaches the page and the match past it; two leave room for a boundary, and a whole-range scan reads all ~3002 rows.
+    expect(rows()).toBeLessThanOrEqual(2 * teamChat.CHAT_FILTER_SCAN.batch);
+  }, 30_000);
+
+  it('hasMore reads the same as with an exact count: more matches than the page say so, none say not', async () => {
+    await humanSays(manager.id, 'first @liam');
+    await humanSays(manager.id, 'second @liam');
+    await filler(50);
+    const two = await teamChat.readChatPageWithoutAdvancing(ctx(liam.holder), { appRef: app.id }, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
+    expect(two.total).toBeGreaterThan(two.items.length);
+    const all = await teamChat.readChatPageWithoutAdvancing(ctx(liam.holder), { appRef: app.id }, { sinceSeq: 0, mentionsRef: liam.id, limit: 5 });
+    expect(all.items).toHaveLength(2);
+    expect(all.total).toBe(2); // the scan reached the end of the range: exact
+  });
+
+  // A second match more than one batch of filler past the page: the scan must go on to it, or hasMore would read false while
+  // matches remain.
+  it.each(KINDS)('%s: a match more than one batch past the page still says there is more', async (kind) => {
+    const address = addressOf(kind);
+    await humanSays(manager.id, 'first @liam');
+    await filler(1000);
+    await humanSays(manager.id, 'second @liam');
+    const page = await teamChat.readChatPageWithoutAdvancing(ctx(liam.holder), address, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
+    expect(page.items).toHaveLength(1);
+    expect(page.total).toBeGreaterThan(page.items.length);
+  }, 30_000);
+
+  it('the page is the one the counting read returns', async () => {
+    await humanSays(manager.id, 'first @liam');
+    await filler(20);
+    await humanSays(manager.id, 'second @liam');
+    const bounded = await teamChat.readChatPageWithoutAdvancing(ctx(liam.holder), { appRef: app.id }, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
+    const counted = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, sinceSeq: 0, limit: 1 }, ctx(liam.holder), WITH_TOTAL);
+    expect(bounded.items.map((m) => m.seq)).toEqual(counted.items.map((m: { seq: number }) => m.seq));
+  });
+});

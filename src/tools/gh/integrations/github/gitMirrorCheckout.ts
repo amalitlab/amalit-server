@@ -1,6 +1,3 @@
-import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
-import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
-import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
  * The one "open the memory's repo, mutate the tree, commit, push" primitive
  * every DB → git mirror path shares.
@@ -18,6 +15,9 @@ import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
  * be failed retroactively because a repository was unreachable.
  */
 
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
+import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 import { mkdtempSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';

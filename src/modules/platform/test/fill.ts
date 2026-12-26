@@ -49,6 +49,7 @@ export function fillPlatformForTests(): void {
   authNeeds.provide('userMergeCollisions', 'platform', async (ctx, sourceId, targetId) => (await import('../lib/userMergeCollisions.js')).readableUserMergeCollisions(ctx, sourceId, targetId));
 
   const erasure = () => import('../controller/operations/erasePersonData.js');
+  const agentMemoryLinks = () => import('../lib/agentMemoryLinkCascade.js');
 
   authNeeds.provide('erasePersonOwnedData', 'platform', async (tx, userId) => (await erasure()).erasePersonOwnedData(tx, userId));
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', async (tx, userId) => (await erasure()).releasePersonHoldsAndSessions(tx, userId));
@@ -57,6 +58,7 @@ export function fillPlatformForTests(): void {
   authNeeds.provide('deleteOwnerSecrets', 'platform', async (tx, ownerType, ownerId) => (await erasure()).deleteOwnerSecrets(tx, ownerType, ownerId));
 
   authNeeds.provide('endPersonGrants', 'platform', async (tx, userId) => (await erasure()).endPersonGrants(tx, userId));
+  authNeeds.provide('removeOrganizationAgentMemoryLinks', 'platform', async (tx, organizationId) => { await (await agentMemoryLinks()).removeAgentLinksOfOrganization(tx, organizationId); });
   authNeeds.provide('removeOrganizationChatTools', 'platform', async (tx, organizationId, deletedBy) => (await erasure()).removeOrganizationChatTools(tx, organizationId, deletedBy));
 
   // `auth`'s slot for a member who leaves an organization. Loaded on the call, like the rest.
@@ -151,6 +153,7 @@ export function fillPlatformForTests(): void {
   });
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
   coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await (await agentMemoryLinks()).removeAgentLinksOfMemory(tx, memoryId); });
 
   // `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only
   // types at load and loads `platform/lib/effectiveSystemMemory.ts` when a member is asked, so importing it here loads

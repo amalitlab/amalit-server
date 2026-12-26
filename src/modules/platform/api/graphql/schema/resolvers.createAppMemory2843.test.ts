@@ -7,7 +7,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { canReadMemoryRecord, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as any;
 let owner: any, stranger: any, participant: any, app: any, agent: any;
@@ -87,6 +87,7 @@ describe('#2843 committed competing writes under real authority anchor waits', (
     const org = race === 'org-transfer' ? await db.organization.create({ data: {name:'New',urn:'new2843.test'} }) : null;
     // The same caller could authorize in the new tenant: only the observed tuple comparison must defeat this stale create.
     if (org) await db.orgMember.create({data:{organizationId:org.id,userId:owner.id,role:'ADMIN'}});
+    let holderPid!: number;
     const revoker = db.$transaction(async tx => {
       await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'exclusive');
       if (race === 'transfer') await tx.app.update({ where: {id:app.id}, data: {ownerUserId:stranger.id} });
@@ -94,13 +95,13 @@ describe('#2843 committed competing writes under real authority anchor waits', (
       if (race === 'uninstall-agent') await tx.appAgent.deleteMany({ where: {appId:app.id} });
       if (race === 'delete') await tx.app.update({ where: {id:app.id}, data: {deletedAt:new Date()} });
       if (race === 'uninstall-app') await tx.app.update({ where: {id:app.id}, data: {uninstalledAt:new Date()} });
-      held(); await gate;
+      holderPid = await backendPid(tx); held(); await gate;
     });
     await ready;
     let settled = false;
     const pending = create().then((row: unknown) => ({row}), (error: unknown) => ({error})).finally(() => { settled = true; });
     try {
-      await waitForLockWaiters(db, 1, 2000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 2000);
       expect(settled, 'creator must really wait behind the competing App writer').toBe(false);
     } finally { release(); await revoker; await pending; }
     const result = await pending;

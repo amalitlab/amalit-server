@@ -1,7 +1,7 @@
 /**
  * #8600: `effectiveAccesses(user, resources)`, the list form of `effectiveAccess`. Each entry must be the single form's
- * answer for that resource (the same-answer matrix, Petra's acceptance plus Vera's FIT additions), with the single form's
- * refusals placed as QAEB = A (Holger, 2026-12-25) says:
+ * answer for that resource, over every resource kind, memory class and caller shape below, with the single form's
+ * refusals placed as follows (QAEB = A, 2026-12-25):
  *  - absent and unopenable: that entry is null, the same null for both;
  *  - a refusal about the caller (impersonation scope, caller gate): the whole call fails FORBIDDEN, one error whichever
  *    resource caused it;
@@ -73,7 +73,7 @@ const R = {
   personal: 'hrn:mem:o8600.test:personal',
   app: 'hrn:app:o8600.test:app',
   absent: 'hrn:mem:o8600.test:nope',
-  // Gustav's BLIND P2 (2): the memory-open gate over every memory class, a soft-deleted memory, and every other kind.
+  // The memory-open gate distinguishes every memory class, a soft-deleted memory, and every other kind: one of each.
   deleted: 'hrn:mem:o8600.test:gone',
   privateOwn: 'hrn:mem:o8600.test:priv-own',
   privateOther: 'hrn:mem:o8600.test:priv-other',
@@ -131,7 +131,8 @@ beforeEach(async () => {
   await db.app.create({ data: { name: 'App P', urn: 'p8600.test:app-p', organizationId: otherOrgId } });
   configIn = (await db.aiServiceConfig.create({ data: { name: 'in', organizationId: orgId, provider: 'anthropic', model: 'm' } })).id;
   configOut = (await db.aiServiceConfig.create({ data: { name: 'out', organizationId: otherOrgId, provider: 'anthropic', model: 'm' } })).id;
-  // Gustav's BLIND P2 (1): a worker session credential of `appId` (org O), held by `reader`.
+  // A worker session credential of `appId` (org O), held by `reader`: a caller presenting it reaches only what its App's
+  // owner holds, whoever holds it, and the list must answer as the single form under it.
   const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: installed, name: 'Iris', slug: 'iris' } })).id;
   const session = await db.session.create({ data: { id: generateId(), userId: reader, appId } });
   const raw = `hdr_wsc_${randomBytes(32).toString('hex')}`;
@@ -205,6 +206,19 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
     expect(out).toEqual({ err: FORBIDDEN });
   });
 
+  it('an impersonated session judges the subject within the session\'s org: a platform admin subject holds no platform role on its system memories', async () => {
+    const sources = (o: Outcome) => ('ok' in o ? (o.ok as ({ grants: { source: string }[] } | null)[]).map((e) => e?.grants.map((g) => g.source) ?? null) : o);
+    // Outside an impersonation the platform role is a grant on an organization's Agent's system memory (with no capability).
+    const plain = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], ctx({ userId: orgAdmin, roles: ['READER'] }));
+    expect(sources(plain)).toEqual([['PLATFORM_ROLE'], ['PLATFORM_ROLE']]);
+    // An impersonated session carries no platform role, for the subject it audits either: both forms answer no grant.
+    const imp = ctx({ userId: orgAdmin, roles: [], impersonation: { orgId } as Context['impersonation'] });
+    const scoped = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], imp);
+    expect(sources(scoped)).toEqual([[], []]);
+    // The single form, on its own.
+    expect(await single(platformAdmin, R.sysLoose, imp)).toMatchObject({ ok: { grants: [], canRead: false } });
+  });
+
   it('a duplicate resource is answered at each of its places, and the order asked is kept', async () => {
     const c = ctx({ userId: platformAdmin, roles: ['ADMIN'] });
     const refs = [R.knowledge, R.app, R.absent, R.knowledge, R.sysInstalled];
@@ -213,7 +227,7 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
     expect(back).toEqual({ ok: [...(got as { ok: unknown[] }).ok].reverse() });
   });
 
-  it('the subject given as a hrn:user: URN answers as by id; a memory\'s bare id is null, as in the single form (BLIND F9)', async () => {
+  it('the subject given as a hrn:user: URN answers as by id; a memory\'s bare id is null, as in the single form', async () => {
     const c = ctx({ userId: reader, roles: ['READER'] });
     const knowId = (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:know' } })).id;
     const byUrn = await expectSameAnswer('hrn:user:rd8600', [R.knowledge, knowId, R.personal, R.absent], c);
@@ -227,14 +241,14 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
   });
 });
 
-/** Every kind and memory class the open gate distinguishes (Gustav's BLIND P2 2), the soft-deleted and the absent included. */
+/** Every kind and memory class the open gate distinguishes, the soft-deleted and the absent included. */
 const WIDE = () => [
   R.knowledge, R.deleted, R.privateOwn, R.privateOther, R.groupIn, R.groupOut, R.personal, R.otherPublic, R.sysInstalled,
   R.sysLoose, R.nodeOpen, R.nodeConcealed, R.agentIn, R.agentOut, R.orgIn, R.orgOut, R.userSelf, R.userOther, R.app,
   R.appOut, configIn, configOut, R.absent,
 ];
 
-describe('#8600 effectiveAccesses: the memory-open gate over every class and kind (BLIND P2 2)', () => {
+describe('#8600 effectiveAccesses: the memory-open gate over every class and kind', () => {
   it('self-audit by an org member: each entry is the single answer, the concealed and the soft-deleted null as the absent', async () => {
     const c = ctx({ userId: reader, roles: ['READER'] });
     const refs = WIDE();
@@ -266,7 +280,7 @@ describe('#8600 effectiveAccesses: the memory-open gate over every class and kin
   });
 });
 
-describe('#8600 effectiveAccesses under a worker session credential (BLIND P2 1)', () => {
+describe('#8600 effectiveAccesses under a worker session credential', () => {
   it('self-audit: what the credential\'s App owner holds is answered, the rest null or FORBIDDEN exactly as the single form', async () => {
     const c = ctx({ userId: reader, roles: ['READER'], workerCredential });
     const inside = [R.knowledge, R.groupIn, R.nodeOpen, R.sysInstalled, R.app, R.agentIn, R.orgIn, configIn, R.absent];
@@ -322,7 +336,7 @@ describe('#8600 effectiveAccesses: the whole-call refusals', () => {
     expect(await list(missing, [R.knowledge, R.absent, R.app], c)).toEqual(s);
   });
 
-  it('a malformed resource URN is that entry\'s null, as the absent one; a malformed subject URN fails the call as the single form (BLIND F5)', async () => {
+  it('a malformed resource URN is that entry\'s null, as the absent one; a malformed subject URN fails the call as the single form', async () => {
     const c = ctx({ userId: reader, roles: ['READER'] });
     expect(await single(reader, 'hrn:mem:', c)).toEqual({ err: NOT_FOUND_RESOURCE });
     expect(await expectSameAnswer(reader, [R.knowledge, 'hrn:mem:', R.absent], c)).toMatchObject({ ok: [{ canRead: true }, null, null] });
@@ -334,9 +348,27 @@ describe('#8600 effectiveAccesses: the whole-call refusals', () => {
     expect((badList as Error).message).toBe((bad as Error).message);
   });
 
-  it('more than 200 resources is BAD_USER_INPUT before any work (the database is never touched)', async () => {
-    const untouchable = new Proxy({}, { get: () => { throw new Error('the database was touched before the cap'); } });
-    const c = ctx({ userId: platformAdmin, roles: ['ADMIN'], db: untouchable as Context['db'] });
+  it('more than 200 resources is BAD_USER_INPUT before any work: only its one rate unit is spent, no resource is read', async () => {
+    // The one unit a refused call spends (#8699, cor:api:260:02) is the rate admission's own transaction, and inside it no
+    // table but the rate tables (a model delegate is a lower-case name; Prisma's own members are `$` or `_`); any other use
+    // of the database before the cap would read a subject or a resource.
+    const rateOnly = (k: string | symbol) => typeof k !== 'string' || !/^[a-z]/.test(k) || k.startsWith('rateLimit');
+    const onlyRate = new Proxy(db, {
+      get: (t, k) => {
+        if (k !== '$transaction') throw new Error(`the database was touched before the cap: ${String(k)}`);
+        return (fn: (tx: unknown) => unknown, ...rest: unknown[]) =>
+          (t.$transaction as (...x: unknown[]) => unknown)(
+            (tx: object) => fn(new Proxy(tx, {
+              get: (x, key, r) => {
+                if (!rateOnly(key)) throw new Error(`the rate transaction touched ${String(key)} before the cap`);
+                return Reflect.get(x, key, r);
+              },
+            })),
+            ...rest,
+          );
+      },
+    });
+    const c = ctx({ userId: platformAdmin, roles: ['ADMIN'], db: onlyRate as Context['db'] });
     const refs = Array.from({ length: EFFECTIVE_ACCESSES_MAX + 1 }, (_, i) => `hrn:mem:o8600.test:n${i}`);
     const got = await list(generateId(), refs, c);
     expect(got).toMatchObject({ err: { extensions: { code: 'BAD_USER_INPUT' } } });
@@ -373,9 +405,27 @@ describe('#8600 the per-call memo serves only the subject and scope it was built
     });
     const subject: Subject = { id: participant, roles: ['READER'] };
     const other: Subject = { id: reader, roles: ['READER'] };
-    await expect(computeEffectiveAccess(db, subject, resolved!, undefined, createEffectiveAccessMemo(other))).rejects.toThrow(/different subject or scope/);
-    await expect(computeEffectiveAccess(db, subject, resolved!, undefined, createEffectiveAccessMemo(subject, { restrictOrgId: orgId }))).rejects.toThrow(/different subject or scope/);
+    await expect(computeEffectiveAccess(db, subject, resolved!, { memo: createEffectiveAccessMemo(other) })).rejects.toThrow(/different subject or scope/);
+    await expect(computeEffectiveAccess(db, subject, resolved!, { memo: createEffectiveAccessMemo(subject, { restrictOrgId: orgId }) })).rejects.toThrow(/different subject or scope/);
     const memo = createEffectiveAccessMemo(subject);
-    expect(await computeEffectiveAccess(db, subject, resolved!, undefined, memo)).toEqual(await computeEffectiveAccess(db, subject, resolved!));
+    expect(await computeEffectiveAccess(db, subject, resolved!, { memo })).toEqual(await computeEffectiveAccess(db, subject, resolved!));
+  });
+
+  it('a subject rebuilt with the same id and the same roles is the same subject; another role set is not', async () => {
+    const resolved = await resolveResource(db, R.sysInstalled, {
+      parseType: () => 'memory',
+      resolveMemoryRef: async () => ({ id: (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:sys-installed' } })).id }),
+      resolveNodeRef: async () => { throw new Error('unused'); }, resolveAppRef: async () => { throw new Error('unused'); },
+      resolveAgentRef: async () => { throw new Error('unused'); }, resolveOrgRef: async () => { throw new Error('unused'); },
+      resolveUserRef: async () => { throw new Error('unused'); },
+    });
+    const memo = createEffectiveAccessMemo({ id: participant, roles: ['READER', 'CONTRIBUTOR'] });
+    const plain = await computeEffectiveAccess(db, { id: participant, roles: ['READER', 'CONTRIBUTOR'] }, resolved!);
+    // An equal Subject built afresh, its roles in another order: served by the memo, with the plain answer.
+    expect(await computeEffectiveAccess(db, { id: participant, roles: ['CONTRIBUTOR', 'READER'] }, resolved!, { memo })).toEqual(plain);
+    // The same id with a role more, a role fewer, or one role repeated in place of another: refused.
+    for (const roles of [['READER', 'CONTRIBUTOR', 'ADMIN'], ['READER'], ['READER', 'READER']] as Subject['roles'][]) {
+      await expect(computeEffectiveAccess(db, { id: participant, roles }, resolved!, { memo })).rejects.toThrow(/different subject or scope/);
+    }
   });
 });

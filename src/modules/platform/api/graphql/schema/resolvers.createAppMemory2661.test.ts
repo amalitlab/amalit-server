@@ -7,7 +7,7 @@ import { canReadMemoryRecord, requireMemoryWriteAccess } from '../../../../core/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import * as authorityAnchors from '../../../../auth/lib/auth/authorityAnchors.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { buildSchema, graphql } from 'graphql';
 
@@ -150,6 +150,7 @@ describe('#2661 new free-standing app memory', () => {
     expect(M.createAppMemory).toBeTypeOf('function');
     let release!: () => void, held!: () => void;
     const gate = new Promise<void>(r => release=r), ready = new Promise<void>(r => held=r);
+    let holderPid!: number;
     const revoker = db.$transaction(async tx => {
       await lockAuthorityAnchors(tx, [{kind: ['revoke','demote'].includes(race) ? 'org':'app', id: ['revoke','demote'].includes(race) ? org.id:app.id}], 'exclusive');
       if (race === 'uninstall') await tx.appAgent.deleteMany({where:{appId:app.id}});
@@ -157,7 +158,7 @@ describe('#2661 new free-standing app memory', () => {
       else if (race === 'delete') await tx.app.update({where:{id:app.id},data:{deletedAt:new Date()}});
       else if (race === 'demote') await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{role:'CONTRIBUTOR'}});
       else await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{deletedAt:new Date()}});
-      held(); await gate;
+      holderPid = await backendPid(tx); held(); await gate;
     });
     await ready;
     let settled = false;
@@ -165,7 +166,7 @@ describe('#2661 new free-standing app memory', () => {
     try {
       // A bypass must fail an assertion, not leave a revoker hanging until
       // the test timeout. Always release and join both transactions.
-      await waitForLockWaiters(db, 1, 1000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 1000);
       expect(settled, 'creator must wait for the authority revoker').toBe(false);
     } finally { release(); await revoker; await pending; }
     expect(await pending).toMatchObject({extensions:{code:race === 'uninstall'?'AGENT_NOT_INSTALLED':'FORBIDDEN'}});

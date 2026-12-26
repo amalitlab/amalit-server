@@ -127,7 +127,7 @@ describe('#8530: a repeat of a pending ask returns the existing grant, and the t
   it('CreateGrantInput.holderKind states the limits the appRef holder list leans on', () => {
     const t = sdlInputTexts()['CreateGrantInput.holderKind'];
     expect(t).toMatch(/APP: the App itself[^.]*only for memory\.read, memory\.write and secret\.use/);
-    expect(t).toMatch(/USER: a live person, only for secret\.reveal/);
+    expect(t).toMatch(/USER: a person who takes part in the App, only for secret\.reveal/);
   });
   it('the MCP tool names an agent holder as installed and licensed, in its description and in holderKind', () => {
     const { description, args } = mcpCreateGrantTool();

@@ -50,6 +50,7 @@
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
  * | `endPersonGrants` | `platform` | Ends the grants the person held and removes the person as issuer and requester. The last locks of the transaction. |
  * | `removeOrganizationChatTools` (an organization only) | `platform` | Soft-deletes the organization's Telegram and Slack registrations. Returns the teardown at the tools. |
+ * | `removeOrganizationAgentMemoryLinks` (an organization only, #8736) | `platform` | Removes the Agents' links to every memory the organization owns. |
  *
  * ## A member leaves an organization
  *
@@ -168,6 +169,8 @@ export interface AuthNeeds {
   endPersonGrants: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   /** `deletedBy` is who the removed registrations are recorded as deleted by. */
   removeOrganizationChatTools: (tx: Prisma.TransactionClient, organizationId: string, deletedBy: string | null) => Promise<AfterCommit>;
+  /** #8736: removes the links the module keeps to the memories the organization owns (for `platform`: the Agents' memory links). Asked after the organization's row is soft-deleted. */
+  removeOrganizationAgentMemoryLinks: (tx: Prisma.TransactionClient, organizationId: string) => Promise<void>;
 
   // A member leaves an organization: see the head of this file. Runs in the caller's transaction `tx`.
   /**
@@ -216,6 +219,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   detachOwnerFromLedger: { required: true },
   endPersonGrants: { required: true },
   removeOrganizationChatTools: { required: true },
+  removeOrganizationAgentMemoryLinks: { required: true },
   endDepartedMemberGrants: { required: true },
   personAccessReduced: { required: true },
   checkWorkerSessionCredential: { required: true },
