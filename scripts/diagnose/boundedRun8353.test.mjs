@@ -13,14 +13,9 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { boundedRun, boundedSpawnSync } from './boundedRun.mjs';
+import { isAlive } from './procAlive.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// A killed process is a zombie until its parent reaps it, and a container may have no reaping init, so `kill(pid, 0)` still
-// succeeds on it: a zombie (or a dead entry) is dead. Linux only (/proc), like the CI that runs this file; as runner4448.test.mjs.
-const isAlive = (pid) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
-};
 vi.setConfig({ testTimeout: 30_000 });
 
 test('a child that ignores TERM and a grandchild that holds the pipes are stopped at the cap', () => {
@@ -88,8 +83,9 @@ test('isAlive reads a zombie as dead, and a running process as alive', async () 
     'time.sleep(20)',
   ].join('\n');
   const parent = spawn('python3', ['-I', '-c', neverWaits], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let pid = null; // the child's pid, once known: the `finally` kills it too, so a failing pin leaves no 60 s sleeper
   try {
-    const pid = Number(await new Promise((resolve, reject) => {
+    pid = Number(await new Promise((resolve, reject) => {
       parent.stdout.once('data', (d) => resolve(String(d).trim()));
       parent.once('error', reject);
     }));
@@ -100,7 +96,11 @@ test('isAlive reads a zombie as dead, and a running process as alive', async () 
     expect(state(), 'the killed child is a zombie (its parent never reaps it)').toBe('Z');
     expect(() => process.kill(pid, 0), 'signal 0 still reaches a zombie').not.toThrow();
     expect(isAlive(pid)).toBe(false);
-  } finally { parent.kill('SIGKILL'); }
+  } finally {
+    // The child first: while the parent lives it still holds the child (a zombie at worst), so the pid cannot have been reused.
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+    parent.kill('SIGKILL');
+  }
 });
 
 test('a runner stopped from outside with TERM is reported as killed, and its group goes with it', () => {
