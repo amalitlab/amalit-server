@@ -7805,9 +7805,10 @@ const restTypeDefs = `#graphql
 
     Rate (#8699, hrn:node:hadronmemory.com:specs:cor:api:260:02): the call is charged to the
     FAN_OUT_READS budgets, one unit per resource NAMED (an absent or repeated one included),
-    from the caller's budget and the address's alike. A call refused before any work (over 200,
-    or FORBIDDEN as a whole) spends one. A caller with no room left is refused RATE_LIMITED with
-    retryAfterSeconds. The single form effectiveAccess is not charged.
+    from the caller's budget and the address's alike, whatever the call's outcome once it has
+    started resolving (a whole-call FORBIDDEN included). A call refused before any resource is
+    resolved (over 200, an unknown subject, an empty list) spends one. A caller with no room left
+    is refused RATE_LIMITED with retryAfterSeconds. The single form effectiveAccess is not charged.
     """
     effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
 

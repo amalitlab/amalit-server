@@ -1,15 +1,16 @@
 /**
  * #8699 (cor:api:260:02, QAET = A, scenario S6): `effectiveAccesses` is a weighted operation in the `FAN_OUT_READS` class.
- * An admitted call spends N from the user's budget and N from the address's, N = the resources it NAMES (an absent or
- * unopenable entry costs the same as one that resolves). A call refused before any work (over the cap, or a whole-call
- * FORBIDDEN) spends one. The single form `effectiveAccess` is not charged, as before.
+ * A call that starts resolving spends N from the user's budget and N from the address's, N = the resources it NAMES (an
+ * absent or unopenable entry costs the same as one that resolves), whatever its outcome: a whole-call FORBIDDEN found at
+ * the last name included (gate ruling on #8828 F1). A call refused before any resource is resolved (over the cap, an
+ * unknown subject, an empty list) spends one. The single form `effectiveAccess` is not charged, as before.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
-import { admitRate, seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
+import { admitRate, RateConfigurationError, seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { EFFECTIVE_ACCESSES_MAX } from './resolvers.query.effectiveAccess.js';
@@ -73,9 +74,26 @@ describe('#8699 effectiveAccesses spends one unit per resource it names', () => 
     expect(await spent()).toEqual({ principal: 1n, ip: 1n });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('a whole-call FORBIDDEN spends one unit, however many resources it names', async () => {
-    // A READER may not audit another person: the caller gate refuses the whole call.
+  it('a whole-call FORBIDDEN spends every name: 21 named, 21 spent', async () => {
+    // A READER may not audit another person: the caller gate refuses the whole call, at the first resource that resolves.
     expect(await code(Q.effectiveAccesses(null, { user: other, resources: [KNOW, ...absent(20)] }, ctx(reader)))).toBe('FORBIDDEN');
+    expect(await spent()).toEqual({ principal: 21n, ip: 21n });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it(`${EFFECTIVE_ACCESSES_MAX} named whose last is the forbidden one: refused FORBIDDEN after every resolve, ${EFFECTIVE_ACCESSES_MAX} spent`, async () => {
+    // The absent names resolve to nothing; the one that resolves, and is refused, is the last.
+    const resources = [...absent(EFFECTIVE_ACCESSES_MAX - 1), KNOW];
+    expect(await code(Q.effectiveAccesses(null, { user: other, resources }, ctx(reader)))).toBe('FORBIDDEN');
+    expect(await spent()).toEqual({ principal: BigInt(EFFECTIVE_ACCESSES_MAX), ip: BigInt(EFFECTIVE_ACCESSES_MAX) });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('an empty list resolves nothing: one unit', async () => {
+    expect(await Q.effectiveAccesses(null, { user: reader, resources: [] }, ctx(reader))).toEqual([]);
+    expect(await spent()).toEqual({ principal: 1n, ip: 1n });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('an unknown subject is refused before any resource is resolved: one unit, however many named', async () => {
+    expect(await code(Q.effectiveAccesses(null, { user: generateId(), resources: [KNOW, ...absent(20)] }, ctx(reader)))).toBe('NOT_FOUND');
     expect(await spent()).toEqual({ principal: 1n, ip: 1n });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
@@ -98,11 +116,15 @@ describe('#8699 a call over the budget', () => {
     expect(await spent()).toEqual({ principal: 3n, ip: 3n });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
-  it('a caller with budget for the entry but not for the rest is refused RATE_LIMITED before any answer', async () => {
+  it('a caller with budget for the entry but not for the rest is refused RATE_LIMITED before any resource is read', async () => {
     await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 2, enforcementMode: 'ENFORCING' } });
     await Q.effectiveAccesses(null, { user: reader, resources: [KNOW] }, ctx(reader));
     // One unit used of two: the entry charge is admitted, the remaining 9 of the 10 named are not.
-    expect(await code(Q.effectiveAccesses(null, { user: reader, resources: [KNOW, ...absent(9)] }, ctx(reader)))).toBe('RATE_LIMITED');
+    let memoryReads = 0;
+    const counted = new Proxy(db, { get(t, k, r) { if (k === 'memory') memoryReads++; return Reflect.get(t, k, r); } });
+    const c = { ...ctx(reader), db: counted } as unknown as Context;
+    expect(await code(Q.effectiveAccesses(null, { user: reader, resources: [KNOW, ...absent(9)] }, c))).toBe('RATE_LIMITED');
+    expect(memoryReads).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
@@ -126,10 +148,22 @@ describe('#8699 the weight itself', () => {
   it('a weight that is not a whole number from 1 is refused before any budget is touched', async () => {
     const identity = transportRateIdentity({ userId: reader } as never, ADDRESS);
     for (const w of [0, -1, 1.5, Number.NaN]) {
-      await expect(admitRate(db, 'FAN_OUT_READS', identity, w)).rejects.toThrow();
+      await expect(admitRate(db, 'FAN_OUT_READS', identity, w)).rejects.toBeInstanceOf(RateConfigurationError);
     }
     expect(await spent()).toEqual({ principal: 0n, ip: 0n });
     await admitRate(db, 'FAN_OUT_READS', identity, 5);
     expect(await spent()).toEqual({ principal: 5n, ip: 5n });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a weight that would carry a bucket past the counter\'s range is refused, and the bucket is left as it was', async () => {
+    const MAX = 9223372036854775807n;
+    const identity = transportRateIdentity({ userId: reader } as never, ADDRESS);
+    await admitRate(db, 'FAN_OUT_READS', identity, 1);
+    await db.rateLimitBucket.updateMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'principal' }, data: { used: MAX - 1n } });
+    // The guard's own refusal, not the database's numeric overflow after the write was tried.
+    await expect(admitRate(db, 'FAN_OUT_READS', identity, 2)).rejects.toBeInstanceOf(RateConfigurationError);
+    expect((await spent()).principal).toBe(MAX - 1n);
+    await admitRate(db, 'FAN_OUT_READS', identity, 1);
+    expect((await spent()).principal).toBe(MAX);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
