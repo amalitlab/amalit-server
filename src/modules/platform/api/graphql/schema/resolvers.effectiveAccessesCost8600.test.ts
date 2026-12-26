@@ -51,6 +51,8 @@ const COST_TEST_TIMEOUT_MS = 120_000;
 let admin: string;
 let member: string;
 const memUrns: string[] = [];
+/** The App of the Agent behind each of `memUrns`, in the same order. */
+const memAppIds: string[] = [];
 const knowUrns: string[] = [];
 let logged: import('../../../../../generated/prisma/index.js').PrismaClient;
 const events: string[] = [];
@@ -83,6 +85,7 @@ beforeAll(async () => {
     const m = await db.memory.create({ data: { name: `s${i}`, urn: `o8600.test:s${i}`, organizationId: org.id, class: 'system' } });
     const ag = await db.agent.create({ data: { name: `g${i}`, urn: `o8600.test:g${i}`, organizationId: org.id, systemMemoryId: m.id } });
     await db.appAgent.create({ data: { appId: apps[i % 10]!, agentId: ag.id } });
+    memAppIds.push(apps[i % 10]!);
     memUrns.push(`hrn:mem:${m.urn}`);
   }
   // An ordinary org member's page of 32 organization-visible knowledge memories: no system-memory fold at all.
@@ -145,6 +148,8 @@ describe('#8600 the list form\'s statement count', () => {
   }, COST_TEST_TIMEOUT_MS);
 
   it('a system memory adds only its own reads, none about the caller or the subject', async () => {
+    // `perExtraResource` compares 16 resources with 32: an App first seen in the second half would add its own reads.
+    expect(new Set(memAppIds.slice(0, 16))).toEqual(new Set(memAppIds));
     expect(await perExtraResource(memUrns, admin, adminCtx)).toBeLessThanOrEqual(SYSTEM_MEMORY_READS.length);
   }, COST_TEST_TIMEOUT_MS);
 
