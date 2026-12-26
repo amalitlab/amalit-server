@@ -323,9 +323,10 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       // point at the list; nothing is re-sent. A non-vouched page shows its sign-in choices again, as before.
       if (c.finishSent) {
         open = null;
-        show(out, 'We could not confirm that your passkey was saved: it may not have been saved, or it may have been added already. Check your passkey list before you add another, or start again from the buttons on this page.',
-          { label: 'Check my passkeys', run: function () { window.location.assign('/passkeys/revoke'); } });
+        // The choices come back first, so the message and its button keep focus (#8798 BLIND P3 a, UX N3).
         if (!c.vouch) showConfirmAgain(true);
+        show(out, 'We couldn\'t confirm your passkey was saved. It may not have been, or it may already be added. Check your passkeys before adding another. You\'ll be asked to confirm it\'s you again.',
+          { label: 'Open my passkey list', run: function () { window.location.assign('/passkeys/revoke'); } });
         return;
       }
       var stillOpen = Date.now() < c.until;

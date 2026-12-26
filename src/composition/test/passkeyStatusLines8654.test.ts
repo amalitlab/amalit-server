@@ -54,6 +54,8 @@ async function load(answers: Array<{ status?: number; body?: unknown; network?: 
   };
   const assertion = { rawId: new Uint8Array([1]), response: { authenticatorData: new Uint8Array([1]), clientDataJSON: new Uint8Array([1]), signature: new Uint8Array([1]) } };
   const intervals = { set: 0, cleared: 0, tick: undefined as undefined | (() => void) };
+  const assigned: string[] = [];
+  (window as any).location = { assign: (u: string) => { assigned.push(u); } };
   const listeners: Record<string, Array<() => void>> = {};
   (document as any).addEventListener = (n: string, f: () => void) => { (listeners[n] ??= []).push(f); };
   const RealDate = Date;
@@ -67,7 +69,7 @@ async function load(answers: Array<{ status?: number; body?: unknown; network?: 
   });
   const ev = () => new (document.defaultView as any).Event('click');
   const visible = () => { listeners.visibilitychange?.forEach((f) => f()); };
-  return { document, calls, intervals, visible, ev, unconsumed: () => queue.length };
+  return { document, calls, assigned, intervals, visible, ev, unconsumed: () => queue.length };
 }
 
 describe('#8654 N1: the countdown line does not outlive the spent confirmation', () => {
@@ -103,19 +105,47 @@ describe('#8654 N2: a finish whose reply was lost says so', () => {
     { body: { ceremonyId: 'c', challenge: 'AA' } }, { body: options }, answer];
   for (const [name, answer] of [['a network failure', { network: true }], ['a 500', { status: 500 }]] as const) {
     it(`${name} on the finish POST: plain words, a check-the-list button, no retry inside the ceremony`, async () => {
-      const { document, ev, calls } = await load(finishLost(answer));
+      const { document, ev, calls, assigned } = await load(finishLost(answer));
       document.getElementById('add-first')!.dispatchEvent(ev());
       await flush();
       document.getElementById('confirm-account')!.dispatchEvent(ev());
       await flush();
       const status = document.getElementById('status-first')!;
-      expect(status.textContent).toMatch(/may not have been saved/i);
-      expect(status.textContent).toMatch(/passkey list/i);
-      expect(status.querySelector('button')!.textContent).toBe('Check my passkeys');
+      expect(status.textContent).toMatch(/couldn't confirm your passkey was saved/i);
+      expect(status.textContent).toMatch(/confirm it's you again/i);
+      expect(status.querySelector('button')!.textContent).toBe('Open my passkey list');
       expect(status.textContent).not.toContain('Try again');
+      status.querySelector('button')!.dispatchEvent(ev());
+      expect(assigned).toEqual(['/passkeys/revoke']); // the passkey list page, pinned (#8798 LOCAL P2)
       expect(document.getElementById('confirm-choices')!.hasAttribute('hidden')).toBe(false);
       // what the page sends is unchanged: one challenge, one start, one finish, and nothing after
       expect(calls.map((c) => c.path)).toEqual(['/passkeys/register/challenge', '/passkeys/register/start', '/passkeys/register/finish']);
     });
   }
+});
+
+describe('#8654 N2 (BLIND P3 a, P3 b): focus stays on the message; the later-passkey path says the same', () => {
+  it('the non-vouched path leaves focus on the message and its button, not on the sign-in step', async () => {
+    const { document, ev } = await load([{ body: { ceremonyId: 'c', challenge: 'AA' } }, { body: options }, { network: true }]);
+    const order: string[] = [];
+    (document.getElementById('status-first') as any).focus = () => order.push('status');
+    (document.getElementById('confirm-step') as any).focus = () => order.push('step');
+    document.getElementById('add-first')!.dispatchEvent(ev());
+    await flush();
+    document.getElementById('confirm-account')!.dispatchEvent(ev());
+    await flush();
+    expect(order[order.length - 1]).toBe('status');
+  });
+
+  it('the later-passkey (vouched) path shows the same message on its own line, with no retry', async () => {
+    const { document, ev, calls } = await load([{ body: { ceremonyId: 'c', challenge: 'AA' } }, { body: options }, { network: true }]);
+    document.getElementById('add-later')!.dispatchEvent(ev());
+    await flush();
+    document.getElementById('confirm-account')!.dispatchEvent(ev());
+    await flush();
+    const status = document.getElementById('status-later')!;
+    expect(status.textContent).toMatch(/couldn't confirm your passkey was saved/i);
+    expect(status.querySelector('button')!.textContent).toBe('Open my passkey list');
+    expect(calls.map((c) => c.path)).toEqual(['/passkeys/register/challenge', '/passkeys/register/start', '/passkeys/register/finish']);
+  });
 });
