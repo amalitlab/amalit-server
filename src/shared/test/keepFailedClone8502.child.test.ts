@@ -67,6 +67,8 @@ function child(probe: string, flag: string | undefined, extraEnv: Record<string,
   if (flag === undefined) delete env.AMALIT_TEST_KEEP_FAILED_CLONE; else env.AMALIT_TEST_KEEP_FAILED_CLONE = flag;
   for (const [k, v] of Object.entries(extraEnv)) { if (v === undefined) delete env[k]; else env[k] = v; }
   const readLoad = opts.readLoadPerCore ?? hostLoadPerCore;
+  // #8650 item 6: read on every call, though it matters only when the child is killed. It cannot be deferred: the load that counts is the one
+  // BEFORE the spawn (the kill itself lowers it), and whether there will be a kill is not known until after. One read of /proc/loadavg is trivial.
   const loadBefore = readLoad();
   const r = spawnSync(process.execPath, [vitestBin, 'run', '--config', 'vitest.keepFailed8502.config.ts', `src/shared/test/fixtures/keepFailed8502/${probe}.probe.ts`], { cwd: root, env, encoding: 'utf8', timeout: opts.timeoutMs ?? SPAWN_TIMEOUT_MS });
   const out = `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
@@ -154,6 +156,9 @@ describe('#8578 a child that a host hold keeps from starting is reported held, n
   }, 170_000);
   it('a child that never ran its probe throws and names it, instead of letting a case pass', () => {
     // The load is pinned low so that, even if the host were slow enough to kill this child, it throws (the kill message) instead of skipping.
+    // #8650 item 4: the regex takes either message on purpose. A missing probe file makes vitest exit at once ("never ran its probe"), but on a host so
+    // loaded that even that start-up passes the spawn timeout the child is killed and the kill message comes instead. Both are a throw, which is what
+    // this case is for (a child that did not run its probe never lets a case pass); asserting the fast path alone would make this case flaky there.
     expect(() => child('no-such-probe', '1', {}, { readLoadPerCore: () => 0 })).toThrow(/never ran its probe|killed at the spawn timeout/);
   }, 170_000);
   it('with no hold the child runs its probe and is not held, and is not classified slow whatever the load (#8603)', (ctx) => {
@@ -219,6 +224,8 @@ describe('#8603 a child killed at the spawn timeout', () => {
     expect(r.held).toBeNull();
   }, 60_000);
   it('counts the load BEFORE the spawn: a host already loaded when the child started is slow even if the load fell by the kill', () => {
+    // #8650 item 5: `reads` is consumed in order by child()'s readLoad() calls: the first is the load BEFORE the spawn (3.5), the second the load
+    // after the kill (0.1), and any further read falls back to 0.1. Adding a readLoad() call to child() before the spawn shifts these and breaks this case.
     const reads = [3.5, 0.1];
     expect(killedAt(() => reads.shift() ?? 0.1).slow).toMatch(/load 3\.5 per core/);
   }, 60_000);

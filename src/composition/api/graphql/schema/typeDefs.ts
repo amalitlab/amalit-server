@@ -1209,7 +1209,10 @@ const restTypeDefs = `#graphql
     longer that one, the resume refuses SESSION_DRIVEN_ELSEWHERE again with the current drivenFrom and lastSeenAt, nothing
     written and a claim unspent. A session that records no driver refuses it too, with drivenFrom null. It passes when the
     driver is already \`host\`. Judged whenever sent, with or without \`force\`. Omitted or null: nothing is compared.
-    Blank: BAD_USER_INPUT, before any claim is read.
+    Blank: BAD_USER_INPUT, before any claim is read. It applies to the resume of an OPEN session only: a resume that
+    rotates (the claimed session has ended) starts a new session and ignores it. When the refusal says the session
+    records no driver (drivenFrom null), there is nothing to name: resend without this field, which deliberately drops
+    the compare on that retry.
     """
     expectedDrivenFrom: String
   }
@@ -2103,7 +2106,7 @@ const restTypeDefs = `#graphql
 
   #5636 (hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
   USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
-  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
+  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages, viewerManageSources and
   viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
   AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
   identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
@@ -2165,6 +2168,17 @@ const restTypeDefs = `#graphql
     its own authority.
     """
     viewerManages: Boolean!
+    """
+    #8697 (hrn:node:hadronmemory.com:specs:cor:acl:060) — WHY the current caller manages this App, as the same 'AccessGrant'
+    list 'Memory.effectiveAccess.grants' returns: PRINCIPAL_GRANT with role owner (the user-owner, as effectiveAccess names it),
+    PLATFORM_ROLE (the platform ADMIN or OWNER role held), ORG_ROLE (a live ADMIN or OWNER of the owning organization, via its
+    URN), APP_MEMBER (an owner-role member of the App). Strongest first. It is a projection of the decision 'viewerManages'
+    reads (the shared managesApp fold), never a second gate: empty exactly when 'viewerManages' is false, and then an answer,
+    not a refusal. Only the caller's own claims, never another member's. Empty for an App key, an impersonated session, a
+    headless run and a request bound to a worker session, as 'viewerManages' is false for them. A platform role that is the
+    ONLY claim reads as a single PLATFORM_ROLE entry.
+    """
+    viewerManageSources: [AccessGrant!]!
     """
     #5218 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20) — the classes, personal and private, that the signed-in viewer
     may still create in this App through createMemoryInApp: a class is listed when that mutation's checks on the caller, the

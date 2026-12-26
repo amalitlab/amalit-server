@@ -12,7 +12,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember, createDbOrgMember } from '../../../../../shared/test/helpers.js';
 import { appFieldInventory, REQUIRED_ARG_FIXTURES } from '../../../test/appFieldInventory.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -42,9 +42,9 @@ beforeEach(async () => {
   );
   orgUrn = `oaorg-${generateId().slice(-6)}`;
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'OaOrg', urn: orgUrn } })).id;
-  await db.orgMember.create({ data: { organizationId: orgId, userId: admin.id, role: 'ADMIN' } as never });
-  await db.orgMember.create({ data: { organizationId: orgId, userId: reader.id, role: 'READER' } as never });
-  await db.orgMember.create({ data: { organizationId: orgId, userId: readerCook.id, role: 'READER' } as never });
+  await createDbOrgMember(db, orgId, admin.id, 'ADMIN');
+  await createDbOrgMember(db, orgId, reader.id, 'READER');
+  await createDbOrgMember(db, orgId, readerCook.id, 'READER');
   app = await db.app.create({
     data: {
       id: generateId(), name: 'oaapp', urn: `${orgUrn}:oaapp`, organizationId: orgId,
@@ -55,7 +55,7 @@ beforeEach(async () => {
   await createDbAppMember(db, app.id, cook.id, 'cook');
   await createDbAppMember(db, app.id, boss.id, 'owner');
   // hadron-internal#125: the owner role manages an org App only for a live member of the organization (liveBoss), not for boss.
-  await db.orgMember.create({ data: { organizationId: orgId, userId: liveBoss.id, role: 'READER' } as never });
+  await createDbOrgMember(db, orgId, liveBoss.id, 'READER');
   await createDbAppMember(db, app.id, liveBoss.id, 'owner');
   await createDbAppMember(db, app.id, readerCook.id, 'cook');
   // A PUBLIC Agent, so the Agent's own read gate admits every reader and the install fields can be compared byte for byte.
@@ -90,7 +90,7 @@ const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r
 /** The member projection (R1, R2, QAX A): identity, properties, the member's own answers and the owning organization's id. */
 const PROJECTION = new Set([
   'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
-  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerManageSources', 'viewerAppUserMemoryClasses',
 ]);
 
 /** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
@@ -318,6 +318,20 @@ describe('#5761 (viii) the owner role gives the manager\'s view to a live member
   it('the Agent install lists do not name the App to them', async () => {
     expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).not.toContain(app.id);
     expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(boss.id))).map((r: any) => r.appId)).not.toContain(app.id);
+  });
+  // hadron-internal#263 item 4: the cases the #125 change took away from the outside owner-role member, restated for the live member.
+  it('the Agent install lists name the App to the live-member owner (a manager reads the install fact)', async () => {
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(liveBoss.id))).map((a: any) => a.id)).toContain(app.id);
+    expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(liveBoss.id))).map((r: any) => r.appId)).toContain(app.id);
+  });
+  it('a demotion committed before the read takes the manager\'s view away: the live member reads as the organization READER does', async () => {
+    await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: liveBoss.id } }, data: { role: 'cook' } });
+    const sel = 'id viewerManages sessionTimeoutSeconds aiProvider memberCount';
+    const [mine, theirs] = await Promise.all([readApp(sel, as(liveBoss.id)), readApp(sel, as(reader.id))]);
+    expect(mine.errors?.map((e) => e.message)).toBeUndefined();
+    expect((mine.data as any).app.viewerManages).toBe(false);
+    expect(mine.data).toEqual(theirs.data);
+    expect((await readApp('keys { id }', as(liveBoss.id))).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
   });
   it('a removal of the row refuses', async () => {
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
