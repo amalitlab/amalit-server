@@ -238,7 +238,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "277638d41e249a01e9c1d3ddf6348706a8dab7d302ab977de4b0a7909940dbf5"
   ],
   [
    "amalit_get_node",
@@ -254,7 +254,7 @@
   ],
   [
    "amalit_list_nodes",
-   "b39c2e2a97ff9ae50a14ce3665cf3cf105fe5bdb8d71cc973e1fd6e54d8456c3"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
@@ -620,7 +620,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "277638d41e249a01e9c1d3ddf6348706a8dab7d302ab977de4b0a7909940dbf5"
   ],
   [
    "amalit_get_node",
@@ -636,7 +636,7 @@
   ],
   [
    "amalit_list_nodes",
-   "b39c2e2a97ff9ae50a14ce3665cf3cf105fe5bdb8d71cc973e1fd6e54d8456c3"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
@@ -1002,7 +1002,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "277638d41e249a01e9c1d3ddf6348706a8dab7d302ab977de4b0a7909940dbf5"
   ],
   [
    "amalit_get_node",
@@ -1018,7 +1018,7 @@
   ],
   [
    "amalit_list_nodes",
-   "b39c2e2a97ff9ae50a14ce3665cf3cf105fe5bdb8d71cc973e1fd6e54d8456c3"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
@@ -1384,7 +1384,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "277638d41e249a01e9c1d3ddf6348706a8dab7d302ab977de4b0a7909940dbf5"
   ],
   [
    "amalit_get_node",
@@ -1400,7 +1400,7 @@
   ],
   [
    "amalit_list_nodes",
-   "b39c2e2a97ff9ae50a14ce3665cf3cf105fe5bdb8d71cc973e1fd6e54d8456c3"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",

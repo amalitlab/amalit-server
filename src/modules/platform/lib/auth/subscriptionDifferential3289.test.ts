@@ -28,7 +28,7 @@ async function canonicalWrite() {
 }
 async function assertCommon(expected: 'READ_ONLY' | 'READ_WRITE' | null) {
   const row = await loaded();
-  const read = (await getOrgReadableMemoryIds(db, consumer, memory)).includes(memory);
+  const read = (await getOrgReadableMemoryIds(db, consumer, { onlyMemoryId: memory })).includes(memory);
   const write = await canonicalWrite();
   expect({ read, write }).toEqual({ read: expected !== null, write: expected === 'READ_WRITE' });
   expect(await link('read')).toBe(read);
@@ -99,7 +99,7 @@ for (const kind of ['personal', 'private', 'app'] as const) {
     }
     await subscription();
     const row = await loaded();
-    expect(await getOrgReadableMemoryIds(db, consumer, memory)).not.toContain(memory);
+    expect(await getOrgReadableMemoryIds(db, consumer, { onlyMemoryId: memory })).not.toContain(memory);
     expect(await canonicalWrite()).toBe(false);
     expect(await link('read')).toBe(false);
     expect(await link('read-write')).toBe(false);
@@ -124,7 +124,7 @@ it('downgrade, soft-revoke and hard-unsubscribe cap an existing item at use time
 it('org-less Agent has no subscription route, although the member caller independently reads', async () => {
   await subscription();
   const row = await loaded();
-  expect(await getOrgReadableMemoryIds(db, consumer, memory)).toContain(memory);
+  expect(await getOrgReadableMemoryIds(db, consumer, { onlyMemoryId: memory })).toContain(memory);
   expect(await link('read', null)).toBe(false);
   expect(independentReach({ organizationId: null, ownerUserId: owner }, row)).toBeNull();
   expect(cappedLinkLevel({ organizationId: null, ownerUserId: owner }, row, 'read-write')).toBeNull();
@@ -139,7 +139,7 @@ it('independent own-org, user-owner, same-App and PUBLIC doors keep their separa
   expect(independentReach({ ...tenant(), appId: 'same' }, { ...row, appId: 'same' })).toBeUndefined();
   expect(independentReach(tenant(), { ...row, visibility: 'PUBLIC' })).toBe('READ_ONLY');
   await db.memory.update({ where: { id: memory }, data: { visibility: 'PUBLIC' } });
-  expect(await getOrgReadableMemoryIds(db, consumer, memory)).toContain(memory);
+  expect(await getOrgReadableMemoryIds(db, consumer, { onlyMemoryId: memory })).toContain(memory);
   expect(await link('read')).toBe(false); // helper is only the subscription door; full attach also has PUBLIC.
   expect(cappedLinkLevel(tenant(), await loaded(), 'read-write')).toBe('READ_ONLY');
 });

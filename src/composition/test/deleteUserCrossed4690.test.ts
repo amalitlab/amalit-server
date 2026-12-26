@@ -21,7 +21,7 @@ import { purgeCollectedAssetObjects } from '../../modules/core/lib/asset/purge.j
 import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
 import { writeNodeToGit } from '../../tools/gh/integrations/github/writeNodeToGit.js';
 import { getBusClient } from '../../shared/lib/bus/index.js';
-import { waitForLockWaiters } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -74,11 +74,11 @@ async function signGrant(signer: string, requester: string): Promise<string> {
 async function holder(sql: string, ...params: unknown[]) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let ready!: () => void;
-  const readyP = new Promise<void>((r) => { ready = r; });
-  const done = db.$transaction(async (t) => { await t.$queryRawUnsafe(sql, ...params); ready(); await gate; }, { timeout: 60_000 });
-  await readyP;
-  return { release, done };
+  let ready!: (pid: number) => void;
+  const readyP = new Promise<number>((r) => { ready = r; });
+  const done = db.$transaction(async (t) => { await t.$queryRawUnsafe(sql, ...params); ready(await backendPid(t)); await gate; }, { timeout: 60_000 });
+  const pid = await readyP;
+  return { release, done, pid };
 }
 const waiters = () => db.$queryRaw<Array<{ pid: number; q: string }>>`
   SELECT pid, left(query, 120) AS q FROM pg_stat_activity
@@ -290,7 +290,7 @@ describe('#4690 crossed erasures deadlock: the aborted erasure is re-run, not su
     const e2 = settle(deleteUserAccount(c2.db, { targetUserId: S.id, actorUserId: S.id }));
     let results: Awaited<typeof e1>[];
     try {
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, h.pid);
       h.release(); await h.done;
       results = await Promise.all([e1, e2]);
     } finally { h.release(); await Promise.allSettled([h.done]); }

@@ -1160,8 +1160,9 @@ const restTypeDefs = `#graphql
     The machine this resume comes from. Recorded as the host of a session the redemption starts. On an OPEN session it
     resumes, the host is compared with the one that last drove it (the value recorded by an earlier resume that sent a
     host, else the host the session started on) and never replaces Session.host or its transcriptPath: a live session last
-    driven from another host refuses SESSION_DRIVEN_ELSEWHERE unless \`force\` (#8433). Omitted or blank: no comparison,
-    nothing recorded.
+    driven from another host refuses SESSION_DRIVEN_ELSEWHERE unless \`force\` (#8433). The label is opaque and compared
+    exactly (surrounding whitespace aside): one that differs in case or in a domain suffix (\`Box\`, \`box\`, \`box.local\`)
+    is another host, and \`force\` is the way through (#8737). Omitted or blank: no comparison, nothing recorded.
     """
     host: String
     "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears; an empty or blank value is refused (BAD_USER_INPUT)."
@@ -7519,9 +7520,12 @@ const restTypeDefs = `#graphql
     """
     #1705 — a team App's event stream (hrn:node:hadronmemory.com:specs:cor:agt:050:11).
     #4098: oldest-first follows the writing transaction, then (createdAt, id) within it. Only transactions below
-    the snapshot xmin are served: a poll can lag while an older transaction is open, but late commits and later
-    writes with older caller timestamps cannot fall behind a served forward cursor. after remains the id of the
-    last event read, not an opaque token. since is a coarse time filter (strictly after), not a continuation.
+    the horizon are served: the oldest transaction in the read's snapshot that could still write this database
+    (#8569; one proven to be in another database does not hold it). A poll can lag while an older transaction is
+    open, but late commits and later writes with older caller timestamps cannot fall behind a served forward cursor.
+    Where one Postgres instance holds several databases the horizon can step back between two reads, so a page can
+    say hasMore: true and the next page come back empty; a reader keeps its last cursor and polls again. after
+    remains the id of the last event read, not an opaque token. since is a coarse time filter (strictly after), not a continuation.
     limit defaults to 20 (cap 200). newestFirst/before retain descending (createdAt, id) history order with the
     same gate, filters and paging; they are not a forward continuation.
     task.warning, task.edited and task.properties-changed are passive history (never wake, suppress a wake or count as activity); payload is {code}, changed field names only (task.edited adds authority: agent-property when only the Agent's edit-any-task setting admitted it, #5902), or (task.properties-changed) the size and SHA-256 of the canonical JSON of the old and new properties, never their content.
@@ -10977,7 +10981,9 @@ const restTypeDefs = `#graphql
     no waiver: it is refused too, left UNSPENT, so the retry with force redeems the same claim (a claim lives 60 seconds;
     after that, force still resumes through the no-claim path while the session is live). The ways through are force, or a
     new startSession; a session idle past its live window needs neither for the host (it resumes with its claim). Same
-    host, no recorded host, no host sent and an idle session pass unprompted. A passing resume records its host beside the
+    host, no recorded host, no host sent and an idle session pass unprompted. The host is an opaque self-reported label,
+    compared exactly after trimming surrounding whitespace, never folded or normalised: a label that differs in case or in
+    a domain suffix (\`Box\`, \`box\`, \`box.local\`) is refused like any other host, and \`force\` is the way through (#8737). A passing resume records its host beside the
     session's, and never overwrites Session.host or transcriptPath. The refusal tells only the session's own holder
     anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
     database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
