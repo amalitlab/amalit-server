@@ -24,7 +24,9 @@ afterAll(async () => {
   await logged.$disconnect();
   await cleanDb(db);
   await db.$executeRawUnsafe('ANALYZE nodes');
-});
+  // The fixture is large: emptying it and analysing the table took longer than the 10 s hook default on a loaded CI shard
+  // (test-related (3) of #8816, "Hook timed out in 10000ms").
+}, 120_000);
 
 // The read under test is the one `findNodes` sends (the portal's Task Nodes page: `isRunnable: true`, `limit: 20`), asked through the
 // assembled schema on a client that reports each statement; the plan is the plan of that statement with its own parameters.

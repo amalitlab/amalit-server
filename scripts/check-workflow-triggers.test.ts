@@ -242,6 +242,133 @@ describe('check-workflow-triggers: fail-closed matrix, labels and reusable workf
   });
 });
 
+/**
+ * hadron-internal#264: the one admitted visibility choice of runner. It must not widen what the gate admits: every
+ * case below that is not the exact form is refused, and a branch carrying `self-hosted` is refused.
+ */
+describe('check-workflow-triggers: the private-repository runner choice (hadron-internal#264)', () => {
+  const split = (priv: string, hosted: string) => `\${{ github.event.repository.private && '${priv}' || '${hosted}' }}`;
+  const one = (runsOn: string, extra = '') => runOn({ 'a.yml': wf('on: pull_request', runsOn, extra) });
+  const refused = (runsOn: string, extra = '') => {
+    const r = one(runsOn, extra);
+    expect(r.code, runsOn).toBe(1);
+    expect(r.out, runsOn).toMatch(/refused: job `a` runs-on|prohibited runner label/);
+  };
+
+  it('the exact form passes with either hosted label, plain or quoted', () => {
+    expect(one(split('team2-private', 'ubuntu-latest')).code).toBe(0);
+    expect(one(split('team2-private', 'ubuntu-24.04')).code).toBe(0);
+    expect(one(`"${split('team2-private', 'ubuntu-latest')}"`).code).toBe(0);
+  });
+
+  it('a branch carrying self-hosted is refused, in either position and any case', () => {
+    refused(split('self-hosted', 'ubuntu-latest'));
+    refused(split('team2-private', 'self-hosted'));
+    refused(split('Self-Hosted', 'ubuntu-latest'));
+    refused(split('self-hosted, team2-private', 'ubuntu-latest'));
+    refused(split('team2-private', ' self-hosted'));
+  });
+
+  it('labels outside the fixed lists are refused: another self-hosted label, a swapped pair, an empty or padded label', () => {
+    refused(split('team3-private', 'ubuntu-latest'));
+    refused(split('ubuntu-latest', 'team2-private'));
+    refused(split('team2-private', 'team2-private'));
+    refused(split('team2-private', 'windows-latest'));
+    refused(split('team2-private', 'macos-latest'));
+    refused(split('', 'ubuntu-latest'));
+    refused(split('team2-private', ''));
+    refused(split(' team2-private', 'ubuntu-latest'));
+    refused(split('team2-private', 'ubuntu-latest '));
+  });
+
+  it('lookalike conditions are refused: another context, a negation, inputs, vars, a comparison', () => {
+    for (const cond of [
+      'github.event.repository.privat',
+      'github.event.repository.private_',
+      'github.event.pull_request.head.repo.private',
+      'github.event.pull_request.base.repo.private',
+      '!github.event.repository.private',
+      'inputs.private',
+      'vars.private',
+      'github.event.repository.private == true',
+      "github.repository == 'x'",
+      'true',
+    ]) refused(`\${{ ${cond} && 'team2-private' || 'ubuntu-latest' }}`);
+  });
+
+  it('other expression shapes are refused: fromJson, inputs, double quotes, extra text, nesting, spacing', () => {
+    refused(`\${{ fromJson(github.event.repository.private && '"team2-private"' || '"ubuntu-latest"') }}`);
+    refused(`\${{ fromJSON('["team2-private"]') }}`);
+    refused('${{ inputs.runner }}');
+    refused(`\${{ github.event.repository.private && "team2-private" || "ubuntu-latest" }}`);
+    refused(`\${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' || 'self-hosted' }}`);
+    refused(`\${{ github.event.repository.private && 'team2-private' || inputs.runner }}`);
+    refused(`\${{ github.event.repository.private && inputs.runner || 'ubuntu-latest' }}`);
+    refused(`\${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }} x`);
+    refused(`x \${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}`);
+    refused(`\${{github.event.repository.private && 'team2-private' || 'ubuntu-latest'}}`);
+    refused(`\${{ github.event.repository.private  && 'team2-private' || 'ubuntu-latest' }}`);
+    refused(`\${{ github.event.repository.private && 'team2-' + 'private' || 'ubuntu-latest' }}`);
+    refused(`\${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}\${{ inputs.x }}`);
+  });
+
+  it('the form is admitted only as the whole runs-on: not in a list, a labels map, a group or a matrix', () => {
+    const f = split('team2-private', 'ubuntu-latest');
+    refused(`["${f}"]`);
+    refused(`[self-hosted, "${f}"]`);
+    refused(`\n      labels: "${f}"`);
+    refused(`\n      group: g\n      labels: "${f}"`);
+    refused('${{ matrix.r }}', `    strategy:\n      matrix:\n        r: ["${f}"]\n`);
+  });
+
+  it('the prohibited triggers stay refused in a workflow that uses the form', () => {
+    for (const t of ['pull_request_target', 'workflow_run']) {
+      const r = runOn({ 'a.yml': wf(`on: ${t}`, split('team2-private', 'ubuntu-latest')) });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`prohibited trigger \`${t}\``);
+    }
+  });
+
+  // The fork proof. On a pull_request from a fork, Actions runs the workflow in the BASE repository's context, and the
+  // event's `repository` is the base repository (the fork is `pull_request.head.repo`). This repository is public, so
+  // the condition is false for a fork's PR and for every other event here, and a missing field is false too. The
+  // evaluator below is GitHub's `a && b || c` with string operands, applied to the admitted form.
+  it('a fork pull request, and any event of a public repository, resolves to the hosted label', () => {
+    const resolve = (event: { repository?: { private?: unknown } }, form: string) => {
+      const m = /^\$\{\{ github\.event\.repository\.private && '([^']*)' \|\| '([^']*)' \}\}$/.exec(form);
+      if (!m) throw new Error('not the admitted form');
+      return event.repository?.private ? m[1] : m[2];
+    };
+    const f = split('team2-private', 'ubuntu-latest');
+    const forkPr = { repository: { private: false, full_name: 'amalitlab/amalit-server' }, pull_request: { head: { repo: { full_name: 'someone/amalit-server', private: false } } } };
+    expect(resolve(forkPr, f)).toBe('ubuntu-latest');
+    expect(resolve({ repository: { private: false } }, f)).toBe('ubuntu-latest');
+    expect(resolve({ repository: {} }, f)).toBe('ubuntu-latest');
+    expect(resolve({}, f)).toBe('ubuntu-latest');
+    expect(resolve({ repository: { private: true } }, f)).toBe('team2-private');
+  });
+
+  // BLIND P2 on #8727: every event this repository's workflows take, in the shape its payload has. Each carries this
+  // (public) repository as `repository`, or, for `schedule`, no repository at all; neither takes the private branch.
+  it('every event shape a public repository sends resolves to the hosted label', () => {
+    const resolve = (event: Record<string, unknown>) => {
+      const repo = event.repository as { private?: unknown } | undefined;
+      const left = repo?.private ? 'team2-private' : repo?.private; // GitHub's `a && b`
+      return left ? left : 'ubuntu-latest'; // `|| c`
+    };
+    const repository = { full_name: 'amalitlab/amalit-server', private: false, visibility: 'public' };
+    const events: Record<string, Record<string, unknown>> = {
+      pull_request: { action: 'synchronize', repository, pull_request: { head: { repo: { private: false } } } },
+      'pull_request (fork)': { action: 'opened', repository, pull_request: { head: { repo: { full_name: 'someone/amalit-server', private: false } } } },
+      push: { ref: 'refs/heads/main', repository },
+      merge_group: { action: 'checks_requested', merge_group: { head_sha: 'x' }, repository },
+      workflow_dispatch: { ref: 'refs/heads/main', inputs: {}, repository },
+      schedule: { schedule: '0 3 * * *' },
+    };
+    for (const [name, payload] of Object.entries(events)) expect(resolve(payload), name).toBe('ubuntu-latest');
+  });
+});
+
 describe('check-workflow-triggers: the real tree', () => {
   it('every current workflow passes, and the guard workflow itself stays inside its own rules', () => {
     const dir = join(process.cwd(), '.github', 'workflows');
@@ -259,7 +386,9 @@ describe('check-workflow-triggers: the real tree', () => {
     expect(doc.on.push).not.toHaveProperty('paths');
     expect(doc.permissions).toEqual({ contents: 'read' });
     const jobs = Object.values(doc.jobs) as Array<{ 'runs-on': string; permissions?: unknown }>;
-    expect(jobs.every((j) => j['runs-on'] === 'ubuntu-latest' && j.permissions === undefined)).toBe(true);
+    // hadron-internal#264: hosted here; the team2 runner only on a private copy of the tree.
+    const hosted = ['ubuntu-latest', "${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}"];
+    expect(jobs.every((j) => hosted.includes(j['runs-on']) && j.permissions === undefined)).toBe(true);
     expect(JSON.stringify(doc)).not.toContain('secrets.');
   });
 });
