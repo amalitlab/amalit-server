@@ -14,6 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { boundedRun, boundedSpawnSync } from './boundedRun.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// A killed process is a zombie until its parent reaps it, and a container may have no reaping init, so `kill(pid, 0)` still
+// succeeds on it: a zombie (or a dead entry) is dead. Linux only (/proc), like the CI that runs this file; as runner4448.test.mjs.
+const isAlive = (pid) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
+};
 vi.setConfig({ testTimeout: 30_000 });
 
 test('a child that ignores TERM and a grandchild that holds the pipes are stopped at the cap', () => {
@@ -29,9 +35,8 @@ test('a child that ignores TERM and a grandchild that holds the pipes are stoppe
     expect(r.stdout).toContain('started');
     const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'));
     // SIGKILL is delivered at once, but the kernel reaps the process a moment later: poll, do not assert in the same tick.
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    expect(alive(), `grandchild ${pid} outlived the cap`).toBe(false);
+    for (let i = 0; i < 40 && isAlive(pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(isAlive(pid), `grandchild ${pid} outlived the cap`).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -72,9 +77,8 @@ test('a runner stopped from outside with TERM is reported as killed, and its gro
     const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; kill -TERM $PPID; sleep 30`], { timeout: 20_000, allowTimeout: true });
     expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
     const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    expect(alive(), `background child ${pid} outlived the TERM to its runner`).toBe(false);
+    for (let i = 0; i < 40 && isAlive(pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(isAlive(pid), `background child ${pid} outlived the TERM to its runner`).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   expect(() => boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000 })).toThrow(/killed from outside \(SIGTERM\)/);
 });
@@ -97,9 +101,8 @@ test('a background child of a command that exits normally is gone when the run r
     const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; exit 0`]);
     expect(r).toMatchObject({ status: 0, timedOut: false });
     const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
-    for (let i = 0; i < 40 && alive(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    expect(alive(), `background child ${pid} outlived the command`).toBe(false);
+    for (let i = 0; i < 40 && isAlive(pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    expect(isAlive(pid), `background child ${pid} outlived the command`).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
