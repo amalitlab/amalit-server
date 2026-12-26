@@ -17,7 +17,8 @@ export async function platformAdminOpensAppMetadata(
   const roles = await storedRolesOfDirectAdmin(ctx);
   if (roles.length === 0) return false;
   return platformAdminManagesPersonalApp(
-    { userId: ctx.userId ?? undefined, impersonation: ctx.impersonation as never, clientId: ctx.clientId, roles: roles as never },
+    // The whole caller, the stored roles over the token's: the rule sees the worker credential too (#1880).
+    { ...ctx, userId: ctx.userId ?? undefined, roles } as never,
     app,
     'manage',
   );

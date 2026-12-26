@@ -46,5 +46,6 @@ export async function platformAdminOpensMemoryMetadata(
   if (!METADATA_MEMORY_CLASSES.has(memory.class)) return false;
   const roles = await storedRolesOfDirectAdmin(ctx);
   if (roles.length === 0) return false;
-  return platformAdminActsOnUserOwnedMemory({ userId: ctx.userId, impersonation: ctx.impersonation, clientId: ctx.clientId, roles }, memory);
+  // The whole caller, the stored roles over the token's: the rule sees the worker credential too (#1880).
+  return platformAdminActsOnUserOwnedMemory({ ...ctx, roles }, memory);
 }
