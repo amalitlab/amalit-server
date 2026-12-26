@@ -55,11 +55,6 @@ const SELF = 'src/shared/test/scratchDatabases8028.test.ts';
  * is the runtime backstop for those: a database outside the base cannot be connected to.
  * Returns the offending sites as `line: text`.
  */
-// The pre-filter of the inventory: a file that can hold a create. It names no gap between the two words, since a comment, a
-// parenthesis or a line break may sit between them (`'CREATE ' /* x */ + 'DATABASE'`): a file with both words is parsed
-// (#8238 BLIND and LOCAL, adc9f998 and 580b6f60).
-const CAN_CREATE = { test: (t: string) => /create/i.test(t) && /database/i.test(t) || /\bcreatedb\b/.test(t) || /\bcreateDatabaseFromTemplate\b/.test(t) };
-
 function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
   const lines = text.split('\n');
   if (kind === 'sh') {
@@ -165,11 +160,12 @@ function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
     if (ts.isImportSpecifier(n) && (n.propertyName ?? n.name).text === HARNESS) harnessNames.add(n.name.text);
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
       const i = unwrap(n.initializer);
-      if ((ts.isIdentifier(i) && i.text === HARNESS) || (ts.isPropertyAccessExpression(i) && i.name.text === HARNESS)) harnessNames.add(n.name.text);
+      if ((ts.isIdentifier(i) && harnessNames.has(i.text)) || (ts.isPropertyAccessExpression(i) && i.name.text === HARNESS)) harnessNames.add(n.name.text);
     }
     ts.forEachChild(n, findAliases);
   };
-  findAliases(sf);
+  // To a fixed point: an alias of an alias, in any order of declaration, is followed too (#8238 BLIND, 069bc97b).
+  for (let size = -1; size !== harnessNames.size; ) { size = harnessNames.size; findAliases(sf); }
 
   // The text of a string, a template, or a `+` of them, with each non-string piece as a placeholder, so `'CREATE ' + 'DATABASE x'` reads as one.
   type Part = string | ts.Expression;
@@ -349,15 +345,24 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     expect(unnamedCreates(text)).not.toEqual([]);
   });
 
-  it('the inventory pre-filter keeps a split create however deep it is indented', () => {
-    const deep = `await c.query('CREATE ' +\n${' '.repeat(80)}'DATABASE x');`;
-    expect(CAN_CREATE.test(deep)).toBe(true);
-    expect(unnamedCreates(deep)).not.toEqual([]);
-    expect(CAN_CREATE.test('const a = 1; // nothing here')).toBe(false);
-    for (const text of ["await c.query('CREATE ' /* x */ + 'DATABASE ' + n);", "await c.query(('CREATE ') + ('DATABASE ') + n);"]) {
-      expect(CAN_CREATE.test(text), text).toBe(true);
-      expect(unnamedCreates(text), text).not.toEqual([]);
-    }
+  // No pre-filter stands between a file and the scan (#8238 BLIND, LOCAL), so a create split any way the parser folds is seen.
+  it.each([
+    ['indented deep', `await c.query('CREATE ' +\n${' '.repeat(80)}'DATABASE x');`],
+    ['a comment between the words', "await c.query('CREATE ' /* x */ + 'DATABASE ' + n);"],
+    ['parentheses between the words', "await c.query(('CREATE ') + ('DATABASE ') + n);"],
+    ['a split in the middle of a word', "await c.query('CRE' + 'ATE DATABASE ' + n);"],
+    ['an escape in a word', "await c.query('CRE\\x41TE DATABASE ' + n);"],
+  ])('refuses a create with %s', (_what, text) => {
+    expect(unnamedCreates(text)).not.toEqual([]);
+  });
+
+  // Alias of an alias, either order of declaration (#8238 BLIND F2, 069bc97b).
+  it.each([
+    ['a const alias of a const alias', "const mk = createDatabaseFromTemplate;\nconst mk2 = mk;\nawait mk2(admin, 'hand', t);"],
+    ['an import alias, then a const alias', "import { createDatabaseFromTemplate as a } from './dbWorkers.js';\nconst b = a;\nawait b(admin, 'hand', t);"],
+    ['the aliases declared in reverse order', "const mk2 = mk;\nconst mk = createDatabaseFromTemplate;\nawait mk2(admin, 'hand', t);"],
+  ])('refuses %s', (_what, text) => {
+    expect(unnamedCreates(text)).not.toEqual([]);
   });
 
   it('refuses a file that does not parse, rather than reading half of it', () => {
@@ -466,11 +471,10 @@ describe('#8028: databases a test creates are named under the base', () => {
 
   it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', { timeout: 120_000 }, () => {
     const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
-    // Parsing every source costs about 16 s (measured: 5167 files), so only a file that can hold a create is parsed (about 11 s;
-    // the test has its own 120 s timeout against a loaded host): one that spells it (a split
-    // string too, `'CREATE ' + 'DATABASE'`), or names createdb or the harness create.
-    const creating = files.filter((f) => CAN_CREATE.test(readFileSync(join(ROOT, f), 'utf8')));
-    expect(creating.length).toBeGreaterThan(15);
+    // Every source is parsed (about 16 s for 5167 files, inside the test's own timeout against a loaded host): no text filter
+    // stands in front of the scan, since one that reads the text can be split by a string trick the parser folds.
+    const creating = files;
+    expect(creating.filter((f) => /create\s+database/i.test(readFileSync(join(ROOT, f), 'utf8'))).length).toBeGreaterThan(15);
     const unnamed = creating.filter((f) => !(f in OWN_NAMES))
       .flatMap((f) => unnamedCreates(readFileSync(join(ROOT, f), 'utf8'), f.endsWith('.sh') ? 'sh' : 'js').map((site) => `${f}:${site}`));
     expect(unnamed).toEqual([]);
