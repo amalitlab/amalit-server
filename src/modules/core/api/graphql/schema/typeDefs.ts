@@ -1183,7 +1183,7 @@ export const coreTypeDefs = `#graphql
     revision: Int!
     "The approval hash v1 of the pinned content (64 lowercase hex)."
     approvalHash: String!
-    "The signature payload version the signer signs: hadron-signature-v3 (hrn:node:hadronmemory.com:specs:cor:dmo:130:01). The same version also verifies under the prefix amalit-signature-v3; new requests still report hadron-signature-v3 until the signing flip, and a row keeps the tag it was signed with. A request still open with a v1 pin when v3 deployed ended STALE."
+    "The signature payload version the signer signs: amalit-signature-v3 (hrn:node:hadronmemory.com:specs:cor:dmo:130:01). The same version also verifies under the earlier prefix hadron-signature-v3; a row keeps the tag it was signed with, so one signed or requested before the change reports hadron-signature-v3. A request still open with a v1 pin when v3 deployed ended STALE."
     payloadVersion: String!
     "The effective state."
     state: SigningRequestState!
@@ -3720,6 +3720,13 @@ export const coreTypeDefs = `#graphql
     """
     nodeEdgeRemovals(nodeRef: ID!, limit: Int): [NodeEdgeRemoval!]!
     """
+    #8609 (slice of #2212) - \`nodeEdgeRemovals\` as a page: the same read gate (a miss or an unreadable node is an
+    empty page), the same memory gate applied before counting, so \`total\` and the pages hold only entries you may
+    read, and the same masking of the deleted target's loc and the edge's loc. Newest first with an id tiebreak.
+    Default 20 per page, at most 200; a negative offset is 0. \`nodeEdgeRemovals\` is unchanged.
+    """
+    nodeEdgeRemovalsPage(nodeRef: ID!, limit: Int, offset: Int): NodeEdgeRemovalPage!
+    """
     #2212 - \`nodeRevisions\` as a page: the same access gate (a miss or an unreadable node is an empty page),
     with the snapshot-memory gate applied before counting, so \`total\` and the pages hold only snapshots you
     may read and never fall short near the limit. Newest first with an id tiebreak. Sizes as \`tickersPage\`.
@@ -5294,6 +5301,13 @@ export const coreTypeDefs = `#graphql
   "#2212 — one page of a node's revision snapshots, counted over the snapshots the caller may read."
   type NodeRevisionPage {
     items: [NodeRevision!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "#8609 - one page of a node's edge-removal entries, counted over the entries the caller may read."
+  type NodeEdgeRemovalPage {
+    items: [NodeEdgeRemoval!]!
     total: Int!
     hasMore: Boolean!
   }

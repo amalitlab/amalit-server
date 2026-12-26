@@ -4,8 +4,9 @@ name: Server Version Claim
 # src/composition/mcp/version-notes (0.<142 + number of notes>.0), so nobody claims a number and two PRs never edit one line.
 # This check compares the PR's head with its base (or a merge group's) by git alone and fails when the number would go down,
 # when an added note does not move it, when a note is deleted or renamed, when the directory holds a stray file, when the
-# version file sets the number by hand again, or when an added note states a version above 0.142.0. The logic is
-# scripts/check-server-version-claim.mjs; see its header.
+# version file sets the number by hand again, when an added note states a version above 0.142.0, when a PR adds a note that is
+# not `<its own PR number>.md`, or when a base that still holds a hand-set number is not below the derived one. The logic (and
+# what it does not enforce, by design) is scripts/check-server-version-claim.mjs; see its header.
 #
 # It reads the repository only: no GitHub API, no secrets, a read-only token. If it cannot read a commit it says so and fails:
 # never a pass it did not earn.

@@ -8,7 +8,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
-import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, lockWaitersBehind, backendPid } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
 import { generateDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
@@ -364,7 +364,27 @@ async function holding(work: (tx: Parameters<Parameters<typeof db.$transaction>[
   }, { timeout: 30_000 });
   // A `work` that throws ends the transaction before `ready`: surface that instead of waiting for a barrier that never opens.
   const pid = await Promise.race([readyP, tx.then(() => { throw new Error('holding: the transaction ended before it held its locks'); })]);
-  return { release, done: tx, blocks: () => waitForLockWaitersBlockedBy(db, pid) };
+  return { release, done: tx, blocks: () => waitForLockWaitersBlockedBy(db, pid), blocksDoor: (timeoutMs?: number) => waitForDoorBehind(pid, timeoutMs) };
+}
+
+/**
+ * #8676: the door's own wait. The door takes its spec row with `SELECT "id" FROM "nodes" WHERE "id" = $1 FOR UPDATE` as the LAST of its
+ * locks, inside its transaction and after both access judgements that run on the pooled client. Any other backend queued on the same
+ * row (an after-commit write of an earlier call) satisfies {@link holding}'s `blocks()` without the door having left its first judgement,
+ * so a test that changes access "while the door waits" must open on this statement, not on any waiter.
+ * The statement is the one at `resolvers.mutation.retireSpec.ts` (the `FOR UPDATE` after `FOR SHARE` on `memories`): a reformatting there must be mirrored in
+ * the pattern. The parameter shows as `$1`, so the pattern does not check WHICH row; it is the door's statement behind THIS holder's pid, and only the door runs it here.
+ */
+const DOOR_ROW_LOCK = /SELECT\s+"id"\s+FROM\s+"nodes"\s+WHERE\s+"id"\s*=\s*(\$\d+|'[^']*')\s+FOR\s+UPDATE/i;
+// The default deadline stays under the 5 s test timeout, so a barrier that never opens fails with this message, not a bare timeout.
+async function waitForDoorBehind(holderPid: number, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const behind = [...(await lockWaitersBehind(db, holderPid)).values()];
+    if (behind.some((w) => DOOR_ROW_LOCK.test(w.query))) return;
+    if (Date.now() > deadline) throw new Error(`waitForDoorBehind: the door's row lock did not queue behind pid ${holderPid} within ${timeoutMs}ms; waiters behind it: ${JSON.stringify(behind)}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 const stillPending = async (p: Promise<unknown>, ms = 400) => {
   let settled = false;
@@ -584,6 +604,21 @@ describe('#3429 no second connection is requested while the transaction holds it
   });
 });
 
+describe('#8676 the barrier of the door-rejudge test is satisfied by the door, not by any waiter on the held row', () => {
+  it('a decoy waiter on the held spec row (not the door) does not open the barrier', async () => {
+    const x = await spec('rv:decoy');
+    const holder = await holding(async (t) => { await t.$queryRaw`SELECT id FROM nodes WHERE id = ${x.id} FOR UPDATE`; });
+    // An after-commit write of an earlier call queues on the same row exactly like this: a waiter behind the holder that is not the door.
+    const decoy = (async () => db.$executeRaw`UPDATE nodes SET abstract = 'decoy' WHERE id = ${x.id}`)(); // a Prisma query is lazy until awaited
+    try {
+      await holder.blocks(); // the decoy IS queued behind the holder: the closed barrier below is not a vacuous pass
+      await expect(holder.blocksDoor(600), 'the barrier opened on a waiter that is not the door').rejects.toThrow(/did not queue behind/);
+    } finally { holder.release(); }
+    await holder.done;
+    await decoy;
+  });
+});
+
 describe('#3429 access lost while the door waits for its locks (blind, unresolved item 1)', () => {
   it('the door judges access again on its transaction: a caller who lost it gets NODE_NOT_FOUND, not a state refusal', async () => {
     const x = await spec('rv:x');
@@ -592,7 +627,7 @@ describe('#3429 access lost while the door waits for its locks (blind, unresolve
     const door = retire({ ref: x.id, form: 'RESCIND', expectedRevision: await rev(x.id), reason: 'r', summary: 's' });
     const outcome = codeOf(door);
     try {
-      await holder.blocks(); // the door itself, past its first access judgement
+      await holder.blocksDoor(); // the door itself: its row lock, taken after its first access judgement (#8676)
       await db.orgMember.deleteMany({ where: { userId: admin.id } });
     } finally { holder.release(); }
     await holder.done;

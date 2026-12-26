@@ -350,7 +350,7 @@ describe('#4016 the preview row at the scan ceiling agrees with the enforced ser
     const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, node, { memoryId: a.memoryId, requester: { userId: signer.id, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true }));
     await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
       memoryId: a.memoryId, signerId: signer.id, credentialId: key.credentialId,
-      assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+      assertion: key.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
       mayWrite: async () => true,
     }));
     // n-1 approved-but-unsigned snapshots above the signed revision 1, an unapproved head (the #2973 bury shape)

@@ -17,7 +17,11 @@
  *      reword it. Other shapes (0.n.m) are not read.
  *
  * A PR adds only its own note, `<pull_request.number>.md` (a merge group keeps the other rules). A base that still holds a
- * hand-set number must stay below the derived one.
+ * hand-set number must stay below the derived one. A base's version file that cannot be read (anything but "no such file")
+ * fails the check; it is never read as "no hand-set number".
+ *
+ * By design, NOT enforced (a reviewer's call, not a script's): a change a caller can detect with no note passes; a note already
+ * on main that is edited is not scanned again for a version string (only an ADDED note is).
  *
  * A PR is compared with the merge base of its head and the base branch, so notes that main gained meanwhile are not its concern.
  *
@@ -41,8 +45,41 @@ const RE_EXPORT = /^\s*export\s*(?:\*|\{[^}]*HADRON_SERVER_VERSION)/m;
 const HAND_SET = /^export const HADRON_SERVER_VERSION\s*(?::[^=]+)?=\s*['"`](\d+)\.(\d+)\.\d+['"`]/m;
 const OTHER_DECLARATION = /^\s*(?:export\s+)?(?:const|let|var)\s+HADRON_SERVER_VERSION\b|^\s*export\s*\{[^}]*\bas\s+HADRON_SERVER_VERSION\b/m;
 // A version named in a note: `0.139.0`, `v0.139.0`; not a longer dotted number (`10.139.0`, `0.139.0.1`).
-const VERSION_IN_TEXT = /(?<![\d.])v?0\.(\d+)\.0(?!\.?\d)/g;
-const stripComments = (t) => String(t ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+// Exported: the notes test reads the real notes with this pattern, not a copy of it.
+export const VERSION_IN_TEXT = /(?<![\d.])v?0\.(\d+)\.0(?!\.?\d)/g;
+
+/**
+ * The text with its comments removed, in ONE pass, so what opens a comment is read in order: a `//` line holding `/*` (a path
+ * like `src/*\/x`) cannot start a block comment that swallows the declaration after it, and a quote inside a comment opens no
+ * string. Strings ('...', "...", `...`) are skipped whole, so `//` inside one stays. Line breaks are kept (the declaration
+ * rules are line-anchored); a comment after code on a line goes, and so does the blank it leaves. Not a JavaScript parser: a
+ * regular-expression literal or a nested template is not understood, which the version file does not hold.
+ */
+export function stripComments(text) {
+  const t = String(text ?? '');
+  let out = '';
+  for (let i = 0; i < t.length;) {
+    const c = t[i];
+    const two = t.slice(i, i + 2);
+    if (two === '//') {
+      while (i < t.length && t[i] !== '\n') i += 1;
+    } else if (two === '/*') {
+      const end = t.indexOf('*/', i + 2);
+      const stop = end === -1 ? t.length : end + 2;
+      out += t.slice(i, stop).replace(/[^\n]/g, '');
+      i = stop;
+    } else if (c === "'" || c === '"' || c === '`') {
+      let j = i + 1;
+      while (j < t.length && t[j] !== c && (c === '`' || t[j] !== '\n')) j += t[j] === '\\' ? 2 : 1;
+      out += t.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i += 1;
+    }
+  }
+  return out.replace(/[ \t]+$/gm, '');
+}
 
 export const versionForCount = (n) => `0.${LAST_HAND_SET_MINOR + n}.0`;
 
@@ -93,6 +130,15 @@ export function notesAt(git, sha) {
   });
 }
 
+/**
+ * A file's text at a commit; null only when the commit has no such path. Any other git failure throws, so an unreadable base is
+ * never read as "no hand-set number" (the check then says it cannot read the repository and fails).
+ */
+export function fileAt(git, sha, path) {
+  if (!git(['ls-tree', '--name-only', sha, '--', path]).trim()) return null;
+  return git(['show', `${sha}:${path}`]);
+}
+
 /** The whole check between two commits. */
 export function checkBetween(git, baseSha, headSha, { prNumber = null } = {}) {
   const base = notesAt(git, baseSha);
@@ -102,7 +148,7 @@ export function checkBetween(git, baseSha, headSha, { prNumber = null } = {}) {
   return evaluate({
     base, head, addedNoteTexts, prNumber,
     headVersionFile: git(['show', `${headSha}:${VERSION_FILE}`]),
-    baseVersionFile: ((() => { try { return git(['show', `${baseSha}:${VERSION_FILE}`]); } catch { return null; } })()),
+    baseVersionFile: fileAt(git, baseSha, VERSION_FILE),
   });
 }
 
