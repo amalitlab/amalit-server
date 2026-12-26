@@ -52,6 +52,9 @@ concurrency:
 
 jobs:
   seed-row:
+    # hadron-internal#264: not on a private copy of this repository: it needs sudo (/etc/hosts, /fixtures), which its runner
+    # (team2-private, no Docker, no sudo) does not offer. It runs here as before.
+    if: ${{ !github.event.repository.private }}
     name: seed (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -38,7 +38,7 @@ jobs:
     # #5765: skipped on a draft pull request only; a merge queue entry always runs. test-shard has the same guard, and
     # the `test` job below combines it with always().
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +50,7 @@ jobs:
 
   scope:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
@@ -95,7 +95,7 @@ jobs:
     name: test-shard (${{ matrix.shard }}${{ matrix.pg == 16 && ', pg16' || '' }})
     needs: [scope]
     if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && needs.scope.outputs.mode == 'full')
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     # GH default job timeout is 6 hours — a hung vitest worker or
     # deadlocked postgres connection would consume it before failing.
     # A full shard runs one twelfth of the suite (#5947). #2776: 20 minutes cancelled slow
@@ -138,7 +138,9 @@ jobs:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # #4487: PG17 like prod, except the one pg16 floor lane (see the matrix).
-        image: pgvector/pgvector:pg${{ matrix.pg }}
+        # hadron-internal#264: no service on a private copy (its runner has no Docker, and its Postgres is 17). There the
+        # pg16 floor lane runs none of its tests and says so (the step after the runner's Postgres); the floor is tested here.
+        image: ${{ !github.event.repository.private && format('pgvector/pgvector:pg{0}', matrix.pg) || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test
@@ -157,6 +159,15 @@ jobs:
         run: test "${{ strategy.job-total }}" -eq "$((SHARD_TOTAL + 1))"
 
       - uses: actions/checkout@v4
+      # hadron-internal#264: on a private copy of this repository the job runs on the team2-private runner, which has no
+      # Docker, so the service above gets an empty image and does not start; this step gives the job the runner's own
+      # Postgres 17 under the same credentials instead. Skipped on this public repository.
+      - name: Use the runner's Postgres (private repository only)
+        if: github.event.repository.private
+        run: bash scripts/ci/local-postgres.sh hadron_test
+      - name: The pg16 floor lane runs no tests on a private copy
+        if: github.event.repository.private && matrix.pg == 16
+        run: echo "::warning::this runner has Postgres 17 only, so the pg16 floor lane ran no tests here; the public repository's pg16 lane tests the floor (hadron-internal#264)"
 
       # No `version:` — pnpm/action-setup@v4 reads `packageManager` from
       # package.json. Keeps CI, Docker, and local dev on one pnpm version.
@@ -220,6 +231,8 @@ jobs:
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
         id: suite
+        # hadron-internal#264: not the pg16 lane on a private copy, whose runner has only Postgres 17.
+        if: ${{ !(github.event.repository.private && matrix.pg == 16) }}
         # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
         # from it. `--shard=i/N` deterministically splits the test FILES into N
         # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
@@ -286,7 +299,7 @@ jobs:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
       - name: PG16 floor - the transaction_timeout guard's no-GUC path (#4487)
         id: floor
-        if: matrix.pg == 16
+        if: matrix.pg == 16 && !github.event.repository.private
         env:
           AMALIT_TEST_MAX_WORKERS: '1'
         run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
@@ -342,7 +355,7 @@ jobs:
     name: test-related (${{ matrix.shard }})
     needs: [scope]
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && needs.scope.outputs.mode == 'related'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     # GH default job timeout is 6 hours — a hung vitest worker or
     # deadlocked postgres connection would consume it before failing.
     # A full shard runs one twelfth of the suite (#5947). #2776: 20 minutes cancelled slow
@@ -374,7 +387,7 @@ jobs:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # PG17 matches production; the full suite tests the PG16 floor.
-        image: pgvector/pgvector:pg17
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test
@@ -390,6 +403,12 @@ jobs:
         run: test "${{ strategy.job-total }}" -eq "$SHARD_TOTAL"
 
       - uses: actions/checkout@v4
+      # hadron-internal#264: on a private copy of this repository the job runs on the team2-private runner, which has no
+      # Docker, so the service above gets an empty image and does not start; this step gives the job the runner's own
+      # Postgres 17 under the same credentials instead. Skipped on this public repository.
+      - name: Use the runner's Postgres (private repository only)
+        if: github.event.repository.private
+        run: bash scripts/ci/local-postgres.sh hadron_test
       - uses: actions/download-artifact@v4
         with:
           name: selected-tests
@@ -571,7 +590,7 @@ jobs:
     # job is skipped with the jobs it reads. A skipped job counts as passing for a required check, so the guard must stay
     # true on merge_group; check-merge-queue-workflows.test.ts admits this exact expression and no other.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Require the selected test path to pass
