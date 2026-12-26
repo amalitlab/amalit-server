@@ -133,6 +133,8 @@ async function makeWorld(kind: 'organization' | 'user'): Promise<World> {
   const agentId = (await db.agent.create({ data: { id: generateId(), ...tenant, name: 'A', urn: `${root}:a` } as never })).id;
   const appId = (await db.app.create({ data: { id: generateId(), ...tenant, name: 'X', urn: `${root}:x` } as never })).id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  if (kind === 'organization') await db.orgMember.create({ data: { organizationId: org.id, userId: mia, role: 'READER' } });
   await db.appMember.create({ data: { appId, userId: mia, role: 'owner' } });
   await createDbAgentSubscription(db, mia, agentId);
   const bearer = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;

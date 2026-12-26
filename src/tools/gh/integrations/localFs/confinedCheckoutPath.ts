@@ -1,7 +1,7 @@
 /** Checkout IO boundary. Parent safety relies on the per-memory checkout lock;
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
-  constants, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
+  constants, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
   writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -13,10 +13,6 @@ const checkoutAnchors = new AsyncLocalStorage<CheckoutAnchor>();
  * lazily so DB-only lock users never need filesystem storage. */
 export function withConfiguredCheckoutAnchor<T>(configured: string, work: () => T): T {
   return checkoutAnchors.run({ configured: resolve(configured) }, work);
-}
-/** Synthetic helper callers must explicitly name their trusted fixture root. */
-export function enterTrustedCheckoutTestAnchor(anchor: string): void {
-  checkoutAnchors.enterWith({ configured: resolve(anchor) });
 }
 function within(base: string, target: string): boolean {
   const rel = relative(base, target);
@@ -70,11 +66,24 @@ export class UnsafeCheckoutPathError extends Error {
     this.name = 'UnsafeCheckoutPathError';
   }
 }
+/** The one test for a refusal from this module: a refused path (UNSAFE_PATH) or a link met by a no-follow open (ELOOP). No other code is accepted. */
+export function isUnsafeCheckoutPathError(err: unknown): boolean {
+  const code = err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+  return code === 'UNSAFE_PATH' || code === 'ELOOP';
+}
 const absent = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
 class MissingCheckoutParentError extends Error {}
+/** The final-open race is closed only by O_NOFOLLOW. A platform that does not define it cannot give that guarantee, so every
+ * entry that opens a file refuses first, before it creates or truncates anything, with the same typed refusal as a link. */
+function requireNoFollow(): number {
+  const flag = constants.O_NOFOLLOW;
+  if (typeof flag !== 'number' || flag === 0) throw new UnsafeCheckoutPathError();
+  return flag;
+}
 function openNoFollow(path: string, flags: number, mode?: number): number {
+  const noFollow = requireNoFollow();
   try {
-    return openSync(path, flags | constants.O_NOFOLLOW, mode);
+    return openSync(path, flags | noFollow, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ELOOP') throw new UnsafeCheckoutPathError();
     throw err;
@@ -151,6 +160,7 @@ export function removeCheckoutFile(root: string, path: string): void {
 }
 
 export function readCheckoutFile(root: string, path: string): string {
+  requireNoFollow();
   const target = confinedCheckoutPath(root, path);
   const fd = openNoFollow(target, constants.O_RDONLY);
   try {
@@ -161,6 +171,7 @@ export function readCheckoutFile(root: string, path: string): string {
 }
 
 export function writeCheckoutFile(root: string, path: string, content: string): void {
+  requireNoFollow();
   confinedCheckoutPath(root, path);
   ensureCheckoutDirectory(root, dirname(path));
   const fd = openNoFollow(confinedCheckoutPath(root, path), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
@@ -172,11 +183,15 @@ export function writeCheckoutFile(root: string, path: string, content: string): 
 }
 
 /** Validate the complete tree before removing anything; never follow a child link. */
-export function preflightCheckoutTree(root: string, path: string): void {
+export function preflightCheckoutTree(root: string, path: string, only: { regularFiles?: boolean } = {}): void {
   confinedCheckoutPath(root, path);
   if (!checkoutPathExists(root, path)) return;
-  if (lstatSync(path).isDirectory()) {
-    for (const name of readdirSync(path)) preflightCheckoutTree(root, join(path, name));
+  const stat = lstatSync(path);
+  if (stat.isDirectory()) {
+    for (const name of readdirSync(path)) preflightCheckoutTree(root, join(path, name), only);
+  } else if (only.regularFiles && !stat.isFile()) {
+    // A pipe, socket or device is not content to copy: opening one can block while the checkout lock is held.
+    throw new UnsafeCheckoutPathError();
   }
 }
 
@@ -196,6 +211,7 @@ export function removeCheckoutPath(root: string, path: string): void {
 
 /** Binary-safe checkpoint/restore through the same final-open boundary. */
 export function copyCheckoutPath(root: string, source: string, destination: string): void {
+  requireNoFollow();
   // Match cpSync's identity/descendant refusal before opening or allocating:
   // a checkpoint must never truncate its input or recursively copy itself.
   const sourcePath = resolve(source), destinationPath = resolve(destination);
@@ -203,16 +219,27 @@ export function copyCheckoutPath(root: string, source: string, destination: stri
   if (child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep))) {
     throw new UnsafeCheckoutPathError();
   }
-  preflightCheckoutTree(root, source);
+  // Both trees are validated once, whole, before anything is created. The entries below then keep the checks that
+  // guard their own use (each path, just before it is opened, listed or created) and do not re-walk their subtree.
+  preflightCheckoutTree(root, source, { regularFiles: true });
   preflightCheckoutTree(root, destination);
+  copyValidatedEntry(root, source, destination);
+}
+
+function copyValidatedEntry(root: string, source: string, destination: string): void {
+  confinedCheckoutPath(root, source);
+  confinedCheckoutPath(root, destination);
   const stat = lstatSync(source);
   if (stat.isDirectory()) {
     ensureCheckoutDirectory(root, destination);
-    for (const name of readdirSync(source)) copyCheckoutPath(root, join(source, name), join(destination, name));
+    for (const name of readdirSync(source)) copyValidatedEntry(root, join(source, name), join(destination, name));
     return;
   }
-  const input = openNoFollow(confinedCheckoutPath(root, source), constants.O_RDONLY);
+  if (!stat.isFile()) throw new UnsafeCheckoutPathError();
+  // Non-blocking, and the descriptor itself is checked: an entry swapped for a pipe after the up-front check is refused, not waited on.
+  const input = openNoFollow(confinedCheckoutPath(root, source), constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    if (!fstatSync(input).isFile()) throw new UnsafeCheckoutPathError();
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
     const output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);

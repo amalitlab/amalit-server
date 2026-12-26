@@ -1203,6 +1203,15 @@ const restTypeDefs = `#graphql
     stop-gap until the per-session credential is in effect, not fencing. Omitted or false: no takeover.
     """
     force: Boolean
+    """
+    #8673 (hrn:node:hadronmemory.com:specs:cor:agt:020:03): the driver you were shown, the drivenFrom of a
+    SESSION_DRIVEN_ELSEWHERE refusal, sent with the \`force\` retry. When an open session's driver (compared trimmed) is no
+    longer that one, the resume refuses SESSION_DRIVEN_ELSEWHERE again with the current drivenFrom and lastSeenAt, nothing
+    written and a claim unspent. A session that records no driver refuses it too, with drivenFrom null. It passes when the
+    driver is already \`host\`. Judged whenever sent, with or without \`force\`. Omitted or null: nothing is compared.
+    Blank: BAD_USER_INPUT, before any claim is read.
+    """
+    expectedDrivenFrom: String
   }
 
   type UsageEvent {
@@ -1537,7 +1546,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: hadron-grant-signature-v1. It also verifies as amalit-grant-signature-v1; new requests still report hadron-grant-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
+    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before the change reports hadron-grant-signature-v1."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -1575,7 +1584,7 @@ const restTypeDefs = `#graphql
     id: ID!
     "The items in ascending grant id order (the order the signed bytes list them)."
     items: [GrantSigningRequest!]!
-    "The payload version the signer signs: hadron-grant-selection-signature-v1. It also verifies as amalit-grant-selection-signature-v1; new requests still report hadron-grant-selection-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
+    "The payload version the signer signs: amalit-grant-selection-signature-v1. It also verifies as the earlier hadron-grant-selection-signature-v1; a row keeps the tag it was signed with, so a selection or signature made before the change reports hadron-grant-selection-signature-v1."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningSelectionState!
@@ -2094,7 +2103,7 @@ const restTypeDefs = `#graphql
 
   #5636 (hrn:node:hadronmemory.com:specs:cor:dmo:050:20): a PLAIN member, of any role, of a
   USER-owned App reads the App through every route (app(ref:), the list, resolveUrn, nested reads) with a member projection:
-  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages and
+  the identity fields, properties and propertiesRevision, and the member's own selfJoin, viewerManages, viewerManageSources and
   viewerAppUserMemoryClasses. keys is REFUSED (FORBIDDEN, as for every non-manager; it stays non-null). members, memberCount, the
   AI configuration and every other field not named here answer null = WITHHELD (never [], 0 or false); that is why availableMemberRoles, agentTools, createUserPermission,
   identifyUserMethod, sessionTimeoutSeconds, sessionDormancyDays, agentSessionsExpire, anonymousTtlDays, trainingMode,
@@ -2140,7 +2149,7 @@ const restTypeDefs = `#graphql
     hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
     owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
     one who just set the window through updateApp; and a user who reads an organization's App without reading the
-    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    organization (an outside member; an owner role does not count there, hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A plain member reads the same window as
     TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
@@ -2156,6 +2165,17 @@ const restTypeDefs = `#graphql
     its own authority.
     """
     viewerManages: Boolean!
+    """
+    #8697 (hrn:node:hadronmemory.com:specs:cor:acl:060) — WHY the current caller manages this App, as the same 'AccessGrant'
+    list 'Memory.effectiveAccess.grants' returns: PRINCIPAL_GRANT with role owner (the user-owner, as effectiveAccess names it),
+    PLATFORM_ROLE (the platform ADMIN or OWNER role held), ORG_ROLE (a live ADMIN or OWNER of the owning organization, via its
+    URN), APP_MEMBER (an owner-role member of the App). Strongest first. It is a projection of the decision 'viewerManages'
+    reads (the shared managesApp fold), never a second gate: empty exactly when 'viewerManages' is false, and then an answer,
+    not a refusal. Only the caller's own claims, never another member's. Empty for an App key, an impersonated session, a
+    headless run and a request bound to a worker session, as 'viewerManages' is false for them. A platform role that is the
+    ONLY claim reads as a single PLATFORM_ROLE entry.
+    """
+    viewerManageSources: [AccessGrant!]!
     """
     #5218 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20) — the classes, personal and private, that the signed-in viewer
     may still create in this App through createMemoryInApp: a class is listed when that mutation's checks on the caller, the
@@ -5462,7 +5482,7 @@ const restTypeDefs = `#graphql
     url: String
     "Inline source content (e.g. the Web Clipper's authenticated-DOM capture). XOR with 'url'."
     content: String
-    "MIME type of 'content': text/html (DEFAULT here — unlike createNode) converts to Markdown at the write seam; text/markdown stores as-is; application/pdf extracts a PDF's text layer to Markdown ('content' must be raw base64 — a PDF is binary; scanned/image-only PDFs error). Ignored on the url path (always HTML). A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
+    "MIME type of 'content': text/html (DEFAULT here — unlike createNode) converts to Markdown at the write seam; text/markdown stores as-is; application/pdf extracts a PDF's text layer to Markdown ('content' must be raw base64 — a PDF is binary; scanned/image-only PDFs error). Ignored on the url path (always HTML). A page nested more than 1000 elements deep, which the converter cannot convert, is refused with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     "Display name. Default: the extracted page/article/document title; on a re-import of an existing node the current name is preserved; a fresh create without either falls back to the loc leaf."
     name: String
@@ -10958,6 +10978,10 @@ const restTypeDefs = `#graphql
     session's, and never overwrites Session.host or transcriptPath. The refusal tells only the session's own holder
     anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
     database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
+
+    #8673: send drivenFrom back as \`input.expectedDrivenFrom\` with force, so the takeover is refused if another host has
+    driven the session since you were shown it (see ResumeSessionInput.expectedDrivenFrom). Without that field force
+    passes whoever drives.
 
     This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
     the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to

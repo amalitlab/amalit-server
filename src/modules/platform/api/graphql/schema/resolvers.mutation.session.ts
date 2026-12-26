@@ -943,6 +943,8 @@ type ResumeSessionInput = {
    * resume from another host refuses SESSION_DRIVEN_ELSEWHERE; with it the resume passes and records the new host.
    */
   force?: boolean | null;
+  /** #8673: the driver the caller was shown, so a takeover is refused when another has driven the session since. */
+  expectedDrivenFrom?: string | null;
 };
 
 /**
@@ -988,11 +990,18 @@ const resumeRefused = (dormant: boolean) =>
  * derived activity: both are about the caller's own session, judged only after ownership, so it says nothing of anyone else's
  * and no one without standing ever sees it (NOTHING_TO_RESUME, byte for byte). Nothing was written, and a claim redeemed is
  * left UNSPENT, so the retry with `force: true` redeems the same one.
+ *
+ * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none.
  */
 const sessionDrivenElsewhere = (e: DrivenElsewhere) =>
   new GraphQLError(
-    `That session is live and was last driven from another host (${e.drivenFrom}). Nothing was bound and any resume claim ` +
-      'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ' +
+    (e.changed
+      ? `That session's driver is not the one you named: ${e.drivenFrom === null ? 'it records none' : `it was last driven from ${e.drivenFrom}`}. ` +
+        'Nothing was bound and any resume claim is unspent. If you still mean to take it over, resume again with force, ' +
+        'naming the driver shown here (with no driver recorded, leave expectedDrivenFrom out); '
+      : `That session is live and was last driven from another host (${e.drivenFrom}). Nothing was bound and any resume claim ` +
+        'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ') +
       'this refusal is a guard against duplicates, not fencing, and holds only until the per-session credential is in effect.',
     { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: e.drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
   );
@@ -2255,6 +2264,11 @@ export const sessionMutations = {
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
       refuseUnstorableHost(given.host);
+      // #8673: a blank name would read as "none named" and drop the compare the caller asked for. Only compared, never
+      // stored, so it needs no length or character bound: a session may have started on a longer host than a resume sends.
+      if (given.expectedDrivenFrom != null && !given.expectedDrivenFrom.trim()) {
+        throw new GraphQLError('expectedDrivenFrom must not be blank: omit it to resume without naming the driver you were shown.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
       // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
       const accountLabel = accountLabelOrThrow(given.accountLabel);
@@ -2375,7 +2389,7 @@ export const sessionMutations = {
         let elsewhere: DrivenElsewhere | null = null;
         try {
           verdict = await ctx.db.$transaction(async (tx) => {
-            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true });
+            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true, expectedDrivenFrom: given.expectedDrivenFrom });
             // #8433: a live session driven from another host holds the resume out BEFORE the claim is consumed and
             // before anything is written, so the claim stays unspent for the retry with force.
             if (outcome.drivenElsewhere) {
