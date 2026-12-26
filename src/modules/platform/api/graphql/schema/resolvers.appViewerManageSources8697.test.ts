@@ -97,6 +97,17 @@ describe('App.viewerManageSources: one test per source', () => {
   });
 });
 
+describe('App.viewerManageSources: a claim that is gone is not named', () => {
+  it('a revoked org ADMIN row beside a platform role reads PLATFORM_ROLE only (the live-membership filter)', async () => {
+    expect(sourcesOf(await gql(LIST, ctxFor(both)), orgApp)?.map((g) => g.source)).toEqual(['PLATFORM_ROLE', 'ORG_ROLE']);
+    await db.orgMember.updateMany({ where: { organizationId: orgO, userId: both }, data: { deletedAt: new Date() } });
+    // The App is no longer listed to them, so ask the batch itself.
+    const app = await db.app.findUniqueOrThrow({ where: { id: orgApp }, select: { id: true, organizationId: true, ownerUserId: true } });
+    const got = (await appManageSourcesBatch({ db, userId: both, roles: ['ADMIN'], workerCredential: null }, [app])).get(orgApp);
+    expect(got?.map((g) => g.kind)).toEqual(['platform-role']);
+  });
+});
+
 describe('App.viewerManageSources: nothing beyond the caller\'s own right', () => {
   it('a viewer with no manage right gets an empty list, not an error', async () => {
     for (const [user, app] of [[orgReader, orgApp], [stranger, orgApp], [personMember, personApp]] as const) {

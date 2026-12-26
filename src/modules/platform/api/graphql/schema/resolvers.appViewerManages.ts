@@ -92,7 +92,7 @@ async function evaluateSources(ctx: Context, cache: ViewerManagesCache, ids: str
     const orgIds = [...new Set([...found.values()].flatMap((list) => list.flatMap((x) => (x.kind === 'org-role' ? [x.organizationId] : []))))];
     const urns = new Map((orgIds.length === 0 ? [] : await ctx.db.organization.findMany({ where: { id: { in: orgIds } }, select: { id: true, urn: true } })).map((o) => [o.id, o.urn]));
     for (const [id, list] of found) {
-      result.set(id, list.map((x) => ({ source: GRANT_OF[x.kind], role: x.role, via: x.kind === 'org-role' ? (urns.get(x.organizationId) ?? x.organizationId) : null })));
+      result.set(id, list.map((x) => ({ source: GRANT_OF[x.kind], role: x.role, via: x.kind === 'org-role' ? (urns.get(x.organizationId) ?? null) : null })));
     }
   });
   return result;

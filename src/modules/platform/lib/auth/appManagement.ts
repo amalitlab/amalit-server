@@ -327,7 +327,7 @@ export type AppManageSource =
  * Never a second gate: {@link managesAppBatch} decides first (the identity fold, the worker credential's bound, every arm), and a
  * source is named only for an App it admits, so an App the fold refuses has `[]`. Each arm is then read with the gate's own
  * pieces ({@link platformRoleManagesApp}, {@link LIVE_ORG_MEMBERSHIP}, {@link ownerRoleOfPerson}). An App the fold
- * admits and no arm names is a drift between the two and throws, rather than answering a manager with an empty list.
+ * admits and no arm names (a right revoked between the two reads, or a drift between them) answers `[]` and is logged.
  * Strongest first: owner, platform role, org role, owner-role membership. Read-only; two membership queries for all of `apps`.
  */
 export async function appManageSourcesBatch(ctx: AppManagerCaller, apps: readonly ManagedApp[]): Promise<Map<string, AppManageSource[]>> {
@@ -358,7 +358,11 @@ export async function appManageSourcesBatch(ctx: AppManagerCaller, apps: readonl
     const orgRole = app.ownerUserId === null && app.organizationId !== null ? adminRole.get(app.organizationId) : undefined;
     if (orgRole !== undefined) sources.push({ kind: 'org-role', role: orgRole, organizationId: app.organizationId! });
     if (ownerOf.has(app.id)) sources.push({ kind: 'app-member', role: 'owner' });
-    if (sources.length === 0) throw new Error(`appManageSourcesBatch: managesAppBatch admits ${app.id} for ${userId} and no source names why (the two have drifted)`);
+    // The fold decided and the arms were read again, two statements with no shared snapshot: a right revoked between them leaves
+    // no source to name. That is a read-time fact that stopped being true, so it degrades to [] (as the fold's next read will) and
+    // is logged, never thrown: a throw would fail every App of the same-tick batch through a non-null field (#8716 review).
+    // A drift of the RULES (an arm the fold has and this lacks) is what the all-callers sweep in the #8697 test catches.
+    if (sources.length === 0) console.warn(`appManageSourcesBatch: ${app.id} admitted by managesAppBatch and no source names why (a right revoked between the two reads, or the arms have drifted)`);
   }
   return out;
 }
