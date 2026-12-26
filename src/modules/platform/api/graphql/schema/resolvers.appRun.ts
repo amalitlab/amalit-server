@@ -33,6 +33,13 @@ import {
   legacyMemoryUrnToCanonical,
 } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { refusalText } from '../../../../../shared/lib/refEcho.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
+import { canLoadFlowNode } from '../../../lib/runner/loadFlowNode.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
+import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -53,7 +60,7 @@ import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.j
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
-import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
+import { type OwnerRef, isOwnedBy, personalAppRunsEnabled, orgIdOf } from '../../../../auth/lib/owner.js';
 
 /** Orderable columns on the appRuns list (#833). Mirrors the SDL enum. */
 export type AppRunSortField = 'createdAt' | 'startedAt' | 'finishedAt' | 'status' | 'duration';
@@ -571,6 +578,48 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
 }
 
 /**
+ * cor:api:140:03 at the manual-launch doors, with the one exception Holger ruled for them (QAEY, answer A,
+ * hadron-internal#223): an entry the launched run can read still launches, though its caller cannot read it. When
+ * neither can, the door answers `notFound()`, its own missing-node answer. A caller the launch door refuses has no run,
+ * so only their own read counts. Call it before anything is judged on the node or written.
+ */
+export async function assertLaunchEntryVisible(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+  notFound: () => Error,
+): Promise<void> {
+  try {
+    await resolveNodeRefForCaller(ctx, input.entryNodeUrn);
+    return;
+  } catch (e) {
+    if (!(e instanceof NodeNotFoundError)) throw e;
+  }
+  if (!(await launchedRunCanLoad(ctx, input))) throw notFound();
+}
+
+/** The launch refusals that mean "this caller gets no run here"; anything else propagates. */
+const NO_RUN_CODES = new Set(['FORBIDDEN', 'NOT_FOUND', 'BAD_USER_INPUT', 'UNAUTHENTICATED']);
+
+async function launchedRunCanLoad(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+): Promise<boolean> {
+  let app: { id: string; owner: OwnerRef };
+  let userId: string | null;
+  try {
+    app = await requireManualRunAccess(ctx, input.appRef);
+    userId = resolveRunAsSelf(ctx, input.runAsSelf);
+  } catch (e) {
+    if (isAppRefResolutionFailure(e) || isAuthorizationDenial(e)
+      || (e instanceof GraphQLError && NO_RUN_CODES.has(String(e.extensions?.code)))) return false;
+    throw e;
+  }
+  if (userId && !(await hasAppRelationship(ctx.db, app.id, userId))) return false;
+  const principal = runAuthContext({ id: 'preflight', appId: app.id, userId, organizationId: orgIdOf(app.owner) ?? null });
+  return canLoadFlowNode(ctx.db as PrismaClient, input.entryNodeUrn, app.owner, principal);
+}
+
+/**
  * Validate that this caller may launch a MANUAL run for `entryNodeUrn` under
  * `appRef`, WITHOUT minting it: the interactive gate (#530), the App's liveness,
  * runAsSelf feasibility, and the same-org entry-node boundary (#531). Returns
@@ -1032,7 +1081,14 @@ export const appRunMutations = {
       };
     },
     ctx: Context,
-  ) => triggerManualRun(ctx, input),
+  ) => {
+    // The launch door first, as before, so a caller it refuses is answered without any node lookup.
+    await requireManualRunAccess(ctx, input.appRef);
+    assertFullyQualifiedUrn(input.entryNodeUrn, 'node');
+    await assertLaunchEntryVisible(ctx, input, () =>
+      new GraphQLError(refusalText(new NodeNotFoundError(input.entryNodeUrn)), { extensions: { code: 'NOT_FOUND' } }));
+    return triggerManualRun(ctx, input);
+  },
 
   /** The kill switch's manual handle (cor:agt:010:02). */
   cancelAppRun: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {

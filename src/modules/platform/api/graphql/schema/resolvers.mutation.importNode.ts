@@ -28,7 +28,8 @@ import { extractArticle } from '../../../lib/articleExtract.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
-import { assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { assertLaunchEntryVisible, assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
 import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
@@ -159,16 +160,11 @@ export const importNodeMutations = {
           { extensions: { code: 'BAD_USER_INPUT' } },
         );
       }
-        const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, input.taskRef, undefined, { concealUnreadable: false });
+      const { id: taskNodeId } = await resolveNodeRefForCaller(ctx, input.taskRef, undefined, { concealUnreadable: false });
       const taskNode = await ctx.db.node.findUniqueOrThrow({
         where: { id: taskNodeId },
         select: { loc: true, isRunnable: true, memory: { select: { urn: true } } },
       });
-      if (!taskNode.isRunnable) {
-        throw new GraphQLError('importNode: `taskRef` must be a runnable task node.', {
-          extensions: { code: 'BAD_USER_INPUT' },
-        });
-      }
       const entryNodeUrn = emitNodeUrnV2(taskNode.memory.urn, taskNode.loc);
       // Attribute the run to the importing user ONLY when the target is
       // owner-only (personal/private) — there the run needs the user's identity
@@ -183,6 +179,13 @@ export const importNodeMutations = {
       });
       const ownerOnly = importedMemory.class === 'personal' || importedMemory.class === 'private';
       const runAsSelf = ownerOnly && !!ctx.userId;
+      // Before anything is judged on the node: its runnable flag, its memory, the write.
+      await assertLaunchEntryVisible(ctx, { appRef: runAppRef, entryNodeUrn, runAsSelf }, () => new NodeNotFoundError(input.taskRef as string));
+      if (!taskNode.isRunnable) {
+        throw new GraphQLError('importNode: `taskRef` must be a runnable task node.', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
+      }
       // #533 — validate the run's full launch prerequisites (interactive gate
       // #530, App liveness, same-org entry boundary, and the on-behalf-of
       // relationship when runAsSelf) BEFORE the fetch/write, so a denied hand-off

@@ -17,15 +17,9 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { type OwnerRef, ownedBy } from '../../../auth/lib/owner.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../shared/lib/urn.js';
 
-export async function resolveFlowMemory(
-  db: PrismaClient,
-  memoryUrn: string,
-  /** #5077: the run's tenant, an organization or a person. The filter states BOTH owner columns (never `IS NULL` alone). */
-  tenant: OwnerRef,
-  forUrn: string,
-) {
+async function findFlowMemory(db: PrismaClient, memoryUrn: string, tenant: OwnerRef) {
   const normalized = normalizeUrnForLookup(memoryUrn);
-  const memory = await db.memory.findFirst({
+  return db.memory.findFirst({
     where: {
       OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }],
       ...ownedBy(tenant),
@@ -33,6 +27,16 @@ export async function resolveFlowMemory(
     },
     select: { id: true, urn: true, isEncrypted: true },
   });
+}
+
+export async function resolveFlowMemory(
+  db: PrismaClient,
+  memoryUrn: string,
+  /** #5077: the run's tenant, an organization or a person. The filter states BOTH owner columns (never `IS NULL` alone). */
+  tenant: OwnerRef,
+  forUrn: string,
+) {
+  const memory = await findFlowMemory(db, memoryUrn, tenant);
   if (!memory) throw new Error(`Flow memory not found for "${forUrn}".`);
   if (memory.isEncrypted) {
     throw new Error(
@@ -52,4 +56,13 @@ export async function loadFlowNode(db: PrismaClient, nodeUrn: string, tenant: Ow
   });
   if (!node || node.deletedAt) throw new Error(`Flow node not found: "${nodeUrn}".`);
   return { memory, loc, node };
+}
+
+/** Would {@link loadFlowNode} load this node? The same lookups, answered as yes or no; a database fault propagates. */
+export async function canLoadFlowNode(db: PrismaClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
+  const { memoryUrn, loc } = splitNodeUrn(nodeUrn);
+  const memory = await findFlowMemory(db, memoryUrn, tenant);
+  if (!memory || memory.isEncrypted || !(await canReadMemory(db, principal, memory.id))) return false;
+  const node = await db.node.findUnique({ where: { loc_memoryId: { loc, memoryId: memory.id } }, select: { deletedAt: true } });
+  return !!node && !node.deletedAt;
 }

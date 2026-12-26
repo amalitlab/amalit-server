@@ -81,7 +81,7 @@ import {
   AppNotFoundError,
   AmbiguousLegacyUrnError,
 } from '../../../../../shared/lib/entityRef/errors.js';
-import { triggerManualRun } from './resolvers.appRun.js';
+import { assertLaunchEntryVisible, triggerManualRun } from './resolvers.appRun.js';
 import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
@@ -4051,7 +4051,8 @@ export const sessionMutations = {
       // loc without a memory rejects as UrnNotQualifiedError.
       let resolvedNodeId: string;
       try {
-        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: false }));
+        // A render (no appRef) has no run: the caller's own read decides. A launch is judged below, where the run is known.
+        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: !appRef }));
       } catch (e) {
         if (e instanceof NodeNotFoundError || e instanceof UrnNotQualifiedError) {
           throw new GraphQLError(refusalText(e), { extensions: { code: 'NOT_FOUND' } });
@@ -4070,6 +4071,11 @@ export const sessionMutations = {
           extensions: { code: 'NOT_FOUND' },
         });
       }
-      return dispatch(emitNodeUrnV2(resolved.memory.urn, resolved.loc));
+      const entryNodeUrn = emitNodeUrnV2(resolved.memory.urn, resolved.loc);
+      if (appRef) {
+        await assertLaunchEntryVisible(ctx, { appRef, entryNodeUrn, runAsSelf }, () =>
+          new GraphQLError(refusalText(new NodeNotFoundError(ref)), { extensions: { code: 'NOT_FOUND' } }));
+      }
+      return dispatch(entryNodeUrn);
     },
 };
