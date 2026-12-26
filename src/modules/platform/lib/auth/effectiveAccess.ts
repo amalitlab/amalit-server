@@ -77,6 +77,7 @@ import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';
 import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
+import { createSystemMemoryGrantBatch, type GrantPrincipal, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 // #329: MEMORY_SUBSCRIPTION exists on the wire (the AccessSource SDL enum)
 // ahead of the shared package's union — @hadron-memory/access-control 0.3.0
@@ -142,6 +143,36 @@ export type ResolvedResource =
   | { kind: 'organization'; org: { id: string; urn: string } }
   | { kind: 'user'; user: { id: string; handle: string } };
 
+// ─── Per-call memo (#8600) ──────────────────────────────────────────────────
+
+/**
+ * #8600: what one `effectiveAccesses` call shares across its resources, for ONE subject and ONE impersonation scope: the
+ * system-memory grant lookups that depend on the subject alone (their Apps, the managed set, each App's licensed fold;
+ * `SystemMemoryGrantBatch`, #1813). Built per call and dropped with it, so nothing outlives the request; a single audit
+ * passes none and judges afresh. Per-resource rows (the memory, its Agent, its org) are never memoized.
+ */
+export type EffectiveAccessMemo = {
+  readonly subject: Subject;
+  readonly restrictOrgId: string | undefined;
+  readonly systemPrincipal: GrantPrincipal;
+  readonly systemBatch: SystemMemoryGrantBatch;
+};
+
+/** A fresh memo for one list audit of `subject` (under `opts.restrictOrgId`, an impersonation's org, when set). */
+export function createEffectiveAccessMemo(subject: Subject, opts?: { restrictOrgId?: string }): EffectiveAccessMemo {
+  const systemPrincipal = systemGrantPrincipal(subject, opts?.restrictOrgId);
+  return { subject, restrictOrgId: opts?.restrictOrgId, systemPrincipal, systemBatch: createSystemMemoryGrantBatch(systemPrincipal) };
+}
+
+/** The principal `systemMemoryReadGrants` judges a subject as: the SUBJECT, never the caller's credential (#8140). */
+function systemGrantPrincipal(subject: Subject, restrictOrgId: string | undefined): GrantPrincipal {
+  return {
+    workerCredential: null, // the SUBJECT's access is judged here, another person than the caller (#8140)
+    userId: subject.id, roles: subject.roles,
+    impersonation: restrictOrgId ? { orgId: restrictOrgId } : null,
+  };
+}
+
 // ─── Org-role helper ────────────────────────────────────────────────────────
 
 async function orgMemberRole(
@@ -175,13 +206,13 @@ async function memoryGrants(
   subject: Subject,
   memory: MemoryForAccess,
   restrictOrgId?: string,
+  memo?: EffectiveAccessMemo,
 ): Promise<ServerGrant[]> {
   if (memory.class === 'system') {
-    return systemMemoryReadGrants(db, {
-      workerCredential: null, // the SUBJECT's access is judged here, another person than the caller (#8140)
-      userId: subject.id, roles: subject.roles,
-      impersonation: restrictOrgId ? { orgId: restrictOrgId } : null,
-    }, memory.id);
+    // #8600: a list's memo carries the same principal, built once, so its batch can be shared (the batch refuses any other).
+    return memo
+      ? systemMemoryReadGrants(db, memo.systemPrincipal, memory.id, memo.systemBatch)
+      : systemMemoryReadGrants(db, systemGrantPrincipal(subject, restrictOrgId), memory.id);
   }
   const grants: ServerGrant[] = [];
   const strictOwnerClass = memory.class === 'personal' || memory.class === 'private';
@@ -891,10 +922,15 @@ export async function computeEffectiveAccess(
   // (the resolver has already refused resources outside it); this narrows the
   // remaining cross-org enumeration (agent org-grants) to that org.
   opts?: { restrictOrgId?: string },
+  // #8600: a list audit's per-call memo; it must have been built for this very subject and scope.
+  memo?: EffectiveAccessMemo,
 ): Promise<EffectiveAccessResult> {
+  if (memo && (memo.subject !== subject || memo.restrictOrgId !== opts?.restrictOrgId)) {
+    throw new Error('computeEffectiveAccess: memo built for a different subject or scope');
+  }
   switch (resolved.kind) {
     case 'memory': {
-      const grants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId);
+      const grants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId, memo);
       // The one bridge to the package's not-yet-widened vocabulary (#329, see
       // ServerGrant): the wire value flows through assemble untouched.
       return assemble(
@@ -908,7 +944,7 @@ export async function computeEffectiveAccess(
       // A node's access IS its memory's access (memoryAccessFilter coupling).
       // Re-tag each memory grant as NODE_INHERITED, with `via` pointing at the
       // memory the node inherits from.
-      const memGrants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId);
+      const memGrants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId, memo);
       const inherited: InternalGrant[] = memGrants.map((g) => ({
         source: 'NODE_INHERITED',
         role: g.role,

@@ -9,7 +9,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
@@ -93,17 +93,17 @@ describe('retireWorker ends the grants the worker holds (ruling 0259), in the re
   });
   it('a grant that EXPIRES while the retirement waits on its row does not abort the retirement (the stamp predicates, not the guard, judge time)', async () => {
     const id = await active({ user_id: null, worker_id: f.target.id, starts_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; });
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; });
     const releaseP = new Promise<void>((r) => { release = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
-      locked();
+      locked(await backendPid(tx));
       await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const retiring = retire();
-    try { await waitForLockWaiters(db as any); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await holder;
     await expect(retiring).resolves.toBeTruthy();
     expect((await read(id)).live).toBe(false);
@@ -114,17 +114,17 @@ describe('retireWorker ends the grants the worker holds (ruling 0259), in the re
   it('the same for a HARD delete (the AFTER DELETE trigger): a grant that expires while deleteWorker waits is not stamped, and the delete commits', async () => {
     const id = await active({ user_id: null, worker_id: f.target.id, starts_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
     const open = await active({ user_id: null, worker_id: f.target.id });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; });
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; });
     const releaseP = new Promise<void>((r) => { release = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
-      locked();
+      locked(await backendPid(tx));
       await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const deleting = remove();
-    try { await waitForLockWaiters(db as any); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await holder;
     await expect(deleting).resolves.toBe(true);
     expect(await db.worker.findUnique({ where: { id: f.target.id } })).toBeNull();
@@ -133,17 +133,17 @@ describe('retireWorker ends the grants the worker holds (ruling 0259), in the re
   });
   it('lock order: a transaction holding the grant row makes the retirement wait, and the end lands when it releases', async () => {
     const id = await active({ user_id: null, worker_id: f.target.id });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; });
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; });
     const releaseP = new Promise<void>((r) => { release = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
-      locked();
+      locked(await backendPid(tx));
       await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const retiring = retire();
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await holder; await retiring;
     expect(await read(id)).toMatchObject({ live: false });
     expect((await read(id)).holder_departed_at).not.toBeNull();

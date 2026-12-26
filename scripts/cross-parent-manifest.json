@@ -290,6 +290,7 @@
     "TickerPage": "envelope",
     "NodePage": "envelope",
     "NodeRevisionPage": "envelope",
+    "NodeEdgeRemovalPage": "envelope",
     "SessionPage": "envelope",
     "UsageEventPage": "envelope",
     "ExchangeConnectionPage": "envelope",
@@ -1314,7 +1315,7 @@
     },
     "EffectiveAccess.grants": {
       "class": "parent-implies-child",
-      "audience": "EffectiveAccess is returned only by Query.effectiveAccess after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
+      "audience": "EffectiveAccess is returned only by Query.effectiveAccess and Query.effectiveAccesses (#8600: the same gates per resource, admitAudit) after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
       "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
       "target": "AccessGrant"
@@ -1837,6 +1838,12 @@
       "audience": "callers who can read the node's memory (nodeRevisionsScope); a revision whose own memoryId is unreadable is dropped",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
       "target": "NodeRevision"
+    },
+    "NodeEdgeRemovalPage.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who can read the node's memory (nodeRevisionsScope); an entry recorded in an unreadable memory is dropped, and the deleted target's loc and the edge's loc are null where the target's memory is unreadable (maskEdgeRemovals)",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
+      "target": "NodeEdgeRemoval"
     },
     "NodeRoleRule.sourceTemplate": {
       "class": "open",

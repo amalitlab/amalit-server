@@ -114,7 +114,9 @@ async function darkWorkersOf(
 /**
  * #8598: the workers among these timer-OVERDUE ones that are only waiting. Each has at least one open task, every open
  * task is blocked or has a waiting mark in effect, and no wake delivered to it (a `WorkerWakeAck`) since its clock was
- * last restarted is older than the slack with no channel check at or after it. A worker with no open task is not waiting.
+ * last restarted is older than the slack with no answer at or after it: a channel check, or (#8679,
+ * cor:agt:100:03) a post through the worker's own live session (`channel_read_states.last_responded_at`; a person's post as the
+ * worker is not one). A worker with no open task is not waiting.
  */
 async function waitingOnly(db: DbClient, appId: string, statuses: Map<string, WorkerCheckStatus>, now: Date): Promise<Set<string>> {
   const out = new Set<string>();
@@ -126,8 +128,9 @@ async function waitingOnly(db: DbClient, appId: string, statuses: Map<string, Wo
   for (const [workerId, status] of statuses) {
     const open = tasks.filter((t) => t.assigneeWorkerId === workerId);
     if (open.length === 0 || !open.every((t) => t.blocked || waitingInEffect(t, now))) continue;
-    const check = await db.channelReadState.aggregate({ where: { workerId }, _max: { lastCheckedAt: true } });
-    const since = new Date(Math.max(check._max.lastCheckedAt?.getTime() ?? 0, status.resumedAt?.getTime() ?? 0));
+    // #8679: a check, or a post through the worker's own live session (`last_responded_at`, written only for that post), answers.
+    const check = await db.channelReadState.aggregate({ where: { workerId }, _max: { lastCheckedAt: true, lastRespondedAt: true } });
+    const since = new Date(Math.max(check._max.lastCheckedAt?.getTime() ?? 0, check._max.lastRespondedAt?.getTime() ?? 0, status.resumedAt?.getTime() ?? 0));
     const unanswered = await db.workerWakeAck.findFirst({
       where: { workerId, ackedAt: { gt: since, lt: new Date(now.getTime() - OVERDUE_SLACK_MS) } },
       select: { wakeKey: true },

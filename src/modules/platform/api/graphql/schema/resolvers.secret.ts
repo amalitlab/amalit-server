@@ -603,7 +603,7 @@ function asTime(v: Date | string | null | undefined): Date | null {
  * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock. Judged on
  * the pooled connection without the request's caches, as judgeBeforeAnchoring does (hadron-internal#216): reads only, no lock.
  */
-async function anchorableHolderAgent(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
+async function holderAgentIdToAnchor(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
   try {
     await requireSecretReadClientIssuer(withoutRequestCaches(ctx), secretId, autoDelete);
   } catch (error) {
@@ -643,7 +643,7 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   const app = await loadLiveApp(ctx, found.ownerId);
   if (!app) throw denied();
   const agentAnchor = input.holderKind === 'AGENT' && typeof input.holderRef === 'string'
-    ? await anchorableHolderAgent(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
+    ? await holderAgentIdToAnchor(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
   try {
     return await withAuthorizedTx(
       ctx,

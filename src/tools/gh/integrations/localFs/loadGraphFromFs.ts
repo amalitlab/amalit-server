@@ -1,5 +1,5 @@
 import { readdirSync } from 'fs';
-import { confinedCheckoutPath, checkoutPathExists } from './confinedCheckoutPath.js';
+import { confinedCheckoutPath, checkoutPathExists, isUnsafeCheckoutPathError } from './confinedCheckoutPath.js';
 import { join, relative, sep, basename, dirname } from 'path';
 import type { Node } from '../../../../modules/core/index.d.js';
 import { INVALID_ROOT_MEMORY_TEXT, InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource, locPrefixForNodeDirectory } from './loadNodeFromFs.js';
@@ -212,13 +212,13 @@ export const loadGraphFromFs = async (
         // most needs to hear about, because it is the one it cannot protect.
         skippedInvalidLoc.push({ source: err.source, ...(err.nodeId ? { nodeId: err.nodeId } : {}) });
       } else {
-        if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') {
+        if (isUnsafeCheckoutPathError(err)) {
           refusedSources = true;
           protectRefusedReadmeChild(source);
         }
         const metadataPath = source.endsWith('.md') ? source : join(source, '.node', 'node.yaml');
         unreadable.push({
-          ...(['UNSAFE_PATH', 'ELOOP'].includes((err as { code?: string }).code ?? '') ? { unsafe: true } : {}),
+          ...(isUnsafeCheckoutPathError(err) ? { unsafe: true } : {}),
           file: relative(graphPath, metadataPath).split(sep).join('/'),
           loc: locForNodeSource(source, graphPath, graphName),
         });

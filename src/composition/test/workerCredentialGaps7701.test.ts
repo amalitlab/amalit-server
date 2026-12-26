@@ -441,6 +441,20 @@ describe('#7701 item 3: App.viewerManages gives a credential no platform role (b
   });
 });
 
+describe('#8224 item 5: App.viewerManages carries the credential into the manager fold', () => {
+  it('a credential of one organization\'s App reads false on a sibling organization\'s App its holder administers; the holder as themself reads true', async () => {
+    const home = await app({ organizationId: await org('own') }, 'home');
+    const awayOrg = await org('away');
+    const away = (await db.app.create({ data: { organizationId: awayOrg, name: 'away', urn: `away-${s}.test:app` } })).id;
+    const c = await credentialOf(home);
+    // Control: the holder manages the App of the other organization in their own right (ADMIN of both).
+    expect(await loadViewerManages(person() as never, away)).toBe(true);
+    // The credential is bound to the organization that owns its own App: reading `workerCredential` off the context, not
+    // `null`, is what keeps the bound (a mutant that passes `null` here answers true).
+    expect(await loadViewerManages(asCredential(c) as never, away)).toBe(false);
+  });
+});
+
 describe('#7701 item 9: the first switch-on does not deadlock with a door holding a credential FOR UPDATE', () => {
   it('lets both finish: the switch-on waits for the door', async () => {
     const c = await credentialOf(await app({ organizationId: await org('own') }, 'home'));
