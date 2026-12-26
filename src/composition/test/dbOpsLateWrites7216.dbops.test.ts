@@ -21,12 +21,14 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { lockWaitersBehind } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 import { REQUESTS, ask, seedWorld, server, type Caller, type World } from './dbOpsBudget7101.fixture.js';
 
 const SLOW_MS = 600_000;
 /** Longer than any settle wait the fixture has used (150 ms), short enough to keep the file quick. */
 const HOLD_MS = 1_000;
+/** How long the hold waits for the write under test to queue behind it before it fails the pin (#8792). */
+const WAIT_DEADLINE_MS = 30_000;
 
 let world: World;
 
@@ -43,27 +45,39 @@ async function stepOf(request: string, caller: Caller, step: string) {
 }
 
 /**
- * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits HOLD_MS later.
- * `released` settles then. (Wrapped in an object: an async function that returned the promise itself would be awaited
- * through, and the lock would be gone before the ask began.)
+ * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits once the write
+ * under test waits behind it and at least HOLD_MS have passed. `released` settles then. (Wrapped in an object: an async
+ * function that returned the promise itself would be awaited through, and the lock would be gone before the ask began.)
+ *
+ * #8792: whether the write waited is DECIDED by a poll behind this backend's pid, with a deadline that fails loudly, not by one
+ * look after a fixed sleep: on a loaded runner the ask can reach its lock later than HOLD_MS after the hold began, and a single
+ * look then saw nobody. HOLD_MS is only the floor of the hold (the point of the pin: slower than any settle wait), never the
+ * deciding factor. A hold that blocks nobody within the deadline still fails.
  */
 async function hold(lockSql: string, params: unknown[] = []): Promise<{ released: Promise<void> }> {
   const pg = new Client({ connectionString: process.env.DATABASE_URL });
+  let pid: number;
+  const heldAt = Date.now();
   try {
     await pg.connect();
     await pg.query('BEGIN');
     await pg.query(lockSql, params);
+    pid = await backendPid(pg);
   } catch (err) {
     await pg.end().catch(() => undefined);
     throw err;
   }
   const released = (async () => {
     try {
-      await new Promise((r) => setTimeout(r, HOLD_MS));
       // The positive control: some other backend is waiting on this transaction's lock, so the write under test was held by it.
       // #8117: behind this backend directly or queued behind another waiter (the waits-for closure).
-      const { rows: [{ pid }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
-      if ((await lockWaitersBehind(pg, pid)).size < 1) throw new Error('the hold blocked nobody: the write under test never waited on the lock');
+      try {
+        await waitForLockWaitersBlockedBy(pg, pid, 1, WAIT_DEADLINE_MS);
+      } catch (err) {
+        throw new Error(`the hold blocked nobody: the write under test never waited on the lock (${(err as Error).message})`);
+      }
+      const floor = HOLD_MS - (Date.now() - heldAt);
+      if (floor > 0) await new Promise((r) => setTimeout(r, floor));
       await pg.query('COMMIT');
     } finally {
       await pg.end().catch(() => undefined);
