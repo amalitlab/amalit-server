@@ -53,6 +53,30 @@ async function createLikeS1(): Promise<{ name: string; oid: number; before: stri
   }
 }
 
+const XID_SPAN = 2n ** 32n;
+const HALF_SPAN = 2n ** 31n;
+/** A `before` lying `ahead` xids below `xmin` in the 32-bit circle, i.e. `xmin` is `ahead` past it. */
+const beforeBehind = (xmin: number, ahead: bigint): string => String((BigInt(xmin) - ahead + XID_SPAN) % XID_SPAN);
+
+/**
+ * Make this database's catalog row frozen (xmin 2, the special FrozenTransactionId). No ordinary statement writes that
+ * xid, so the private cluster's superuser uses the contrib extension pg_surgery.
+ */
+async function freezeDatabaseRow(name: string): Promise<void> {
+  const c = new Client({ connectionString: B.url() });
+  await c.connect();
+  try {
+    await c.query('CREATE EXTENSION IF NOT EXISTS pg_surgery');
+    // Two statements: a scan of pg_database still pins the page heap_force_freeze has to lock for cleanup.
+    const row = await c.query<{ ctid: string }>('SELECT ctid::text AS ctid FROM pg_database WHERE datname = $1', [name]);
+    await c.query(`SELECT heap_force_freeze('pg_database'::regclass, ARRAY[$1::tid])`, [row.rows[0].ctid]);
+    const x = await c.query<{ x: string }>('SELECT xmin::text AS x FROM pg_database WHERE datname = $1', [name]);
+    expect(x.rows[0].x).toBe('2');
+  } finally {
+    await c.end();
+  }
+}
+
 /** `count` other sessions, each holding an xid it took AFTER the CREATE committed and has not finished. */
 async function holdOpenXids(count: number): Promise<void> {
   for (let i = 0; i < count; i++) {
@@ -76,20 +100,19 @@ describe.skipIf(!enabled)('#8419 reconcileCreate: the xid window does not depend
   it('other sessions hold open xids taken after the CREATE: this run\'s own CREATE is still mine', async () => {
     const c = await createLikeS1();
     // One more open xid than the distance from `before` to the CREATE's xid is what lowers the old arithmetic below `before`.
-    await holdOpenXids(c.xmin - Number(c.before) + 1);
     try {
+      await holdOpenXids(c.xmin - Number(BigInt(c.before) % XID_SPAN) + 1);
       expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, c.before)).toEqual({ oid: c.oid, mine: true });
     } finally {
       await releaseHolders();
     }
   });
 
-  it('a database created before `before` is never mine, with or without open xids', async () => {
+  it('a database created before `before` is not made mine by open xids', async () => {
     const c = await createLikeS1();
-    const afterIt = String(Number(c.before) + (c.xmin - Number(c.before)) + 1); // the xmax read after the CREATE committed
-    expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, afterIt)).toEqual({ oid: c.oid, mine: false });
-    await holdOpenXids(3);
+    const afterIt = String(c.xmin + 1); // the xmax read after the CREATE committed
     try {
+      await holdOpenXids(3);
       expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, afterIt)).toEqual({ oid: c.oid, mine: false });
     } finally {
       await releaseHolders();
@@ -107,5 +130,25 @@ describe.skipIf(!enabled)('#8419 reconcileCreate: the xid window does not depend
     const epoch = 3n * 2n ** 32n;
     expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, String(epoch + BigInt(c.xmin)))).toEqual({ oid: c.oid, mine: true });
     expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, String(epoch + BigInt(c.xmin) + 1n))).toEqual({ oid: c.oid, mine: false });
+  });
+
+  it('a `before` just under 2^32, read before the xid counter wrapped, still precedes a small xmin', async () => {
+    const c = await createLikeS1();
+    expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, String(XID_SPAN - 5n))).toEqual({ oid: c.oid, mine: true });
+  });
+
+  it('the far edge of the window: xmin less than 2^31 past `before` is mine, 2^31 or more past it is not', async () => {
+    const c = await createLikeS1();
+    const mine = async (ahead: bigint) => reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, beforeBehind(c.xmin, ahead));
+    expect(await mine(HALF_SPAN - 1n)).toEqual({ oid: c.oid, mine: true });
+    expect(await mine(HALF_SPAN)).toEqual({ oid: c.oid, mine: false });
+    expect(await mine(HALF_SPAN + 1000n)).toEqual({ oid: c.oid, mine: false });
+  });
+
+  it('a frozen row (xmin 2) is never mine, even where the window alone would accept it', async () => {
+    const c = await createLikeS1();
+    const wrapped = String(XID_SPAN - 5n); // 2 is 7 past this in the circle
+    await freezeDatabaseRow(c.name);
+    expect(await reconcileCreate(F.adminUrl(B), c.name, c.oid, F.ROLES.owner, wrapped)).toEqual({ oid: c.oid, mine: false });
   });
 });
