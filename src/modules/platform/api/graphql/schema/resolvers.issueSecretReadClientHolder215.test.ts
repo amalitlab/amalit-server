@@ -120,7 +120,6 @@ describe('hadron-internal#215 issueSecretReadClient: the holder agent is anchore
   });
 });
 
-
 /**
  * hadron-internal#230: the pre-check's own steps, each pinned. Every case compares what the request does with the agent's lock
  * (taken or not, seen by holding the lock in another transaction) and what it answers.
@@ -132,8 +131,8 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
   const anchors = (agentId: string, caller: string) => whileHeld(agentId, () => issue(caller, agentId), HELD_MS);
 
   it('judges the issuer rule on the database, not on what the request has memoized', async () => {
-    // An organization's App. The caller wrote the secret's current version as an App member and has since left the App; the
-    // request's memo of organization roles still says ADMIN. Read from the memo, the caller is a participant and the writer.
+    // An organization's App. The caller wrote the secret's current version as an App member and has since left the App. The rule
+    // is judged on the database: a memo that still says ADMIN does not admit a caller who has left the App.
     const org = await db.organization.create({ data: { name: 'i230', urn: `${generateId().toLowerCase()}.test` } });
     const mkOrgUser = async (role: 'OWNER' | null) => {
       const id = (await db.user.create({ data: { email: `${generateId()}@i230.test` } })).id;
@@ -153,6 +152,8 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
     const got = await atOnce(orgAgent, formerWriterId, { ctx: memoized });
     expect(got).not.toBe('BLOCKED');
     expect(got).toMatchObject({ code: 'FORBIDDEN' });
+    // The control: the same caller with no memo answers the same, so the memo is the only thing this case varies.
+    expect(await atOnce(orgAgent, formerWriterId)).toEqual(got);
   });
 
   it.each([
@@ -160,6 +161,7 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
     ['the agent lookup', 'agent'],
   ] as const)('an error that is not a GraphQLError from %s is not read as "do not anchor": it propagates', async (_n, model) => {
     const boom = new Error('database unavailable');
+    const rejected: string[] = [];
     const failing = new Proxy(db, {
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
@@ -171,13 +173,17 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
             // The pre-check's reads: the issuer rule's read of the secret (it selects `ownerType`) and the lookup of the agent.
             return (args: { select?: { ownerType?: boolean } }) => {
               const preCheck = model === 'secret' ? method === 'findUnique' && args?.select?.ownerType === true : method === 'findFirst';
-              return preCheck ? Promise.reject(boom) : fn.call(delegate, args);
+              if (!preCheck) return fn.call(delegate, args);
+              rejected.push(`${model}.${String(method)}`);
+              return Promise.reject(boom);
             };
           },
         });
       },
     }) as typeof db;
     expect(await outcome(issue(ownerId, installedAgentId, false, 'AGENT', ctxOf(ownerId, { db: failing })))).toEqual({ code: String(boom), message: boom.message });
+    // The read that rejected is the one this case names, so a failure says which step let the error through.
+    expect(rejected).toEqual([model === 'secret' ? 'secret.findUnique' : 'agent.findFirst']);
   });
 
   it('a live agent the caller may name is anchored; a deleted agent that keeps its install row is not, and answers as an unknown id does', async () => {
@@ -197,16 +203,15 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
 
   describe('which agents are anchored', () => {
     it('an agent installed in the App and owned by another tenant is anchored only while the App owner holds a live subscription to it', async () => {
-      const foreignInstalled = foreignAgentId;
-      await db.appAgent.create({ data: { appId, agentId: foreignInstalled } });
+      await db.appAgent.create({ data: { appId, agentId: foreignAgentId } });
       // Installed, not licensed: no lock, the refusal at once.
-      const unlicensed = await atOnce(foreignInstalled, ownerId);
+      const unlicensed = await atOnce(foreignAgentId, ownerId);
       expect(unlicensed).not.toBe('BLOCKED');
       expect(unlicensed).toMatchObject({ code: 'GRANT_HOLDER_NOT_ALLOWED' });
       // Licensed: anchored, and the client is issued.
-      await db.agentSubscription.create({ data: { userId: ownerId, agentId: foreignInstalled, activatedAt: new Date() } });
-      expect(await anchors(foreignInstalled, ownerId)).toBe('BLOCKED');
-      expect(await outcome(issue(ownerId, foreignInstalled))).toBe('OK');
+      await db.agentSubscription.create({ data: { userId: ownerId, agentId: foreignAgentId, activatedAt: new Date() } });
+      expect(await anchors(foreignAgentId, ownerId)).toBe('BLOCKED');
+      expect(await outcome(issue(ownerId, foreignAgentId))).toBe('OK');
     });
 
     it('a subscription that was revoked licenses nothing: not anchored', async () => {
@@ -230,6 +235,7 @@ describe('hadron-internal#230 issueSecretReadClient: each step of the holder age
     it.each(['USER', 'WORKER'] as const)('a %s holder that names an installed agent\'s id is not anchored as an agent', async (holderKind) => {
       const got = await atOnce(installedAgentId, ownerId, { holderKind });
       expect(got).not.toBe('BLOCKED');
+      expect(got).toMatchObject({ code: 'GRANT_HOLDER_NOT_ALLOWED' });
     });
   });
 });
