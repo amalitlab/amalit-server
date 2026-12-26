@@ -37,6 +37,7 @@ import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../lib/memoryInheritance.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
+import { normalizeFindNodesPaging } from '../lib/findNodesPaging.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
 import { splitNodeUrnTolerant } from '../lib/splitNodeUrnTolerant.js';
@@ -55,6 +56,9 @@ import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
+
+/** #8602: the GraphQL Int bound `offset` is held to on every transport (as `MAX_FIND_NODES_OFFSET` in nodeFindTools.ts). */
+const MAX_LIST_NODES_OFFSET = 2147483647;
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -1131,7 +1135,7 @@ export function registerNodeReadTools(
     'amalit_list_nodes',
     'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
     SHAPE_HADRON_LIST_NODES,
-    async ({ parentRel, memoryUrn, depth, isRunnable }) => {
+    async ({ parentRel, memoryUrn, depth, isRunnable, limit, offset }) => {
       try {
         validateParentRel(parentRel);
       } catch (e) {
@@ -1147,6 +1151,13 @@ export function registerNodeReadTools(
       if (!memoryUrn && !trimmedParentRel) {
         return textResult('Please provide a memoryUrn or parentRel.');
       }
+
+      // #8602 (cor:api:120:04): one paging rule on every transport, as amalit_find_nodes holds it: the page is normalized
+      // with the shared normalizer and an offset past the GraphQL Int bound is refused loudly, before any read.
+      if (typeof offset === 'number' && offset > MAX_LIST_NODES_OFFSET) {
+        return refusalResult(`offset must be at most ${MAX_LIST_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
+      }
+      const paging = normalizeFindNodesPaging(limit, offset);
 
       const memoryIds = await getAccessibleMemoryIds(db, auth);
       const maxDepth = depth ?? 1;
@@ -1222,8 +1233,12 @@ export function registerNodeReadTools(
         if (inheritance.excludeNodeIds.length > 0) where.id = { notIn: inheritance.excludeNodeIds };
       }
 
-      let allNodes: Array<Awaited<ReturnType<typeof db.node.findMany>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
-        await db.node.findMany({ where, orderBy: { loc: 'asc' } });
+      // #8602: the tree view reads only these columns of a node, so the read of a whole subtree leaves out the content, the
+      // data and the vectors (the bulk of a row) that it never shows.
+      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
+      const listedColumns = { id: true, memoryId: true, loc: true, name: true, nodeType: true, role: true, isLink: true, isRunnable: true } as const;
+      let allNodes: Array<Awaited<ReturnType<typeof listedNodeRows>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
+        await listedNodeRows();
       // The exclusion list was a snapshot: re-check what was read (P2-1).
       if (inheritance && inheritance.inheritedFrom.size > 0) allNodes = await retainEffective(db, allNodes, inheritance);
       if (inheritance && memoryId && inheritance.inheritedFrom.size > 0) {
@@ -1378,19 +1393,30 @@ export function registerNodeReadTools(
         return compareLocs(a.loc, b.loc);
       });
 
+      // #8602 (cor:api:120:04): the bound sits on the COUNTED entry set, the rows above after the depth window, the runnable
+      // filter and the synthesized parents, in tree order. It is never a raw row cut: a `take` on the query would part a node
+      // from its children, and the synthesize-parent walk and the child counts read rows deeper than the window.
+      const total = sortedRows.length;
+      const pageRows = sortedRows.slice(paging.offset, paging.offset + paging.limit);
+      if (pageRows.length === 0) {
+        // A page past the end is an empty page, said out loud (never the "No child nodes" of an empty subtree).
+        return textResult(`offset ${paging.offset} is past the end of this listing (${total} entries); send an offset below ${total}.`);
+      }
+
+      // Direct-child counts come from the full node set (not just the visible rows), so the hint reflects what is in the memory
+      // even when the depth window hides the children. One pass over the set, keyed by the parent loc.
+      const childCounts = new Map<string, number>();
+      for (const c of nodes) {
+        const idx = c.loc.lastIndexOf(':');
+        if (idx === -1) continue;
+        const k = dedupKey(c.memoryId, c.loc.substring(0, idx));
+        childCounts.set(k, (childCounts.get(k) ?? 0) + 1);
+      }
+
       const memoryUrnOf = memoizedMemoryUrnLookup();
-      const lines = await Promise.all(sortedRows.map(async (row) => {
+      const lines = await Promise.all(pageRows.map(async (row) => {
         const indent = '  '.repeat(row.depth - 1);
-        // Direct-child count uses the full node set (not just visible
-        // rows) so the hint reflects what's actually in the memory,
-        // even when the depth window hides them.
-        const childPrefix = row.loc + ':';
-        const rowSegCount = row.loc.split(':').length;
-        const childCount = nodes.filter((c) =>
-          c.memoryId === row.memoryId &&
-          c.loc.startsWith(childPrefix) &&
-          c.loc.split(':').length === rowSegCount + 1,
-        ).length;
+        const childCount = childCounts.get(dedupKey(row.memoryId, row.loc)) ?? 0;
         const childInfo = childCount > 0 ? ` (${childCount} children)` : '';
         const real = row.node as { realMemoryId?: string; inheritedFrom?: InheritedFrom } | null | undefined;
         const nUrn = await nodeUrn(row.loc, real?.realMemoryId ?? row.memoryId, memoryUrnOf);
@@ -1403,8 +1429,18 @@ export function registerNodeReadTools(
         return `${indent}├── ${nUrn} — (missing — use amalit_create_parent_node to materialize)${childInfo}`;
       }));
 
+      // #8602: a listing that does not fit says so, loudly, and is the page's LAST line. An unpaged listing (all entries shown
+      // from offset 0) has the format it always had.
+      const first = paging.offset + 1;
+      const last = paging.offset + pageRows.length;
+      const note =
+        last < total
+          ? `\n[cut] Showing entries ${first}-${last} of ${total} (limit ${paging.limit}); send offset: ${last} for the next page.`
+          : paging.offset > 0
+            ? `\n[end] Showing entries ${first}-${last} of ${total} (limit ${paging.limit}); no more entries.`
+            : '';
       const header = `Tree: ${prefix || memoryUrn}`;
-      return textResult(`${header}\n${lines.join('\n')}`);
+      return textResult(`${header}\n${lines.join('\n')}${note}`);
     },
   );
 }
