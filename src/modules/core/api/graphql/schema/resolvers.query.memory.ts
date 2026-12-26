@@ -112,6 +112,27 @@ async function graphCursorWindow(
   return { window, memoryId };
 }
 
+/**
+ * The memories named by the live nodes at either end of a live edge of `memoryId`, by one grouped read in the database (not
+ * a row per node deduplicated here), so the cost follows the number of memories and not the number of edges.
+ */
+async function edgeEndMemoryIds(ctx: Context, memoryId: string): Promise<string[]> {
+  const live = { memoryId, deletedAt: null };
+  const [targets, sources] = await Promise.all([
+    ctx.db.node.groupBy({ by: ['memoryId'], where: { deletedAt: null, incomingEdges: { some: live } } }),
+    ctx.db.node.groupBy({ by: ['memoryId'], where: { deletedAt: null, outgoingEdges: { some: live } } }),
+  ]);
+  return [...new Set([...targets, ...sources].map((r) => r.memoryId))];
+}
+
+/** The shared read gate's set-limited question, asked in chunks: its ids go into `IN` lists, so an unbounded list is not sent at once. */
+const GATE_CHUNK = 500;
+async function accessibleMemoryIdsInChunks(ctx: Context, ids: readonly string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i += GATE_CHUNK) out.push(...await accessibleMemoryIdsAmong(ctx, ids.slice(i, i + GATE_CHUNK)));
+  return out;
+}
+
 /** An offset-only call's window: it still names where to continue, so a caller may switch to the cursor mid-walk. */
 const graphOffsetWindow = (list: 'memoryNodes' | 'memoryEdges', memoryId: string, take: number, offset: number): ListWindow =>
   ({ take, offset, after: null, scope: `${list}:${memoryId}`, order: 'loc-asc-id-asc' });
@@ -863,30 +884,41 @@ export const memoryQueries = {
       // the graph consistent and total accurate, without changing delete
       // semantics. (A cross-memory edge's target may still fall outside this
       // memory's node page — that legitimate dangling is dropped client-side.)
-      // A row carries the raw id of its target, so a cross-memory edge is listed only when the caller may also read the
-      // target's memory: the rule Edge.target applies (#781), asked of the shared read gate for the memories named here.
-      const targetMemories = await ctx.db.node.findMany({
-        where: { deletedAt: null, incomingEdges: { some: { memoryId: resolvedId, deletedAt: null } } },
-        distinct: ['memoryId'],
-        select: { memoryId: true },
-      });
-      const readable = await accessibleMemoryIdsAmong(ctx, targetMemories.map((n) => n.memoryId).filter((id) => id !== resolvedId));
-      const where = {
-        memoryId: resolvedId,
-        deletedAt: null,
-        source: { deletedAt: null },
-        target: { deletedAt: null, memoryId: { in: [resolvedId, ...readable] } },
-      };
-      const [total, edges] = await Promise.all([
-        ctx.db.edge.count({ where }),
-        take === 0 ? Promise.resolve([]) : ctx.db.edge.findMany({
-          where: { AND: [where, afterGraphRow(cursor?.window)] },
-          orderBy: [{ loc: 'asc' }, { id: 'asc' }], // edge loc is unique per memory; the id last makes the order total (120:05)
-          skip,
-          take: take + 1, // one past the page: whether another remains
-          select: { id: true, loc: true, name: true, sourceId: true, targetId: true, governedKind: true },
-        }),
-      ]);
+      // A row carries the raw ids of its source and its target, so a row is listed only when the caller may also read the
+      // memory of each end: the rule Edge.source and Edge.target apply (#781), asked of the shared read gate for the memories
+      // named here: the source is asked like the target.
+      // The memories at the ends are looked up once; only the caller's reach over them is read again below, so a memory
+      // that gains an edge end during the read is left out of every pass (fewer rows, never more).
+      const endMemories = await edgeEndMemoryIds(ctx, resolvedId);
+      const readEnds = async () => new Set([resolvedId, ...await accessibleMemoryIdsInChunks(ctx, endMemories.filter((id) => id !== resolvedId))]);
+      // The reach is read once before the count and the page and once after them: if it moved in between (a revocation, or
+      // a grant), the page is cut again from the newer reach, so no row of a memory the caller has just lost is listed.
+      // A reach that keeps moving across three passes answers the empty page, the answer for a memory that cannot be read.
+      let reach = await readEnds();
+      let total = 0;
+      let edges: Array<{ id: string; loc: string; name: string | null; sourceId: string; targetId: string; governedKind: unknown }> = [];
+      for (let pass = 0; ; pass++) {
+        const where = {
+          memoryId: resolvedId,
+          deletedAt: null,
+          source: { deletedAt: null, memoryId: { in: [...reach] } },
+          target: { deletedAt: null, memoryId: { in: [...reach] } },
+        };
+        [total, edges] = await Promise.all([
+          ctx.db.edge.count({ where }),
+          take === 0 ? Promise.resolve([]) : ctx.db.edge.findMany({
+            where: { AND: [where, afterGraphRow(cursor?.window)] },
+            orderBy: [{ loc: 'asc' }, { id: 'asc' }], // edge loc is unique per memory; the id last makes the order total (120:05)
+            skip,
+            take: take + 1, // one past the page: whether another remains
+            select: { id: true, loc: true, name: true, sourceId: true, targetId: true, governedKind: true },
+          }),
+        ]);
+        const now = await readEnds();
+        if (now.size === reach.size && [...now].every((id) => reach.has(id))) break;
+        if (pass >= 2) return { edges: [], total: 0, nextCursor: null };
+        reach = now;
+      }
       const page = listPage(edges, cursor?.window ?? graphOffsetWindow('memoryEdges', resolvedId, take, skip), total, (r) => ({ id: r.id, loc: r.loc }));
       return { total, edges: page.items, nextCursor: page.nextCursor };
     },

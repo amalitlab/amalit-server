@@ -21,7 +21,7 @@ import { captureSetupConsent } from '../../lib/automation/pins.js';
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -1270,7 +1270,7 @@ describe('write-time invariants hold against a concurrent edit (#1389 review)', 
     let holderPid = 0;
     const holder = db.$transaction(
       async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${id} FOR UPDATE`;
         locked();
@@ -1335,7 +1335,7 @@ describe('updateAiServiceConfig judges the provider/style pair on the locked row
     let holderPid = 0;
     const holder = db.$transaction(
       async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${c.id} FOR UPDATE`;
         locked();
@@ -1367,7 +1367,7 @@ describe('the legacy writer clears a stale endpoint/style against the LOCKED row
     let holderPid = 0;
     const holder = db.$transaction(
       async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${id} FOR UPDATE`;
         await tx.aiServiceConfig.update({
@@ -1414,7 +1414,7 @@ describe('updateApp legacy: omitted provider/model come from the LOCKED row (#13
     let holderPid = 0;
     const holder = db.$transaction(
       async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         await tx.$queryRaw`SELECT 1 FROM "ai_service_configs" WHERE "id" = ${c.id} FOR UPDATE`;
         await tx.aiServiceConfig.update({ where: { id: c.id }, data: { model: 'gpt-new' } });

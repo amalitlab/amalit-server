@@ -1,7 +1,8 @@
 /**
  * #5429 — shares are personal-only: a share row on a non-personal memory grants
  * nothing. Knowledge and group per-user holdings exercise that rule here. Node
- * access fails closed for these holdings; the record gate admits their creator.
+ * access fails closed for these holdings; the record gate admits the creator of the knowledge holding only (the creator arm
+ * is knowledge-only and no-App on every gate, hadron-internal#141).
  * Both holdings are org-owned and the grantee is a live member of that org.
  *
  * Guard mutants:
@@ -132,8 +133,9 @@ describe('#5429: a share row on a knowledge/group holding grants no read', () =>
     expect(await listed(grantee)).toContain(controlPersonal);
   });
 
-  it('the creator still opens both holding records — the nulls above are the gate, not a dead row', async () => {
+  it('the creator still opens the knowledge holding record — the nulls above are the gate, not a dead row; the group row has no creator arm', async () => {
     expect((await Q.memory(null, { ref: knowledgeHolding }, ctx(owner)))?.id).toBe(knowledgeHolding);
-    expect((await Q.memory(null, { ref: groupHolding }, ctx(owner)))?.id).toBe(groupHolding);
+    // A group-class row carrying the marker is reached by no creator arm on any gate (it fails closed for everybody).
+    expect(await Q.memory(null, { ref: groupHolding }, ctx(owner))).toBeNull();
   });
 });
