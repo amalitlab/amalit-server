@@ -7759,6 +7759,26 @@ const restTypeDefs = `#graphql
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
 
     """
+    #8600: effectiveAccess for up to 200 resources at once, for one subject: one entry per
+    resource, in the order asked (a repeated resource is answered at each of its places).
+    Each entry equals the effectiveAccess answer for that resource, with its refusals placed
+    so a list can carry them:
+
+    - an absent resource and one the caller may not open: that entry is null, the same null
+      for both, so the list never reveals that a resource exists (the single form's NOT_FOUND;
+      hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03);
+    - a refusal about the caller (the impersonation scope, or a cross-subject audit the caller
+      is not privileged for): the whole call is FORBIDDEN, one error whichever resources caused it;
+    - an unknown subject: the whole call is NOT_FOUND with extensions.subject 'user';
+    - more than 200 resources: BAD_USER_INPUT before any work, never a shorter list
+      (hrn:node:hadronmemory.com:specs:cor:api:040:02, hrn:node:hadronmemory.com:specs:cor:api:120:04).
+
+    The gates are the single form's, asked per resource; only lookups that depend on the
+    caller or the subject alone are shared, so a long list costs far less than as many calls.
+    """
+    effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
+
+    """
     Cross-entity global search across organizations, memories, nodes, agents,
     apps, AiServiceConfigs, and users — one ranked, flat list of hits.
 

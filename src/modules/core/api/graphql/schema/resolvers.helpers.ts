@@ -647,8 +647,9 @@ export function memoryIdsHeldIndependently(ctx: ContextBase, onlyMemoryId?: stri
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
  * `canReadMemoryRecord` requires — omitting one can fail it open (#1104).
+ * `batch` (#8600) is a list's per-caller snapshot, as {@link filterReadableMemoryRecords} uses one; a point read passes none.
  */
-export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string): Promise<boolean> {
+export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string, batch?: MemoryRecordReadBatch): Promise<boolean> {
   const record = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: {
@@ -663,7 +664,7 @@ export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string
       deletedAt: true,
     },
   });
-  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record));
+  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record, batch));
 }
 
 /**
@@ -761,6 +762,13 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
+  /**
+   * #8600: the memories a list of NAMED memories asks about. The whole accessible set leaves out a PUBLIC memory the caller
+   * has no tie to, where a point read of that memory admits it; naming the list's ids here (getAccessibleMemoryIds'
+   * `publicTargetIds`) makes the batched answer for each of them the point read's answer. A list that names no memories
+   * (a search, a listing) leaves it unset and keeps the whole-set narrowing.
+   */
+  publicTargetIds?: readonly string[];
   personalAppKeyIds?: Promise<readonly string[]>;
   /**
    * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
@@ -893,7 +901,7 @@ export async function canReadMemoryRecord(
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
-    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
+    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx, undefined, batch.publicTargetIds ? { publicTargetIds: batch.publicTargetIds } : undefined))
     : getAccessibleMemoryIds(ctx, memory.id);
   const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
