@@ -614,7 +614,6 @@ async function launchedRunCanLoad(
       || (e instanceof GraphQLError && NO_RUN_CODES.has(String(e.extensions?.code)))) return false;
     throw e;
   }
-  if (userId && !(await hasAppRelationship(ctx.db, app.id, userId))) return false;
   const principal = runAuthContext({ id: 'preflight', appId: app.id, userId, organizationId: orgIdOf(app.owner) ?? null });
   return canLoadFlowNode(ctx.db as PrismaClient, input.entryNodeUrn, app.owner, principal);
 }
