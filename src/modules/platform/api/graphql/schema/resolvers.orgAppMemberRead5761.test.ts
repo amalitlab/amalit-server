@@ -90,7 +90,7 @@ const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r
 /** The member projection (R1, R2, QAX A): identity, properties, the member's own answers and the owning organization's id. */
 const PROJECTION = new Set([
   'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
-  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerManageSources', 'viewerAppUserMemoryClasses',
 ]);
 
 /** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
