@@ -9,7 +9,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
-import { seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
+import { admitRate, seedRateConfig } from '../../../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { EFFECTIVE_ACCESSES_MAX } from './resolvers.query.effectiveAccess.js';
@@ -103,5 +103,33 @@ describe('#8699 a call over the budget', () => {
     await Q.effectiveAccesses(null, { user: reader, resources: [KNOW] }, ctx(reader));
     // One unit used of two: the entry charge is admitted, the remaining 9 of the 10 named are not.
     expect(await code(Q.effectiveAccesses(null, { user: reader, resources: [KNOW, ...absent(9)] }, ctx(reader)))).toBe('RATE_LIMITED');
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#8699 an App or user key\'s budget', () => {
+  // FAN_OUT_READS gives a key 120 a window, fewer than the 200 one call may name. The gate accepts the effect (the value is
+  // tunable): a call is judged on the room left before it, so a key with room is admitted for all 200 and spends them all,
+  // and the key is then refused for the rest of the window.
+  it('a 200-name call through a key with room is admitted and spends 200 of its 120; its next call is refused', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { enforcementMode: 'ENFORCING' } });
+    const policy = await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'FAN_OUT_READS' } });
+    expect(policy.keyLimit).toBe(120);
+    const viaKey = { ...ctx(reader), limiterIdentity: transportRateIdentity({ userId: reader, apiKeyId: 'key8699' } as never, ADDRESS) } as unknown as Context;
+    await Q.effectiveAccesses(null, { user: reader, resources: [KNOW, ...absent(EFFECTIVE_ACCESSES_MAX - 1)] }, viaKey);
+    const key = await db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'key' }, select: { used: true } });
+    expect(key.map((k) => k.used)).toContain(BigInt(EFFECTIVE_ACCESSES_MAX));
+    expect(await code(Q.effectiveAccesses(null, { user: reader, resources: [KNOW] }, viaKey))).toBe('RATE_LIMITED');
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+describe('#8699 the weight itself', () => {
+  it('a weight that is not a whole number from 1 is refused before any budget is touched', async () => {
+    const identity = transportRateIdentity({ userId: reader } as never, ADDRESS);
+    for (const w of [0, -1, 1.5, Number.NaN]) {
+      await expect(admitRate(db, 'FAN_OUT_READS', identity, w)).rejects.toThrow();
+    }
+    expect(await spent()).toEqual({ principal: 0n, ip: 0n });
+    await admitRate(db, 'FAN_OUT_READS', identity, 5);
+    expect(await spent()).toEqual({ principal: 5n, ip: 5n });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });

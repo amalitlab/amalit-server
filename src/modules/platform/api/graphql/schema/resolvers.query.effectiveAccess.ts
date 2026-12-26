@@ -18,6 +18,8 @@ import { thresholdRoles } from '../../../../auth/lib/auth/billingRole.js';
 import { agentQueries } from './resolvers.query.agent.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.org.js';
+import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
+import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../../../core/lib/auth/platformAdminMemoryActs.js';
 
 /**
@@ -291,6 +293,11 @@ export const effectiveAccessQueries = {
       { user, resources }: { user: string; resources: string[] },
       ctx: Context,
     ) => {
+      // #8699 (cor:api:260:02, QAET = A): a weighted operation in FAN_OUT_READS. It spends one unit before any work, so
+      // a call refused over the cap, or refused FORBIDDEN as a whole, spends one. An admitted call spends the rest below,
+      // N - 1 more, N = the resources named (a repeated or absent one included). The single form is not charged.
+      const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
+      await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', rateIdentity);
       if (resources.length > EFFECTIVE_ACCESSES_MAX) {
         throw new GraphQLError(
           `effectiveAccesses: ${resources.length} resources exceeds the ${EFFECTIVE_ACCESSES_MAX}-resource cap. Split into smaller calls; the list form does not silently truncate.`,
@@ -323,6 +330,9 @@ export const effectiveAccessQueries = {
         if (verdict === 'FORBIDDEN') throw auditForbidden();
         if (verdict === 'ADMITTED') admitted.set(ref, resolved);
       }
+      // The rest of the charge, now the call is admitted as a whole and before any answer is computed. Refused here, the
+      // call has resolved and judged its resources but answers nothing (RATE_LIMITED), and the one unit stays spent.
+      if (resources.length > 1) await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', rateIdentity, resources.length - 1);
       const memo = createEffectiveAccessMemo(
         auditSubjectOf(subjectUser),
         ctx.impersonation ? { restrictOrgId: ctx.impersonation.orgId } : undefined,
