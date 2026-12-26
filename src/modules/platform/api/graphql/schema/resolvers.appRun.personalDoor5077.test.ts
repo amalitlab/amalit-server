@@ -461,6 +461,7 @@ describe('#5077 a run of a person\'s App with no user acts as the App\'s own key
     const b = await person('pe5077');
     const runOf = (p: Person) => ({ db, appId: p.app.id, roles: [], clientId: `run:${generateId()}` }) as unknown as Context;
     const launched = await trigger(a, runOf(a));
+    expect(launched).toMatchObject({ status: 'PENDING', organizationId: null, ownerUserId: a.user.id, userId: null });
     expect(await Q.appRun({}, { ref: launched.id }, runOf(a))).toMatchObject({ id: launched.id });
     expect(code(await M.cancelAppRun({}, { ref: launched.id }, runOf(a)).catch((e: unknown) => e))).toBe('FORBIDDEN');
     expect(code(await trigger(a, runOf(b)).catch((e: unknown) => e))).toBe('FORBIDDEN');
