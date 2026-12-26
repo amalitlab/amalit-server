@@ -179,4 +179,15 @@ describe('the same fields through every producer of the session', () => {
     expect(data.stopImpersonation.adminUser).toEqual(HIDDEN(admin));
     expect(data.stopImpersonation.targetUser).toEqual(expect.objectContaining({ name: target.handle, email: `${target.handle}@x.io` }));
   });
+
+  it('self-stop under the impersonation token counts co-membership only inside the impersonated organization', async () => {
+    const { token } = await start();
+    const ctx = { db, ...(await credentialContextOf({ headers: { authorization: `Bearer ${token}` } } as unknown as Request, db)) } as Context;
+    await leave(target.id);
+    const other = await db.organization.create({ data: { id: generateId(), name: 'Org 180c', urn: 'org-180c' } });
+    await db.orgMember.createMany({ data: [{ organizationId: other.id, userId: admin.id, role: 'READER' }, { organizationId: other.id, userId: target.id, role: 'READER' }] });
+    const { data, errors } = await ask(ctx, `mutation { stopImpersonation { adminUser { ${USER_FIELDS} } } }`);
+    expect(errors).toEqual([]);
+    expect(data.stopImpersonation.adminUser).toEqual(HIDDEN(admin));
+  });
 });
