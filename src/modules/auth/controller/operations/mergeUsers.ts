@@ -8,7 +8,7 @@ import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openAlarmChain
 import { Prisma, type PrismaClient, type User } from '../../../../generated/prisma/index.js';
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
-import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
+import { isDeadlock, waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
 
@@ -203,11 +203,16 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 /**
- * A serialization abort: P2034 for the transaction, or P2010 / SQLSTATE 40001
- * when a raw statement (the account FOR UPDATE) hits it. The second form is
- * how a concurrent execution of the same proof loses (#1770).
+ * An abort the merge re-runs: P2034 for the transaction, or P2010 / SQLSTATE 40001 when a raw statement (the account FOR
+ * UPDATE) hits it. The second form is how a concurrent execution of the same proof loses (#1770). 40P01 (a deadlock the
+ * database broke, #8420 item 4) is the same kind of loss: the merge's locks are taken in a fixed order, but a writer that
+ * takes the org's rows in another order (an org's deletion against a row the lock held only shared) can still make this
+ * transaction the victim. The re-run judges the starter's standing, the proof and the rows again from the start, so it can
+ * only reach a refusal or a merge the lock allows; the retry budget (MERGE_RETRIES) bounds it.
  */
 function isSerializationAbort(e: unknown): boolean {
+  // The shared predicate judges both forms of 40P01: raw (P2010) and a typed query's PrismaClientUnknownRequestError (#5798).
+  if (isDeadlock(e)) return true;
   if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
   return e.code === 'P2034' || (e.code === 'P2010' && (e.meta as { code?: string } | undefined)?.code === '40001');
 }

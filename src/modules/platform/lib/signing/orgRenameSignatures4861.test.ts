@@ -97,7 +97,7 @@ describe('#4861 a signed node survives the org rename', () => {
       memoryId, requester: { userId: requester, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
     }));
     const assertion = key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     });
     await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {

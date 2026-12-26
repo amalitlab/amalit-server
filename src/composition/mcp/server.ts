@@ -1520,7 +1520,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
   }
@@ -1564,7 +1564,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return false;
@@ -1639,7 +1639,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return;
@@ -2718,7 +2718,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
         return textResult(
@@ -2748,7 +2748,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
       try {
         r = await resolvers.Mutation.resumeSession(

@@ -8,6 +8,8 @@ import { loadNodeFromFs } from '../localFs/loadNodeFromFs.js';
 import {
   nodeFilePath,
   orphanedLegacyPaths,
+  readNodeFileId,
+  preserveUnmanagedFrontmatter,
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter, buildEdgeFrontmatter, type FrontmatterNodeFields, type EdgeForGit } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
@@ -407,3 +409,14 @@ describe('derived include edges (#2040)', () => {
     expect(entries.map((e) => e.id)).toEqual(['c']);
   });
 });
+
+/**
+ * Type-level pin, checked by `tsc` (a test run does not read types): both helpers need the checkout's root named, so a call
+ * without one does not compile. It is never called.
+ */
+export const callsWithoutACheckoutRoot = (): void => {
+  // @ts-expect-error the checkout root is required; the file's own directory is no default
+  readNodeFileId('x.md');
+  // @ts-expect-error the checkout root is required; the file's own directory is no default
+  preserveUnmanagedFrontmatter({}, 'x.md');
+};

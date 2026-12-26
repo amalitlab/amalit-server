@@ -2,8 +2,9 @@
  * #5761 (Holger R1 + R2, 2026-11-30; QAX A + QAY A, 2026-12-02; cor:dmo:050:02, :04, :12, :20): the organization's-App half of
  * #5636. A member of an ORGANIZATION's App who is not a member of that organization (an "outside member") reads the App:
  *   - a plain (non-owner) outside member gets the member projection: identity, properties, the member's own answers and
- *     `organizationId`; every other field answers `null` = withheld and `keys` refuses;
- *   - an outside member holding the `owner` role gets the manager's view: each field as an organization ADMIN reads it, except
+ *     `organizationId`; every other field answers `null` = withheld and `keys` refuses. An outside member holding the `owner`
+ *     role reads the same (hadron-internal#125, cor:dmo:050:12: on an organization's App the role counts only for a live member);
+ *   - an owner-role member who is also a member of the organization gets the manager's view: each field as an organization ADMIN reads it, except
  *     `organization` (its own gate, #2557), the Agent fields (the Agent's own read gate), `canDelete` (deleteApp's own gate)
  *     and the viewer's own answers (`selfJoin`, `viewerAppUserMemoryClasses`).
  * Every caller who read the App before keeps their view.
@@ -26,8 +27,9 @@ const user = (handle: string) => db.user.create({ data: { id: generateId(), name
 let orgId: string;
 let orgUrn: string;
 let app: { id: string; urn: string };
-/** cook: plain outside member. boss: outside owner-role member. admin / reader: the organization's ADMIN and READER.
+/** cook: plain outside member. boss: outside member holding an owner-role row. liveBoss: owner-role member of the organization. admin / reader: the organization's ADMIN and READER.
  * readerCook: an org READER who also holds a plain AppMember row. stranger: no row at all. */
+let liveBoss: { id: string };
 let cook: { id: string }, boss: { id: string }, admin: { id: string }, reader: { id: string }, readerCook: { id: string }, stranger: { id: string };
 let agentId: string;
 let teamId: string;
@@ -35,8 +37,8 @@ let keyId: string;
 
 beforeEach(async () => {
   await cleanDb(db);
-  [cook, boss, admin, reader, readerCook, stranger] = await Promise.all(
-    ['oacook', 'oaboss', 'oaadmin', 'oareader', 'oareadercook', 'oastranger'].map(user),
+  [cook, boss, admin, reader, readerCook, stranger, liveBoss] = await Promise.all(
+    ['oacook', 'oaboss', 'oaadmin', 'oareader', 'oareadercook', 'oastranger', 'oaliveboss'].map(user),
   );
   orgUrn = `oaorg-${generateId().slice(-6)}`;
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'OaOrg', urn: orgUrn } })).id;
@@ -52,6 +54,9 @@ beforeEach(async () => {
   });
   await createDbAppMember(db, app.id, cook.id, 'cook');
   await createDbAppMember(db, app.id, boss.id, 'owner');
+  // hadron-internal#125: the owner role manages an org App only for a live member of the organization (liveBoss), not for boss.
+  await db.orgMember.create({ data: { organizationId: orgId, userId: liveBoss.id, role: 'READER' } as never });
+  await createDbAppMember(db, app.id, liveBoss.id, 'owner');
   await createDbAppMember(db, app.id, readerCook.id, 'cook');
   // A PUBLIC Agent, so the Agent's own read gate admits every reader and the install fields can be compared byte for byte.
   const agent = await db.agent.create({ data: { id: generateId(), name: 'OaAg', urn: `${orgUrn}:oaag`, organizationId: orgId, visibility: 'PUBLIC' } });
@@ -85,7 +90,7 @@ const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r
 /** The member projection (R1, R2, QAX A): identity, properties, the member's own answers and the owning organization's id. */
 const PROJECTION = new Set([
   'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
-  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+  'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerManageSources', 'viewerAppUserMemoryClasses',
 ]);
 
 /** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
@@ -211,11 +216,12 @@ describe('#5761 (v) no reach past the record for the plain outside member', () =
     const after = [...(await getAccessibleMemoryIds(as(cook.id)))].sort();
     expect(after).toEqual(before);
   });
-  it('the install lists\' row check drops the App for a plain outside member and keeps it for an owner-role one (not only the prefilter)', async () => {
+  it('the install lists\' row check drops the App for a plain outside member and keeps it for a live-member owner (not only the prefilter)', async () => {
     const { keepInstallListAudience } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
     const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
     expect((await keepInstallListAudience(as(cook.id), [row])).map((a) => a.id)).toEqual([]);
-    expect((await keepInstallListAudience(as(boss.id), [row])).map((a) => a.id)).toEqual([app.id]);
+    expect((await keepInstallListAudience(as(boss.id), [row])).map((a) => a.id)).toEqual([]);
+    expect((await keepInstallListAudience(as(liveBoss.id), [row])).map((a) => a.id)).toEqual([app.id]);
     expect((await keepInstallListAudience(as(reader.id), [row])).map((a) => a.id)).toEqual([app.id]);
   });
   it('the install lists of the Agent do not name the App to them (the install fact is withheld)', async () => {
@@ -269,7 +275,7 @@ describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     const stale = { id: app.id, organizationId: orgId, ownerUserId: null };
     expect(await (resolvers as any).App.properties(stale, {}, as(cook.id))).toBeNull();
-    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).not.toContain(app.id);
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(liveBoss.id))).map((a: any) => a.id)).not.toContain(app.id);
   });
   it('a member whose row is gone is refused on the next read (point query)', async () => {
     expect((await Q.app({}, { ref: app.id }, as(cook.id)))?.id).toBe(app.id);
@@ -280,44 +286,40 @@ describe('#5761 (vii) a deleted App and a removed member fail closed', () => {
   });
 });
 
-describe('#5761 (viii) an outside owner-role member reads the manager\'s view', () => {
+describe('#5761 (viii) the owner role gives the manager\'s view to a live member of the organization only', () => {
   it('every field answers as the org ADMIN reads it, byte for byte', async () => {
-    const [mine, theirs] = await Promise.all([readApp(FULL, as(boss.id)), readApp(FULL, as(admin.id))]);
+    const [mine, theirs] = await Promise.all([readApp(FULL, as(liveBoss.id)), readApp(FULL, as(admin.id))]);
     expect(mine.errors?.map((e) => e.message)).toBeUndefined();
     expect(theirs.errors?.map((e) => e.message)).toBeUndefined();
     expect(JSON.stringify(mine.data)).toBe(JSON.stringify(theirs.data));
     expect((mine.data as any).app.keys.map((k: any) => k.id)).toEqual([keyId]);
     expect((mine.data as any).app.viewerManages).toBe(true);
   });
-  it('the exceptions answer by their own gates: organization null, canDelete false (deleteApp is org ADMIN), selfJoin MEMBER', async () => {
-    const r = await readApp(VIEWER_OR_OWN_GATE, as(boss.id));
-    expect(r.errors?.map((e) => e.message)).toBeUndefined();
-    expect((r.data as any).app).toMatchObject({ organization: null, canDelete: false, selfJoin: { state: 'MEMBER' } });
-  });
-  it('an organization-visibility Agent stays behind the Agent\'s own read gate (no Agent reach through the App)', async () => {
-    const priv = await db.agent.create({ data: { id: generateId(), name: 'OaPriv', urn: `${orgUrn}:oapriv`, organizationId: orgId, visibility: 'ORGANIZATION' } as never });
-    await db.appAgent.deleteMany({ where: { appId: app.id } });
-    await createDbAppAgent(db, app.id, priv.id);
-    const sel = 'agentId installedAgentUrn agent { id } agents { id }';
-    const [mine, theirs] = await Promise.all([readApp(sel, as(boss.id)), readApp(sel, as(admin.id))]);
-    expect((theirs.data as any).app).toMatchObject({ agentId: priv.id, agent: { id: priv.id }, agents: [{ id: priv.id }] });
-    expect((mine.data as any).app).toMatchObject({ agentId: null, agent: null, agents: [], installedAgentUrn: null });
-  });
-  it('memory reach is unchanged for them too', async () => {
-    const before = [...(await getAccessibleMemoryIds(as(boss.id)))].sort();
-    await readApp(FULL, as(boss.id));
-    expect([...(await getAccessibleMemoryIds(as(boss.id)))].sort()).toEqual(before);
-  });
-  it('the Agent install lists name the App to them (a manager reads the install fact)', async () => {
-    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).toContain(app.id);
-    expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(boss.id))).map((r: any) => r.appId)).toContain(app.id);
-  });
-  it('a demotion committed before the read gives the member projection; a removal refuses', async () => {
-    await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: boss.id } }, data: { role: 'cook' } });
-    const r = await readApp('id sessionTimeoutSeconds aiProvider memberCount', as(boss.id));
-    expect(r.errors?.map((e) => e.message)).toBeUndefined();
-    expect((r.data as any).app).toEqual({ id: app.id, sessionTimeoutSeconds: null, aiProvider: null, memberCount: null });
+  // hadron-internal#125: boss holds an owner-role row but is no member of the organization, so the role counts nowhere.
+  it('an owner-role member outside the organization reads the member projection: no field outside it has a value', async () => {
+    const { checked, leaks, unproven, missingFixture } = await appFieldInventory(
+      typeDefs as string,
+      (sel) => readApp(sel, as(boss.id)),
+      PROJECTION,
+      { ...REQUIRED_ARG_FIXTURES, agentInstallation: `(agentRef: "${agentId}")` },
+    );
+    expect(missingFixture).toEqual([]);
+    expect(unproven).toEqual([]);
+    expect(checked).toBeGreaterThan(40);
+    expect(leaks).toEqual([]);
+    expect((await readApp('viewerManages canDelete', as(boss.id))).data).toEqual({ app: { viewerManages: false, canDelete: null } });
     expect((await readApp('keys { id }', as(boss.id))).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+  });
+  it('the apps list, then its fields: the admission it records gives the same projection', async () => {
+    const r = await run('{ apps { items { id memberCount aiProvider members { userId } } } }', as(boss.id));
+    expect(r.errors?.map((e) => e.message)).toBeUndefined();
+    expect((r.data as any).apps.items).toEqual([{ id: app.id, memberCount: null, aiProvider: null, members: null }]);
+  });
+  it('the Agent install lists do not name the App to them', async () => {
+    expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(boss.id))).map((a: any) => a.id)).not.toContain(app.id);
+    expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(boss.id))).map((r: any) => r.appId)).not.toContain(app.id);
+  });
+  it('a removal of the row refuses', async () => {
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: boss.id } } });
     await expect(Q.app({}, { ref: app.id }, as(boss.id))).resolves.toBeNull();
   });
@@ -417,7 +419,7 @@ describe('#5761 blind F3: the member-only verdict is decided once per App per re
   }
 });
 
-describe('#5761 blind F10: the outside owner-role member reads every App field as the org ADMIN does, but the stated gates', () => {
+describe('#5761 blind F10: the live-member owner reads every App field as the org ADMIN does, but the stated gates', () => {
   it('the exhaustive walk compares each field (not only the FULL selection)', async () => {
     const OWN_GATE = new Set(['organization', 'canDelete', 'selfJoin', 'viewerAppUserMemoryClasses']);
     const fields = await everyAppFieldSelection();
@@ -425,7 +427,7 @@ describe('#5761 blind F10: the outside owner-role member reads every App field a
     const differ: string[] = [];
     for (const { name, sel } of fields) {
       if (OWN_GATE.has(name)) continue;
-      const [mine, theirs] = await Promise.all([readApp(sel, as(boss.id)), readApp(sel, as(admin.id))]);
+      const [mine, theirs] = await Promise.all([readApp(sel, as(liveBoss.id)), readApp(sel, as(admin.id))]);
       if (JSON.stringify(mine) !== JSON.stringify(theirs)) differ.push(name);
     }
     expect(differ).toEqual([]);
@@ -463,34 +465,28 @@ describe('#5761 SEC10 P2-1: a deleted organization\'s App is refused to its memb
       expect(theirs.rowFilter).toEqual([]);
       expect(theirs.apps).not.toContain(app.id);
       const strangers = await surfaces(stranger.id);
-      if (who() === boss) {
-        // App.properties also admits whoever manages the App (managesApp), whose owner-role arm predates #5761 and does not
-        // test a live organization: hadron-server#5978. Every surface of this PR's member arm is pinned; that one is not.
-        const { properties: _theirs, ...rest } = theirs;
-        const { properties: _strangers, ...strangerRest } = strangers;
-        expect(rest).toEqual(strangerRest);
-      } else {
-        expect(theirs).toEqual(strangers);
-      }
+      expect(theirs).toEqual(strangers);
     });
   }
   it('the list prefilters refuse on their own (not only behind the row filter)', async () => {
     const { orgAppMemberWhere, orgAppOwnerMemberWhere } = await import('./resolvers.helpers.app.js');
     const ids = async (where: object) => (await db.app.findMany({ where, select: { id: true } })).map((a) => a.id);
     expect(await ids(orgAppMemberWhere(cook.id))).toEqual([app.id]);
-    expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([app.id]);
+    expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([]);
+    expect(await ids(orgAppOwnerMemberWhere(liveBoss.id))).toEqual([app.id]);
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
     expect(await ids(orgAppMemberWhere(cook.id))).toEqual([]);
-    expect(await ids(orgAppOwnerMemberWhere(boss.id))).toEqual([]);
+    expect(await ids(orgAppOwnerMemberWhere(liveBoss.id))).toEqual([]);
   });
   it('the point query refuses on its own, for a row read before the deletion', async () => {
     const { isOrgAppMember } = await import('../../../../core/api/graphql/schema/resolvers.helpers.js');
     const { isOrgAppOwnerMember } = await import('./resolvers.helpers.app.js');
     const live = { id: app.id, ownerUserId: null, deletedAt: null };
     expect(await isOrgAppMember(as(cook.id), live)).toBe(true);
-    expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(true);
+    expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(false);
+    expect(await isOrgAppOwnerMember(as(liveBoss.id), live)).toBe(true);
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
     expect(await isOrgAppMember(as(cook.id), live)).toBe(false);
-    expect(await isOrgAppOwnerMember(as(boss.id), live)).toBe(false);
+    expect(await isOrgAppOwnerMember(as(liveBoss.id), live)).toBe(false);
   });
 });

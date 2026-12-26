@@ -22,7 +22,7 @@ import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { maybeAdvanceOwnChannelRead } from '../../../lib/ownWorkerSessions.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -340,7 +340,7 @@ describe('#2018 S2: authority, exclusions, atomicity', () => {
     const first = order === 'read first' ? own(park.db) : ack(park.db);
     await park.reached;
     const second = order === 'read first' ? ack() : own();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, park.holderPid());
     park.release();
     await Promise.all([first, second]);
     expect(await marks()).toEqual({ delivered: 3, read: 3 });
@@ -353,6 +353,7 @@ describe('#2018 S2: authority, exclusions, atomicity', () => {
  */
 function hookedDb(match: (sql: string, values: unknown[]) => boolean, hook: { before?: () => Promise<void>; park?: 'before' | 'after' }) {
   let fired = false;
+  let pid: number | undefined;
   let reached!: () => void; const reachedP = new Promise<void>((r) => { reached = r; });
   let release!: () => void; const released = new Promise<void>((r) => { release = r; });
   const original = db.$transaction.bind(db) as any;
@@ -362,7 +363,7 @@ function hookedDb(match: (sql: string, values: unknown[]) => boolean, hook: { be
       if (key !== '$executeRaw') return Reflect.get(t, key);
       return async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const hit = !fired && match(strings.join('?'), values);
-        if (hit) { fired = true; await hook.before?.(); }
+        if (hit) { fired = true; pid = await backendPid(t as never); await hook.before?.(); }
         if (hit && hook.park === 'before') { reached(); await released; }
         const result = await t.$executeRaw(strings, ...values);
         if (hit && hook.park === 'after') { reached(); await released; }
@@ -370,7 +371,9 @@ function hookedDb(match: (sql: string, values: unknown[]) => boolean, hook: { be
       };
     } })), opts);
   } });
-  return { db: wrapped, reached: reachedP, release, fired: () => fired };
+  /** The backend of the transaction that matched: the holder a lock barrier waits behind (#8542). */
+  const holderPid = () => { if (pid === undefined) throw new Error('hookedDb: no transaction matched yet'); return pid; };
+  return { db: wrapped, reached: reachedP, release, fired: () => fired, holderPid };
 }
 const parkAfterWakeLock = () => hookedDb((sql, v) => sql.includes('pg_advisory_xact_lock(') && v.includes('wake:' + kit.id), { park: 'after' });
 /** Park the mark transaction at its delivered write: every lock is held and every condition has been read. */
@@ -445,7 +448,7 @@ describe('#2018 S2: the own-mentions mark decision is re-derived and fenced (Dar
     const first = call(parkA.db);
     await parkA.reached;
     parkB.release();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, parkA.holderPid());
     parkA.release();
     const settled = await Promise.allSettled([first, second]);
     expect(settled.map((r) => r.status === 'rejected' ? String(r.reason) : r.status)).toEqual(['fulfilled', 'fulfilled']);
@@ -483,7 +486,7 @@ describe('#2018 S2: the own-mentions mark decision is re-derived and fenced (Dar
       }
     })().then(() => { committed = true; });
     // Unfenced, the writer commits at once and nothing ever waits: fail fast instead of hanging the parked read.
-    await waitForLockWaiters(db, 1, 2_000).catch((e) => { park.release(); throw e; });
+    await waitForLockWaitersBlockedBy(db, park.holderPid(), 1, 2_000).catch((e) => { park.release(); throw e; });
     expect(committed).toBe(false);
     park.release();
     expect((await reading).items.map((m: any) => m.seq)).toEqual([2]);

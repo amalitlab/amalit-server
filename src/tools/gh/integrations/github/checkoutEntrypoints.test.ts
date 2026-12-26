@@ -3,11 +3,13 @@ import { takeAttemptSeq } from './mirrorObligations.js';
 import { mirrorNodeMoveToGit } from './mirrorNodeMove.js';
 import { syncGraphFromGithub } from './syncGraphFromGithub.js';
 import { checkoutFailureText } from './checkoutFailureText.js';
+import { UnsafeCheckoutPathError } from '../localFs/confinedCheckoutPath.js';
 /** Restricted confinement: real Git adapters, private DB, synthetic sentinels. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync, renameSync, lstatSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { inspect } from 'node:util';
 import * as checkoutIO from 'node:fs';
 import * as cloneIO from 'fs';
 vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()) }));
@@ -342,6 +344,52 @@ it.each(['EACCES','ENOSPC','EROFS'])('bulk filesystem %s never includes an absol
  expect(result.error).not.toContain(env.root);expect(result.error).not.toContain(code);
 });
 
+it('a bulk push that fails on a checkout filesystem error in its write reports it once, as checkout I/O',async()=>{
+ await parent(); const real=checkoutIO.openSync;let injected=false;
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.spyOn(checkoutIO,'openSync').mockImplementation((...args:Parameters<typeof checkoutIO.openSync>)=>{
+  if(String(args[0])===join(checkout(),'a.md')){injected=true;throw Object.assign(new Error('EACCES open '+String(args[0])),{code:'EACCES',syscall:'open'});}
+  return real(...args);
+ });
+ const result=await pushMemoryToGit(memoryId);
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain(env.root);
+});
+
+it('a commit that fails on a checkout filesystem error reports it once, as checkout I/O',async()=>{
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ const impl=vi.mocked(gitCommands.execGit).getMockImplementation()!;let injected=false;
+ vi.mocked(gitCommands.execGit).mockImplementation(async(args,opts)=>{
+  if(args[0]==='commit'){injected=true;throw Object.assign(new Error('EACCES write /srv/private'),{code:'EACCES',syscall:'write'});}
+  return impl(args,opts);
+ });
+ let result;
+ try{result=await pushMemoryToGit(memoryId);}finally{vi.mocked(gitCommands.execGit).mockImplementation(impl);}
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/srv/private');
+});
+
+it('a branch setup that fails on an errno of another origin is reported once with the setup phase, and its text is fixed',async()=>{
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('spawn git ENOENT /srv/private'),{code:'ENOENT',syscall:'spawn git',path:'git'}));
+ const result=await pushMemoryToGit(memoryId);
+ expect(result.error).toBe('Git operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'branch',class:'BRANCH_SETUP'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/srv/private');
+});
+
 it.each([false,true])('interrupted-clone recovery preserves the selected boundary (link=%s)',async linked=>{
  const victim=sentinel();mkdirSync(checkout(),{recursive:true});writeFileSync(join(checkout(),'kept.md'),'LOCAL-PRECIOUS');
  if(linked)symlinkSync(victim,join(checkout(),'link'));
@@ -492,6 +540,37 @@ it.each(['walk','clone'] as const)('sync filesystem errors at %s never reach eit
  )).join('\n');
  expect(diagnosticText).not.toContain(env.root);
  expect(diagnosticText).not.toContain('checkout-fixture-org/fixture/d');
+});
+
+it('a sync that fails on a checkout filesystem error reports it once, as checkout I/O', async () => {
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ publishFixture(seed=>{mkdirSync(join(seed,'d'));writeFileSync(join(seed,'d','x.md'),'---\nname: x\n---\nordinary');});
+ const real=checkoutIO.readdirSync;let injected=false;
+ vi.spyOn(checkoutIO,'readdirSync').mockImplementation((...args:Parameters<typeof checkoutIO.readdirSync>)=>{
+  if(String(args[0])===join(checkout(),'d')){injected=true;throw Object.assign(new Error('EACCES scandir '+String(args[0])),{code:'EACCES',syscall:'scandir'});}
+  return real(...args);
+ });
+ const result=await syncGraphFromGithub(await memory());
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"')||String(call[0]).includes('Failed to sync'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE',providerCode:'EACCES'});
+ expect(reports[0][0]).toBe('Failed to sync memory '+memoryId+': checkout IO failed'); // the line names the memory by id, never by its user-chosen name
+});
+
+it('a socket failure raised inside a sync logs bounded fields as a sync failure, never the socket path', async () => {
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('connect ENOENT /var/run/postgresql/.s.PGSQL.5432'),{code:'ENOENT',syscall:'connect',address:'/var/run/postgresql/.s.PGSQL.5432'}));
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toBe('Git operation failed');
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/var/run');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'sync',class:'SYNC_FAILED',providerCode:'ENOENT'}); // the whole sync, not a tree write
+ expect(reports[0][0]).toBe('Failed to sync memory '+memoryId+': operation failed');
 });
 
 it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{
@@ -692,3 +771,65 @@ it.each(['incremental', 'bulk'] as const)('%s still removes an ordinary obsolete
   expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n')).not.toContain('a/README.md');
   expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
 });
+
+/**
+ * The sync entry point, not the helper alone: an organization directory that is a link, and a checkout whose directory or
+ * parent became a link after it was cloned, are refused; nothing is written through the link and nothing is imported.
+ */
+/** Every entry under `dir` with its type and size, recursively and in a stable order: "nothing was written" means two of these are equal. */
+function treeOf(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (current: string, prefix: string) => {
+    for (const name of readdirSync(current).sort()) {
+      const path = join(current, name), stat = lstatSync(path);
+      out.push(`${prefix}${name} ${stat.isSymbolicLink() ? `link>${readlinkSync(path)}` : stat.isDirectory() ? 'dir' : `file:${stat.size}`}`);
+      if (stat.isDirectory()) walk(path, `${prefix}${name}/`);
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+it.each(['organization directory, first clone', 'organization directory over an existing checkout', 'checkout directory over an existing checkout'] as const)(
+  'sync refuses a linked %s', async kind => {
+    const outside = mkdtempSync(join(tmpdir(), 'hadron-sync-link-'));
+    const org = join(env.root, 'checkout-fixture-org');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      publishFixture(seed => writeFileSync(join(seed, 'first.md'), '---\nname: First\n---\nfirst'));
+      let tip = '';
+      let linkedCheckout = '';     // the real checkout directory, reached through the link
+      if (kind !== 'organization directory, first clone') {
+        expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+        expect(await db.node.findFirst({ where: { memoryId, loc: 'first' } })).toMatchObject({ content: 'first' });
+        tip = git(checkout(), 'rev-parse', 'HEAD');
+        if (kind === 'organization directory over an existing checkout') {
+          renameSync(org, join(outside, 'moved-org'));
+          symlinkSync(join(outside, 'moved-org'), org);
+          linkedCheckout = join(outside, 'moved-org', 'fixture');
+        } else {
+          renameSync(checkout(), join(outside, 'moved-checkout'));
+          symlinkSync(join(outside, 'moved-checkout'), checkout());
+          linkedCheckout = join(outside, 'moved-checkout');
+        }
+        publishFixture(seed => writeFileSync(join(seed, 'second.md'), '---\nname: Second\n---\nsecond'));
+        await db.node.deleteMany({ where: { memoryId } });
+      } else {
+        symlinkSync(outside, org);
+      }
+      logged.mockClear();
+      const before = treeOf(outside);
+      const result = await syncGraphFromGithub(await memory());
+      // The stored text of a refusal is fixed, so the failure's identity is read from what the sync logs: the typed refusal.
+      expect(result.error).toBeDefined();
+      expect(logged.mock.calls.some(call => call.some(arg => arg instanceof UnsafeCheckoutPathError))).toBe(true);
+      // Everything under the link target is exactly as it was: no entry, no size, nothing in the repository's own directory.
+      expect(treeOf(outside)).toEqual(before);
+      if (tip) {
+        expect(git(linkedCheckout, 'rev-parse', 'HEAD')).toBe(tip);
+        expect(existsSync(join(linkedCheckout, 'second.md'))).toBe(false);
+      }
+      expect(await db.node.count({ where: { memoryId } })).toBe(0);
+    } finally { logged.mockRestore(); rmSync(outside, { recursive: true, force: true }); }
+  },
+);

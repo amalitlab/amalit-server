@@ -99,7 +99,7 @@ async function readableRequest(ctx: Context, id: string): Promise<(SigningReques
 export function maySignInMemory(db: PrismaClient) {
   return async (userId: string, memoryId: string): Promise<boolean> => {
     try {
-      await requireMemoryWriteAccess({ workerCredential: null, db, userId, roles: [] } as Context, memoryId);
+      await requireMemoryWriteAccess({ workerCredential: null, db, userId, roles: [] } satisfies Context, memoryId);
       return true;
     } catch {
       return false;

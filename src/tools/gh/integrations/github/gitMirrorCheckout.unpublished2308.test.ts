@@ -329,4 +329,16 @@ describe('the token URL is restored on every new exit path (#2308 §10 P3-1)', (
     expect(originUrl()).toBe(SOURCE);
     noLeak();
   });
+
+  it('a verify that raises a read error fails the row once, with one diagnostic and no path', async () => {
+    await setup();
+    const outcome = await withMirrorCheckout({
+      memoryId, commitSubject: 'mirror write', logPrefix: '[t]',
+      verify: () => { throw Object.assign(new Error('EACCES open /private/path'), { code: 'EACCES', syscall: 'open' }); },
+    }, ({ localPath }) => { writeFileSync(join(localPath, 'a.txt'), 'one'); });
+    expect(outcome).toBe('failed');
+    const lines = errors.filter(line => line.includes('Commit/push failed'));
+    expect(lines).toHaveLength(1);
+    expect(errors.join('\n')).not.toContain('/private/path');
+  });
 });

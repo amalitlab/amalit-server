@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LAST_HAND_SET_MINOR as TS_LAST, NOTES_README_NAME_FOR_TEST } from './serverVersionTestSupport.js';
-import { evaluate, checkBetween, commitsOf, run, gitIn, NOTES_DIR, VERSION_FILE, LAST_HAND_SET_MINOR, NOTE_FILE, versionForCount } from './check-server-version-claim.mjs';
+import { evaluate, checkBetween, commitsOf, run, gitIn, stripComments, fileAt, VERSION_IN_TEXT, NOTES_DIR, VERSION_FILE, LAST_HAND_SET_MINOR, NOTE_FILE, versionForCount } from './check-server-version-claim.mjs';
 import { mapFromLog, mappingAt, NOTES_DIR as MAP_DIR, LAST_HAND_SET_MINOR as MAP_LAST } from './server-version-map.mjs';
 
 const scratch: string[] = [];
@@ -124,6 +124,25 @@ describe('evaluate (the rules, with no I/O)', () => {
     expect(ev(['44.md', '45.md', '46.md'], 44).ok).toBe(false);
     expect(ev(['999.md'], null).ok).toBe(true); // a merge group keeps the other rules only
   });
+  it('a `//` line holding `/*` does not open a block comment that swallows the declaration (#8593)', () => {
+    const file = "// the notes live in src/*/version-notes\n" + DERIVED + "/** a later block comment */\nexport const OTHER = 1;\n";
+    expect(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: file }).ok).toBe(true);
+    // The same file under the old two-pass strip (block comments first) loses the declaration: the test is red on that order.
+    const twoPass = file.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(twoPass).not.toContain('loadServerVersion();');
+  });
+  it('stripComments reads once, in order: a quote in a comment opens no string, `//` in a string stays, a trailing comment goes (#8593)', () => {
+    expect(stripComments("// it's\nconst a = 1;\n")).toBe('\nconst a = 1;\n');
+    expect(stripComments("const u = 'http://x//y'; // c\n")).toBe("const u = 'http://x//y';\n");
+    expect(stripComments('const t = `a /* b */ c`;\n')).toBe('const t = `a /* b */ c`;\n');
+    expect(stripComments('a /* x\ny */ b\nc')).toBe('a\n b\nc');
+    expect(stripComments('x /* never closed\nexport const H = 1;')).toBe('x\n');
+    expect(stripComments(null)).toBe('');
+    expect(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: DERIVED.replace('loadServerVersion();', 'loadServerVersion(); // the one line') }).ok).toBe(true);
+  });
+  it('the version pattern the notes test reads with is the check\'s own (#8593)', () => {
+    expect([...'0.143.0 v0.144.0 10.145.0 0.146.0.1'.matchAll(VERSION_IN_TEXT)].map((m) => m[0])).toEqual(['0.143.0', 'v0.144.0']);
+  });
   it('a quoted declaration in a comment is not a literal', () => ok(evaluate({ base: ['1.md'], head: ['1.md'], headVersionFile: `// export const HADRON_SERVER_VERSION = '0.1.0'\n${DERIVED}` })));
   it('an added note that states a version above 0.142.0 fails; an old one may be cited', () => {
     const bad = evaluate({ base: ['1.md'], head: ['1.md', '2.md'], headVersionFile: DERIVED, addedNoteTexts: { '2.md': 'This is 0.143.0.' } });
@@ -201,6 +220,37 @@ describe('the check on real git history', () => {
     const ev = (n: number) => run({ env: { GITHUB_EVENT_NAME: 'pull_request' }, payload: { pull_request: { number: n, base: { sha: base }, head: { sha: head } } }, git: r.gitFn });
     expect(ev(101).ok).toBe(true);
     expect(ev(7).ok).toBe(false);
+  });
+  it('a base whose version file holds a hand-set number above the derived one fails, through real git (#8593)', () => {
+    const r = repo();
+    r.put(VERSION_FILE, "export const HADRON_SERVER_VERSION = '0.150.0';\n");
+    const base = r.commit('hand-set base');
+    r.put(VERSION_FILE, DERIVED);
+    r.put(`${NOTES_DIR}/101.md`, 'x');
+    const head = r.commit('derived head');
+    const res = checkBetween(r.gitFn, base, head);
+    expect(res.ok).toBe(false);
+    expect(res.lines.join('\n')).toMatch(/sets 0\.150\.0 by hand/);
+  });
+  it('fileAt: an absent path is null, a present one is its text, any other git failure throws (#8593)', () => {
+    const r = repo();
+    const sha = r.git('rev-parse', 'HEAD');
+    expect(fileAt(r.gitFn, sha, 'no/such/file.ts')).toBeNull();
+    expect(fileAt(r.gitFn, sha, VERSION_FILE)).toBe(DERIVED);
+    expect(() => fileAt(r.gitFn, 'deadbeef', VERSION_FILE)).toThrow();
+  });
+  it('a base version file git cannot read is not "no hand-set number": the check fails and says it cannot read (#8593)', () => {
+    const r = repo();
+    const base = r.git('rev-parse', 'HEAD');
+    r.put(`${NOTES_DIR}/101.md`, 'x');
+    const head = r.commit('n');
+    const flaky = (args: string[]) => {
+      if (args[0] === 'ls-tree' && args.includes('--') && args.includes(VERSION_FILE) && args.includes(base)) throw new Error('fatal: unable to read tree');
+      return r.gitFn(args);
+    };
+    const res = run({ env: { GITHUB_EVENT_NAME: 'merge_group' }, payload: { merge_group: { base_sha: base, head_sha: head } }, git: flaky });
+    expect(res.ok).toBe(false);
+    expect(res.lines.join('\n')).toMatch(/cannot read the repository/);
   });
   it('an unreadable commit does not pass (never a pass it did not earn)', () => {
     const r = repo();
