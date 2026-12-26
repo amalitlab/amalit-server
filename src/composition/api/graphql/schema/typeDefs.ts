@@ -7759,6 +7759,26 @@ const restTypeDefs = `#graphql
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
 
     """
+    #8600: effectiveAccess for up to 200 resources at once, for one subject: one entry per
+    resource, in the order asked (a repeated resource is answered at each of its places).
+    Each entry equals the effectiveAccess answer for that resource, with its refusals placed
+    so a list can carry them:
+
+    - an absent resource and one the caller may not open: that entry is null, the same null
+      for both, so the list never reveals that a resource exists (the single form's NOT_FOUND;
+      hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03);
+    - a refusal about the caller (the impersonation scope, or a cross-subject audit the caller
+      is not privileged for): the whole call is FORBIDDEN, one error whichever resources caused it;
+    - an unknown subject: the whole call is NOT_FOUND with extensions.subject 'user';
+    - more than 200 resources: BAD_USER_INPUT before any work, never a shorter list
+      (hrn:node:hadronmemory.com:specs:cor:api:040:02, hrn:node:hadronmemory.com:specs:cor:api:120:04).
+
+    The gates are the single form's, asked per resource; only lookups that depend on the
+    caller or the subject alone are shared, so a long list costs far less than as many calls.
+    """
+    effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
+
+    """
     Cross-entity global search across organizations, memories, nodes, agents,
     apps, AiServiceConfigs, and users — one ranked, flat list of hits.
 
@@ -11768,7 +11788,7 @@ const restTypeDefs = `#graphql
     # A user-owned App has no anonymous chats: a start there with no userId,
     # session user or signed-in user is refused BAD_USER_INPUT and writes nothing.
     # A start that finds no memory to keep the chat in is refused BAD_USER_INPUT.
-    startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
+    startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it. A non-null value from an App key (no person signed in) is refused BAD_USER_INPUT before the id is looked at, whatever it is, as on sendChatMessage: a person in the chat stores the choice." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
     """
     Process a user message (saves message, builds context, returns next prompt).
     #3501: CHAT_STATE_INVALID refuses unusable conversational state before the turn writes or builds a model prompt.
@@ -12707,7 +12727,9 @@ const restTypeDefs = `#graphql
     Empty normally ended and released stints are repairable; persisted
     attribution, including tombstones/history, refuses WORKER_IN_USE. A reference census that does not
     finish within its bound (#4809) refuses WORKER_CENSUS_INCOMPLETE: nothing is deleted, no reference was
-    found, retry or retire.
+    found, retry or retire. The delete runs SERIALIZABLE: when a concurrent change aborts it (#8655) it refuses
+    WORKER_CHANGED_CONCURRENTLY with extensions.retryable true: nothing was deleted, the cause is not named, and a retry
+    re-judges everything, so it may succeed or be refused (WORKER_IN_USE, FORBIDDEN). It is never a reason to retire.
     The requester must explicitly verify no signed commit, trailer, PR,
     comment, review or published artifact attributes work to this Worker.
     Database counts cannot prove external absence: known or uncertain

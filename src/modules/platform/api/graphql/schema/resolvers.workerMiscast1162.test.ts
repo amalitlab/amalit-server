@@ -231,8 +231,11 @@ describe('#1162 never-referenced repair', () => {
       } });
     } finally { release(); }
     await holder;
-    expect(await deletion).toBe('WORKER_IN_USE');
+    // #8655: the first reference committed under the door's snapshot aborts it (40001): a retryable abort, not yet a census answer.
+    expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
     expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+    // The retry re-runs the census and finds the reference.
+    await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
   it('refuses a REPEATABLE READ first reference after its snapshot Worker is deleted', async () => {
@@ -319,8 +322,10 @@ describe('#1162 never-referenced repair', () => {
         }
       } finally { release(); }
       await holder;
-      expect(await deletion).toBe('WORKER_IN_USE');
+      // #8655: aborted by the reference committed under its snapshot (a retryable abort); the retry's census finds it.
+      expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
       expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+      await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
     });
   }
 

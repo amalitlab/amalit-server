@@ -332,6 +332,7 @@ const READ_DOORS: Door[] = [
   g('nodeAuthoringCheck', 'query($r: String) { nodeAuthoringCheck(input: { ref: $r }) { state code } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.includes('"nodeAuthoringCheck":{"state"') }),
   g('nodeEdgeRemovals', 'query($r: ID!) { nodeEdgeRemovals(nodeRef: $r) { id edgeName targetId } }', (t) => ({ r: node(t) })),
+  g('nodeEdgeRemovalsPage', 'query($r: ID!) { nodeEdgeRemovalsPage(nodeRef: $r) { items { id edgeName targetId } } }', (t) => ({ r: node(t) })),
   g('specBacklinksPage', 'query($r: ID!) { specBacklinksPage(memoryRef: $r, loc: "diary:one") { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   g('specUnresolvedReferencesPage', 'query($r: ID!) { specUnresolvedReferencesPage(memoryRef: $r) { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
