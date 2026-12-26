@@ -32,6 +32,7 @@ const OWN_NAMES: Record<string, string> = {
   'scripts/restore-db-from-remote.sh': 'a hand-run script that restores a dump into a local database of its own',
   'scripts/dev-from-prod-snapshot.sh': 'a hand-run script that builds a dev database from a snapshot',
   'scripts/db/serve-role-lane.sh': 'the serve-role-smoke CI lane, on the CI cluster with its own admin URL, not run by the suite',
+  'scripts/ci/local-postgres.sh': "a CI step on a private repository's runner: creates the empty database a job's Postgres service would have (POSTGRES_DB), before the suite runs; not run by the suite",
 };
 
 /** Every source file the suite or the repository's scripts can run (BLIND F3 on #8218: .cjs/.cts/.js and shell too). */
@@ -493,7 +494,7 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(15);
+    expect(ROLE_SKIPS).toHaveLength(16); // #8569 added the per-database horizon serve-role pin
   });
 
   // #8238 item 9: a file in the list skips under the train's role, so it must run unskipped somewhere. The lane is hosted

@@ -1,6 +1,7 @@
 import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
+import { coreNeeds } from '../../../needs.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
@@ -12,7 +13,8 @@ import { isUndeletableSystemMemory, undeletableSystemMemoryError } from './resol
  * resolver and by the #5394 hand-run deletion script (`scripts/db/delete-no-app-chat-memories-5394.ts`), so the script deletes through
  * exactly the resolver's path and takes exactly what it takes, nothing more:
  *   - the memory row's `deleted_at` (a soft delete; a re-delete changes nothing, FR-014 idempotency);
- *   - the memory's live assets' `deleted_at`, at the same instant (#5124), so the asset janitor purges their bytes after its window.
+ *   - the memory's live assets' `deleted_at`, at the same instant (#5124), so the asset janitor purges their bytes after its window;
+ *   - the links modules above keep to it, removed through `core`'s slot `afterMemorySoftDeleted` (#8736: `platform`'s Agent-memory links).
  * It refuses, writing nothing, while the memory hosts a live Channel (`MEMORY_HOSTS_CHANNEL`, spec 049 §8.5) or holds a
  * question (`assertMemoryMayBeRemoved`). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
  * they stay behind the tombstoned memory, as for every deleteMemory.
@@ -74,6 +76,10 @@ export async function deleteMemoryInTx(
     data: { deletedAt },
   });
   // #5124: the memory's files go with it, at the same instant, so the janitor reclaims them. A re-delete touches nothing.
-  if (count === 1) await softDeleteMemoryAssets(tx, memoryId, deletedAt);
+  if (count === 1) {
+    await softDeleteMemoryAssets(tx, memoryId, deletedAt);
+    // #8736 (ruling QAFI = b): the Agents' links to the memory go with it, in this transaction, so none dangles.
+    await coreNeeds.use('afterMemorySoftDeleted')(tx, { memoryId });
+  }
   return count === 1;
 }

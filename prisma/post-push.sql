@@ -540,6 +540,11 @@ CREATE INDEX IF NOT EXISTS app_runs_organization_id_duration_ms_idx ON app_runs 
 CREATE INDEX IF NOT EXISTS nodes_memory_parent_loc_idx
   ON nodes (memory_id, (regexp_replace(loc, '(^|:)[^:]*$', '')));
 
+-- #8826: a Channel under a write's loc (protectedLocsCovering, src/modules/core/lib/protectedLoc.ts). Mirrors
+-- prisma/migrations/20261226120000_channels_memory_loc_prefix_idx (keep in lockstep). text_pattern_ops serves the
+-- `loc LIKE '<loc>:%'` arm under any collation; a plain btree on loc does not under en_US.UTF-8.
+CREATE INDEX IF NOT EXISTS channels_memory_loc_prefix_idx ON channels (memory_id, loc text_pattern_ops);
+
 -- #3456: loc-segment skip-scan (memoryLocSegments). Mirrors prisma/migrations/20261106030000_nodes_segment_key_index
 -- (keep in lockstep). The expression is SEGMENT_KEY_SQL in src/lib/memoryLocSegments.ts.
 CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_idx

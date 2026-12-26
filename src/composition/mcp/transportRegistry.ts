@@ -31,7 +31,7 @@ import { mcpLog } from './mcp-log.js';
 import { CAP_RETRY_AFTER_SECONDS, SWEEP_INTERVAL_MS, idleTtlMs, maxSessionsPerPrincipal, mcpPrincipalKey, releaseOnceOnResponseEnd } from './transportBounds.js';
 import { admitInFlight, batchCanNeverBeAdmitted, BATCH_TOO_LARGE_MESSAGE, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_BATCH_TOO_LARGE_CODE, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
-import { selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
+import { selectionClientKey, loadMcpSessionState, rejudgeAppFocus, appFocusHoldsNow, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { runJobPass } from '../../shared/lib/telemetry/jobLine.js';
@@ -120,6 +120,12 @@ type ActiveMcpTransport = {
   streams: Set<Response>;
   /** #2261: arrival or completion time of the latest request (epoch ms). */
   lastActivityAt: number;
+  /**
+   * hadron-internal#275: the App and organization the credential itself carried when the connection opened, before any
+   * selection or default was applied. `rejudgeAppFocus` never drops these; anything else in `auth.appId` is a choice
+   * judged again on every call.
+   */
+  credential: { appId?: string; organizationId?: string };
 };
 
 const transports = new Map<string, ActiveMcpTransport>();
@@ -774,6 +780,17 @@ async function handleKnownMcpSession(
     // above. A demotion between those reads must win before tool dispatch.
     active.auth.roles = presented.roles ?? [];
     active.auth.limiterIdentity = presented.limiterIdentity;
+    // hadron-internal#275: the App in focus is judged again, under the same lock, before this call runs (see
+    // rejudgeAppFocus). A store that cannot answer fails the call closed, as the role refresh above does.
+    try {
+      await rejudgeConnectionAppFocus(sessionId, active);
+    } catch (error) {
+      mcpLog('error', 'mcp_app_focus_rejudge_failed', {
+        mcpSessionId: sessionId, userId: active.auth.userId, error: error instanceof Error ? error.name : typeof error,
+      });
+      res.status(503).json({ error: 'Authentication temporarily unavailable' });
+      return;
+    }
     // #2123: every principal's session-sensitive consumers receive THIS
     // request's binding result, under the same credential/request lock through
     // dispatch. Keep initialization refusal and retained actor state intact.
@@ -786,6 +803,27 @@ async function handleKnownMcpSession(
     await active.transport.handleRequest(req, res, req.body);
   } finally {
     releaseRequest();
+  }
+}
+
+/**
+ * hadron-internal#275: before a call runs on an open connection, the person's App in focus is judged as they are now,
+ * both where the tools read it (`auth.appId`, `rejudgeAppFocus`) and in the copy the connection keeps to put it back
+ * on an App-scoped call (`activeAppByMcpSession`, `restoreSelectedApp` in server.ts). A copy that no longer holds is
+ * forgotten. Costs one App read and one participation check per call while a person holds an App in focus, and one
+ * more when the kept copy names another App. A removal that commits after this point and before the tool's own read
+ * is seen by the next call.
+ */
+async function rejudgeConnectionAppFocus(sessionId: string, active: ActiveMcpTransport): Promise<void> {
+  if (await rejudgeAppFocus(db, active.auth, active.credential)) {
+    mcpLog('info', 'mcp_app_focus_dropped', { mcpSessionId: sessionId, userId: active.auth.userId });
+  }
+  const kept = activeAppByMcpSession.get(sessionId);
+  if (!kept || !active.auth.userId || kept.appId === active.credential.appId) return;
+  if (kept.appId === active.auth.appId) return; // judged just above, and held
+  if (!(await appFocusHoldsNow(db, active.auth, kept.appId))) {
+    activeAppByMcpSession.delete(sessionId);
+    mcpLog('info', 'mcp_app_focus_dropped', { mcpSessionId: sessionId, userId: active.auth.userId, kept: true });
   }
 }
 
@@ -1043,6 +1081,7 @@ async function openOrRejectMcpSession(
   // client that will not mention it, so the tools need to be able to say so.
   const isReconnect = isLikelyReconnect(sessionId);
 
+  const credential = { appId: auth.appId, organizationId: auth.organizationId };
   let prepared: Awaited<ReturnType<typeof prepareMcpPrincipal>>;
   try {
     prepared = await prepareMcpPrincipal(req, auth, { isReconnect });
@@ -1089,7 +1128,7 @@ async function openOrRejectMcpSession(
     // ended while this handler was suspended, the reservation is already cancelled and its slot freed: do not
     // register, or a burst of aborted initializes would exceed the cap (#2261 review, Dara/Colin P2).
     if (reservation.convert()) {
-      transports.set(sid, { transport, auth, requestTail: Promise.resolve(), principalKey, inFlight: 0, streams: new Set(), lastActivityAt: Date.now() });
+      transports.set(sid, { transport, auth, requestTail: Promise.resolve(), principalKey, inFlight: 0, streams: new Set(), lastActivityAt: Date.now(), credential });
     } else {
       unregisterMcpTransport(sid, transport);
       await transport.close().catch(() => undefined);

@@ -4,6 +4,7 @@
 // boundary adapters (fake git/incus/node on PATH) — the runner2619 pattern; no stack or container.
 import { test, expect, vi } from 'vitest';
 import { boundedSpawnSync } from './boundedRun.mjs';
+import { isAlive } from './procAlive.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -349,12 +350,7 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
 // #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
 // ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
 // pipes, would hold the shard until the CI watchdog's 40 minutes.
-// A killed child is a zombie until its parent reaps it, and a container may have no reaping init: a zombie is dead. Linux only (/proc), like the CI that runs this file.
 // The fixture's `hang` mode is the git shim ignoring TERM/HUP and sleeping 60 s as a grandchild (see the shim above).
-const alive = (pid) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
-};
 test('a hung child that ignores TERM fails its run at the cap and leaves no process behind', () => {
   const f = fixture('hang');
   try {
@@ -366,8 +362,8 @@ test('a hung child that ignores TERM fails its run at the cap and leaves no proc
     expect(r.status).not.toBe(0);
     // Both the shim shell and its grandchild sleep must be gone.
     const pids = ['hang.pid', 'hang.sleep.pid'].map((n) => Number(readFileSync(join(f.dir, n), 'utf8')));
-    for (let i = 0; i < 20 && pids.some(alive); i++) boundedSpawnSync('/bin/sleep', ['0.1']);
-    expect(pids.map(alive)).toEqual([false, false]);
+    for (let i = 0; i < 20 && pids.some(isAlive); i++) boundedSpawnSync('/bin/sleep', ['0.1']);
+    expect(pids.map(isAlive)).toEqual([false, false]);
   } finally {
     f.clean();
   }

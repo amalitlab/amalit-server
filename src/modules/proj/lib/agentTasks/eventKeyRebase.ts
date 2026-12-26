@@ -4,7 +4,7 @@
  *
  * `tx_id` is the writing transaction's id (#4084). It is cluster-local: a logical dump restored into a cluster whose
  * xid counter is lower keeps the source's ids, and the changed-since read (`agentTaskExternalIdChanges`, which serves
- * only `tx_id < pg_snapshot_xmin`) hides those rows until the new cluster catches up. Rows whose key is at or above the
+ * only `tx_id` below the horizon, `thisDatabaseEventHorizon`) hides those rows until the new cluster catches up. Rows whose key is at or above the
  * new cluster's `xmax` ("H" rows) can never have been written here; rows below it ("L") can.
  *
  * The rebase (contract section A of hadron-server#4111) maps every nonzero key onto `3..K+2` so that, in every App, the

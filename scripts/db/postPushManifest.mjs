@@ -19,6 +19,8 @@ export const DIFF_WHITELIST_KINDS = [
   'not-null-invariant',
   'foreign-key-constraint',
   'unique-index',
+  // #8826: a btree with an operator class (text_pattern_ops), which schema.prisma cannot express.
+  'opclass-index',
 ];
 
 /**

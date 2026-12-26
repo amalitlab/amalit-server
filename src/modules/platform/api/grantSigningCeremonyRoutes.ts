@@ -34,6 +34,7 @@ import {
 } from '../lib/signing/grantCeremony.js';
 import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
 import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { bindRequestId } from '../../../shared/lib/requestContext.js';
 
 const PATH = GRANT_SIGNING_CEREMONY_PATH;
 const COOKIE = 'amalit_grant_signing';
@@ -96,8 +97,9 @@ function setTitle(t){$('title').textContent=t;document.title=t;}
 const home=msg.parentNode;
 const stamp=(d)=>d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function finish(title,text){home.appendChild(msg);view.replaceChildren();start.hidden=true;view.hidden=false;view.appendChild(el('p',text));setTitle(title);say('');focusTitle();}
-function ended(state){const w={COMPLETED:'This grant was already signed.',DECLINED:'This request was declined.',EXPIRED:'This request, or the grant itself, has expired.',STALE:'The grant changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
- finish('This request has ended',(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
+const reasonOf=(r)=>typeof r==='string'&&r!==''?r:null;
+function ended(state,reason){const w={COMPLETED:'This grant was already signed.',DECLINED:'This request was declined.',EXPIRED:'This request, or the grant itself, has expired.',STALE:'The grant changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
+ const why=reasonOf(reason);finish('This request has ended',why!==null?why:(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
 function row(dl,k,v){dl.appendChild(el('dt',k));dl.appendChild(el('dd',v));}
 function render(out){
  view.replaceChildren();start.hidden=true;view.hidden=false;setTitle('Review and sign a grant');
@@ -121,7 +123,7 @@ function render(out){
  meta.appendChild(el('p','Signing makes this grant active, and makes you its issuer.'));
  view.appendChild(meta);
  const actions=el('div');const bar=el('div',undefined,'bar');const stat=el('div');
- if(!out.canSign){actions.appendChild(el('p','You cannot sign this grant.'));view.appendChild(actions);focusTitle();say('');return;}
+ if(!out.canSign){actions.appendChild(el('p','You cannot sign this grant.'));const why=reasonOf(v.unsignableReason);if(why!==null)actions.appendChild(el('p',why,'reason'));view.appendChild(actions);focusTitle();say('');return;}
  const sign=el('button','Sign with passkey');sign.type='button';
  const dec=el('button','Decline');dec.type='button';
  let busy=false;const lock=(b)=>{busy=b;sign.disabled=b;dec.disabled=b;};
@@ -176,7 +178,7 @@ go.addEventListener('click',async()=>{
   const r=await post('proof',assertion(cred,opt.ceremonyId));
   if(!r.ok)throw new Error('refused');
   const out=await r.json();
-  if(out.outcome==='ended')ended(out.state);else render(out);
+  if(out.outcome==='ended')ended(out.state,out.unsignableReason);else render(out);
  }catch(e){say('That did not work. You may not be able to sign this grant, or the request may no longer be available. Try again.');go.disabled=false;go.focus();}
 });
 })();`;
@@ -210,7 +212,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     res.set(PAGE_HEADERS).type('html').status(200).send(SHELL);
   });
 
-  app.post(`${PATH}/:id/proof/challenge`, limiter, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/proof/challenge`, limiter, bindRequestId, async (req: Request, res: Response) => {
     try {
       const requestId = requestIdOf(req.params.id);
       if (!originAllowed(req) || !requestId) return void refuse(res);
@@ -222,7 +224,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     } catch (e) { refuseAndLog(res, 'proof/challenge', e); }
   });
 
-  app.post(`${PATH}/:id/proof`, limiter, perRequest, body, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/proof`, limiter, perRequest, body, bindRequestId, async (req: Request, res: Response) => {
     try {
       const parsed = parseAssertion(req);
       if (!parsed) return void refuse(res);
@@ -233,7 +235,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     } catch (e) { refuseAndLog(res, 'proof', e); }
   });
 
-  app.post(`${PATH}/:id/challenge`, limiter, perRequest, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/challenge`, limiter, perRequest, bindRequestId, async (req: Request, res: Response) => {
     try {
       const requestId = requestIdOf(req.params.id);
       const nonce = cookieValue(req);
@@ -297,6 +299,10 @@ export function ceremonyFailureClass(e: unknown): string | null {
  * The catch of the three logging routes: one warning line through the server logger (fixed route name and class, see
  * ceremonyFailureClass), then the uniform 403. #8406 item 2: writing the line is wrapped, so a logger that throws never
  * changes the answer; the 403 is sent exactly as before. The response itself is never logged.
+ *
+ * #8627: these three routes mount `bindRequestId`, so the logger puts the server-minted `requestId` (the response's
+ * `X-Request-Id`) on the line. It is the last middleware before the handler, after the body parser (the pattern
+ * `requestContext.ts` gives: a parser resumes on stream events, which can drop the async context).
  */
 function refuseAndLog(res: Response, route: LoggingRoute, e: unknown): void {
   try {

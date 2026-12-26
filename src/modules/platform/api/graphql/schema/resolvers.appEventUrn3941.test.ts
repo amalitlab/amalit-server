@@ -18,8 +18,8 @@ import { testRunAgentId } from '../../../test/runAgent.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
-// The oldest-first agentTeamEvents read serves only rows below the cluster-wide snapshot xmin (#4098), so another
-// transaction open anywhere on the instance can briefly hide a fresh fixture; wait for the horizon before each read.
+// The oldest-first agentTeamEvents read serves only rows below the horizon (#4098; this database's since #8569), so
+// another open transaction can briefly hide a fresh fixture; each read is the checked read (settledTeamEventQueries).
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;

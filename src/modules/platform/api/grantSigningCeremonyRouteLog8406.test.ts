@@ -193,26 +193,28 @@ describe('#8474: each logging route writes its line for an outage-class failure,
   }
 
   for (const { route, body, cookie } of LOGGING_ROUTES) {
-    it(`${route}: the line's requestId, if it has one, is the one the server minted, never a caller's header or the :id param`, async () => {
+    it(`${route}: the line's requestId is the one the server minted for this request, never a caller's header or the :id param (#8627)`, async () => {
       failDatabaseWith(() => new DriverDown('connection refused'));
       const callerId = 'CALLER_REQUEST_ID_8474';
-      const res = await fetch(`${base}/grant-signing/${REQUEST_ID}/${route}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-request-id': callerId, ...(cookie ? { cookie } : {}) },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(5000),
-      });
-      expect(res.status).toBe(403);
-      await res.arrayBuffer();
-      const line = logged.find((l) => l.event === LINE);
-      expect(line, 'the failure line was written').toBeDefined();
-      // A leak guard only: it passes with no requestId (today's behaviour) and with the minted one, never with a caller's.
-      // The server mints one UUID per request and returns it as X-Request-Id. Today these routes do not enter the request
-      // context (bindRequestId is mounted on /mcp only), so the line carries no requestId; if a later change binds it, the line
-      // may carry exactly the minted one and nothing a caller sent.
-      expect([undefined, res.headers.get('x-request-id')]).toContain(line!.requestId);
-      expect(res.headers.get('x-request-id')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-      expect(res.headers.get('x-request-id')).not.toBe(callerId);
+      const ids: string[] = [];
+      for (let i = 0; i < 2; i += 1) {
+        const res = await fetch(`${base}/grant-signing/${REQUEST_ID}/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN, 'x-request-id': callerId, ...(cookie ? { cookie } : {}) },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(5000),
+        });
+        expect(res.status).toBe(403);
+        expect(await res.text()).toBe(FORBIDDEN);
+        ids.push(res.headers.get('x-request-id')!);
+      }
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      expect(ids[0]).not.toBe(ids[1]);
+      const written = logged.filter((l) => l.event === LINE);
+      expect(written.map((l) => l.requestId)).toEqual(ids);
+      // Binding the context adds the id and nothing else.
+      const allowed = new Set(['time', 'level', 'service', 'release', 'requestId', 'msg', 'event', 'route', 'errorClass']);
+      expect(written.flatMap((l) => Object.keys(l).filter((k) => !allowed.has(k)))).toEqual([]);
       expect(JSON.stringify([logged, consoleCalls])).not.toContain(callerId);
       expect(JSON.stringify([logged, consoleCalls])).not.toContain(REQUEST_ID);
     });

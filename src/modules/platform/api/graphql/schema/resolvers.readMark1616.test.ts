@@ -414,6 +414,28 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(await stored()).toBe(0);
     });
 
+    it('an unfiltered limit 0 pinned read says NO_LIMIT and moves nothing (the window rule, not the filter)', async () => {
+      const s = await ownSession();
+      await seed(3);
+      expect(mark(await pinned(s, { sinceSeq: 0, limit: 0 }))).toMatchObject({ moved: false, reason: 'NO_LIMIT', readPosition: 0 });
+      expect(await stored()).toBe(0);
+    });
+
+    it('a filtered pinned read by a lapsed own session resumes it, as an unfiltered one does, and moves no position', async () => {
+      const s = await ownSession();
+      await seed(3);
+      await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: manager.id, heldAt: new Date() } });
+      const sessionRow = () => db.session.findUniqueOrThrow({ where: { id: s.id }, select: { startedAt: true, updatedAt: true } });
+      const { startedAt, updatedAt } = await sessionRow();
+      vi.useFakeTimers({ toFake: ['Date'] }); // nobody drove the session for 30 hours: lapsed, resumable by its own read
+      try {
+        vi.setSystemTime(new Date(startedAt.getTime() + 30 * 3_600_000));
+        expect(mark(await pinned(s, { sinceSeq: 0, limit: 20, untagged: true }))).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0 });
+      } finally { vi.useRealTimers(); }
+      expect((await sessionRow()).updatedAt!.getTime()).toBeGreaterThan(updatedAt!.getTime());
+      expect(await stored()).toBe(0);
+    });
+
     it('a reply window is FILTERED and moves nothing', async () => {
       const s = await ownSession();
       await seed(3);
@@ -439,7 +461,8 @@ describe('#1616 a chat read reports its own read mark', () => {
       expect(await stored()).toBe(0);
     });
 
-    it.each([['teamHeadRef', { teamHeadRef: 'x' }], ['teamHeadRefs', { teamHeadRefs: ['x'] }]])('a %s window on the pinned path is FILTERED and moves nothing', async (_n, extra) => {
+    const teamHeadFilters: Array<[string, Partial<Parameters<typeof reportOwnChannelRead>[1]>]> = [['teamHeadRef', { teamHeadRef: 'x' }], ['teamHeadRefs', { teamHeadRefs: ['x'] }]];
+    it.each(teamHeadFilters)('a %s window on the pinned path is FILTERED and moves nothing', async (_n, extra) => {
       const s = await ownSession();
       await seed(3);
       const args: Parameters<typeof reportOwnChannelRead>[1] = { channelId: channel.id, capturedHead: 3, sinceSeq: 0, expectedIncarnation: 1, page: { items: [{ seq: 1 }], total: 1 }, ...extra };
@@ -471,9 +494,12 @@ describe('#1616 a chat read reports its own read mark', () => {
     it('a filtered own-mentions pinned read also counts as a check, and moves no position', async () => {
       const s = await ownSession();
       await seed(3);
+      const rowOf = () => db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } });
+      expect(await rowOf()).toBeNull(); // nothing before the read, so a row below is the read's own stamp
       await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, untagged: true });
-      const row = await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } });
-      expect(row?.lastCheckedAt).not.toBeNull();
+      const row = await rowOf();
+      expect(row).not.toBeNull();
+      expect(row!.lastCheckedAt).not.toBeNull();
       expect(row!.lastSeenSeq).toBe(0);
     });
 
@@ -484,9 +510,11 @@ describe('#1616 a chat read reports its own read mark', () => {
       await expect(pinned(s, { sinceSeq: 0, limit: 20, untagged: true })).rejects.toMatchObject({ extensions: { code: 'CHANNEL_INCARNATION_CHANGED' } });
       await expect(mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, untagged: true })).rejects.toMatchObject({ extensions: { code: 'CHANNEL_INCARNATION_CHANGED' } });
       expect(await stored()).toBe(0);
+      // No cursor and no check stamp either: the SDL promises "no cursor, check stamp or session resume applied".
+      expect(await db.channelReadState.findFirst({ where: { workerId: kit.id, channelId: channel.id } })).toBeNull();
     });
 
-    it('a reply window on the own-mentions pinned branch is FILTERED and moves nothing (the old replyToSeq test is covered by isFilteredWindow)', async () => {
+    it('a reply window on the own-mentions pinned branch is FILTERED and moves nothing', async () => {
       const s = await ownSession();
       await seed(3);
       expect(mark(await mentions(s, { expectedIncarnation: 1, sinceSeq: 0, limit: 20, replyToSeq: 1 }))).toMatchObject({ moved: false, reason: 'FILTERED', readPosition: 0, deliveredThrough: 0 });

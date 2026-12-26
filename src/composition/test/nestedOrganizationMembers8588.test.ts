@@ -20,6 +20,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { attachOrganizationMembers } from '../../modules/auth/lib/auth/userOrganizationMemberships.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
@@ -152,18 +153,78 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
     expect(await through(door, as(platformAdmin))).toBeNull();
   });
 
-  it('an organization nobody selects the roster of reads no roster', async () => {
+  /**
+   * #8619 F1: every Prisma roster read the request makes through its context's `db`, by its shape, not by a word in its
+   * arguments. A roster read is any `orgMember.findMany` (the gate's own read of the caller is a `findFirst`) or an
+   * `organization` read that selects or includes `members` (the batched loader's). Counting only the second would pass a door
+   * that read the roster eagerly through orgMember. Not seen (#8815 item 5): a raw query (`$queryRaw`), a read through a
+   * transaction client, or one through the shared `db` instead of the context's.
+   *
+   * #8815 item 1: the batched loader reads on a later macrotask (`setImmediate`), which can land after the response; a door
+   * that asked for the roster eagerly would then read it unseen. So the count does not answer at the response: it awaits every
+   * `organization` or `orgMember` call of this context still in flight, and answers once QUIET_TURNS macrotasks in a row brought
+   * no new one (at most MAX_TURNS rounds; a turn spent waiting on a call is not a quiet one). A read chained up to QUIET_TURNS macrotasks behind the last one is seen; the two late controls below
+   * prove it. Still not seen: a read chained behind a call to another model (those calls are not wrapped: wrapping would start
+   * Prisma's lazy promises early and break an array `$transaction`).
+   * `late`, for those controls only, runs with the request's context once the response is back.
+   */
+  const QUIET_TURNS = 3;
+  const MAX_TURNS = 100;
+  async function rosterReads(query: string, late?: (ctx: Context) => void) {
     const reads: string[] = [];
+    let calls = 0;
+    const inFlight = new Set<Promise<unknown>>();
     const counting = new Proxy(db, {
       get: (t, p, r) => {
         const v = Reflect.get(t, p, r);
         if (p !== 'organization' && p !== 'orgMember') return v;
-        return new Proxy(v as object, { get: (m, q, mr) => { const f = Reflect.get(m, q, mr); return typeof f === 'function' ? (...a: unknown[]) => { reads.push(`${String(p)}.${String(q)}:${JSON.stringify(a[0] ?? {}).includes('members') ? 'members' : 'row'}`); return f.apply(m, a); } : f; } });
+        return new Proxy(v as object, {
+          get: (m, q, mr) => {
+            const f = Reflect.get(m, q, mr);
+            if (typeof f !== 'function') return f;
+            return (...a: unknown[]) => {
+              const arg = (a[0] ?? {}) as { select?: { members?: unknown }; include?: { members?: unknown } };
+              const roster = p === 'orgMember' ? q === 'findMany' : !!(arg.select?.members ?? arg.include?.members);
+              if (roster) reads.push(`${String(p)}.${String(q)}`);
+              calls += 1;
+              const call = Promise.resolve(f.apply(m, a));
+              const settled = call.finally(() => inFlight.delete(settled)).catch(() => undefined);
+              inFlight.add(settled);
+              return call;
+            };
+          },
+        });
       },
     });
-    const { errors } = await ask(as(owner, { db: counting as typeof db }), `query($r: ID!) { app(ref: $r) { organization { id name } } }`, { r: app });
+    const ctx = as(owner, { db: counting as typeof db });
+    const { errors } = await ask(ctx, query, { r: app });
     expect(errors).toEqual([]);
-    expect(reads.filter((r) => r.endsWith(':members'))).toEqual([]);
+    late?.(ctx);
+    for (let turn = 0, quiet = 0, seen = calls; quiet < QUIET_TURNS; turn += 1) {
+      expect(turn, 'the database never went quiet').toBeLessThan(MAX_TURNS);
+      while (inFlight.size > 0) await Promise.all(inFlight);
+      await new Promise((settled) => setImmediate(settled));
+      quiet = inFlight.size === 0 && calls === seen ? quiet + 1 : 0;
+      seen = calls;
+    }
+    return reads;
+  }
+
+  it('an organization nobody selects the roster of reads no roster', async () => {
+    expect(await rosterReads(`query($r: ID!) { app(ref: $r) { organization { id name } } }`)).toEqual([]);
+  });
+
+  it('the control: the same door with the roster selected reads it exactly once', async () => {
+    expect(await rosterReads(`query($r: ID!) { app(ref: $r) { organization { id ${ROSTER} } } }`)).toEqual(['organization.findMany']);
+  });
+
+  /** #8815 (BLIND F1 at 6311210a): the count sees an eager roster read that lands after the response, even a chained one. */
+  it('the late controls: a roster read asked after the response, directly or two macrotasks on, is counted', async () => {
+    const NO_ROSTER = `query($r: ID!) { app(ref: $r) { organization { id name } } }`;
+    const eager = (ctx: Context) => { void attachOrganizationMembers(ctx, { id: org }).members(); };
+    expect(await rosterReads(NO_ROSTER, eager)).toEqual(['organization.findMany']);
+    const chained = (ctx: Context) => { setImmediate(() => setImmediate(() => eager(ctx))); };
+    expect(await rosterReads(NO_ROSTER, chained)).toEqual(['organization.findMany']);
   });
 });
 
@@ -178,6 +239,14 @@ describe('#8588 ImpersonationSession.organization', () => {
     const asAdmin = await ask(as(admin), READ, { r: id });
     expect(asAdmin.errors).toEqual([]);
     expect(asAdmin.data.impersonationSession.organization).toEqual({ id: org, members: roster('all') });
+  });
+
+  it('a READER who started the session reads the roster with only their own role (#8619 F3)', async () => {
+    // A READER reaches the session only through the self branch of canAdministerSession: they started it.
+    const id = await session(reader, owner);
+    const asReader = await ask(as(reader), READ, { r: id });
+    expect(asReader.errors).toEqual([]);
+    expect(asReader.data.impersonationSession.organization).toEqual({ id: org, members: roster(reader) });
   });
 
   it('a former member who started the session never gets a roster row: the closed projection lists none', async () => {

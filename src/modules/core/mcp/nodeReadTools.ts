@@ -37,7 +37,7 @@ import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../lib/memoryInheritance.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
-import { normalizeFindNodesPaging } from '../lib/findNodesPaging.js';
+import { normalizeFindNodesPaging, offsetPastBoundRefusal } from '../lib/findNodesPaging.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
 import { splitNodeUrnTolerant } from '../lib/splitNodeUrnTolerant.js';
@@ -56,9 +56,7 @@ import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
-
-/** #8602: the GraphQL Int bound `offset` is held to on every transport (as `MAX_FIND_NODES_OFFSET` in nodeFindTools.ts). */
-const MAX_LIST_NODES_OFFSET = 2147483647;
+import { belowWindow, listingWindow } from '../lib/listingWindow.js';
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -106,6 +104,39 @@ export async function resolveInheritedChildMemory(
     if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) return null;
     throw e;
   }
+}
+
+/**
+ * The moved node an old address names, as `amalit_get_node` admits it (cor:urn:030:02: an old address is judged under the same
+ * predicates as the current one; cor:api:140:03: what the caller may not read answers as a missing node). The one place both of
+ * that tool's paths (a memory read whole, a memory read only by a `branch` grant) build and judge the candidates, so they cannot drift.
+ *
+ * Candidates, in order: the literal old address, then, for a `#data` ref (`literalLoc` and `fragment` set), its parent. Each is
+ * judged as it resolves, by the node's CURRENT memory and loc, never the old address's: read whole (`branch` undefined), or a `branch`
+ * grant whose prefixes contain its current loc. One the caller may not read is a miss and the next is tried. Nothing is returned
+ * unjudged. `null` means no candidate is readable; the caller answers its own not-found text.
+ */
+async function movedNodeCandidate(
+  rawUrn: string,
+  ref: { literalLoc?: string; fragment?: string },
+  auth: AuthContext,
+): Promise<{ id: string; memoryId: string; loc: string; branch: readonly string[] | undefined; matchedLiteral: boolean } | null> {
+  const candidates = ref.literalLoc && ref.fragment ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))] : [rawUrn];
+  for (const candidate of candidates) {
+    let target: { id: string; memoryId: string; loc: string } | null = null;
+    try {
+      const { id } = await resolveNodeRefForAuth(candidate, auth);
+      target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
+    } catch (e) {
+      if (!(e instanceof NodeNotFoundError)) throw e;
+    }
+    if (!target) continue;
+    const matchedLiteral = candidate === rawUrn && !!ref.literalLoc;
+    if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) return { ...target, branch: undefined, matchedLiteral };
+    const branch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+    if (branch && branchAdmitsLoc(branch, target.loc)) return { ...target, branch, matchedLiteral };
+  }
+  return null;
 }
 
 export function registerNodeReadTools(
@@ -305,26 +336,11 @@ export function registerNodeReadTools(
         const literal = !!hit && !!literalLoc;
         if (!hit && literalLoc) hit = await admitted(loc);
         if (!hit) {
-          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch. #256: the candidates and their
-          // judgement are the whole-read path's below (cor:urn:030:02): the literal old address, then (a `#data` ref) its parent,
-          // each judged as it resolves, so one this caller may not read is a miss and the next is tried (cor:api:140:03).
-          const movedRefs = literalLoc && fragment ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))] : [rawUrn];
-          for (const movedRef of movedRefs) {
-            let target: { id: string; memoryId: string; loc: string } | null = null;
-            try {
-              const { id } = await resolveNodeRefForAuth(movedRef, auth);
-              target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
-            } catch (e) {
-              if (!(e instanceof NodeNotFoundError)) throw e;
-            }
-            if (!target) continue;
-            const matchedMovedLiteral = movedRef === rawUrn && !!literalLoc;
-            if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
-              return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral });
-            }
-            const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-            if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) continue;
-            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: targetBranch });
+          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch (hadron-internal#256).
+          const movedHit = await movedNodeCandidate(rawUrn, { literalLoc, fragment }, auth);
+          if (movedHit) {
+            const { matchedLiteral: matchedMovedLiteral, ...target } = movedHit;
+            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: movedHit.branch });
           }
           return missing();
         }
@@ -370,35 +386,11 @@ export function registerNodeReadTools(
         // at its CURRENT memory. Even when the old memory is unreadable, a live
         // occupant there must beat a historical alias to another node.
         //
-        // Each candidate is judged as it resolves: one this caller may not read is a miss, exactly as a missing one is
-        // (cor:api:140:03), so the next candidate (the parent of a `#data` ref) is tried as it would be after a miss.
-        // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT
-        // memory this caller reads only through a `branch` grant counts when its current loc is inside the branch, whatever the
-        // old address's own memory is.
-        const aliasRefs = literalLoc && fragment
-          ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))]
-          : [rawUrn];
-        for (const aliasRef of aliasRefs) {
-          let candidateId: string;
-          try {
-            ({ id: candidateId } = await resolveNodeRefForAuth(aliasRef, auth));
-          } catch (e) {
-            if (e instanceof NodeNotFoundError) continue;
-            throw e;
-          }
-          const target = await db.node.findFirst({
-            where: { id: candidateId, deletedAt: null },
-            select: { memoryId: true, loc: true },
-          });
-          if (!target) continue;
-          let targetBranch: readonly string[] | undefined;
-          if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
-            targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-            if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) continue;
-          }
-          moved = { id: candidateId, memoryId: target.memoryId, loc: target.loc, branch: targetBranch };
-          if (aliasRef === rawUrn && literalLoc) matchedLiteral = true;
-          break;
+        // The candidates and their judgement are `movedNodeCandidate`'s, shared with the branch-only path above.
+        const movedHit = await movedNodeCandidate(rawUrn, { literalLoc, fragment }, auth);
+        if (movedHit) {
+          moved = { id: movedHit.id, memoryId: movedHit.memoryId, loc: movedHit.loc, branch: movedHit.branch };
+          if (movedHit.matchedLiteral) matchedLiteral = true;
         }
         if (!moved) {
           // #1885 (cor:dmo:050:14) — no node of its own at the loc, and none
@@ -1163,7 +1155,7 @@ export function registerNodeReadTools(
 
   server.tool(
     'amalit_list_nodes',
-    'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
+    'Browse the tree structure of an Amalit memory. Returns an indented tree view of at most 20 entries by default (limit, up to 200); a cut listing ends with a [cut] line naming the next offset. Offset paging reads the tree as it is at each call, so a node added or removed between calls can shift later pages: an entry may be skipped or shown twice.',
     SHAPE_HADRON_LIST_NODES,
     async ({ parentRel, memoryUrn, depth, isRunnable, limit, offset }) => {
       try {
@@ -1183,10 +1175,9 @@ export function registerNodeReadTools(
       }
 
       // #8602 (cor:api:120:04): one paging rule on every transport, as amalit_find_nodes holds it: the page is normalized
-      // with the shared normalizer and an offset past the GraphQL Int bound is refused loudly, before any read.
-      if (typeof offset === 'number' && offset > MAX_LIST_NODES_OFFSET) {
-        return refusalResult(`offset must be at most ${MAX_LIST_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
-      }
+      // with the shared normalizer and an offset past the shared bound is refused loudly, before any read (#8635 item 4).
+      const pastBound = offsetPastBoundRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
       const paging = normalizeFindNodesPaging(limit, offset);
 
       const memoryIds = await getAccessibleMemoryIds(db, auth);
@@ -1265,10 +1256,30 @@ export function registerNodeReadTools(
 
       // #8602: the tree view reads only these columns of a node, so the read of a whole subtree leaves out the content, the
       // data and the vectors (the bulk of a row) that it never shows.
-      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
+      // `role` is read for retainEffective below: it drops an inherited row whose version as read is a boot prompt (#8635 item 1).
       const listedColumns = { id: true, memoryId: true, loc: true, name: true, nodeType: true, role: true, isLink: true, isRunnable: true } as const;
+
+      // #8635 slice B (cor:api:120:04): the read is bounded by the depth window. Rows within the window come back as rows,
+      // through this `where` (the access gate) plus a loc-depth predicate; everything deeper comes back as one aggregate
+      // row per window ancestor (belowWindow below), which is all the synthesize-parent walk and the child counts read of
+      // it. A memory read through its bases (an inheritance scope wider than itself) keeps the full read: every inherited
+      // row is re-checked by retainEffective after the read, and an aggregate has no rows to re-check (#8635, the gate's
+      // ruling on the inherited arm).
+      const window = !(inheritance && inheritance.memoryIds.length > 1)
+        ? listingWindow(prefix, maxDepth, branchPrefixes && !prefix ? branchPrefixes : null)
+        : null;
+      const windowWhere = window ? { ...where, AND: [...((where.AND as unknown[] | undefined) ?? []), window.where] } : where;
+      const listedNodeRows = () => db.node.findMany({ where: windowWhere, orderBy: { loc: 'asc' }, select: listedColumns });
       let allNodes: Array<Awaited<ReturnType<typeof listedNodeRows>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
         await listedNodeRows();
+      const below = window
+        ? await belowWindow(db, window, {
+          memoryIds: memoryId ? [memoryId] : memoryIds,
+          prefix,
+          branch: branchPrefixes && memoryId ? { memoryId, prefixes: branchPrefixes } : null,
+          isRunnable: isRunnable ?? null,
+        })
+        : [];
       // The exclusion list was a snapshot: re-check what was read (P2-1).
       if (inheritance && inheritance.inheritedFrom.size > 0) allNodes = await retainEffective(db, allNodes, inheritance);
       if (inheritance && memoryId && inheritance.inheritedFrom.size > 0) {
@@ -1288,9 +1299,10 @@ export function registerNodeReadTools(
         const readableMemoryIds = await filterReadableMemoryIds(
           db,
           auth,
-          allNodes.map((node) => node.memoryId),
+          [...allNodes.map((node) => node.memoryId), ...below.map((b) => b.memoryId)],
         );
         allNodes = allNodes.filter((node) => readableMemoryIds.has(node.memoryId));
+        below.splice(0, below.length, ...below.filter((b) => readableMemoryIds.has(b.memoryId)));
       }
 
       // Deduplicate by (memoryId, loc): prefer canonical (isLink=false)
@@ -1359,25 +1371,12 @@ export function registerNodeReadTools(
       }
       const visibleByKey = new Map<string, TreeRow>();
 
-      for (const n of nodes) {
-        const d = depthRelative(n.loc);
-        if (d <= 0) continue;
-        const k = dedupKey(n.memoryId, n.loc);
-        // Only nodes within the depth window become visible rows; deeper
-        // nodes still feed the synthesize-parent walk so their in-window
-        // ancestors materialize (#185 F4 — a depth-2 orphan must surface
-        // its missing depth-1 parent at maxDepth=1).
-        if (d <= maxDepth) {
-          visibleByKey.set(k, { loc: n.loc, depth: d, node: n, memoryId: n.memoryId });
-        }
-
-        // Walk up the parent chain WITHIN this memory and add missing
-        // intermediates as synthesized rows for ancestors that fall in
-        // the depth window. Before #185 F4 this loop early-exited any
-        // node deeper than maxDepth, so implicit parents at depth=1
-        // with only depth=2+ children rendered as gaps — agents read
-        // those gaps as "data lost."
-        let cur = n.loc;
+      // Walk up the parent chain WITHIN this memory, from the node at `loc`, and add missing intermediates as synthesized
+      // rows for ancestors that fall in the depth window. Before #185 F4 this loop early-exited any node deeper than
+      // maxDepth, so implicit parents at depth=1 with only depth=2+ children rendered as gaps — agents read those gaps as
+      // "data lost."
+      const walkUp = (rowMemoryId: string, loc: string) => {
+        let cur = loc;
         while (true) {
           const idx = cur.lastIndexOf(':');
           if (idx === -1) break;
@@ -1388,12 +1387,28 @@ export function registerNodeReadTools(
           // #5412: never above a branch root (the caller cannot see whether such an ancestor exists).
           if (branchPrefixes && !branchAdmitsLoc(branchPrefixes, cur)) break;
           if (pd > maxDepth) continue; // ancestor out of window; keep walking up
-          const pk = dedupKey(n.memoryId, cur);
+          const pk = dedupKey(rowMemoryId, cur);
           if (visibleByKey.has(pk)) break;
           const real = realByKey.get(pk) ?? null;
-          visibleByKey.set(pk, { loc: cur, depth: pd, node: real, memoryId: n.memoryId });
+          visibleByKey.set(pk, { loc: cur, depth: pd, node: real, memoryId: rowMemoryId });
         }
+      };
+
+      for (const n of nodes) {
+        const d = depthRelative(n.loc);
+        if (d <= 0) continue;
+        // Only nodes within the depth window become visible rows; deeper
+        // nodes still feed the synthesize-parent walk so their in-window
+        // ancestors materialize (#185 F4 — a depth-2 orphan must surface
+        // its missing depth-1 parent at maxDepth=1).
+        if (d <= maxDepth) {
+          visibleByKey.set(dedupKey(n.memoryId, n.loc), { loc: n.loc, depth: d, node: n, memoryId: n.memoryId });
+        }
+        walkUp(n.memoryId, n.loc);
       }
+      // #8635 slice B: the rows below the window, as read: each aggregate row stands for the nodes under one window
+      // ancestor, so the walk starts at that ancestor (the parent of `<ancestor>:`), as it would from any one of them.
+      for (const b of below) walkUp(b.memoryId, `${b.ancestorLoc}:`);
 
       if (visibleByKey.size === 0) {
         return textResult(`No child nodes found under "${prefix || memoryUrn}".`);
@@ -1425,7 +1440,8 @@ export function registerNodeReadTools(
 
       // #8602 (cor:api:120:04): the bound sits on the COUNTED entry set, the rows above after the depth window, the runnable
       // filter and the synthesized parents, in tree order. It is never a raw row cut: a `take` on the query would part a node
-      // from its children, and the synthesize-parent walk and the child counts read rows deeper than the window.
+      // from its children, and the synthesize-parent walk and the child counts read what lies deeper than the window (the
+      // aggregate rows of #8635 slice B).
       const total = sortedRows.length;
       const pageRows = sortedRows.slice(paging.offset, paging.offset + paging.limit);
       if (pageRows.length === 0) {
@@ -1441,6 +1457,12 @@ export function registerNodeReadTools(
         if (idx === -1) continue;
         const k = dedupKey(c.memoryId, c.loc.substring(0, idx));
         childCounts.set(k, (childCounts.get(k) ?? 0) + 1);
+      }
+      // #8635 slice B: a window ancestor's children one level below the window are counted by the database.
+      for (const b of below) {
+        if (b.directChildren === 0) continue;
+        const k = dedupKey(b.memoryId, b.ancestorLoc);
+        childCounts.set(k, (childCounts.get(k) ?? 0) + b.directChildren);
       }
 
       const memoryUrnOf = memoizedMemoryUrnLookup();

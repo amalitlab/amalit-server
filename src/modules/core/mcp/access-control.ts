@@ -47,7 +47,7 @@ import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '.
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
-import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
+import { memoizedMemoryAccess, memoizedMemoryRead } from '../lib/auth/memoryAccessMemo.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The normalized callers, one per credential context and binding, so the per-call access memo (keyed by caller) still hits. */
@@ -169,7 +169,7 @@ export async function getMemoryAccess(
   if (auth.userId) {
     // hadron-internal#249 (cor:acl:100:03): a scoped session reads inside its one shared organization, as GraphQL's
     // access list does: the organization, group and managed-definition arms are held to it; PUBLIC stays public.
-    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, undefined, auth.impersonation?.orgId)) {
+    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, { restrictToOrgId: auth.impersonation?.orgId })) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
@@ -976,6 +976,23 @@ export async function canReadMemory(
   auth: AuthContext,
   memoryId: string,
   opts: { access?: Map<string, string> } & MemoryGateOptions = {},
+): Promise<boolean> {
+  // hadron-internal#82: within one tool call the same question about the same memory is asked once. Only a call whose options are the
+  // two the key carries is memoized (a caller-supplied access map or a write destination changes the answer); anything else asks as before.
+  const { explicitRef, withoutShare, access, destination, ...rest } = opts;
+  if (access === undefined && destination === undefined && Object.keys(rest).length === 0) {
+    // Keyed on the caller the gate judges (`gateCaller`: a pure App key's binding, read for this request), not on the raw connection object.
+    const caller = gateCaller(auth);
+    return memoizedMemoryRead(db, caller, `${memoryId}|${explicitRef ? 1 : 0}|${withoutShare ? 1 : 0}`, () => canReadMemoryAsked(db, caller, memoryId, opts));
+  }
+  return canReadMemoryAsked(db, auth, memoryId, opts);
+}
+
+async function canReadMemoryAsked(
+  db: DbClient,
+  auth: AuthContext,
+  memoryId: string,
+  opts: { access?: Map<string, string> } & MemoryGateOptions,
 ): Promise<boolean> {
   auth = gateCaller(auth);
   const memory = await db.memory.findUnique({

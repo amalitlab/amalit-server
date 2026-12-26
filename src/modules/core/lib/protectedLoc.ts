@@ -92,18 +92,66 @@ export function locsOverlap(a: string, b: string): boolean {
  * the header for why a tombstone still protects).
  */
 export async function protectedLocsIn(db: ChannelReader, memoryId: string): Promise<ProtectedLoc[]> {
-  const channels = await db.channel.findMany({
-    where: { memoryId },
-    select: { id: true, loc: true, name: true, deletedAt: true },
-  });
-  return channels.map((r) => ({
+  const channels = await db.channel.findMany({ where: { memoryId }, select: CHANNEL_SELECT });
+  return channels.map(toProtectedLoc);
+}
+
+const CHANNEL_SELECT = { id: true, loc: true, name: true, deletedAt: true } as const;
+
+function toProtectedLoc(r: { id: string; loc: string; name: string; deletedAt: Date | null }): ProtectedLoc {
+  return {
     loc: r.loc,
     name: r.name,
     source: 'channel',
     channelId: r.id,
     live: r.deletedAt === null,
     owner: 'createTeamChatMessage / `amalit team chat post`',
-  }));
+  };
+}
+
+/**
+ * Locs per covering query. Each loc brings itself, its strict ancestors and one prefix pattern as bind
+ * parameters, so a git sync handing over every file of a repository stays far under Postgres's limit
+ * (65535). One query in every ordinary write.
+ */
+const COVERING_LOCS_PER_QUERY = 200;
+
+/**
+ * The protected addresses that overlap one of `locs` (#8826): exactly the entries of `protectedLocsIn`
+ * for which `locsOverlap(entry.loc, loc)` holds for some `loc`, live and tombstoned alike, read without
+ * loading every Channel of the memory. A guarded write knows the locs it touches; a memory may hold a
+ * Channel for every chat, and this runs on every create, update, delete and move.
+ *
+ * The query asks for the two halves of the overlap: a Channel AT a loc or at one of its strict ancestors
+ * (`loc IN`, the `(memory_id, loc)` unique index), and a Channel UNDER a loc (`loc LIKE '<loc>:%'`, with
+ * `%`, `_` and `\` escaped, served by `channels_memory_loc_prefix_idx`). The rows it returns are then
+ * filtered with `locsOverlap` itself, so the answer is the predicate's and never the SQL's: a pattern
+ * that matched more than it should is dropped, and one that matched less would show as a missing row in
+ * the parity table (`protectedLocsCovering8826.test.ts`).
+ *
+ * Callers that need EVERY address of a memory (merge, extract, `deleteChat`, git-sync cleanup, a bulk
+ * replace over a whole memory) keep `protectedLocsIn`.
+ */
+export async function protectedLocsCovering(
+  db: ChannelReader, memoryId: string, locs: readonly string[],
+): Promise<ProtectedLoc[]> {
+  const unique = [...new Set(locs)];
+  const byId = new Map<string, ProtectedLoc>();
+  for (let i = 0; i < unique.length; i += COVERING_LOCS_PER_QUERY) {
+    const chunk = unique.slice(i, i + COVERING_LOCS_PER_QUERY);
+    const inChunk = new Set(chunk);
+    const atOrAbove = [...new Set(chunk.flatMap((loc) => [loc, ...ancestorsOf(loc)]))];
+    // A loc whose ancestor is in the same chunk adds no Channel under it that the ancestor's pattern misses.
+    const under = chunk
+      .filter((loc) => !ancestorsOf(loc).some((a) => inChunk.has(a)))
+      .map((loc) => ({ loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }));
+    const rows = await db.channel.findMany({
+      where: { memoryId, OR: [{ loc: { in: atOrAbove } }, ...under] },
+      select: CHANNEL_SELECT,
+    });
+    for (const r of rows) byId.set(r.id, toProtectedLoc(r));
+  }
+  return [...byId.values()].filter((p) => unique.some((loc) => locsOverlap(p.loc, loc)));
 }
 
 /**
@@ -278,7 +326,7 @@ export async function assertLocWritable(
 ): Promise<void> {
   const list = Array.isArray(locs) ? locs : [locs];
   if (list.length === 0) return;
-  const all = await protectedLocsIn(db, memoryId);
+  const all = await protectedLocsCovering(db, memoryId, list);
   const protectedLocs = owns ? all.filter((p) => p.source !== owns) : all;
   if (protectedLocs.length === 0) return;
   // #1226: a tombstoned Channel does not block cleanup of what it ORPHANED —
@@ -301,7 +349,7 @@ export async function partitionProtected(
   memoryId: string,
   locs: string[],
 ): Promise<{ allowed: string[]; refused: Array<{ loc: string; channel: ProtectedLoc }> }> {
-  const protectedLocs = await protectedLocsIn(db, memoryId);
+  const protectedLocs = await protectedLocsCovering(db, memoryId, locs);
   const allowed: string[] = [];
   const refused: Array<{ loc: string; channel: ProtectedLoc }> = [];
   for (const loc of locs) {

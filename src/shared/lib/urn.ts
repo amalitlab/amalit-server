@@ -194,3 +194,10 @@ export const hasSchemePrefix = counted(lib.hasSchemePrefix);
 export const normalizeUrnForLookup = counted(lib.normalizeUrnForLookup);
 export const legacyMemoryUrnToCanonical = counted(lib.legacyMemoryUrnToCanonical);
 export const agentSlugFromUrn = counted(lib.agentSlugFromUrn);
+/**
+ * #8793: `normalizeUrnForLookup` for a value the server stored (a row's bare memory urn), read without a charge. Emission
+ * composes every node and edge URN of a read from its row's stored memory urn; counting that text spent the request's budget
+ * on the server's own rows, so a long list read ran out and every later row was served as a fallback. Never pass it client
+ * text: that is counted where a caller first reads it, through `normalizeUrnForLookup` above. The door test lists it.
+ */
+export const normalizeStoredUrnForLookup = (stored: string): string => lib.normalizeUrnForLookup(stored);

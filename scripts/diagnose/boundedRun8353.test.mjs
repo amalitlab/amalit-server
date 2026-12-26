@@ -13,14 +13,9 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { boundedRun, boundedSpawnSync } from './boundedRun.mjs';
+import { isAlive } from './procAlive.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// A killed process is a zombie until its parent reaps it, and a container may have no reaping init, so `kill(pid, 0)` still
-// succeeds on it: a zombie (or a dead entry) is dead. Linux only (/proc), like the CI that runs this file; as runner4448.test.mjs.
-const isAlive = (pid) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  try { return !/^\d+ \(.*\) [ZX] /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; }
-};
 vi.setConfig({ testTimeout: 30_000 });
 
 test('a child that ignores TERM and a grandchild that holds the pipes are stopped at the cap', () => {
@@ -88,8 +83,9 @@ test('isAlive reads a zombie as dead, and a running process as alive', async () 
     'time.sleep(20)',
   ].join('\n');
   const parent = spawn('python3', ['-I', '-c', neverWaits], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let pid = null; // the child's pid, once known: the `finally` kills it too, so a failing pin leaves no 60 s sleeper
   try {
-    const pid = Number(await new Promise((resolve, reject) => {
+    pid = Number(await new Promise((resolve, reject) => {
       parent.stdout.once('data', (d) => resolve(String(d).trim()));
       parent.once('error', reject);
     }));
@@ -100,7 +96,11 @@ test('isAlive reads a zombie as dead, and a running process as alive', async () 
     expect(state(), 'the killed child is a zombie (its parent never reaps it)').toBe('Z');
     expect(() => process.kill(pid, 0), 'signal 0 still reaches a zombie').not.toThrow();
     expect(isAlive(pid)).toBe(false);
-  } finally { parent.kill('SIGKILL'); }
+  } finally {
+    // The child first: while the parent lives it still holds the child (a zombie at worst), so the pid cannot have been reused.
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+    parent.kill('SIGKILL');
+  }
 });
 
 test('a runner stopped from outside with TERM is reported as killed, and its group goes with it', () => {
@@ -113,6 +113,34 @@ test('a runner stopped from outside with TERM is reported as killed, and its gro
     expect(isAlive(pid), `background child ${pid} outlived the TERM to its runner`).toBe(false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   expect(() => boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000 })).toThrow(/killed from outside \(SIGTERM\)/);
+});
+
+// #8789 / #8782: a TERM that reaches the runner right after it spawns the command must still take the group down. The runner
+// used to install its TERM/INT/HUP handlers after `spawn`, so a signal in between took the default action: the runner died and
+// nothing killed the group. The preload holds the runner for 500 ms right after `spawn` returns (the window, made wide), and
+// the command signals its runner at once; the background child must be gone, the same as when the signal comes later.
+test('a TERM that reaches the runner right after it spawns the command still takes the group down', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bounded8789-'));
+  try {
+    const preload = join(dir, 'hold-after-spawn.cjs');
+    writeFileSync(preload, [
+      "const cp = require('node:child_process');",
+      'const spawn = cp.spawn;',
+      'cp.spawn = (...args) => {',
+      '  const child = spawn(...args);',
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);',
+      '  return child;',
+      '};',
+    ].join('\n'));
+    const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${preload}`.trim() };
+    const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; kill -TERM $PPID; sleep 30`], { timeout: 20_000, allowTimeout: true, env });
+    expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
+    const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
+    for (let i = 0; i < 40 && isAlive(pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    const alive = isAlive(pid);
+    if (alive) process.kill(pid, 'SIGKILL'); // a failing pin leaves no 60 s sleeper
+    expect(alive, `background child ${pid} outlived a TERM that came right after spawn`).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a runner killed from outside with KILL is reported as killed (its group is not taken down: a header limit)', () => {

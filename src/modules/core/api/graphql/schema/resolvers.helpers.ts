@@ -1832,13 +1832,11 @@ async function accessibleMemoryIdsWithin(
     // 035-visibility-enum-cleanup rationale for `class IN (knowledge, group)`
     // (app/system reached via AppMember/the agent surface, not this node
     // query) now lives in that helper's header.
-    const orgPublicIds = await getOrgReadableMemoryIds(
-      ctx.db,
-      ctx.userId,
-      only,
-      ctx.impersonation?.orgId,
-      ctx.membershipReadsCache,
-    );
+    const orgPublicIds = await getOrgReadableMemoryIds(ctx.db, ctx.userId, {
+      onlyMemoryId: only,
+      restrictToOrgId: ctx.impersonation?.orgId,
+      memo: ctx.membershipReadsCache,
+    });
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
     // scope admits ONLY the org/public/subscription set computed above.
@@ -2294,9 +2292,17 @@ export const MEMORY_INCLUDE = {
   subscriptions: { where: { deletedAt: null }, include: { memory: true, organization: true }, orderBy: { createdAt: 'asc' as const } },
 };
 
+/** #8736: a linked memory that is live: not deleted, and not owned by a soft-deleted organization (cor:api:140:03). */
+export const AGENT_LINK_MEMORY_LIVE: Prisma.MemoryWhereInput = {
+  deletedAt: null,
+  OR: [{ organizationId: null }, { organization: { deletedAt: null } }],
+};
+
 export const AGENT_INCLUDE = {
   memoryItems: {
-    where: { deletedAt: null, memory: { deletedAt: null } },
+    // #8736: a memory of a soft-deleted organization is left out too, in this filter and not on a loaded row: a nested include
+    // costs the list a statement of its own, and #6293 holds the organizations list to its budget. A relation filter is a join.
+    where: { deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
     include: { memory: true },
     // #6666: a total order; the rows had none.
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],

@@ -26,6 +26,13 @@ function keepsAnchor(body: string, render: (source: string) => string): boolean 
     a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
     (document.body.textContent ?? '').includes('Heading Z');
 }
+// These pins hold what the readers installed here do (marked, commonmark, markdown-it). A red result on a reader line therefore means a
+// reader changed, for example a version bump that fixed marked: revisit the pin against the new reader (the note above each block says
+// what it shows); do not revert the bump to make it green, and do not read the red as a regression in the pass.
+const READER_CHANGED = 'a reader changed (a marked, commonmark or markdown-it version?): revisit this pin against the new reader, do not just revert it';
+// When no closing line works, `neutraliseBodyEnd` returns the body as it was and calls this callback instead of logging its warning. The pins here
+// look at the returned body only, so the call is ignored and the run stays quiet.
+const ignoreNoCloser = () => undefined;
 const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
 
 // Item 9: marked reads `- ` (one blank, nothing after it) as paragraph text, so the fences pair differently from CommonMark's. The pass
@@ -37,15 +44,15 @@ describe('#8211 item 9, shown not fixable: a bare marker and one blank under a s
     '</textarea>\n   - - -\n- \n   ```\n1. a\n    - c\n  ```\n  ~~~',
     '</textarea>\n   - - -\n- \n   ```\n1. a\n    - c\n  ```\n ~~~',
   ])('is kept as written and lost in marked, as on main: %j', (body) => {
-    expect(losers(body)).toEqual(['marked']);
-    expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
+    expect(losers(body), READER_CHANGED).toEqual(['marked']);
+    expect(neutraliseBodyEnd(body, ignoreNoCloser)).toBe(body);
   });
   it('the spec lint does not judge it unterminated: the pass keeps the body and warns of nothing, so half (a) of the ruling does not refuse it', () => {
     expect(judgeBodyEnd('</textarea>\n   - - -\n- \n   ```\n1. a\n    - c\n  ```\n  ~~~').unterminated).toBe(false);
   });
   it('the last fence line, escaped, would keep every reader (the rescue that was not shipped)', () => {
     const escaped = '</textarea>\n   - - -\n- \n   ```\n1. a\n    - c\n  ```\n  &#126;&#126;&#126;';
-    expect(losers(escaped)).toEqual([]);
+    expect(losers(escaped), READER_CHANGED).toEqual([]);
   });
 });
 
@@ -55,8 +62,8 @@ describe('#8211 item 9, shown not fixable: a bare marker and one blank under a s
 describe('#8211 item 11, shown not fixable: a fence under a block quote that holds a list', () => {
   const body = '</textarea>\n>  -\n=\n-\n> - a\n  ```\n> - a\n~~~';
   it('main escapes both fences and marked still loses the anchor', () => {
-    expect(neutraliseBodyEnd(body, () => undefined)).toBe('</textarea>\n>  -\n=\n-\n> - a\n  &#96;&#96;&#96;\n> - a\n&#126;&#126;&#126;');
-    expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(['marked']);
+    expect(neutraliseBodyEnd(body, ignoreNoCloser)).toBe('</textarea>\n>  -\n=\n-\n> - a\n  &#96;&#96;&#96;\n> - a\n&#126;&#126;&#126;');
+    expect(losers(neutraliseBodyEnd(body, ignoreNoCloser)), READER_CHANGED).toEqual(['marked']);
   });
   it('the spec lint judges it unterminated, because the pass has to change it', () => {
     expect(judgeBodyEnd(body).unterminated).toBe(true);
