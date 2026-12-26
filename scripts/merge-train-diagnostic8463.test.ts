@@ -91,6 +91,10 @@ describe('#8463 item 5: an htpasswd client with a suffix', () => {
       expect(safeDiagnostic(text)).toBe(text);
     },
   );
+  // Kills (#8630, F5 of the BLIND seat): a lookbehind that also refuses `/`, which would take a client run by its path for a file and print its secret.
+  it.each(['/usr/bin/htpasswd -b f u SYNTH8D', './htpasswd -b f u SYNTH8E', 'sudo /usr/bin/htpasswd -b /etc/x u SYNTH8F'])('redacts the password of %s (a client run by its path)', (input) => {
+    expect(safeDiagnostic(input)).not.toMatch(/SYNTH8[DEF]/);
+  });
   // Declared out (#8630 item 4): after the name, every suffix but the three backup ones makes the word a client, so a file `htpasswd.txt` costs the tail of its line.
   // Over-redaction, the safe side; changing it is a decision, and needs this pin to change with it.
   it.each(['htpasswd.txt', 'htpasswd.conf', 'htpasswd.php', 'htpasswd.exe'])('declared out: %s is read as the client and the tail of its line goes', (file) => {
@@ -126,7 +130,8 @@ describe('#8463 item 7: a command break stuck to a value (declared out)', () => 
   it('keeps -pthread when the break stands alone', () => {
     expect(safeDiagnostic('mysql -u a ; other -pthread')).toBe('mysql -u [REDACTED] ; other -pthread');
   });
-  // The header names `;` and `|` alike (#8630 item 8): a `|` stuck to the value is part of it, and a spaced one is a break.
+  // The header names `;` and `|` alike (#8630 item 8): a `|` stuck to the value is part of it (it goes with the value, so it is gone from the output: declared-out behaviour,
+  // the safe side), and a spaced one is a break.
   it('reads -pthread after `mysql -u a|` as the mysql family\'s', () => {
     expect(safeDiagnostic('mysql -u a| other -pthread')).toBe('mysql -u [REDACTED] other -p[REDACTED]');
   });
@@ -138,7 +143,8 @@ describe('#8463 item 7: a command break stuck to a value (declared out)', () => 
 describe('#8463 item 8: the attached -p reader costs the text, and only when it is needed', () => {
   // Counted, not timed (#8630 item 2): the reader reads every word of the command with one `RegExp.test`, so the number of `test` calls a run makes is a cost that
   // does not move with the runner's load, where a wall-clock bound can flake on a loaded one.
-  // A plain counting wrapper, not `vi.spyOn`: a spy keeps the arguments of every call, and a quadratic run makes millions of them.
+  // A plain counting wrapper, not `vi.spyOn`: a spy keeps the arguments of every call, and a quadratic run makes millions of them. It patches `RegExp.prototype` for the
+  // length of one call and restores it in `finally`: these tests run one after the other, and must never be made concurrent (`it.concurrent`).
   const testCalls = (text: string): number => {
     const original = RegExp.prototype.test;
     let calls = 0;
@@ -158,11 +164,15 @@ describe('#8463 item 8: the attached -p reader costs the text, and only when it 
     ['many short lines, each a command', (n) => `${'mysql -x\n'.repeat(n)}gcc -pthread`],
     ['many attached -p flags of other commands', (n) => 'gcc -pthread -pipe '.repeat(n)],
   ];
-  // Kills: a per-word or per-line cost that is quadratic (the first-word table built once per flag, not once per text). Twice the text must cost about twice the calls:
-  // a linear run is 2.0, a quadratic one is 4.0, and the bound sits between them.
-  it.each(shapes)('%s: twice the text, about twice the calls', (_name, build) => {
-    const small = testCalls(build(500)), large = testCalls(build(1_000));
-    expect(large / small).toBeLessThan(2.6);
+  // Kills: a per-word or per-line cost that is quadratic (the first-word table built once per flag, not once per text). Eight times the text must cost about eight times
+  // the calls: a linear run is 8, a quadratic one 64, and a count that stopped growing is 1, so the ratio is held between 5 and 16 (#8630). Only `RegExp.test` is counted:
+  // work done through `exec`, `match` or `replace` is not, so this pins the reader's own per-word work and is not a bound on every cost of the function.
+  it.each(shapes)('%s: eight times the text, about eight times the calls', (_name, build) => {
+    const small = testCalls(build(250));
+    const large = testCalls(build(2_000));
+    const ratio = large / small;
+    expect(ratio).toBeGreaterThan(5);
+    expect(ratio).toBeLessThan(16);
   });
   // Kills: the first-word table built eagerly. With no attached `-p` in the text no word is read against it; with one, every word is, so the run that has the flag
   // makes at least one more call per word than the same text without it.
@@ -181,8 +191,8 @@ describe('#8463 item 8: the attached -p reader costs the text, and only when it 
 
 describe('#8463 item 9: the input bound at its worst case', () => {
   // The bound is judged before NFKC, which makes U+FDFA eighteen characters; the header costs it at about 0.7 s and 0.5 GB.
-  // Weighed (#8630 item 3): the allocation is the point of the test, so it stays at the worst case, one file's worker holds it for under a second, and it is the only
-  // test of the file that does. A smaller input would leave a quadratic rule on the expanded text untested.
+  // Weighed (#8630 item 3): the allocation is the point of the test, so it stays at the worst case (about 0.7 s and 0.5 GB, as the header says), and it is the
+  // only test of the file that allocates it. A smaller input would leave a quadratic rule on the expanded text untested.
   // Kills: a short-circuit that prints nothing for a huge input (an empty output is under any limit, so the bound alone would pass), a bound that lets the worst
   // input grow past what the header says, or a rule that is quadratic on the expanded text.
   it('one million U+FDFA completes, and prints exactly the diagnostic limit', () => {
@@ -210,8 +220,6 @@ describe('a here-document tag with a dash or a dot (declared out)', () => {
   });
   // The plain tag, beside it: the closing line ends the body and what follows is kept.
   it('ends the body of a plain tag at its closing line', () => {
-    const out = safeDiagnostic('docker login --password-stdin <<EOF\nSYNTH8C\nEOF\nnext line');
-    expect(out).not.toContain('SYNTH8C');
-    expect(out).toContain('next line');
+    expect(safeDiagnostic('docker login --password-stdin <<EOF\nSYNTH8C\nEOF\nnext line')).toBe('docker login --password-stdin [REDACTED]\n[REDACTED]\nEOF\nnext line');
   });
 });

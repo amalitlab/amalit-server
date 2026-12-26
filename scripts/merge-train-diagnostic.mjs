@@ -22,8 +22,7 @@
  *   `NESTED_PASSWORD_COMMANDS`, a closed list.
  * - A secret piped into `--password-stdin` (`echo S | docker login --password-stdin`) is an argument of `echo`, which no rule names; so is one piped
  *   into `redis-cli` (`echo "AUTH S" | redis-cli`, `printf 'AUTH S\n' | redis-cli`). An `AUTH` on a LATER line than `redis-cli` is not read either: the rule
- *   reads one line (#8463). These are declared limits and a product decision, not gaps waiting for a fix (#8630): `echo "AUTH S" | redis-cli` and an `AUTH` on a later
- *   line are a plausible real-world shape, and closing one is a new issue with its own pin, not an edit of this note.
+ *   reads one line (#8463). These are declared limits, a product decision and not a gap awaiting a fix (#8630): both shapes are plausible in real use.
  * - The here-document or here-string of `--password-stdin` is read when it starts on the flag's own line and is the first on it. A `<<EOF` on the next
  *   line after a `\` continuation, and a second here-document on the same line (`<<A; cat <<B`), keep their bodies (#8463).
  * - `mongostat`, `mongotop` and `mongofiles` are on `NESTED_PASSWORD_COMMANDS` (#8463): the `-p` exception of a command that runs one (`ssh db mongostat -p
@@ -38,9 +37,8 @@
  * - A client's name more than 240 characters before a spaced `-p` or `-u` is not known, and that flag is redacted; an attached `-pX` reads the whole
  *   command before it for a mysql-family name (#8287).
  * - Cost: a long run of short flags costs a few microseconds per character, many times a line without them. It is linear, so it is not cached.
- *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287); the one test that runs it, at that size on purpose, is item 9 of
- *   scripts/merge-train-diagnostic8463.test.ts, and it holds the allocation for about a second (#8630). An
- *   input over the bound prints nothing of itself, `tail: true` included: a build log over a million units says why it failed in no message.
+ *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287). It runs in one test only, at that size on purpose (#8630). An
+ *   input over the bound prints only a fixed line that names the bound, `tail: true` included: a build log over a million units does not say in the message why it failed.
  *   Why `tail: true` does not cut first: the failure reason of a long log is at its end, but a cut made before redaction can part a secret from the
  *   name or the `BEGIN` line that marks it, and the printer cannot know where a safe cut is. A caller that wants the reason of a log over the bound
  *   cuts it itself, at a line boundary, and passes the tail (#8463).
@@ -364,7 +362,8 @@ function redactStdinBodies(text) {
 const BASIC = String.raw`\b[Bb][Aa][Ss][Ii][Cc]\s+`;
 /**
  * The three bare-`Basic` rules, compiled once (#8630): they were built again on every call. A global pattern given to `replace` starts at index 0 each time, and none
- * of the three callbacks reads the text again, so sharing them keeps no state from one call to the next.
+ * of the three callbacks reads the text again, so sharing them keeps no state from one call to the next. Use them with `replace` only: a `.test()` or `.exec()` on a
+ * global pattern carries `lastIndex` into the next call.
  */
 const BASIC_LONG = new RegExp(String.raw`${BASIC}(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}`, 'g');
 const BASIC_CAPITALS = new RegExp(String.raw`${BASIC}(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}`, 'g');
