@@ -20,6 +20,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { formatGraphQLError as formatError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { withInstallMemory } from '../../modules/platform/api/graphql/schema/installMemory.js';
 
 const Mutations = resolvers.Mutation as Record<string, (parent: unknown, args: unknown, ctx: Context) => Promise<unknown>>;
 const contextFor = (userId?: string): Context => ({ db, userId, roles: ['READER'], workerCredential: null });
@@ -134,6 +135,32 @@ describe.each(DOORS)('%s: a caller who reaches the App', (door) => {
     for (const agentRef of [foreign.id, MISSING_AGENT_REF, generateId(), CANARY_AGENT_REF]) {
       expect(await expectRefusedWithoutWriting(door, member, app.urn, agentRef, 'FORBIDDEN')).toEqual(installed);
     }
+  });
+});
+
+// The check before the Agent resolves reads without locks, so the held check inside the write transaction still decides:
+// a manager demoted between the two is refused. The demotion commits as the transaction is opened, after the first check.
+describe('a manage right revoked after the first check', () => {
+  it('is refused by the in-transaction re-check, and nothing is written', async () => {
+    // Also a plain member of the App, so the demotion takes the manage right and leaves the caller a participant.
+    await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'member' } });
+    const ctx = contextFor(manager.id);
+    expect(await withInstallMemory(ctx, { appRef: app.urn, agentRef: agent.id }, async () => 'ran')).toBe('ran');
+    let demoted = false;
+    const demoting = new Proxy(db, {
+      get: (t, k) => (k === '$transaction'
+        ? async (...args: unknown[]) => {
+          await db.orgMember.updateMany({ where: { organizationId: org.id, userId: manager.id }, data: { role: 'READER' } });
+          demoted = true;
+          return (t.$transaction as (...a: unknown[]) => Promise<unknown>).apply(t, args);
+        }
+        : (t as any)[k]),
+    }) as typeof db;
+    const before = await writtenState();
+    await expect(withInstallMemory({ ...ctx, db: demoting }, { appRef: app.urn, agentRef: agent.id }, async () => 'ran'))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(demoted).toBe(true);
+    expect(await writtenState()).toEqual(before);
   });
 });
 
