@@ -1992,6 +1992,14 @@ export async function resolveTeamChatReadTarget(ctx: Context, appRef: string): P
 }
 
 /**
+ * #8803 — the run tool shows no `total`: it reads `total > messages.length` (is there more) and nothing else, which the
+ * bounded scan's lower bound answers exactly as a count would (`total` is exact once the scan reached the end of the range,
+ * and above `items.length` while more matches exist). A caller with no GraphQL selection cannot say this through
+ * `selectsField` (no `info` counts as "selected"), so it says it here: a filtered read stops once its page is known (#2980).
+ */
+const RUN_TOOL_READ = { countAll: false } as const;
+
+/**
  * #2520 — read ONE page of a team chat (`appRef`) or a named Channel (`channelRef`) for a principal with NO read-state
  * side effect: no `maybeAdvanceOwnChannelRead`, no channel check, no heartbeat. The `team_chat_read` run tool is its only
  * caller; the resolvers keep their own advance calls and use the same two gate halves. The Channel address uses
@@ -2008,11 +2016,11 @@ export async function readChatPageWithoutAdvancing(
     // A run speaks for ONE App: a Channel outside that App's team space is no match, however much the
     // run's user could read elsewhere (a personal memory, another App). Same answer as an unreadable one.
     if (target.app?.id !== address.withinAppId) throw channelNotFound(address.channelRef);
-    return readChannelRoot(ctx, target.app?.id ?? null, target.root, args);
+    return readChannelRoot(ctx, target.app?.id ?? null, target.root, args, RUN_TOOL_READ);
   }
   const target = await resolveTeamChatReadTarget(ctx, address.appRef);
   if (!target) return { items: [], total: 0 };
-  return readChannelRoot(ctx, target.appId, target.root, args);
+  return readChannelRoot(ctx, target.appId, target.root, args, RUN_TOOL_READ);
 }
 
 export const teamChatQueries = {

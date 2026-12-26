@@ -406,7 +406,7 @@ describe('#8803: the run tool\'s filtered read does not scan the whole range', (
     await humanSays(manager.id, 'second @liam');
     const bounded = await teamChat.readChatPageWithoutAdvancing(ctx(liam.holder), { appRef: app.id }, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
     const counted = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, sinceSeq: 0, limit: 1 }, ctx(liam.holder), WITH_TOTAL);
-    expect(ids(bounded)).toEqual(ids(counted));
+    expect(bounded.items.map((m) => m.seq)).toEqual(counted.items.map((m: { seq: number }) => m.seq));
   });
 });
 
