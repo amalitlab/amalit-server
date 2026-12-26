@@ -1,4 +1,4 @@
-import { checkoutPathExists, isUnsafeCheckoutPathError, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
+import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { join, dirname } from 'path';
 import { parse, stringify } from 'yaml';
 import { slugRootLoc } from './rootPages.js';
@@ -106,12 +106,13 @@ export function orphanedLegacyPaths(
  * that exact path. Removing it blind would erase a live node from the repo and
  * let the next repo-wins sync act on the absence. A null answer is deliberately
  * NOT treated as a match: an id-less file was written by a human or another
- * tool, and is not the mirror's to delete either.
+ * tool, and is not the mirror's to delete either. A file that cannot be read is an I/O error and is raised: the caller
+ * must not treat it as "not ours" and report the removal done.
  */
 export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
-  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
+  const existing = readMetadataFile(mdPath, checkoutRoot);
+  if (existing === null) return null;
   try {
-    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return null;
@@ -120,11 +121,25 @@ export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): 
       const id = (meta as Record<string, unknown>).id;
       return typeof id === 'string' ? id : null;
     }
-  } catch (err) {
-    if (isUnsafeCheckoutPathError(err)) throw err;
-    // Malformed frontmatter, or a file that cannot be read — we cannot claim the file, so we don't.
+  } catch {
+    // Malformed frontmatter — we cannot claim the file, so we don't.
   }
   return null;
+}
+
+/**
+ * The text of a metadata file in the checkout, or null when there is none. A read that fails is an I/O error and is
+ * raised, whatever its code (a refused path included): only the content, once read, may be malformed. A file that is
+ * gone by the read is absent, as when it was never there.
+ */
+function readMetadataFile(mdPath: string, checkoutRoot: string): string | null {
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
+  try {
+    return readCheckoutFile(checkoutRoot, mdPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 /**
@@ -137,16 +152,8 @@ export function preserveUnmanagedFrontmatter(
   mdPath: string,
   checkoutRoot = dirname(mdPath),
 ): void {
-  if (!checkoutPathExists(checkoutRoot, mdPath)) return;
-  // A read that fails is an I/O error and is raised: only malformed content is nothing to preserve. A file that is
-  // gone by the read is absent, as above.
-  let existing: string;
-  try {
-    existing = readCheckoutFile(checkoutRoot, mdPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw err;
-  }
+  const existing = readMetadataFile(mdPath, checkoutRoot);
+  if (existing === null) return;
   try {
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);

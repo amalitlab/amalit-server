@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, s
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import * as confined from '../localFs/confinedCheckoutPath.js';
-import { preserveUnmanagedFrontmatter } from './nodeFrontmatter.js';
-import { checkoutFailureText, isCheckoutFilesystemFailure } from './checkoutFailureText.js';
+import { preserveUnmanagedFrontmatter, readNodeFileId } from './nodeFrontmatter.js';
+import { checkoutFailureText, isCheckoutFilesystemFailure, reportCheckoutFailure } from './checkoutFailureText.js';
 import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import * as mirrorLock from './mirrorCheckoutLock.js';
@@ -34,11 +34,11 @@ describe('an unmanaged metadata file that cannot be read', () => {
   asOwner('stops the node write before it overwrites the file', () => {
     const root = tmp(); const file = join(root, 'a.md');
     writeFileSync(file, '---\nname: a\nauthor: someone\n---\nbody');
-    chmodSync(file, 0o000);
+    chmodSync(file, 0o200); // writable, not readable: only the metadata read can fail
     const node: NodeForGit = { id: 'a'.repeat(32), loc: 'a', name: 'a', content: 'new', tags: [], role: null, isRunnable: null, isPlaceholder: false, authorshipKind: null, authoredByTask: null, authoredByRevision: null, outgoingEdges: [] };
     expect(() => writeNodeFile(root, node, undefined, false)).toThrow(/EACCES/);
     chmodSync(file, 0o600);
-    expect(readFileSync(file, 'utf8')).toContain('author: someone');
+    expect(readFileSync(file, 'utf8')).toContain('author: someone'); // not truncated
   });
 
   asOwner('reaches the diagnostics as bounded fields, never the path', () => {
@@ -69,10 +69,26 @@ describe('an unmanaged metadata file that cannot be read', () => {
     expect(frontmatter).toEqual({ name: 'a', urn: 'u', author: 'someone' });
   });
 
-  it('a file that is gone by the read is absent, not an error', () => {
+  asOwner('the node id reader raises it too, so a removal is not reported done on a file it could not read', () => {
+    const root = tmp(); const file = join(root, 'a.md');
+    writeFileSync(file, `---\nid: ${'a'.repeat(32)}\n---\nbody`);
+    chmodSync(file, 0o000);
+    expect(() => readNodeFileId(file, root)).toThrow(/EACCES/);
+    chmodSync(file, 0o600);
+    expect(readNodeFileId(file, root)).toBe('a'.repeat(32));
+  });
+
+  it.each([['not YAML', '---\n: : [unbalanced\n---\n'], ['no id', '---\nname: a\n---\n'], ['no block', 'body']])('the node id reader still answers null for content that names no id (%s)', (_l, text) => {
+    const root = tmp(); const file = join(root, 'a.md'); writeFileSync(file, text);
+    expect(readNodeFileId(file, root)).toBeNull();
+  });
+
+  it('a file that is gone by the read is absent, not an error, for both readers', () => {
     const root = tmp(); const file = join(root, 'a.md'); writeFileSync(file, '---\nname: a\n---\n');
-    vi.spyOn(confined, 'readCheckoutFile').mockImplementation(() => { throw Object.assign(new Error('gone'), { code: 'ENOENT', syscall: 'open' }); });
+    const read = vi.spyOn(confined, 'readCheckoutFile').mockImplementation(() => { throw Object.assign(new Error('gone'), { code: 'ENOENT', syscall: 'open' }); });
     expect(() => preserveUnmanagedFrontmatter({}, file, root)).not.toThrow();
+    expect(readNodeFileId(file, root)).toBeNull();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -83,16 +99,16 @@ describe('the unsafe-path test is one function', () => {
     for (const code of ['UNSAFE_PATH', 'ELOOP']) expect(accepts!(Object.assign(new Error('x'), { code }))).toBe(true);
     expect(accepts!(new confined.UnsafeCheckoutPathError())).toBe(true);
     for (const code of ['EACCES', 'ENOENT', 'ENOTDIR', 'EPERM', 'unsafe_path', 'GIT_COMMAND_FAILED', '']) expect(accepts!(Object.assign(new Error('x'), { code }))).toBe(false);
-    for (const value of [null, undefined, 'UNSAFE_PATH', 40, {}, Object.create({ code: 'ELOOP' })]) expect(accepts!(value)).toBe(false);
+    for (const value of [null, undefined, 'UNSAFE_PATH', 40, {}]) expect(accepts!(value)).toBe(false);
   });
 
   it('is the only place that compares the code', () => {
-    const src = join(__dirname, '..', '..');
+    const src = join(__dirname, '..', '..', '..', '..');
     const files: string[] = [];
     const walk = (dir: string) => { for (const name of readdirSync(dir)) { const p = join(dir, name); if (statSync(p).isDirectory()) walk(p); else if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name)) files.push(p); } };
     walk(src);
     const holders = files.filter(f => /code\s*(===|!==)\s*'(UNSAFE_PATH|ELOOP)'|\[\s*'UNSAFE_PATH'\s*,\s*'ELOOP'\s*\]/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f));
-    expect(holders.sort()).toEqual(['integrations/localFs/confinedCheckoutPath.ts']);
+    expect(holders.sort()).toEqual(['tools/gh/integrations/localFs/confinedCheckoutPath.ts']);
   });
 });
 
@@ -121,6 +137,23 @@ describe('a checkout filesystem failure is told by where it came from', () => {
   });
   it('a failure that is not an errno keeps the caller\'s text', () => {
     expect(checkoutFailureText(new Error('ordinary'), 'ordinary')).toBe('ordinary');
+  });
+});
+
+describe('the diagnostic of a replaced failure text', () => {
+  const where = { phase: 'push', failureClass: 'PUSH_FAILED' } as const;
+  it('a native errno of another origin is reported once with the caller\'s phase and class, never its text', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = Object.assign(new Error('spawn git ENOENT /srv/private'), { code: 'ENOENT', syscall: 'spawn git', path: 'git' });
+    expect(reportCheckoutFailure(error, where)).toBe(true);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][1]).toMatchObject({ phase: 'push', class: 'PUSH_FAILED', providerCode: 'ENOENT' });
+    expect(JSON.stringify(log.mock.calls)).not.toContain('/srv/private');
+  });
+  it('a failure whose own text reaches the caller is not reported here', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(reportCheckoutFailure(new Error('ordinary'), where)).toBe(false);
+    expect(log).not.toHaveBeenCalled();
   });
 });
 

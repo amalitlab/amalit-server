@@ -1,4 +1,5 @@
-import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { mirrorFailureMetadata, type MirrorFailureMetadata, type MirrorFailurePhase } from './mirrorFailureMetadata.js';
+type MirrorFailureClass = MirrorFailureMetadata['class'];
 
 const CHECKOUT_IO_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EIO', 'EMFILE', 'ENFILE', 'EROFS', 'ENAMETOOLONG', 'EBUSY', 'EEXIST', 'ENOTEMPTY', 'ELOOP', 'EINVAL', 'EDQUOT', 'ESTALE', 'EFBIG']);
 // The calls Node's file system API reports an errno from. Any other syscall (a spawn, a socket connect) names another origin.
@@ -35,11 +36,17 @@ export function checkoutFailureText(error: unknown, otherwise: string): string {
 }
 
 /**
- * The one diagnostic of a checkout filesystem failure. Returns whether it reported, so a caller that logs its own line
- * for every other failure logs exactly one line per failure. Bounded fields only: no path, no message.
+ * The one diagnostic of a failure whose text `checkoutFailureText` replaces (a native errno). A checkout filesystem
+ * failure is labelled as checkout I/O; a native errno of another origin keeps the caller's phase and class. Returns
+ * whether it reported, so a caller that logs its own line for every other failure logs exactly one line per failure.
+ * Bounded fields only: no path, no message.
  */
-export function reportCheckoutFilesystemFailure(error: unknown): boolean {
-  if (!isCheckoutFilesystemFailure(error)) return false;
-  console.error('[gitCheckout] Checkout IO failed', mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
+export function reportCheckoutFailure(error: unknown, where: { phase: MirrorFailurePhase; failureClass: MirrorFailureClass }, label = '[gitCheckout] Checkout IO failed'): boolean {
+  if (isCheckoutFilesystemFailure(error)) {
+    console.error(label, mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
+    return true;
+  }
+  if (!isNativeErrno(error)) return false;
+  console.error('[gitCheckout] Operation failed', mirrorFailureMetadata(error, where.phase, where.failureClass));
   return true;
 }

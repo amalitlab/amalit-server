@@ -63,7 +63,7 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { checkoutFailureText, reportCheckoutFilesystemFailure } from './checkoutFailureText.js';
+import { checkoutFailureText, reportCheckoutFailure } from './checkoutFailureText.js';
 import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
@@ -2016,7 +2016,7 @@ const syncGraphFromGithubAsSystem = async (
       data: { syncStatus: 'ERROR', syncError: failureText,
         lastSyncReport: failedSyncReport(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError ? 'BAD_USER_INPUT' : 'SYNC_FAILED') },
     }).catch(() => {});
-    if (!reportCheckoutFilesystemFailure(error)) console.error(`Failed to sync memory "${graph.name}":`, error);
+    if (!reportCheckoutFailure(error, { phase: 'tree', failureClass: 'TREE_WRITE' }, `Failed to sync memory "${graph.name}": checkout IO failed`)) console.error(`Failed to sync memory "${graph.name}":`, error);
     return {
       error: failureText,
       ...(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError

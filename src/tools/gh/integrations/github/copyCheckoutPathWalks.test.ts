@@ -36,7 +36,7 @@ it('stays within a fixed number of lstat calls per entry and component', () => {
   const base = root.split('/').filter(Boolean).length;
   const calls = lstatCalls(root, depth);
   const entries = depth * 2;
-  expect(calls / (entries * (base + depth))).toBeLessThan(20);
+  expect(calls / (entries * (base + depth))).toBeLessThan(8);
 });
 
 it('copies every file and directory', () => {
@@ -46,17 +46,56 @@ it('copies every file and directory', () => {
   expect(existsSync(join(root, 'dst', 'd0', 'd1', 'd2', 'd3', 'd4', 'd5'))).toBe(true);
 });
 
-it('still refuses a link that appears after the up-front check, before reading through it', () => {
-  const root = tmp(); const top = chain(root, 3);
-  const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
-  const real = io.readdirSync; let listings = 0;
+/** Run a copy of a chain while `late` is called once the up-front check of the source has listed `watched`, before the copy lists it. */
+function copyWithLateChange(root: string, top: string, watched: string, late: () => void): void {
+  const real = io.readdirSync; let listings = 0; let changed = false;
   vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof real>) => {
-    // The first listing of the source is the up-front check; the second is the copy's own.
-    if (String(args[0]) === top && ++listings === 2) symlinkSync(outside, join(top, 'late.md'));
+    // The first listing of a directory is the up-front check; the second is the copy's own.
+    if (String(args[0]) === watched && ++listings === 2) { late(); changed = true; }
     return real(...args);
   }) as typeof real);
-  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst')))).toThrow('Checkout path refused');
-  expect(listings).toBe(2);
+  try { withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst'))); }
+  finally { expect(changed).toBe(true); }
+}
+
+it('still refuses a link that appears in the top directory after the up-front check', () => {
+  const root = tmp(); const top = chain(root, 3);
+  const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
+  expect(() => copyWithLateChange(root, top, top, () => symlinkSync(outside, join(top, 'late.md')))).toThrow('Checkout path refused');
   expect(existsSync(join(root, 'dst', 'late.md'))).toBe(false);
   expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
+});
+
+it('still refuses a link that appears two levels down after the up-front check', () => {
+  const root = tmp(); const top = chain(root, 4);
+  const deep = join(top, 'd0', 'd1');
+  const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
+  expect(() => copyWithLateChange(root, top, deep, () => symlinkSync(outside, join(deep, 'late.md')))).toThrow('Checkout path refused');
+  expect(existsSync(join(root, 'dst', 'd0', 'd1', 'late.md'))).toBe(false);
+  expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
+});
+
+it('still refuses a directory swapped for a link to one outside after the up-front check', () => {
+  const root = tmp(); const top = chain(root, 3);
+  const outsideDir = join(root, 'outsideDir'); mkdirSync(outsideDir); writeFileSync(join(outsideDir, 'secret.md'), 'PRECIOUS');
+  const swapped = join(top, 'd0');
+  expect(() => copyWithLateChange(root, top, top, () => { rmSync(swapped, { recursive: true }); symlinkSync(outsideDir, swapped); })).toThrow('Checkout path refused');
+  expect(existsSync(join(root, 'dst', 'd0', 'secret.md'))).toBe(false);
+});
+
+it('refuses to list a directory through an ancestor that was swapped for a link after the ancestor was listed', () => {
+  const root = tmp(); const top = join(root, 'src'); mkdirSync(join(top, 'd0', 'd1'), { recursive: true });
+  writeFileSync(join(top, 'd0', 'd1', 'f.md'), 'ordinary');
+  const outsideDir = join(root, 'outsideDir'); mkdirSync(join(outsideDir, 'd1'), { recursive: true }); writeFileSync(join(outsideDir, 'd1', 'secret.md'), 'PRECIOUS');
+  const d0 = join(top, 'd0');
+  const real = io.readdirSync; let listings = 0; let swapped = false;
+  vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof real>) => {
+    const names = real(...args);
+    // The copy's own listing of d0 has just returned [d1]; now d0 becomes a link, before d1 is copied.
+    if (String(args[0]) === d0 && ++listings === 2) { rmSync(d0, { recursive: true }); symlinkSync(outsideDir, d0); swapped = true; }
+    return names;
+  }) as typeof real);
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst')))).toThrow('Checkout path refused');
+  expect(swapped).toBe(true);
+  expect(existsSync(join(root, 'dst', 'd0', 'd1'))).toBe(false); // nothing of the outside tree was mirrored
 });

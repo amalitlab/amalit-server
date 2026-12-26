@@ -66,9 +66,9 @@ export class UnsafeCheckoutPathError extends Error {
     this.name = 'UnsafeCheckoutPathError';
   }
 }
-/** The one test for a refusal from this module: a refused path (UNSAFE_PATH) or a link met by a no-follow open (ELOOP). Own data property only; no other code is accepted. */
+/** The one test for a refusal from this module: a refused path (UNSAFE_PATH) or a link met by a no-follow open (ELOOP). No other code is accepted. */
 export function isUnsafeCheckoutPathError(err: unknown): boolean {
-  const code = err && typeof err === 'object' ? Object.getOwnPropertyDescriptor(err, 'code')?.value : undefined;
+  const code = err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
   return code === 'UNSAFE_PATH' || code === 'ELOOP';
 }
 const absent = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';

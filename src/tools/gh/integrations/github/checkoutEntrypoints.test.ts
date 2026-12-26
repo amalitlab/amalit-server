@@ -511,6 +511,16 @@ it('a sync that fails on a checkout filesystem error reports it once, as checkou
  expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE',providerCode:'EACCES'});
 });
 
+it('a database socket failure under sync logs bounded fields, never the socket path', async () => {
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('connect ENOENT /var/run/postgresql/.s.PGSQL.5432'),{code:'ENOENT',syscall:'connect',address:'/var/run/postgresql/.s.PGSQL.5432'}));
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toBe('Git operation failed');
+ expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('/var/run');
+ expect(diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'))).toHaveLength(1);
+});
+
 it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{
  const error=kind==='git'?new gitCommands.GitCommandError('synthetic Git refusal'):Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'});
  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(error);
