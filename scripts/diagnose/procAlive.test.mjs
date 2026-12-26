@@ -27,7 +27,7 @@ test('a live process whose command name holds ") Z " or ") X " is alive; a dead 
 });
 
 test('text that is not a /proc stat line reads as alive (never dead by accident)', () => {
-  for (const s of ['', 'garbage', '4242 sleep Z 1', '4242 (sleep Z 1']) expect(deadStat(s), JSON.stringify(s)).toBe(false);
+  for (const s of ['', 'garbage', '4242 sleep Z 1', '4242 (sleep Z 1', ') Z 1', 'x (a) Z 1', '(a) Z 1']) expect(deadStat(s), JSON.stringify(s)).toBe(false);
 });
 
 test('isAlive: this process is alive, a pid that does not exist is not', () => {
