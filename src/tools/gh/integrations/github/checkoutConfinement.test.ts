@@ -1,7 +1,7 @@
-import { afterAll, afterEach, expect, it as vitestIt } from 'vitest';
+import { afterAll, afterEach, describe, expect, it as vitestIt } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
@@ -17,6 +17,7 @@ import {
   withConfiguredCheckoutAnchor,
 } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
+import { readNodeFileId } from './nodeFrontmatter.js';
 import { removeNodeFile } from './writeNodeToGit.js';
 import { copyCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 const roots: string[] = [];
@@ -420,4 +421,169 @@ it('checks every staged mode after an ordinary raw diff exceeds the default Git 
   await expect(refuseStagedCheckoutLinks(checkout)).resolves.toBeUndefined();
   execFileSync('git', ['-C', checkout, 'update-index', '-z', '--index-info'], { input: `120000 ${oid}\tzz-last-link\0` });
   await expect(refuseStagedCheckoutLinks(checkout)).rejects.toThrow('Checkout path refused');
+});
+
+/** Every entry under `dir`, with its bytes or link target, in a stable order: "unchanged" means this snapshot is equal. */
+function snapshotTree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string, prefix: string) => {
+    for (const name of io.readdirSync(current).sort()) {
+      const path = join(current, name),
+        shown = prefix + name;
+      const stat = io.lstatSync(path);
+      if (stat.isSymbolicLink()) out[shown] = `link:${io.readlinkSync(path)}`;
+      else if (stat.isDirectory()) {
+        out[shown] = 'dir';
+        walk(path, `${shown}/`);
+      } else out[shown] = `file:${readFileSync(path).toString('hex')}`;
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+/** Make directory reads come back in name order, so "later in the walk" does not depend on the host's order. Returns the spy. */
+function readEntriesInNameOrder() {
+  const real = io.readdirSync;
+  const nameOf = (entry: unknown) => (typeof entry === 'string' ? entry : (entry as { name: string }).name);
+  return vi.spyOn(io, 'readdirSync').mockImplementation(((...args: Parameters<typeof io.readdirSync>) => {
+    const entries = real(...args);
+    return Array.isArray(entries) ? [...entries].sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : entries;
+  }) as typeof io.readdirSync);
+}
+
+describe('a checkpoint copy judges both trees before it writes anything', () => {
+  it.each(['an existing destination', 'a missing destination'] as const)(
+    'a linked entry later in the source tree: refused, %s unchanged',
+    which => {
+      const { root } = fixture(),
+        source = join(root, 'source'),
+        destination = join(root, 'destination'),
+        linkTarget = join(root, 'linkTarget');
+      mkdirSync(source);
+      mkdirSync(linkTarget);
+      writeFileSync(join(source, 'a-file'), 'NEW');
+      writeFileSync(join(source, 'b-file'), 'NEW');
+      symlinkSync(linkTarget, join(source, 'zz-link'));
+      writeFileSync(join(linkTarget, 'sentinel'), 'PRECIOUS');
+      if (which === 'an existing destination') {
+        mkdirSync(destination);
+        writeFileSync(join(destination, 'a-file'), 'ORIGINAL');
+      }
+      const reads = readEntriesInNameOrder();
+      expect(io.readdirSync(source)).toEqual(['a-file', 'b-file', 'zz-link']);
+      const before = which === 'an existing destination' ? snapshotTree(destination) : null,
+        linkTargetBefore = snapshotTree(linkTarget);
+      expect(() => copyCheckoutPath(root, source, destination)).toThrowError(UnsafeCheckoutPathError);
+      // The production walk reads through the spied function, so the order the test fixed is the order it walked.
+      expect(reads.mock.calls.filter(call => call[0] === source).length).toBeGreaterThan(1);
+      if (before) expect(snapshotTree(destination)).toEqual(before);
+      else expect(existsSync(destination)).toBe(false);
+      expect(snapshotTree(linkTarget)).toEqual(linkTargetBefore);
+    },
+  );
+  it('a linked entry already in the destination tree: refused before any entry is copied', () => {
+    const { root } = fixture(),
+      source = join(root, 'source'),
+      destination = join(root, 'destination'),
+      linkTarget = join(root, 'linkTarget');
+    mkdirSync(source);
+    mkdirSync(join(source, 'zz-dir'));
+    mkdirSync(destination);
+    mkdirSync(linkTarget);
+    writeFileSync(join(source, 'a-file'), 'NEW');
+    writeFileSync(join(source, 'zz-dir', 'inner'), 'NEW');
+    writeFileSync(join(destination, 'kept'), 'ORIGINAL');
+    symlinkSync(linkTarget, join(destination, 'zz-dir'));
+    writeFileSync(join(linkTarget, 'sentinel'), 'PRECIOUS');
+    const reads = readEntriesInNameOrder();
+    const before = snapshotTree(destination),
+      linkTargetBefore = snapshotTree(linkTarget);
+    expect(() => copyCheckoutPath(root, source, destination)).toThrowError(UnsafeCheckoutPathError);
+    expect(reads.mock.calls.some(call => call[0] === source)).toBe(true);
+    expect(snapshotTree(destination)).toEqual(before);
+    expect(snapshotTree(linkTarget)).toEqual(linkTargetBefore);
+  });
+});
+
+/** Run `body` as if the platform defined the no-follow open flag as `value` (undefined: not defined at all). */
+function withNoFollowFlag(value: number | undefined, body: () => void): void {
+  const original = Object.getOwnPropertyDescriptor(io, 'constants')!;
+  Object.defineProperty(io, 'constants', { ...original, value: { ...io.constants, O_NOFOLLOW: value } });
+  try {
+    body();
+  } finally {
+    Object.defineProperty(io, 'constants', original);
+  }
+}
+describe('a platform without the no-follow open flag is refused, never run implicitly', () => {
+  const refused = (run: () => unknown) => {
+    let error: unknown;
+    try {
+      run();
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(UnsafeCheckoutPathError);
+    expect(error).toMatchObject({ code: 'UNSAFE_PATH', message: 'Checkout path refused' });
+  };
+  it.each([undefined, 0])('read, write and copy are refused with the flag at %s, and nothing is written', value => {
+    const { root } = fixture(),
+      checkout = join(root, 'checkout');
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, 'ok.md'), 'ordinary');
+    const before = snapshotTree(root);
+    withNoFollowFlag(value, () => {
+      refused(() => readCheckoutFile(checkout, join(checkout, 'ok.md')));
+      refused(() => writeCheckoutFile(checkout, join(checkout, 'fresh', 'deeper', 'new.md'), 'x'));
+      refused(() => writeCheckoutFile(checkout, join(checkout, 'ok.md'), 'overwritten'));
+      refused(() => copyCheckoutPath(root, join(checkout, 'ok.md'), join(root, 'copied', 'ok.md')));
+      refused(() => copyCheckoutPath(root, checkout, join(root, 'copied-tree')));
+    });
+    expect(snapshotTree(root)).toEqual(before);
+  });
+  it('with the flag defined, the same calls work as before', () => {
+    const { root } = fixture(),
+      checkout = join(root, 'checkout');
+    mkdirSync(checkout);
+    writeFileSync(join(checkout, 'ok.md'), 'ordinary');
+    expect(readCheckoutFile(checkout, join(checkout, 'ok.md'))).toBe('ordinary');
+    writeCheckoutFile(checkout, join(checkout, 'fresh', 'new.md'), 'x');
+    expect(readFileSync(join(checkout, 'fresh', 'new.md'), 'utf8')).toBe('x');
+    copyCheckoutPath(root, checkout, join(root, 'copied-tree'));
+    expect(readFileSync(join(root, 'copied-tree', 'fresh', 'new.md'), 'utf8')).toBe('x');
+  });
+});
+
+describe('the checkout root a caller names does not change what the frontmatter reader reads', () => {
+  const FILE = '---\nid: node-1\nname: A\n---\nbody';
+  const roots = (checkout: string, file: string) =>
+    [
+      ['the checkout', checkout],
+      ["the file's own directory", dirname(file)],
+    ] as const;
+  it.each(['the checkout', "the file's own directory"])('an ordinary file answers its id with %s as the root', which => {
+    const { root } = fixture(),
+      checkout = join(root, 'checkout');
+    mkdirSync(join(checkout, 'd'), { recursive: true });
+    const file = join(checkout, 'd', 'a.md');
+    writeFileSync(file, FILE);
+    const named = roots(checkout, file).find(([label]) => label === which)![1];
+    expect(readNodeFileId(file, named)).toBe('node-1');
+    expect(readNodeFileId(join(checkout, 'd', 'missing.md'), named)).toBeNull();
+  });
+  it.each(['the checkout', "the file's own directory"])(
+    'a linked directory between the checkout and the file is refused with %s as the root',
+    which => {
+      const { root } = fixture(),
+        checkout = join(root, 'checkout'),
+        linkTarget = join(root, 'linkTarget');
+      mkdirSync(checkout);
+      mkdirSync(linkTarget);
+      writeFileSync(join(linkTarget, 'a.md'), FILE);
+      symlinkSync(linkTarget, join(checkout, 'd'));
+      const file = join(checkout, 'd', 'a.md');
+      const named = roots(checkout, file).find(([label]) => label === which)![1];
+      expect(() => readNodeFileId(file, named)).toThrowError(UnsafeCheckoutPathError);
+    },
+  );
 });

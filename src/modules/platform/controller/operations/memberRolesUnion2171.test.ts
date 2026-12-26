@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureAppMember, InvalidRoleError, OrphanAppError } from './ensureAppMember.js';
 import { joinApp, SelfJoinNotAllowedError } from './joinApp.js';
@@ -189,17 +189,17 @@ describe('serialization: the deciding union is exactly the locked rows', () => {
     const a = await mkAgent({ maxMembers: 'unlimited', memberRoles: ['owner', 'guide'] });
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const haveLocks = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const haveLocks = new Promise<number>((r) => { locked = r; });
     const admission = db.$transaction(async (tx) => {
       await lockOfferedMemberRoleRows(tx, appId);
-      locked();
+      locked(await backendPid(tx));
       await gate;
     });
-    await haveLocks;
+    const holderPid = await haveLocks;
     let editorDone = false;
     const editor = setRoles(a, ['owner']).then(() => { editorDone = true; });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     expect(editorDone).toBe(false);
     release();
     await admission;
@@ -212,17 +212,17 @@ describe('serialization: the deciding union is exactly the locked rows', () => {
     const a = await mkAgent({ maxMembers: 'unlimited', memberRoles: ['owner', 'guide'] });
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const haveLocks = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const haveLocks = new Promise<number>((r) => { locked = r; });
     const admission = db.$transaction(async (tx) => {
       await lockOfferedMemberRoleRows(tx, appId);
-      locked();
+      locked(await backendPid(tx));
       await gate;
     });
-    await haveLocks;
+    const holderPid = await haveLocks;
     let done = false;
     const uninstall = db.appAgent.delete({ where: { appId_agentId: { appId, agentId: a } } }).then(() => { done = true; });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     expect(done).toBe(false);
     release();
     await admission;
@@ -234,20 +234,20 @@ describe('serialization: the deciding union is exactly the locked rows', () => {
     const a = await mkAgent({ maxMembers: 'unlimited', memberRoles: ['owner', 'guide'] });
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const haveLock = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const haveLock = new Promise<number>((r) => { locked = r; });
     // Stand-in for updateAgent mid-transaction: the Agent row FOR UPDATE, roles dropped, not yet committed.
     const editor = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ${a} FOR UPDATE`;
       await tx.agent.update({ where: { id: a }, data: { installationPolicy: { maxMembers: 'unlimited', memberRoles: ['owner'] } as never } });
-      locked();
+      locked(await backendPid(tx));
       await gate;
     });
-    await haveLock;
+    const holderPid = await haveLock;
     const u = await mkUser();
     let settled = false;
     const admission = ensureAppMember(db, appId, u, 'guide').then(() => 'admitted', (e) => e).finally(() => { settled = true; });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     expect(settled).toBe(false);
     release();
     await editor;

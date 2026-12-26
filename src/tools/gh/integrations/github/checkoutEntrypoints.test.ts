@@ -3,10 +3,11 @@ import { takeAttemptSeq } from './mirrorObligations.js';
 import { mirrorNodeMoveToGit } from './mirrorNodeMove.js';
 import { syncGraphFromGithub } from './syncGraphFromGithub.js';
 import { checkoutFailureText } from './checkoutFailureText.js';
+import { UnsafeCheckoutPathError } from '../localFs/confinedCheckoutPath.js';
 /** Restricted confinement: real Git adapters, private DB, synthetic sentinels. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync, renameSync, lstatSync, readlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inspect } from 'node:util';
 import * as checkoutIO from 'node:fs';
@@ -1022,3 +1023,65 @@ it.each(['incremental', 'bulk'] as const)('%s still removes an ordinary obsolete
   expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n')).not.toContain('a/README.md');
   expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
 });
+
+/**
+ * The sync entry point, not the helper alone: an organization directory that is a link, and a checkout whose directory or
+ * parent became a link after it was cloned, are refused; nothing is written through the link and nothing is imported.
+ */
+/** Every entry under `dir` with its type and size, recursively and in a stable order: "nothing was written" means two of these are equal. */
+function treeOf(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (current: string, prefix: string) => {
+    for (const name of readdirSync(current).sort()) {
+      const path = join(current, name), stat = lstatSync(path);
+      out.push(`${prefix}${name} ${stat.isSymbolicLink() ? `link>${readlinkSync(path)}` : stat.isDirectory() ? 'dir' : `file:${stat.size}`}`);
+      if (stat.isDirectory()) walk(path, `${prefix}${name}/`);
+    }
+  };
+  walk(dir, '');
+  return out;
+}
+
+it.each(['organization directory, first clone', 'organization directory over an existing checkout', 'checkout directory over an existing checkout'] as const)(
+  'sync refuses a linked %s', async kind => {
+    const outside = mkdtempSync(join(tmpdir(), 'hadron-sync-link-'));
+    const org = join(env.root, 'checkout-fixture-org');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      publishFixture(seed => writeFileSync(join(seed, 'first.md'), '---\nname: First\n---\nfirst'));
+      let tip = '';
+      let linkedCheckout = '';     // the real checkout directory, reached through the link
+      if (kind !== 'organization directory, first clone') {
+        expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+        expect(await db.node.findFirst({ where: { memoryId, loc: 'first' } })).toMatchObject({ content: 'first' });
+        tip = git(checkout(), 'rev-parse', 'HEAD');
+        if (kind === 'organization directory over an existing checkout') {
+          renameSync(org, join(outside, 'moved-org'));
+          symlinkSync(join(outside, 'moved-org'), org);
+          linkedCheckout = join(outside, 'moved-org', 'fixture');
+        } else {
+          renameSync(checkout(), join(outside, 'moved-checkout'));
+          symlinkSync(join(outside, 'moved-checkout'), checkout());
+          linkedCheckout = join(outside, 'moved-checkout');
+        }
+        publishFixture(seed => writeFileSync(join(seed, 'second.md'), '---\nname: Second\n---\nsecond'));
+        await db.node.deleteMany({ where: { memoryId } });
+      } else {
+        symlinkSync(outside, org);
+      }
+      logged.mockClear();
+      const before = treeOf(outside);
+      const result = await syncGraphFromGithub(await memory());
+      // The stored text of a refusal is fixed, so the failure's identity is read from what the sync logs: the typed refusal.
+      expect(result.error).toBeDefined();
+      expect(logged.mock.calls.some(call => call.some(arg => arg instanceof UnsafeCheckoutPathError))).toBe(true);
+      // Everything under the link target is exactly as it was: no entry, no size, nothing in the repository's own directory.
+      expect(treeOf(outside)).toEqual(before);
+      if (tip) {
+        expect(git(linkedCheckout, 'rev-parse', 'HEAD')).toBe(tip);
+        expect(existsSync(join(linkedCheckout, 'second.md'))).toBe(false);
+      }
+      expect(await db.node.count({ where: { memoryId } })).toBe(0);
+    } finally { logged.mockRestore(); rmSync(outside, { recursive: true, force: true }); }
+  },
+);

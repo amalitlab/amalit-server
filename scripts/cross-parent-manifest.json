@@ -729,6 +729,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::selfJoin",
       "gate": "canReadApp"
     },
+    "App.viewerManageSources": {
+      "target": "AccessGrant",
+      "class": "closed-projection",
+      "projection": "AccessGrant",
+      "why": "AccessGrant(source,role,via): only the viewer's own claims that managesAppBatch admits (appManageSourcesBatch names nothing it refuses); via is the viewer's own organization URN or null; no other member's grant, no key, no secret"
+    },
     "AppAgent.agent": {
       "target": "Agent",
       "class": "self-gated",
