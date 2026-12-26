@@ -19,7 +19,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -268,7 +268,7 @@ describe('castWorker — confusable naming (#1677)', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await lockWorkerNames(tx, app.id);
       acquired();
@@ -1929,7 +1929,7 @@ describe('#1050 — worker name holding', () => {
       const lockedNow = new Promise<void>((r) => { locked = r; });
       let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         // NO KEY UPDATE: it conflicts with the bind's FOR UPDATE but NOT with the
         // KEY SHARE the session insert's foreign key takes, so only the bind's
@@ -1954,7 +1954,7 @@ describe('#1050 — worker name holding', () => {
       const lockedNow = new Promise<void>((r) => { locked = r; });
       let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR UPDATE`;
         locked();
@@ -1980,7 +1980,7 @@ describe('#1050 — worker name holding', () => {
       const lockedNow = new Promise<void>((r) => { locked = r; });
       let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+        const pid = await backendPid(tx);
         holderPid = pid;
         // NO KEY UPDATE, so only the bind's own Worker lock parks it (see above).
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;

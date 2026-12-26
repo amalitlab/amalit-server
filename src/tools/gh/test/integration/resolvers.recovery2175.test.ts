@@ -9,7 +9,7 @@ import { encryptNodeFieldsWithKey } from '../../../../modules/core/lib/nodeCrypt
 import { parseDataKey } from '../../../../shared/lib/crypto.js';
 import { requestKeyStorage } from '../../../../modules/core/lib/requestKeys.js';
 import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../modules/auth/lib/auth/authorityAnchors.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
 import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
@@ -229,7 +229,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
       held(); await gate;
@@ -256,7 +256,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await acquireLockSet(tx, [{ memoryId, loc: 'a' }]); held(); await gate;
     }, { timeout: 15_000 });
@@ -287,7 +287,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await lockAuthorityAnchors(tx, [{ kind: 'memory', id: memoryId }], 'exclusive'); held(); await gate;
     }, { timeout: 15_000 });
@@ -313,7 +313,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
       held(); await gate;
@@ -341,7 +341,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await lockMemoryStructure(tx, memoryId);
       held(); await gate;
@@ -372,7 +372,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: rule.id }, data: { writers: 'ADMIN' } });
@@ -394,7 +394,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${parent.id} FOR NO KEY UPDATE`;
       held(); await gate;
@@ -414,7 +414,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${retained.id} FOR NO KEY UPDATE`;
       held();
@@ -448,7 +448,7 @@ describe('single-node restore', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let holderPid = 0;
     const revoker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: memory.organizationId! }], 'exclusive');
       held(); await gate;
