@@ -85,7 +85,7 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
         content: 'body',
         embeddingPendingAt: null,
         embeddingFailedAt: new Date(),
-        embeddingError: 'encrypted-no-plaintext (#206)',
+        embeddingError: 'encrypted-no-plaintext',
         embeddingAttempts: 0,
       },
     });
@@ -94,7 +94,6 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
     expect(out).toContain('[embed-failed]');
     expect(out).toContain('failed-perm');
     expect(out).toContain('encrypted-no-plaintext');
-    expect(out).toContain('#206');
   });
 
   it('node with embeddingFailedAt set but no error message → falls back to "unknown"', async () => {
@@ -154,7 +153,7 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
         content: 'body',
         embeddingPendingAt: new Date(),
         embeddingFailedAt: new Date(),
-        embeddingError: 'transient: rate-limited',
+        embeddingError: 'http-4xx',
         embeddingAttempts: 2,
       },
     });
@@ -162,7 +161,7 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
     const out = await validate();
     expect(out).toContain('[embed-failed]');
     expect(out).toContain('retry-pending');
-    expect(out).toContain('rate-limited');
+    expect(out).toContain('http-4xx');
   });
 
   it('node with whitespace-only embeddingError → falls back to "unknown" (PR-226 review)', async () => {
@@ -200,7 +199,7 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
         name: 'mix-bad',
         content: 'body',
         embeddingFailedAt: new Date(),
-        embeddingError: 'rate-limit retry exhausted',
+        embeddingError: 'timeout',
         embeddingAttempts: 5,
       },
     });
@@ -219,7 +218,7 @@ describe('Phase 8 T058 — amalit_validate surfaces embedding-failure diagnosabi
     const out = await validate();
     expect(out).toContain('[embed-failed]');
     expect(out).toContain('mix-bad');
-    expect(out).toContain('rate-limit retry exhausted');
+    expect(out).toContain('timeout');
     // The healthy node MUST NOT be flagged.
     expect(out).not.toMatch(/\[embed-failed\][^\n]*mix-good/);
   });

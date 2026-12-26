@@ -38,6 +38,7 @@ import { effectiveMaxRevCount } from '../../../lib/platformRevCap.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { edgeSetMarkFor, outgoingRowsAfterMark } from './edgeSetMarkRead.js';
 import { guardCoreNodeFields } from './nodeFieldGuards.js';
+import { vectorIndexErrorCode } from '../../../lib/embedding/errorCode.js';
 import { commentFieldResolvers, isConcealedCommentHistory } from './resolvers.comments.js';
 import {
   type Context,
@@ -413,6 +414,12 @@ export function portalUrlOfEntity(kind: 'memory' | 'agent' | 'app', stored: stri
 
 /** `Node`'s fields before the guards. Not exported: see the head of this file. */
 const nodeFields = {
+    /**
+     * Why the last embed attempt failed, as a CODE from the closed list (`vectorIndexErrorCode`), never stored text
+     * (cor:api:260:01): the same for every reader. A failed node whose stored value is blank reads `unknown`.
+     */
+    embeddingError: (n: { embeddingError?: string | null; embeddingFailedAt?: Date | null }) =>
+      vectorIndexErrorCode(n.embeddingError) ?? (n.embeddingFailedAt ? 'unknown' : null),
     /** #5018 — the bytes this node takes as stored (content, description, data, properties); null = not measured yet. Any reader of the node. */
     storedBytes: async (n: { id: string; storedBytes?: number | null }, _: unknown, ctx: Context) =>
       n.storedBytes !== undefined ? n.storedBytes : ((await nodeBytesOf(ctx, n.id))?.stored ?? null),
