@@ -7802,6 +7802,14 @@ const restTypeDefs = `#graphql
 
     The gates are the single form's, asked per resource; only lookups that depend on the
     caller or the subject alone are shared, so a long list costs far less than as many calls.
+
+    Rate (#8699, hrn:node:hadronmemory.com:specs:cor:api:260:02): the call is charged to the
+    FAN_OUT_READS budgets, one unit per resource NAMED (an absent or repeated one included),
+    from the caller's budget and the address's alike, whatever the call's outcome once it has
+    started resolving (a whole-call FORBIDDEN included). A call refused before any resource is
+    resolved (over 200, or an unknown subject) spends one, and so does an empty list, which is
+    answered [] with nothing resolved. A caller with no room left is refused RATE_LIMITED with
+    retryAfterSeconds. The single form effectiveAccess is not charged.
     """
     effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
 
