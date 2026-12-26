@@ -101,6 +101,30 @@ describe('#8736 deleteMemory removes the links to the memory, in its own transac
   });
 });
 
+describe('#8736 the other two doors that tombstone a memory remove its links too', () => {
+  it('mergeMemories with deleteSourceMem removes the links to the source, and keeps those to the target', async () => {
+    const source = await newMemory(ownOrg, 'source');
+    const target = await newMemory(ownOrg, 'target');
+    await link(source);
+    await link(target);
+    const r = await run('mutation($i: MergeMemoriesInput!) { mergeMemories(input: $i) { id } }', admin, { i: { source, target, deleteSourceMem: true } });
+    expect(r.errors).toBeUndefined();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).deletedAt).not.toBeNull();
+    expect(await linkCount(source)).toBe(0);
+    expect(await linkCount(target)).toBe(1);
+  });
+
+  it('deleteAgent removes the links other Agents keep to its system memory', async () => {
+    const system = await newMemory(ownOrg, 'system8736', { class: 'system', visibility: null });
+    const doomed = (await db.agent.create({ data: { id: generateId(), organizationId: ownOrg, urn: 'own8736.example:doomed', name: 'doomed', systemMemoryId: system } })).id;
+    await link(system);
+    const r = await run('mutation($a: ID!) { deleteAgent(ref: $a) }', admin, { a: doomed });
+    expect(r.errors).toBeUndefined();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: system } })).deletedAt).not.toBeNull();
+    expect(await linkCount(system)).toBe(0);
+  });
+});
+
 describe('#8736 deleteOrganization removes the links to the organization\'s memories, in its own transaction', () => {
   it('removes the links to every memory of the organization, deleted or not, and none to another organization\'s', async () => {
     const live = await newMemory(foreignOrg, 'live');
@@ -148,6 +172,17 @@ describe('#8736 the Agent\'s memory list names no deleted memory and no memory o
       expect(seen.ids).toEqual([live]);
     },
   );
+
+  it.each(CALLERS)('the lazy load (an Agent row without its items) leaves a deleted organization\'s memory out for %s', async (_who, who) => {
+    const live = await newMemory(ownOrg, 'visible8736');
+    const orphan = await newMemory(foreignOrg, 'orphan8736');
+    await link(live);
+    await link(orphan);
+    await db.organization.update({ where: { id: foreignOrg }, data: { deletedAt: new Date() } });
+    const items = await (resolvers as unknown as { Agent: { memoryItems: (a: { id: string }, args: object, c: Context) => Promise<Array<{ memory: { id: string } }>> } })
+      .Agent.memoryItems({ id: agentId }, {}, ctx(who()));
+    expect(items.map((i) => i.memory.id)).toEqual([live]);
+  });
 
   it('the same holds when the list is reached through the organization\'s own agents field (the eager path)', async () => {
     const orphan = await newMemory(foreignOrg, 'orphan8736');
