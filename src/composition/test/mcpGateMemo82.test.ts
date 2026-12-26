@@ -9,7 +9,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { canReadMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';
-import { withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 let reader: string, owner: string;
@@ -86,6 +86,16 @@ describe('what the memo keys on', () => {
       await db.memoryShare.deleteMany({ where: { memoryId: shared1, granteeId: reader } });
       expect(await db.$transaction((tx) => canReadMemory(tx as never, auth, shared1))).toBe(false); // judged afresh, not the memo's true
       expect(await canReadMemory(db, auth, shared1)).toBe(true); // the scope's own client keeps its answer for the rest of this call
+    });
+  });
+
+  it('forgetMemoizedMemoryAccess (the App pin changed mid-call) drops it: the next ask is judged afresh', async () => {
+    await withMemoryAccessMemo(async () => {
+      expect(await canReadMemory(db, auth, shared1)).toBe(true);
+      await db.memoryShare.deleteMany({ where: { memoryId: shared1, granteeId: reader } });
+      expect(await canReadMemory(db, auth, shared1)).toBe(true); // kept for the rest of this call
+      forgetMemoizedMemoryAccess();
+      expect(await canReadMemory(db, auth, shared1)).toBe(false);
     });
   });
 
