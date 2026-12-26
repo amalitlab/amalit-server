@@ -208,6 +208,8 @@ export const SHAPE_HADRON_LIST_NODES = {
   memoryUrn: z.string().optional().describe('Fully qualified Memory URN. Scopes a bare parentRel; required when parentRel is omitted. No active-memory fallback.'),
   depth: z.number().optional().describe('Max depth to traverse (default: 1)'),
   isRunnable: z.boolean().optional().describe('Filter the tree to runnable status. true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate amalit_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to list every node. Spec cor:api:060.'),
+  limit: z.number().int().optional().describe('#8602 (cor:api:120:04) — the most entries one call shows: an integer clamped to 1–200 (default 20). An entry is one row of the tree view, after depth and isRunnable apply. A listing that is cut ends with a [cut] line naming how many entries were shown, the total and the next offset; send that offset to read the next page.'),
+  offset: z.number().max(2147483647).optional().describe('#8602 (cor:api:120:04) — skip this many entries of the tree view: the page to read. Truncated to an integer and floored at 0; at most 2147483647 (the GraphQL Int bound, a larger offset is refused); a page past the end says how many entries there are. Send the offset a [cut] line names to read the next page. Default 0.'),
 };
 
 export const SHAPE_HADRON_UNLOCK_MEMORY = {

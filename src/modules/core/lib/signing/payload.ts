@@ -22,7 +22,7 @@
 export const SIGNATURE_PAYLOAD_V3 = 'hadron-signature-v3';
 /**
  * #8231: the same v3 under a second prefix (not a new version: structure and approval hash unchanged). It is VERIFIED
- * and rebuilt here; nothing signs it yet (Holger, QYE B), so new requests still pin `SIGNATURE_PAYLOAD_V3`.
+ * and rebuilt here, and since #8431 new requests pin it (Holger, QYE B); a row keeps the tag it was signed with.
  */
 export const SIGNATURE_PAYLOAD_V3_AMALIT = 'amalit-signature-v3';
 /** The closed list of tags a verifier accepts for v3. Any other tag is refused. */
@@ -33,8 +33,8 @@ export function isAcceptedSignaturePayloadVersion(version: string): version is S
   return (ACCEPTED_SIGNATURE_PAYLOAD_VERSIONS as readonly string[]).includes(version);
 }
 
-/** The payload version new requests pin: still `hadron-*` until the signing flip (#8231, QYE B). */
-export const CURRENT_SIGNATURE_PAYLOAD_VERSION: SignaturePayloadVersion = SIGNATURE_PAYLOAD_V3;
+/** The payload version new requests pin: `amalit-*` since the signing flip (#8431, QYE B). A row keeps the tag it was signed with. */
+export const CURRENT_SIGNATURE_PAYLOAD_VERSION: SignaturePayloadVersion = SIGNATURE_PAYLOAD_V3_AMALIT;
 
 export interface SignaturePayloadInput {
   nodeId: string;

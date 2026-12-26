@@ -77,8 +77,22 @@ export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionCli
  * Each row is locked at the strength the merge will later need, so the merge never upgrades a lock it holds (a shared
  * lock upgraded while another holder does the same deadlocks: deleteOrganization holds its org FOR SHARE, then asks FOR
  * UPDATE). The merge rewrites an org row whose audit columns name the source (FOR NO KEY UPDATE), and moves or deletes
- * both accounts' membership rows and rewrites any naming the source in its audit columns (FOR UPDATE); the rest are
- * only read (FOR SHARE).
+ * both accounts' membership rows and rewrites any of the three users' rows naming the source in its audit columns (FOR
+ * UPDATE); the rest are only read (FOR SHARE). The strengths mirror what `mergeUsers` writes (its AUDIT_USER_COLUMNS rewrite and
+ * its org_members move and delete) by this prose only: a new write there needs the matching strength here.
+ *
+ * #8420, the choices kept (each is deliberate, not an oversight):
+ * - Item 1: the filter takes every org with a row for all three users, revoked rows and deleted orgs included, and does
+ *   not narrow to live ones. The merge moves or deletes the source's and target's revoked rows too, and an org it rewrites
+ *   may be deleted, so those rows are written either way; locking them here, org first, keeps one order for every write.
+ *   Leaving them out would make the merge take them later, unordered. What the wider set costs is the deadlock of a third
+ *   member's `deleteUser` against the merge (40P01), which fails closed (the merge or the other side is the victim) and which the merge re-runs when it is the victim.
+ * - Item 2: `rewritten` and `written` are read before the locks. A concurrent write that sets an audit column to the
+ *   source in that gap leaves a row held FOR SHARE that the merge then upgrades; the upgrade can deadlock with another
+ *   transaction that holds a conflicting lock on the row and waits for one the merge holds (one that also upgrades a shared
+ *   lock, or one that takes the org's rows in another order). Postgres picks the victim: it can be the other side, whose
+ *   caller sees 40P01, or the merge, which re-runs on its own 40P01 and reads the new flag. Nothing is merged on a stale
+ *   reading, so the gap is accepted rather than closed with a second pass.
  */
 export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, actorUserId: string, sourceUserId: string,
   targetUserId: string): Promise<void> {

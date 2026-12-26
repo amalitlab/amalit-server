@@ -67,15 +67,17 @@ describe('first passkey: binding at the options step', () => {
     const id = await ceremony();
     const b = await bindFirst(id);
     expect(b).toMatchObject({ userId: ana, handle: 'reg-ana', excludeCredentialIds: [] });
-    expect(b!.userHandle).toHaveLength(32);
+    expect((b as Exclude<typeof b, 'has-passkey' | null>)!.userHandle).toHaveLength(32);
     expect(await ceremonyRow(id)).toMatchObject({ userId: ana, kind: 'first', registrationMethod: 'github', signInBrowserHash: h(SIGN_IN_COOKIE), consumedAt: null });
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).toMatchObject({ consumedFor: 'register' });
   });
 
-  it('refuses a user who holds an unrevoked passkey (it would not be a first passkey)', async () => {
+  it('refuses a user who holds an unrevoked passkey (it would not be a first passkey), saying so (amalit-server#8429)', async () => {
     await insertSoftPasskey(db, ana, softPasskey());
     await freshSignIn();
-    expect(await bindFirst(await ceremony())).toBeNull();
+    const id = await ceremony();
+    expect(await bindFirst(id)).toBe('has-passkey');
+    expect(await ceremonyRow(id)).toMatchObject({ userId: null, consumedAt: null });
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
   });
 
