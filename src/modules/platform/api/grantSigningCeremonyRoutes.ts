@@ -97,8 +97,9 @@ function setTitle(t){$('title').textContent=t;document.title=t;}
 const home=msg.parentNode;
 const stamp=(d)=>d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function finish(title,text){home.appendChild(msg);view.replaceChildren();start.hidden=true;view.hidden=false;view.appendChild(el('p',text));setTitle(title);say('');focusTitle();}
-function ended(state){const w={COMPLETED:'This grant was already signed.',DECLINED:'This request was declined.',EXPIRED:'This request, or the grant itself, has expired.',STALE:'The grant changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
- finish('This request has ended',(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
+const reasonOf=(r)=>typeof r==='string'&&r!==''?r:null;
+function ended(state,reason){const w={COMPLETED:'This grant was already signed.',DECLINED:'This request was declined.',EXPIRED:'This request, or the grant itself, has expired.',STALE:'The grant changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
+ const why=reasonOf(reason);finish('This request has ended',why!==null?why:(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
 function row(dl,k,v){dl.appendChild(el('dt',k));dl.appendChild(el('dd',v));}
 function render(out){
  view.replaceChildren();start.hidden=true;view.hidden=false;setTitle('Review and sign a grant');
@@ -122,7 +123,7 @@ function render(out){
  meta.appendChild(el('p','Signing makes this grant active, and makes you its issuer.'));
  view.appendChild(meta);
  const actions=el('div');const bar=el('div',undefined,'bar');const stat=el('div');
- if(!out.canSign){actions.appendChild(el('p','You cannot sign this grant.'));view.appendChild(actions);focusTitle();say('');return;}
+ if(!out.canSign){actions.appendChild(el('p','You cannot sign this grant.'));const why=reasonOf(v.unsignableReason);if(why!==null)actions.appendChild(el('p',why,'reason'));view.appendChild(actions);focusTitle();say('');return;}
  const sign=el('button','Sign with passkey');sign.type='button';
  const dec=el('button','Decline');dec.type='button';
  let busy=false;const lock=(b)=>{busy=b;sign.disabled=b;dec.disabled=b;};
@@ -177,7 +178,7 @@ go.addEventListener('click',async()=>{
   const r=await post('proof',assertion(cred,opt.ceremonyId));
   if(!r.ok)throw new Error('refused');
   const out=await r.json();
-  if(out.outcome==='ended')ended(out.state);else render(out);
+  if(out.outcome==='ended')ended(out.state,out.unsignableReason);else render(out);
  }catch(e){say('That did not work. You may not be able to sign this grant, or the request may no longer be available. Try again.');go.disabled=false;go.focus();}
 });
 })();`;
