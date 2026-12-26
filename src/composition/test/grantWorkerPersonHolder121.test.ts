@@ -15,7 +15,7 @@ import { runAsActor } from '../../shared/lib/requestActor.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
-import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../modules/platform/lib/signing/grantCeremony.js';
+import { UNSIGNABLE_REASON, openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../modules/platform/lib/signing/grantCeremony.js';
 import { openSecretRevealCeremony, revealForPasskeyPerson } from '../../modules/platform/lib/secrets/personReveal.js';
 import { createGrantSelectionInTransaction } from '../../modules/platform/lib/signing/grantSelectionRequests.js';
 import { openGrantSelectionProofCeremony, proveForGrantSelectionSigning, currentGrantSelectionSigningChallenge, completeGrantSelectionSigning } from '../../modules/platform/lib/signing/grantSelectionCeremony.js';
@@ -187,8 +187,21 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     const { proved } = await proveOne(grant.id);
     expect(proved.outcome).toBe('open');
     expect(proved.canSign).toBe(false);
+    // hadron-internal#247: the view says why, in one sentence, and names the way out.
+    expect(proved.view.unsignableReason).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
+    expect(proved.view.unsignableReason).toContain('revokeGrant');
     await unsigned(grant.id);
   }, 30_000);
+
+  it('signing (#247): a grant Mia can sign carries no reason, on the one-grant page and on a selection page', async () => {
+    const grant = await byManager(input('USER', max.id));
+    const { proved } = await proveOne(grant.id);
+    expect(proved.canSign).toBe(true);
+    expect(proved.view.unsignableReason).toBeNull();
+    const other = await byManager(input('USER', jo.id));
+    const page = await proveSelection([other.id]);
+    expect(page.proved.view.items[0]).toMatchObject({ status: 'OFFERED', unsignableReason: null });
+  }, 60_000);
 
   it('signing: its completion refuses it with SIGNER_NOT_ELIGIBLE and writes nothing, even after a proof made while it was signable', async () => {
     const grant = await byManager(input('USER', max.id));
@@ -205,7 +218,10 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     await asIfWorkerAsked(workers.id);
     const page = await proveSelection([theirs.id, workers.id]);
     expect(page.proved.offered).toEqual([theirs.id]);
-    expect(page.proved.view.items.find((i: { grantId: string }) => i.grantId === workers.id)?.status).toBe('UNREADABLE');
+    const item = page.proved.view.items.find((i: { grantId: string }) => i.grantId === workers.id);
+    expect(item?.status).toBe('UNREADABLE');
+    expect(item?.unsignableReason).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
+    expect(page.proved.view.items.find((i: { grantId: string }) => i.grantId === theirs.id)?.unsignableReason).toBeNull();
 
     // Completion judges again: a grant flipped after the proof offered it.
     const later = await byManager(input('USER', jo.id));

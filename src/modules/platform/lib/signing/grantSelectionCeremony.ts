@@ -47,7 +47,7 @@ import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
 import {
-  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, workerAskedForPerson,
+  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, UNSIGNABLE_REASON, unsignableReasonOf, workerAskedForPerson,
   personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
@@ -107,6 +107,8 @@ export interface SelectionCeremonyItemView {
   startsAt: string | null;
   expiresAt: string | null;
   maxUses: number | null;
+  /** hadron-internal#247: why this item cannot be signed (one sentence, naming `revokeGrant` or a new request), or null while it is OFFERED. */
+  unsignableReason: string | null;
 }
 
 export interface SelectionCeremonyView {
@@ -192,6 +194,7 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
         grantId: g.id, status, endedState: ended, summary, requesterReason: g.reason, reasonAuthor: await reasonAuthorOf(tx, g),
         holder: { kind: holder.kind, name: await holderName(tx, holder) },
         startsAt: g.starts_at?.toISOString() ?? null, expiresAt: g.expires_at?.toISOString() ?? null, maxUses: g.max_uses,
+        unsignableReason: ended ? UNSIGNABLE_REASON[ended] : unsignableReasonOf(g, summary),
       });
     }
     const view: SelectionCeremonyView = { app: { urn: appUrn }, requester: await requesterOf(tx, sel), requestExpiresAt: sel.expiresAt.toISOString(), items };

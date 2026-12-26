@@ -22,6 +22,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
+import { UNSIGNABLE_REASON } from '../lib/signing/grantCeremony.js';
 import { createSigningRequestInTransaction } from '../../core/lib/signing/requests.js';
 import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
@@ -294,6 +295,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.outcome).toBe('open');
     expect(p.json.view.summary).toBeNull();
     expect(p.json.canSign).toBe(false);
+    // hadron-internal#247: the reason says why and names the way out, and leaks nothing the sentence withholds.
+    expect(p.json.view.unsignableReason).toBe(UNSIGNABLE_REASON.UNREADABLE);
     expect(p.text).not.toContain(nodeUrnPart);
     expect(p.text).not.toContain(nodeId);
     expect(p.text).not.toContain('gs-hidden');
@@ -323,6 +326,7 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const first = await prove(req.id, admin);
     expect(first.json.canSign).toBe(true);
+    expect(first.json.view.unsignableReason).toBeNull();
     expect(await unconsumedGrantSign(admin.id)).toBe(1);
     // The node the grant names is gone, so the next proof in the SAME browser cannot build the terms.
     await db.node.update({ where: { id: entryNodeId }, data: { deletedAt: new Date() } });

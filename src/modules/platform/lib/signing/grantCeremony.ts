@@ -132,6 +132,24 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
   return g.requested_by_worker_id !== null && g.user_id !== null && g.action === 'secret.reveal';
 }
 
+/**
+ * hadron-internal#247: the one sentence a signing view carries when the viewer, who may issue the grant, cannot sign it, and the way out
+ * (cor:acl:140:05: `revokeGrant` ends a grant at once, for whoever manages the App; a decline needs the signing ceremony, which is
+ * minted only for a grant that can be signed). It names no node, holder or term, so it adds nothing to what the view already shows.
+ */
+export const UNSIGNABLE_REASON = {
+  WORKER_ASKED: 'A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
+  UNREADABLE: 'You cannot read everything this grant refers to, or its text cannot be written from its values, so it cannot be signed; someone who manages the App can clear it with revokeGrant.',
+  EXPIRED: 'This grant or its signing request has expired, so it can no longer be signed; ask for a new signature request, or clear the grant with revokeGrant.',
+  STALE: 'This grant changed or ended after the signature was requested, so it can no longer be signed; ask for a new signature request, or clear the grant with revokeGrant.',
+} as const;
+
+/** The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. */
+export function unsignableReasonOf(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>, summary: string | null): string | null {
+  if (workerAskedForPerson(g)) return UNSIGNABLE_REASON.WORKER_ASKED;
+  return summary === null ? UNSIGNABLE_REASON.UNREADABLE : null;
+}
+
 export interface GrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
@@ -198,6 +216,8 @@ export interface GrantCeremonyView {
   expiresAt: string | null;
   maxUses: number | null;
   requestExpiresAt: string;
+  /** hadron-internal#247: why this viewer cannot sign it (one sentence, naming `revokeGrant`), or null when they can. Only ever on a view the issuer gate admitted. */
+  unsignableReason: string | null;
 }
 
 export type GrantProofResult =
@@ -402,6 +422,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
       expiresAt: g.expires_at?.toISOString() ?? null,
       maxUses: g.max_uses,
       requestExpiresAt: row.expiresAt.toISOString(),
+      unsignableReason: unsignableReasonOf(g, summary),
     };
     // As node signing: the signing ceremony is bound to a FRESH server-chosen browser nonce (no fixation), and a newer proof
     // in this browser retires this person's earlier GRANT_SIGN ceremony. Only GRANT_SIGN rows of THIS prover: a node proof

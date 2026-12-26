@@ -20,7 +20,7 @@ import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSelectionInTransaction } from '../lib/signing/grantSelectionRequests.js';
 import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1 } from '../lib/grants/terms.js';
-import { readGrant } from '../lib/signing/grantCeremony.js';
+import { UNSIGNABLE_REASON, readGrant } from '../lib/signing/grantCeremony.js';
 import { newSigningRequestId } from '../../core/lib/signing/requests.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import { selectionProofChallenge } from '../lib/signing/grantSelectionCeremony.js';
@@ -357,7 +357,8 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     expect(p.json.canSign).toBe(true);
     expect(p.json.offered).toEqual([ok]);
     const view = p.json.view.items.find((i: { grantId: string }) => i.grantId === blocked);
-    expect(view).toMatchObject({ status: 'UNREADABLE', summary: null });
+    expect(view).toMatchObject({ status: 'UNREADABLE', summary: null, unsignableReason: UNSIGNABLE_REASON.UNREADABLE });
+    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === ok)?.unsignableReason).toBeNull();
     expect(p.text).not.toContain('secret-flow');
     expect(p.text).not.toContain(hidden);
     const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
@@ -397,7 +398,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(Object.fromEntries((await itemStates(sel.id)).map((i) => [i.grantId, i.state]))).toEqual({ [a]: 'open', [b]: 'stale', [c]: 'open' });
     const p = await prove(sel.id, admin);
     expect(p.json.offered).toEqual([a, c]);
-    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === b)).toMatchObject({ status: 'ENDED', endedState: 'STALE' });
+    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === b)).toMatchObject({ status: 'ENDED', endedState: 'STALE', unsignableReason: UNSIGNABLE_REASON.STALE });
     const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: a, outcome: 'ACTIVATED' }, { grantId: c, outcome: 'ACTIVATED' }]);
