@@ -202,7 +202,7 @@ describe('a term is a literal', () => {
   it('an exact handle is not cut off by twenty-five longer handles that sort before it', async () => {
     await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `abob-${i}` })));
     await mk({ handle: 'bob' });
-    expect(await handles('bob')).toContain('bob');
+    expect((await handlesInOrder('bob'))[0]).toBe('bob');
   });
 
   it('an email hit by a stranger carries neither name nor email', async () => {
@@ -217,5 +217,12 @@ describe('a term is a literal', () => {
     const find = async (q: string) => (await globalSearch(db, { query: q, fields: ['name'], entityTypes: ['user'], limit: 50 }, asViewer())).hits.length;
     expect(await find('partial-hand')).toBe(1);
     expect(await find('partial-ul')).toBe(1);
+  });
+
+  it('a search with no signed-in viewer finds no user', async () => {
+    await mk({ handle: 'ul-nobody', name: 'Nobody Home' });
+    const anon: SearchPrincipal = { ...asViewer(), viewerUserId: null };
+    expect(await handles('ul-nobody', anon)).toEqual([]);
+    expect(await handles('nobody', anon)).toEqual([]);
   });
 });

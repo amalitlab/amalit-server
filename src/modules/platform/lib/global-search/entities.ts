@@ -695,7 +695,7 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (wantUrn) exact.push(...urnSearchVariants(urnTerm).map((v) => handleEquals(v)));
   if (wantName) exact.push(handleEquals(q), { githubUsername: { equals: literal(q), mode: 'insensitive' } }, emailEquals(q));
   const exactRows = exact.length === 0 ? [] : await ctx.db.user.findMany({
-    where: { AND: [...bound, { OR: exact }] } as Prisma.UserWhereInput,
+    where: { AND: [...bound, { OR: preds }, { OR: exact }] } as Prisma.UserWhereInput,
     select, orderBy: [...orderBy], take,
   });
   const restRows = take - exactRows.length <= 0 ? [] : await ctx.db.user.findMany({
