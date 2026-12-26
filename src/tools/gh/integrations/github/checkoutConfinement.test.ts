@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterAll, afterEach, expect, it as vitestIt } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,8 +7,15 @@ import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
 import { mutateMirrorFiles, mirrorMutationMarker } from './mirrorFileMutation.js';
 const roots:string[]=[];
+// Every test runs inside its own scoped run of the configured anchor: no anchor outlives a test, so the tests hold in any order.
+const anchorRoot=mkdtempSync(join(tmpdir(),'checkout-anchor-'));afterAll(()=>rmSync(anchorRoot,{recursive:true,force:true}));
+const scoped=<A extends unknown[],R>(body:(...args:A)=>R)=>(...args:A):R=>withConfiguredCheckoutAnchor(anchorRoot,()=>body(...args));
+const it=Object.assign(
+ (name:string,body:()=>void|Promise<void>,timeout?:number)=>vitestIt(name,scoped(body),timeout),
+ {each:<T>(cases:readonly T[])=>(name:string,body:(arg:T)=>void|Promise<void>,timeout?:number)=>vitestIt.each(cases)(name,scoped(body),timeout)},
+);
 afterEach(()=>{ for(const root of roots.splice(0)) rmSync(root,{recursive:true,force:true}); });
-function fixture(){ const root=mkdtempSync(join(tmpdir(),'checkout-fixture-'));enterTrustedCheckoutTestAnchor(root);roots.push(root);const seed=join(root,'seed');mkdirSync(seed);execFileSync('git',['init','-q',seed]); return {root,seed}; }
+function fixture(){ const root=mkdtempSync(join(anchorRoot,'checkout-fixture-'));roots.push(root);const seed=join(root,'seed');mkdirSync(seed);execFileSync('git',['init','-q',seed]); return {root,seed}; }
 function clone(seed:string,root:string){execFileSync('git',['-C',seed,'add','-A']);execFileSync('git',['-C',seed,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']); const checkout=join(root,'checkout');execFileSync('git',['clone','-q',seed,checkout]);return checkout;}
 const node:NodeForGit={ id:'a'.repeat(32),loc:'a',name:'a',content:'new',tags:[],role:null,isRunnable:null,isPlaceholder:false,authorshipKind:null,authoredByTask:null,authoredByRevision:null,outgoingEdges:[] };
 it.each(['topic.md','node.yaml'])('refuses legacy %s instead of importing outside bytes',async leaf=>{const {root,seed}=fixture();const sentinel=join(root,'outside');writeFileSync(sentinel,leaf==='topic.md'?'PRIVATE-SENTINEL':'name: stolen\n');mkdirSync(join(seed,'x','.node'),{recursive:true});writeFileSync(join(seed,'x','.node','node.yaml'),'name: x\n');writeFileSync(join(seed,'x','.node','topic.md'),'ordinary');rmSync(join(seed,'x','.node',leaf));symlinkSync(sentinel,join(seed,'x','.node',leaf));const checkout=clone(seed,root);const result=await loadGraphFromFs(checkout,'memory','fixture/repo');expect(result.graph.nodes).toEqual([]);expect(result.unreadable.map(x=>x.loc)).toContain('x');expect(readFileSync(sentinel,'utf8')).toContain(leaf==='topic.md'?'PRIVATE-SENTINEL':'stolen');});
@@ -18,7 +25,7 @@ it('ordinary legacy source and mirror still work',async()=>{const {root,seed}=fi
 
 import * as io from 'node:fs';
 import { vi } from 'vitest';
-import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile, checkoutPathExists, UnsafeCheckoutPathError, enterTrustedCheckoutTestAnchor, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
+import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile, checkoutPathExists, UnsafeCheckoutPathError, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 vi.mock('node:fs', async original => ({...(await original<typeof import('node:fs')>())}));
 afterEach(()=>vi.restoreAllMocks());

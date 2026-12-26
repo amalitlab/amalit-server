@@ -86,6 +86,7 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   // #3210: these resolvers use the same pageArgs/pageTake cap.
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
+  'Query.nodeEdgeRemovalsPage', // #8609: pageArgs, default 20, cap 200.
   'Query.usageEventsPage',
   // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
   // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in

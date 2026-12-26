@@ -5,7 +5,7 @@
  *
  * What must hold for core's endpoint to be safe beside /graphql (the issue's acceptance, Xenophon's CHECKED):
  * - its schema is a part of the whole schema, field for field;
- * - its root fields are core's 42 queries and 78 mutations, and none of auth's 48;
+ * - its root fields are core's 43 queries and 78 mutations, and none of auth's 48;
  * - auth's types it reaches (User, Organization, Role and what they name) come with auth's fields only, and the two
  *   fields core adds to Organization;
  * - what the whole schema has beyond it, on its types, is exactly the fields a module above answers;
@@ -106,11 +106,11 @@ describe("core's endpoint schema", () => {
   // The whole surface: `whole` is the unpruned schema text, so the switches are on here (they are judged below).
   beforeEach(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true'); });
 
-  it("has core's 42 queries and 78 mutations, exactly the keys of core's maps, and none of auth's root fields", () => {
+  it("has core's 43 queries and 78 mutations, exactly the keys of core's maps, and none of auth's root fields", () => {
     const schema = own();
     const queries = Object.keys(schema.getQueryType()!.getFields()).sort();
     const mutations = Object.keys(schema.getMutationType()!.getFields()).sort();
-    expect(queries).toHaveLength(42);
+    expect(queries).toHaveLength(43);
     expect(mutations).toHaveLength(78);
     const map = coreGraphql().resolvers as unknown as ResolverMap;
     expect(queries).toEqual(Object.keys(map.Query ?? {}).sort());

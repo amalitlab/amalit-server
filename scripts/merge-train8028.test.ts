@@ -30,7 +30,7 @@ const psqlSays = (answer: Answer | string, status = 0) => {
   });
   return { run, calls };
 };
-const URL_OK = `postgresql://hadron_train@localhost:5432/hadron_train_test`;
+const URL_OK = boundary.DEFAULT_TEST_DATABASE_URL as string;
 
 let roots: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const r of roots) rmSync(r, { recursive: true, force: true }); roots = []; });
@@ -177,8 +177,9 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
 describe('#8028 item 3: the URL may not carry a parameter that changes the role between the check and the batch', () => {
   it.each(['user', 'options', 'dbname', 'target_session_attrs', 'gssencmode'])('refuses ?%s=', (k) => {
     const r = boundary.testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://hadron_train@localhost/hadron_train_test?${k}=${SECRET}` });
-    // `options` is also refused earlier by #8127's own check (it passes server settings), with that check's reason.
-    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/query parameter|passes server settings/) });
+    // `options` is refused earlier by #8127's own check (it passes server settings), with that check's reason; every other
+    // one by the allow-list's, which counts it. Each is pinned to its own reason (#8238 (a)).
+    expect(r).toEqual({ ok: false, reason: k === 'options' ? expect.stringMatching(/names a file or passes server settings/) : expect.stringMatching(/carries 1 query parameter outside /) });
     expect(JSON.stringify(r)).not.toContain(SECRET);
   });
 
@@ -202,7 +203,9 @@ describe('#8028 item 3: the URL may not carry a parameter that changes the role 
   });
 
   it('the default is the train\'s own role and base database, not holger\'s', () => {
+    // The one place the literal is pinned: the others take the default from the module (#8238 (b)).
     expect(boundary.testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://hadron_train@localhost:5432/hadron_train_test' });
+    expect(boundary.DEFAULT_TEST_DATABASE_URL).toBe('postgresql://hadron_train@localhost:5432/hadron_train_test');
   });
 });
 

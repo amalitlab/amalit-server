@@ -27,9 +27,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { db } from '../../../shared/integrations/db/client.js';
-import { createCeremony } from '../lib/passkeys/ceremony.js';
+import { createCeremony, PASSKEY_CEREMONY_TTL_SECONDS } from '../lib/passkeys/ceremony.js';
 import { bindRevokeByIdp, bindRevokeByPasskey, finishRevoke } from '../lib/passkeys/revoke.js';
-import { bindFirstRegistration, bindLaterRegistration, finishRegistration, firstPasskeyWindowHours, type RegistrationBinding } from '../lib/passkeys/registration.js';
+import { bindFirstRegistration, bindLaterRegistration, finishRegistration, firstPasskeyWindowHours, HAS_PASSKEY, type RegistrationBinding } from '../lib/passkeys/registration.js';
 import { CANCEL_TOKEN, cancelFirstPasskey } from '../lib/passkeys/cancel.js';
 import { endWindowEarly, previewWindowEnd } from '../lib/passkeys/endWindow.js';
 import { CEREMONY_BROWSER_COOKIE, clearCeremonyBrowserCookie } from './freshSignInRoutes.js';
@@ -43,7 +43,7 @@ import { clearRenamedCookie, readRenamedCookie, setRenamedCookie, type RenamedCo
 export const PASSKEY_CEREMONY_START_PATHS = ['/passkeys/register/start', '/passkeys/revoke/start'] as const;
 export const PASSKEY_REVOKE_CHALLENGE_PATH = '/passkeys/revoke/challenge';
 const COOKIE = 'amalit_ceremony';
-const CEREMONY_TTL_SECONDS = 300;
+const CEREMONY_TTL_SECONDS = PASSKEY_CEREMONY_TTL_SECONDS;
 /** Requests a minute per client IP, across the ceremony routes. */
 export const PASSKEY_CEREMONY_RATE_LIMIT_PER_MINUTE = 30;
 /** revoke/start attempts per credential per 15 minutes, whatever client address they come from. */
@@ -161,7 +161,10 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       } else {
         const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
         if (!signInNonce) return void refuse(res);
-        bound = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
+        const first = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
+        // amalit-server#8429: the one reason told apart, to the person this browser's confirmation proved.
+        if (first === HAS_PASSKEY) return void res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"has-passkey"}');
+        bound = first;
       }
       if (!bound) return void refuse(res);
       res.status(200).set('Cache-Control', 'no-store').json({ publicKey: creationOptions(ceremonyId, bound, rpId), account: { handle: bound.handle } });

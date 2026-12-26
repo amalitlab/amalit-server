@@ -11,7 +11,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { OWNER_MEMBER_OF_LIVE_APP_OWNER } from '../../../platform/lib/auth/appManagement.js';
+import { ownerRolesOfApp } from '../../../platform/lib/auth/appManagement.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { mentionTokenOf as rawMentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
@@ -87,7 +87,7 @@ export async function warningRecipients(db: Db, app: JudgedApp, owner: { workerI
   }
   const candidates = new Set<string>();
   if (app.ownerUserId) candidates.add(app.ownerUserId);
-  for (const m of await db.appMember.findMany({ where: { appId: app.id, ...OWNER_MEMBER_OF_LIVE_APP_OWNER }, select: { userId: true } })) candidates.add(m.userId);
+  for (const m of await db.appMember.findMany({ where: ownerRolesOfApp(app), select: { userId: true } })) candidates.add(m.userId);
   if (app.ownerUserId === null && app.organizationId !== null) {
     const admins = await db.orgMember.findMany({
       where: { organizationId: app.organizationId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

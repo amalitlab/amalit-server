@@ -105,6 +105,7 @@ import { type Context,
   CONTENT_RAW_DEFAULT,
   nonNegativeTake,
   nodeBranchScopes, type ContextBase } from './resolvers.helpers.js';
+import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
@@ -324,7 +325,19 @@ export async function resolveNodeReadScopeIds(
 }
 
 /**
- * The admission shared by `nodeRevisions` and `nodeRevisionsPage` (#2212 A1): READER, a node ref that
+ * The deleted target's address is another node's identity, and the edge's own loc is derived from both endpoints: an edge-removal
+ * entry shows neither where the target's memory is not readable. Shared by `nodeEdgeRemovals` and `nodeEdgeRemovalsPage` (#8609),
+ * so the two fields cannot mask differently.
+ */
+function maskEdgeRemovals<T extends { targetMemoryId: string; targetLoc: string; edgeLoc: string }>(rows: T[], canRead: (memoryId: string) => boolean) {
+  return rows.map((r) => {
+    const readable = canRead(r.targetMemoryId);
+    return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
+  });
+}
+
+/**
+ * The admission shared by `nodeRevisions`, `nodeRevisionsPage` and the edge-removal fields (#2212 A1, #8609): READER, a node ref that
  * resolves for the caller (a genuine miss collapses to the empty answer; a malformed ref propagates), a
  * live node, read on its CURRENT memory (#602) and no concealed comment history (#1663). `null` is the
  * empty answer. `canRead` is the per-snapshot memory gate; `accessible` (a materialised list, #3921) is the set
@@ -2424,22 +2437,28 @@ export const nodeQueries = {
           }
         };
         // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): a ref ending in `#data` has two candidates, in order: the ref as
-        // given (a stored loc can literally end in `#data`, since rows predate loc validation; see `splitNodeUrnTolerant`), then its parent address. Both resolve
-        // here and are gated together below; the first one the gate admits is the ref's node, so an unreadable literal row
-        // answers as a missing one, exactly as `node(ref:)` reads it. Every other ref has one candidate, as before.
+        // given (a stored loc can literally end in `#data`, since rows predate loc validation; see `splitNodeUrnTolerant`), then its
+        // parent address. Both resolve here and are gated together below; the first one the gate admits is the ref's node, so an
+        // unreadable literal row answers as a missing one, exactly as `node(ref:)` reads it. Every other ref has one candidate.
         //
-        // Cost (#8234): a `#data` ref resolves its parent even when the literal address names a node, so it costs up to twice the
-        // lookups of a plain ref, run concurrently; an id or a ref with no `#data` costs what it did. The parent is not resolved
-        // lazily on purpose. Whether the literal answers is known only after the gate below, which runs once for the whole
-        // batch, so a lazy parent would need a second resolution and gate round. It would also change what the batch answers: an
-        // error on the parent lookup (an ambiguous old address, a database fault) fails the batch today even when the literal
-        // address names a readable node, where the single read, which reads the parent only after the literal misses, returns
-        // the literal node. That case is pinned (nodeReadDataFragment6641.test.ts, #8234).
+        // #8435 (ruling of 2026-12-25; cor:api:040:03, cor:urn:030:02): the parent decides only when the literal misses, as on the
+        // single read. Its lookup still runs here, concurrently, so the gate runs once for the batch (#8234); its outcome, an
+        // error included, is held and judged after the gate, per ref:
+        //   - a literal hit returns the literal node, and the parent's outcome is not used (its error fails nothing);
+        //   - on a miss the parent's outcome is the ref's answer: its node, or its error, which refuses the whole batch
+        //     (an address ambiguous to this caller), exactly as `node(ref:)` refuses the ref. An error is never read as "no parent".
+        // An error on the LITERAL lookup is not a miss: it fails the batch here, and the parent never rescues it.
+        // Cost (#8234): a `#data` ref costs up to twice the lookups of a plain ref, run concurrently; any other ref costs what it did.
+        type ParentOutcome = { id: string | null } | { error: unknown };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             const parentRef = dataFragmentParentRef(ref);
-            const [id, parentId] = await Promise.all([resolveOne(ref), parentRef ? resolveOne(parentRef) : null]);
-            return { ref, ids: [id, parentId].filter((x): x is string => x !== null) };
+            const heldParentP: Promise<ParentOutcome | null> = parentRef
+              ? resolveOne(parentRef).then((id) => ({ id }), (error: unknown) => ({ error }))
+              : Promise.resolve(null);
+            const [literalId, parent] = await Promise.all([resolveOne(ref), heldParentP]);
+            const parentId = parent && 'id' in parent ? parent.id : null;
+            return { ref, ids: [literalId, parentId].filter((x): x is string => x !== null), literalId, parent };
           }),
         );
         const candidateIds = [...new Set(resolved.flatMap((r) => r.ids))];
@@ -2461,6 +2480,13 @@ export const nodeQueries = {
         // resolved to a node or to nothing. Only ADMITTED nodes are deduped: deduping a denied node's refs (a URN and its id,
         // or `x` and `x#data`) would list fewer refs than the same refs naming nothing do.
         refByNodeId = new Map();
+        // #8435: a ref whose literal misses takes its parent's outcome. A held parent error is the batch's answer, judged in caller
+        // order before anything is returned, as the single read would throw it for that ref.
+        for (const { literalId, parent } of resolved) {
+          // A literal is a hit only when the gate admitted it: one that resolved but is unreadable is a miss, as on the single read.
+          if (literalId !== null && byId.has(literalId)) continue;
+          if (parent && 'error' in parent) throw parent.error;
+        }
         for (const { ref, ids } of resolved) {
           const id = ids.find((c) => byId.has(c));
           if (id === undefined) {
@@ -2638,33 +2664,48 @@ export const nodeQueries = {
       const rows = await ctx.db.nodeEdgeRemoval.findMany({
         where: { sourceId: scope.nodeId, memoryId: { in: scope.accessible } },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: nonNegativeTake(limit),
+        take: nonNegativeTake(limit), // #8601: no ceiling: the CLI documents no upper bound and there is no page sibling to reach the rest
       });
-      // The deleted target's address is another node's identity, and the edge's own loc is derived from both
-      // endpoints: show neither where the target's memory is not readable.
-      return rows.map((r) => {
-        const readable = scope.canRead(r.targetMemoryId);
-        return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
-      });
+      return maskEdgeRemovals(rows, scope.canRead);
+    },
+
+    /**
+     * #8609 (slice of #2212) — `nodeEdgeRemovals` as a page. The same admission (the one shared `nodeRevisionsScope`), the same
+     * memory gate in the `where` (so `total` counts only entries the caller may read and a page never falls short), the same
+     * newest-first order with an id tiebreak, and the same masking of the target's address and the edge's loc
+     * (`maskEdgeRemovals`, one function for both fields). `nodeEdgeRemovals` is unchanged and stays uncapped: the CLI documents its
+     * `--limit` as having no upper bound, so a cap waits for the CLI to move to this page.
+     */
+    nodeEdgeRemovalsPage: async (
+      _: unknown,
+      args: { nodeRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const { take, skip } = pageArgs(args);
+      const scope = await nodeRevisionsScope(ctx, args.nodeRef);
+      if (!scope) return pageEnvelope([], 0, skip);
+      const where: Prisma.NodeEdgeRemovalWhereInput = { sourceId: scope.nodeId, memoryId: { in: scope.accessible } };
+      const [total, rows] = await ctx.db.$transaction([
+        ctx.db.nodeEdgeRemoval.count({ where }),
+        ctx.db.nodeEdgeRemoval.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
+      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      return pageEnvelope(maskEdgeRemovals(rows, scope.canRead), total, skip);
     },
 
     nodeRevisions: async (_: unknown, { nodeRef, limit }: { nodeRef: string; limit?: number }, ctx: Context) => {
       const scope = await nodeRevisionsScope(ctx, nodeRef);
       if (!scope) return [];
-      const { nodeId, memoryId, canRead } = scope;
+      const { nodeId, memoryId, accessible } = scope;
+      // #8616: the per-snapshot memory gate is in the `where`, before `take`, with the same accessible set `nodeRevisionsPage` tests, so a
+      // snapshot captured while the node lived in a memory the caller cannot read never takes a place in the cut: the call returns
+      // `limit` readable snapshots when that many exist. Legacy rows (memoryId NULL) fall back to the node's current memory, already
+      // authorized by the scope. The order ends in `id`, so the cut inside equal timestamps is the same on every call.
       const revisions = await ctx.db.nodeRevision.findMany({
-        where: { nodeId },
-        orderBy: { createdAt: 'desc' },
-        take: nonNegativeTake(limit),
+        where: { nodeId, OR: [{ memoryId: { in: accessible } }, { memoryId: null }] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: clampListTake(limit), // #8601: at most LIST_PAGE_MAX; the page answer is nodeRevisionsPage
       });
-      // Drop snapshots captured while the node lived in a memory the caller
-      // can't read. Legacy rows (memoryId NULL) fall back to the node's current
-      // memory, already authorized above. (Filter after take: a >limit-revision
-      // node spanning inaccessible memories may under-return near the limit —
-      // safe, never over-returns.)
-      return decryptReadableRevisions(
-        ctx.db, revisions.filter((v) => canRead(v.memoryId ?? memoryId)), memoryId,
-      );
+      return decryptReadableRevisions(ctx.db, revisions, memoryId);
     },
 
     /**

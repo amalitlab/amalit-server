@@ -130,7 +130,7 @@ async function signLive(node: string = nodeId, opts: { closingMs?: number; as?: 
   await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId: who, credentialId: key.credentialId,
     assertion: key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     }),
     mayWrite: writer,

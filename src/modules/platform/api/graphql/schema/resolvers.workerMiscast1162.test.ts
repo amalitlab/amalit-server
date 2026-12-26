@@ -1,7 +1,7 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -212,18 +212,16 @@ describe('#1162 never-referenced repair', () => {
   it('does not erase a first no-FK reference committed while deletion waits', async () => {
     const worker = await cast();
     let release!: () => void;
-    let locked!: () => void;
-    const lockedPromise = new Promise<void>((resolve) => { locked = resolve; });
+    let locked!: (pid: number) => void;
+    const lockedPromise = new Promise<number>((resolve) => { locked = resolve; });
     const releasePromise = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
-      locked();
+      locked(pid);
       await releasePromise;
     }, { timeout: 20_000 });
-    await lockedPromise;
+    const holderPid = await lockedPromise;
     const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
     try {
       await waitForLockWaitersBlockedBy(db as any, holderPid);
@@ -233,8 +231,11 @@ describe('#1162 never-referenced repair', () => {
       } });
     } finally { release(); }
     await holder;
-    expect(await deletion).toBe('WORKER_IN_USE');
+    // #8655: the first reference committed under the door's snapshot aborts it (40001): a retryable abort, not yet a census answer.
+    expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
     expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+    // The retry re-runs the census and finds the reference.
+    await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
   it('refuses a REPEATABLE READ first reference after its snapshot Worker is deleted', async () => {
@@ -297,17 +298,15 @@ describe('#1162 never-referenced repair', () => {
     it(`fences a first ${kind} reference committed while deletion waits`, async () => {
       const worker = await cast();
       let release!: () => void;
-      let locked!: () => void;
-      const ready = new Promise<void>((resolve) => { locked = resolve; });
+      let locked!: (pid: number) => void;
+      const ready = new Promise<number>((resolve) => { locked = resolve; });
       const done = new Promise<void>((resolve) => { release = resolve; });
-      let holderPid = 0;
       const holder = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-        holderPid = pid;
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR KEY SHARE`;
-        locked(); await done;
+        locked(pid); await done;
       }, { timeout: 20_000 });
-      await ready;
+      const holderPid = await ready;
       const deletion = remove(worker.id).then(() => 'deleted', (error: unknown) => (error as { extensions?: { code?: string } }).extensions?.code ?? 'unexpected');
       try {
         await waitForLockWaitersBlockedBy(db as any, holderPid);
@@ -323,8 +322,10 @@ describe('#1162 never-referenced repair', () => {
         }
       } finally { release(); }
       await holder;
-      expect(await deletion).toBe('WORKER_IN_USE');
+      // #8655: aborted by the reference committed under its snapshot (a retryable abort); the retry's census finds it.
+      expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
       expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+      await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
     });
   }
 

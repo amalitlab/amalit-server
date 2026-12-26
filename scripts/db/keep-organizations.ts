@@ -75,6 +75,7 @@ import {
   movedDigest,
   type Removed,
   removedDigest,
+  STAMP_GROUP,
 } from './keep-organizations/engine.js';
 import type { Moved } from './keep-organizations/rename.js';
 
@@ -276,7 +277,16 @@ async function main(argv: string[]): Promise<number> {
   console.log('table, rows before, rows kept');
   for (const [t, n] of Object.entries(p.tables)) if (n.before) console.log(`${t}, ${n.before}, ${n.keep}`);
   console.log(`people: ${p.people.full} in full, ${p.people.stubs} as an empty account`);
-  for (const [link, n] of Object.entries(p.lostLinks)) console.log(`lost link: ${link}: ${n}`);
+  for (const [link, n] of Object.entries(p.lostLinks)) {
+    const [column] = link.split(' > ');
+    // A stamp column takes the whole stamp with it (#8268 item 6). The count is per link: a signature that loses two
+    // stamp columns is on both lines, so the lines are not added up (#8606 item 5).
+    const stamp = STAMP_GROUP.columns.some((c) => column === `${STAMP_GROUP.table}.${c}`)
+      ? ` (each of these signatures loses its whole stamp, all ${STAMP_GROUP.columns.length} columns, and stays;` +
+        ' one that loses more than one stamp column is counted on each of their lines)'
+      : '';
+    console.log(`lost link: ${link}: ${n}${stamp}`);
+  }
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);

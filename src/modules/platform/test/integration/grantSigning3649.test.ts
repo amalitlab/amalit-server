@@ -13,14 +13,14 @@ import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../lib/grants/terms.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../lib/grants/terms.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
 } from '../../lib/signing/grantRequests.js';
 
 const RP = 'localhost';
-const V1 = 'hadron-grant-signature-v1';
+const V1 = 'hadron-grant-signature-v1'; // the raw rows below are pre-flip shaped; the creator's own pin is asserted as amalit-* (#8431)
 const HASH = 'a'.repeat(64);
 const exec = (sql: string, ...params: unknown[]) => db.$executeRawUnsafe(sql, ...params);
 const query = <T>(sql: string, ...params: unknown[]) => db.$queryRawUnsafe<T[]>(sql, ...params);
@@ -80,7 +80,11 @@ describe('prisma/grant-signing-invariants.sql parity', () => {
     // The newest carrier holds the current file exactly once, and the grant guard file after it (the order post-push.sql applies them).
     const newest = read('prisma/migrations/20261225140000_grant_secret_deleted/migration.sql');
     expect(newest.split(current).length - 1, 'exactly one copy').toBe(1);
-    expect(newest.indexOf(current)).toBeLessThan(newest.indexOf(read('prisma/grant-invariants.sql')));
+    // #8366: a later migration carries grant-invariants.sql with its own edits, so this carrier holds that file as it stood (it is found by
+    // its first line, which every carrier keeps), and the order is the one that matters.
+    const guardFirstLine = read('prisma/grant-invariants.sql').split('\n')[0]!;
+    expect(newest.indexOf(guardFirstLine), 'the grant guard file is in this carrier').toBeGreaterThan(-1);
+    expect(newest.indexOf(current)).toBeLessThan(newest.indexOf(guardFirstLine));
     const postPush = read('prisma/post-push.sql');
     expect(postPush.indexOf('\\ir grant-signing-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir grant-invariants.sql'));
   });
@@ -318,7 +322,7 @@ describe('D3: an open request ends stale when its grant is revoked, its holder g
   });
 
   it('a write that moves none of those leaves it open, and an already-ended request is not touched', async () => {
-    const g = await insertGrant(w, { issuer_user_id: w.user2Id });
+    const g = await insertGrantUnguarded(w, { issuer_user_id: w.user2Id });
     const open = await insertRequest(g);
     const ended = await insertRequest(g);
     await exec(`UPDATE grant_signing_requests SET state = 'withdrawn' WHERE id = $1`, ended);
@@ -382,9 +386,9 @@ describe('the request module: typed refusals before any write, the pins it recor
     const g = await insertGrant(w, { action_values: { entryNode: 'n1' }, reason: 'to run the nightly job' });
     const row = await create(g);
     const grant = await db.grant.findUniqueOrThrow({ where: { id: g } });
-    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: V1, state: 'open', requesterUserId: w.userId,
+    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: 'amalit-grant-signature-v1', state: 'open', requesterUserId: w.userId,
       requesterAppId: null, requesterWorkerId: w.workerId, requesterSessionId: w.sessionId });
-    expect(row.termsHash).toBe(grantTermsHash(grantTermsFromRow(grant)));
+    expect(row.termsHash).toBe(grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT));
     expect(row.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 

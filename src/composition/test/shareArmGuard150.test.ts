@@ -27,6 +27,12 @@ import type { Context } from '../api/graphql/schema/resolvers.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const CASE_TIMEOUT = 60_000;
+/**
+ * `scanSource` parses every file under `src` (over 300): about 2.1-2.5 s alone, 5.6 s on a loaded CI shard, against vitest's
+ * 5 s default. The two scanning tests state a budget of their own: more than five times the slowest cost seen, and still a
+ * bound, so a scan that grows into the tens of seconds fails instead of waiting.
+ */
+const SCAN_TIMEOUT = 30_000;
 const LIB = 'src/modules/core/lib/auth/granteeShareAccess.ts';
 const MCP_GATE = 'src/modules/core/mcp/access-control.ts';
 const HELPERS = 'src/modules/core/api/graphql/schema/resolvers.helpers.ts';
@@ -74,6 +80,12 @@ function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
   return uses;
 }
 
+/**
+ * What each file uses, parsed once and shared by the scans of one run. The skip set is applied after, per scan, never when
+ * the entry is made: a scan that exempts a file must not hide it from the scan that does not.
+ */
+const usesByFile = new Map<string, string[]>();
+
 /** Every non-test source file under `src` except `skip`, scanned for the raw predicate. */
 function scanSource(skip: ReadonlySet<string>): { uses: string[]; visited: number } {
   const uses: string[] = [];
@@ -82,7 +94,9 @@ function scanSource(skip: ReadonlySet<string>): { uses: string[]; visited: numbe
     const rel = relative(ROOT, full);
     if (skip.has(rel)) continue;
     visited++;
-    uses.push(...rawPredicateUses(parse(rel), rel));
+    let found = usesByFile.get(rel);
+    if (!found) usesByFile.set(rel, found = rawPredicateUses(parse(rel), rel));
+    uses.push(...found);
   }
   return { uses, visited };
 }
@@ -93,13 +107,13 @@ describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller'
     // A positive control: a scan that visits nothing, or skips more than it should, would pass on an empty list.
     expect(visited, 'the scan walked the source tree').toBeGreaterThan(300);
     expect(uses, 'ask granteeShareAccessFor(ctx, memory, opts) instead').toEqual([]);
-  });
+  }, SCAN_TIMEOUT);
 
   it('lifting the MCP gate\'s exemption makes the scan report it (a positive control)', () => {
     const { uses } = scanSource(new Set([LIB]));
     expect(uses.some((u) => u.startsWith(MCP_GATE))).toBe(true);
     expect(uses.every((u) => u.startsWith(MCP_GATE))).toBe(true);
-  });
+  }, SCAN_TIMEOUT);
 
   it('the scan sees an aliased import in the helpers, a call through a namespace and a new export (mutants of the guard)', () => {
     const at = (text: string) => rawPredicateUses(parseText(HELPERS, text), HELPERS);

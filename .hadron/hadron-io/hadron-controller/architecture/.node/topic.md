@@ -68,7 +68,6 @@ src/
       loadNodeFromFs.ts  Parse .node/node.yaml + topic.md → Node
       saveNodeToFs.ts    Write Node back to .node/ directory
       loadGraphFromFs.ts Walk directory tree → HadronGraph + edges
-      loadAllGraphsFromFs.ts  Load all graphs from config
     github/
       syncGraphFromGithub.ts  git clone/pull → load FS → upsert DB
 ```

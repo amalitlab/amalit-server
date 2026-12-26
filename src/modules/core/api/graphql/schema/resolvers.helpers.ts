@@ -647,8 +647,9 @@ export function memoryIdsHeldIndependently(ctx: ContextBase, onlyMemoryId?: stri
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
  * `canReadMemoryRecord` requires — omitting one can fail it open (#1104).
+ * `batch` (#8600) is a list's per-caller snapshot, as {@link filterReadableMemoryRecords} uses one; a point read passes none.
  */
-export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string): Promise<boolean> {
+export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string, batch?: MemoryRecordReadBatch): Promise<boolean> {
   const record = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: {
@@ -663,7 +664,7 @@ export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string
       deletedAt: true,
     },
   });
-  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record));
+  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record, batch));
 }
 
 /**
@@ -761,6 +762,13 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
+  /**
+   * #8600: the memories a list of NAMED memories asks about. The whole accessible set leaves out a PUBLIC memory the caller
+   * has no tie to, where a point read of that memory admits it; naming the list's ids here (getAccessibleMemoryIds'
+   * `publicTargetIds`) makes the batched answer for each of them the point read's answer. A list that names no memories
+   * (a search, a listing) leaves it unset and keeps the whole-set narrowing.
+   */
+  publicTargetIds?: readonly string[];
   personalAppKeyIds?: Promise<readonly string[]>;
   /**
    * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
@@ -893,7 +901,7 @@ export async function canReadMemoryRecord(
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
-    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
+    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx, undefined, batch.publicTargetIds ? { publicTargetIds: batch.publicTargetIds } : undefined))
     : getAccessibleMemoryIds(ctx, memory.id);
   const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
@@ -1363,7 +1371,7 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 }
 
 /**
- * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
+ * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (any role) on this live
  * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
  * the membership together (the #2089 shape),
  * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
@@ -1371,30 +1379,19 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 export async function orgAppMemberRow(
   ctx: Context,
   app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
 ): Promise<boolean> {
-  return (await orgAppMemberRoleRow(ctx, app, role)) !== null;
-}
-
-/** #5965: {@link orgAppMemberRow}'s one statement, answering the member row's role (`null` = not a current member). */
-async function orgAppMemberRoleRow(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
-): Promise<string | null> {
-  if (app.ownerUserId !== null || app.deletedAt) return null;
-  if (ctx.impersonation || !ctx.userId) return null;
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
   const member = await ctx.db.appMember.findFirst({
     where: {
       appId: app.id,
       userId: ctx.userId,
-      ...(role ? { role } : {}),
       // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { role: true },
+    select: { appId: true },
   });
-  return member === null ? null : member.role;
+  return member !== null;
 }
 
 /**
@@ -1403,11 +1400,6 @@ async function orgAppMemberRoleRow(
  */
 export function isOrgAppMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
   return orgAppMemberRow(ctx, app);
-}
-
-/** #5965: the caller's role on this live organization's App (`null` = not a current member), in the one statement {@link isOrgAppMember} runs. */
-function orgAppMemberRole(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<string | null> {
-  return orgAppMemberRoleRow(ctx, app);
 }
 
 /**
@@ -1433,10 +1425,11 @@ export async function isUserOwnedAppMember(
  * never a role to reuse: it is keyed on the App OBJECT that read returned (see {@link recordAppAdmission}), and it dies with it.
  */
 export interface AppAdmission {
-  /** The arm that admitted: the platform role, the owning organization, or a member row of the App itself. */
+  /**
+   * The arm that admitted: the platform role, the owning organization, or a member row of the App itself. A `member`
+   * admission is of someone outside the organization, so no role on that row makes them a manager (cor:dmo:050:12).
+   */
   via: 'platform' | 'organization' | 'member';
-  /** Only for `member`: the admitting member row holds the App's owner role (a manager, cor:dmo:050:12). */
-  ownerRoleMember: boolean;
 }
 
 /**
@@ -1470,13 +1463,11 @@ async function holderAppRead(
   try {
     await requireOwnerOrOrgRole(ctx, app, 'READER');
     // #5965: admitted by the organization's own arm (the platform role, or a live member of the organization): never member-only.
-    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization', ownerRoleMember: false };
+    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization' };
   } catch (denied) {
     if (!isAuthorizationDenial(denied)) throw denied;
-    // #5965: the member arm's own statement also says whether the admitting row holds the owner role (no extra read).
-    const role = await orgAppMemberRole(ctx, app);
-    if (role === null) throw denied;
-    return { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE };
+    if (!(await isOrgAppMember(ctx, app))) throw denied;
+    return { via: 'member' };
   }
 }
 

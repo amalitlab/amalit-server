@@ -133,7 +133,7 @@ import {
   toCandidates,
   writeResumeClaim,
 } from '../../../lib/resumeClaims.js';
-import { lapsedResumeVerdict, resumeOwnLapsedSessionInTx } from '../../../lib/ownWorkerSessions.js';
+import { lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -897,6 +897,18 @@ function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel |
 }
 
 /**
+ * #8433 (SECURITY seat P3-1): a resume now stores the caller's `host` in `lastDrivenFromHost` and echoes it back in the
+ * refusal, so it is bounded once, before any claim is read or spent: no NUL or unpaired surrogate (what a text column
+ * cannot hold),
+ * and at most 255 characters (a hostname's own limit). A blank host is not an error: it sends none.
+ */
+function refuseUnstorableHost(host: string | null | undefined): void {
+  if (host != null && (host.length > 255 || refHasUnstorableChars(host))) {
+    throw new GraphQLError('host must be at most 255 characters and hold no NUL or unpaired surrogate.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
+/**
  * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
  * null is no report and leaves the recorded one as it was.
  */
@@ -926,6 +938,13 @@ type ResumeSessionInput = {
    * or a worker URN (cor:api:140:01).
    */
   expectedWorkerRef?: string | null;
+  /**
+   * #8433: the informed takeover of a live open session last driven from another host (#940's contract). Without it a
+   * resume from another host refuses SESSION_DRIVEN_ELSEWHERE; with it the resume passes and records the new host.
+   */
+  force?: boolean | null;
+  /** #8673: the driver the caller was shown, so a takeover is refused when another has driven the session since. */
+  expectedDrivenFrom?: string | null;
 };
 
 /**
@@ -961,6 +980,30 @@ const resumeRefused = (dormant: boolean) =>
       : 'That session cannot be resumed now: the name is no longer yours, you can no longer drive its App, it is past ' +
         'its hard expiry or has ended, or another session of the worker is live. Nothing was bound.',
     { extensions: { code: 'RESUME_REFUSED', dormant } },
+  );
+
+/**
+ * #8433 (hrn:node:hadronmemory.com:specs:cor:agt:020:03, Proposed clause; QABL = allow, Holger 2026-12-24) — the caller's own
+ * OPEN session is live and was last driven from another host. A guard against honest duplicates (two relays recovering one
+ * session from copied state), NOT fencing: the host is self-reported, and the fencing is the per-session credential, until
+ * which this stands. `drivenFrom` is the compared host (`lastDrivenFromHost`, else `host`) and `lastSeenAt` the session's own
+ * derived activity: both are about the caller's own session, judged only after ownership, so it says nothing of anyone else's
+ * and no one without standing ever sees it (NOTHING_TO_RESUME, byte for byte). Nothing was written, and a claim redeemed is
+ * left UNSPENT, so the retry with `force: true` redeems the same one.
+ *
+ * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none.
+ */
+const sessionDrivenElsewhere = (e: DrivenElsewhere) =>
+  new GraphQLError(
+    (e.changed
+      ? `That session's driver is not the one you named: ${e.drivenFrom === null ? 'it records none' : `it was last driven from ${e.drivenFrom}`}. ` +
+        'Nothing was bound and any resume claim is unspent. If you still mean to take it over, resume again with force, ' +
+        'naming the driver shown here (with no driver recorded, leave expectedDrivenFrom out); '
+      : `That session is live and was last driven from another host (${e.drivenFrom}). Nothing was bound and any resume claim ` +
+        'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ') +
+      'this refusal is a guard against duplicates, not fencing, and holds only until the per-session credential is in effect.',
+    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: e.drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
   );
 
 /**
@@ -2206,7 +2249,9 @@ export const sessionMutations = {
      * contexts never both take one claim. Resuming an open session goes through the shared lifecycle gate, so a
      * moved name, lost App eligibility, a hard expiry, dormancy or another live session refuses RESUME_REFUSED
      * (#1966 review, Anne P2-1); a STARTED redemption that startSession refuses surfaces that refusal. Either way
-     * the claim is spent. A fast-path pool too large to decide on refuses RESUME_AMBIGUOUS rather than guessing.
+     * the claim is spent, except for SESSION_DRIVEN_ELSEWHERE (#8433): an open session that is live and was last
+     * driven from another host than the caller's `host` is refused before any write and leaves the claim unspent,
+     * unless `force`. The rotation (STARTED) is not affected. A fast-path pool too large to decide on refuses RESUME_AMBIGUOUS rather than guessing.
      * Nothing is ever posted or recorded on a refusal.
      */
     resumeSession: async (_: unknown, { input }: { input?: ResumeSessionInput | null }, ctx: Context) => {
@@ -2218,6 +2263,12 @@ export const sessionMutations = {
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
+      refuseUnstorableHost(given.host);
+      // #8673: a blank name would read as "none named" and drop the compare the caller asked for. Only compared, never
+      // stored, so it needs no length or character bound: a session may have started on a longer host than a resume sends.
+      if (given.expectedDrivenFrom != null && !given.expectedDrivenFrom.trim()) {
+        throw new GraphQLError('expectedDrivenFrom must not be blank: omit it to resume without naming the driver you were shown.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
       // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
       const accountLabel = accountLabelOrThrow(given.accountLabel);
@@ -2324,7 +2375,9 @@ export const sessionMutations = {
        * Resume an open session through the shared lifecycle gate (#1966 review, Anne P2-1), in ONE transaction with
        * the claim's consume when there is one: the gate re-reads ownership, the hold, current App eligibility, the
        * hard expiry, dormancy and "no other live session" under the App→Worker locks a bind takes, and its touch is
-       * guarded. A claim is spent even when the gate refuses (it was redeemed; the answer is the refusal).
+       * guarded. A claim is spent even when the gate refuses (it was redeemed; the answer is the refusal), with ONE
+       * exception (#8433): SESSION_DRIVEN_ELSEWHERE leaves it unspent, as WORKER_MISMATCH does, so the retry with
+       * `force` redeems the same claim.
        * A claim lost to a racing replacement or redemption rolls the whole act back and answers NOTHING_TO_RESUME.
        */
       const resumeOpen = async (sessionId: string, claimId: string | null) => {
@@ -2332,10 +2385,18 @@ export const sessionMutations = {
         // order the claim writer's Session -> Claim agrees with. A claim that turns out spent (a replacement or a
         // racing redemption won) rolls the gate's touch back with it.
         const lost = new Error('resume claim lost');
-        let verdict: 'OK' | 'REFUSED' | 'GONE';
+        let verdict: 'OK' | 'REFUSED' | 'GONE' | 'ELSEWHERE';
+        let elsewhere: DrivenElsewhere | null = null;
         try {
           verdict = await ctx.db.$transaction(async (tx) => {
-            const ok = await resumeOwnLapsedSessionInTx(ctx, tx, sessionId);
+            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true, expectedDrivenFrom: given.expectedDrivenFrom });
+            // #8433: a live session driven from another host holds the resume out BEFORE the claim is consumed and
+            // before anything is written, so the claim stays unspent for the retry with force.
+            if (outcome.drivenElsewhere) {
+              elsewhere = outcome.drivenElsewhere;
+              return 'ELSEWHERE' as const;
+            }
+            const ok = outcome.reason === null;
             // #2086: only after the gate permits, inside its transaction, so a refusal or a lost claim writes nothing.
             if (ok) {
               const stored = await tx.session.findUniqueOrThrow({ where: { id: sessionId }, select: { tool: true } });
@@ -2357,6 +2418,7 @@ export const sessionMutations = {
           verdict = 'GONE';
         }
         if (verdict === 'GONE') throw nothingToResume();
+        if (verdict === 'ELSEWHERE') throw sessionDrivenElsewhere(elsewhere!);
         if (verdict === 'REFUSED') throw resumeRefused((await lapsedResumeVerdict(ctx, sessionId)) === 'DORMANT');
         return resumed(sessionId, 'RESUMED');
       };

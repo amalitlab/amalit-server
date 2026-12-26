@@ -146,9 +146,12 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
 /**
  * #8221 (Holger, QXR = B; cor:agt:100:03) — record that a worker POSTED to its App's team channel: fills `responded_at`
  * on its delivered wakes of the tickers that cover the channel, through the same {@link respondedTicks} update a check
- * runs, and NOTHING else. It is deliberately not {@link stampChannelCheck}: a post is a response, not a check, so
- * `last_checked_at`, the read cursor and the mention watermark are untouched and the `read-team-channel` tick of a worker
- * that only posts still fires (cor:agt:100:01).
+ * runs, and, since #8679, stamps `last_responded_at` on the worker's read-state row for the channel in the same statement,
+ * so a worker with no ticker leaves a mark the dark-worker timer path reads (`waitingOnly`). With no row it inserts one at
+ * `last_seen_seq = 0` and `last_checked_at` NULL (no row already reads as a mark at 0, cor:dmo:090:06); with a row it sets
+ * `last_responded_at` and NOTHING else on it. It is deliberately not {@link stampChannelCheck}: a post is a response, not
+ * a check, so `last_checked_at`, the read cursor, the incarnation and the mention watermark are untouched and the
+ * `read-team-channel` tick of a worker that only posts still fires (cor:agt:100:01).
  *
  * Same fences as a check: only the App's TEAM channel (a `chats:team` root in a memory of the worker's own App) and a
  * worker that is not retired. Callers must have established that the actor IS the worker's own live session; this
@@ -157,14 +160,18 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
  */
 export async function stampChannelResponse(db: Db, workerId: string, channelId: string): Promise<boolean> {
   const rows = await db.$queryRaw<Array<{ ok: number }>>`
-    WITH team AS (
-      SELECT c.id AS channel_id
+    WITH stamped AS (
+      INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, last_responded_at, updated_at)
+      SELECT ${generateId()}, w.id, c.id, 0, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')
       FROM workers w
       JOIN channels c ON c.id = ${channelId} AND c.deleted_at IS NULL AND c.loc = ${TEAM_CHAT_LOC}
       JOIN memories m ON m.id = c.memory_id AND m.app_id = w.app_id
       WHERE w.id = ${workerId} AND w.retired_at IS NULL
-    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM team`, workerId)})
-    SELECT 1 AS ok FROM team`;
+      ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
+        DO UPDATE SET last_responded_at = (now() AT TIME ZONE 'UTC')
+      RETURNING channel_id
+    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM stamped`, workerId)})
+    SELECT 1 AS ok FROM stamped`;
   return rows.length > 0;
 }
 
@@ -331,7 +338,7 @@ export async function renderAttentionSection(
   // canonical accessible set — the same Context{appId, userId?} the kernel's
   // tools run under (cor:agt:010:01) — before rendering or advancing.
   const principal = {
-    db: db,
+    db,
     appId: run.appId,
     userId: run.userId ?? undefined,
     // #5077: a person's run carries no organization (as runAuthContext).

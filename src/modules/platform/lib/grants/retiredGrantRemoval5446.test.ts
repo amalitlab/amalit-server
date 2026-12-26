@@ -18,7 +18,7 @@ import { Client as PgClient } from 'pg';
 import { parse, type ObjectTypeDefinitionNode } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, type TestContext } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -125,7 +125,7 @@ describe('#5446 3. the four tables, their functions and their Prisma delegates a
       .filter((p) => p.endsWith('.ts') && !p.endsWith('.test.ts') && !/^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p));
     expect(production.length).toBeGreaterThan(500); // CONTROL
     for (const p of production) {
-      // Code only: the version notes in deploymentInfo.ts keep their history in comments.
+      // Code only: the version log in deploymentInfo.ts keeps its history in comments (its notes, src/composition/mcp/version-notes/*.md, are not .ts).
       const src = readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
       expect(src, p).not.toMatch(/\bDOOR_RETIRED\b|resolvers\.retiredGrantDoors|automationReadGrantTools/);
     }
@@ -182,16 +182,42 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
     }
   }, 120_000);
 
-  it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async () => {
-    // The four tables with their real foreign keys (as before #5404): dropping one removes its FK triggers on `apps` and
-    // `memories`, which takes ACCESS EXCLUSIVE on those PARENTS, not only on the dropped tables.
+  /**
+   * The cycle of SECOND P2-1: the migration holds `apps` and waits for `memories`; a serving reader holds `memories` and asks for
+   * `apps`. Postgres aborts the backend whose own deadlock check runs first, and a backend checks once, `deadlock_timeout` after its
+   * wait began. The migration waited first, so with the default 1 s on both it is the one aborted, unless it is descheduled for longer
+   * than the reader began waiting after it (hosted CI, 2026-12-25, #8478: the reader was aborted with 40P01, the migration then
+   * applied and its refusal was null). So the order is staged, not hoped for: `readerDeadlockTimeout` is the reader's own
+   * `deadlock_timeout`, long to make the migration the victim whatever the load, 1 ms to make the reader the victim.
+   *
+   * `SET deadlock_timeout` is superuser-only (or a role granted SET on that parameter), so on a database role that may not set it
+   * the test is skipped with a message that says so, rather than failing hard at that line; the CONTROL below still proves the
+   * setting took wherever it runs. Today the local role and CI's `postgres` user are both superusers, so nothing is skipped there.
+   * `assertOutcome` gets what the two backends answered; it opens its own connection (`afterwards`) for what it checks after.
+   */
+  type Outcome = { migrationErr: { code?: string } | null; readerErr: { code?: string } | null };
+  const afterwards = async (check: (c: PgClient) => Promise<void>) => {
+    const c = await connect();
+    try { await check(c); } finally { await c.end(); }
+  };
+  const crossedLocks = async (ctx: TestContext, readerDeadlockTimeout: string, assertOutcome: (o: Outcome) => Promise<void>) => {
     const a = await connect();
     const b = await connect();
     try {
+      // The four tables with their real foreign keys (as before #5404): dropping one removes its FK triggers on `apps` and
+      // `memories`, which takes ACCESS EXCLUSIVE on those PARENTS, not only on the dropped tables.
       await b.query(`CREATE TABLE app_automation_read_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_automation_read_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_memory_write_grant_events (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE)`);
       await b.query(`CREATE TABLE app_memory_write_grants (id text PRIMARY KEY, app_id text REFERENCES apps(id) ON DELETE CASCADE, memory_id text REFERENCES memories(id) ON DELETE CASCADE)`);
+      try {
+        await a.query(`SET deadlock_timeout = '${readerDeadlockTimeout}'`);
+      } catch (e) {
+        // 42501: this role may not set it, so the order cannot be staged; say so instead of failing at this line.
+        if ((e as { code?: string }).code === '42501') ctx.skip('crossedLocks needs a database role that may SET deadlock_timeout (a superuser, or one granted SET ON PARAMETER deadlock_timeout); this role may not.');
+        throw e;
+      }
+      expect((await a.query<{ v: string }>(`SELECT current_setting('deadlock_timeout') AS v`)).rows[0].v).toBe(readerDeadlockTimeout); // CONTROL: it took
 
       // The serving reader: holds memories, and will ask for apps once the migration holds apps and waits for memories.
       const bPid = (await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
@@ -208,21 +234,38 @@ describe('#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then 
       const held = await a.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'AccessExclusiveLock' AND relation = 'apps'::regclass AND pid = $1`, [bPid]);
       expect(held.rows[0].n).toBe(1); // CONTROL: the cycle is really set up
-      // The reader now asks for apps: a cycle. The migration waited first, so its deadlock check fires first (deadlock_timeout).
-      const reader = a.query('SELECT 1 FROM apps LIMIT 0');
-      const err = await migration;
-      expect(err).toMatchObject({ code: 'HDPRF' }); // never 40P01, which stops boot and crash-loops on P3009
-      await reader; // the serving reader completes
-      await a.query('COMMIT');
-      expect(await present(b)).toBe(4); // all or nothing: the refusal dropped no table
-
-      await b.query(sql); // free, it applies
-      expect(await present(b)).toBe(0);
+      // The reader now asks for apps: a cycle.
+      const readerErr = await a.query('SELECT 1 FROM apps LIMIT 0').then(() => null, (e: { code?: string }) => e);
+      const migrationErr = await migration;
+      await a.query('COMMIT').catch(() => undefined);
+      await assertOutcome({ migrationErr, readerErr });
     } finally {
       await a.query('ROLLBACK').catch(() => undefined);
       for (const t of TABLES) await b.query(`DROP TABLE IF EXISTS ${t}`).catch(() => undefined);
       await a.end();
       await b.end();
     }
+  };
+
+  it('a deadlock with a reader of memories then apps is refused with HDPRF, drops nothing, and the reader completes (SECOND P2-1)', async (ctx) => {
+    // The reader checks for a cycle 30 s after it waits, so the migration (1 s) is the victim however slow the runner is.
+    await crossedLocks(ctx, '30s', async ({ migrationErr, readerErr }) => {
+      expect(migrationErr).toMatchObject({ code: 'HDPRF' }); // never 40P01, which stops boot and crash-loops on P3009
+      expect(readerErr).toBeNull(); // the serving reader completes
+      await afterwards(async (c) => {
+        expect(await present(c)).toBe(4); // all or nothing: the refusal dropped no table
+        await c.query(sql); // free, it applies
+        expect(await present(c)).toBe(0);
+      });
+    });
+  }, 120_000);
+
+  it('when the serving reader is the one Postgres aborts, the migration is not refused: it applies and the reader sees 40P01 (#8478)', async (ctx) => {
+    // The order a loaded runner produced by accident, staged: the reader's check (1 ms) runs before the migration's (1 s).
+    await crossedLocks(ctx, '1ms', async ({ migrationErr, readerErr }) => {
+      expect(readerErr).toMatchObject({ code: '40P01' }); // the reader is the victim: a retry for the serving app, not a boot failure
+      expect(migrationErr).toBeNull(); // the cycle is gone, so the drop completes: nothing was refused
+      await afterwards(async (c) => { expect(await present(c)).toBe(0); });
+    });
   }, 120_000);
 });

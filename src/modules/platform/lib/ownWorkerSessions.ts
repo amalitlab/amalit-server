@@ -33,6 +33,7 @@ import {
   isSessionLive,
   isSessionLiveNow,
   loadLastEventBySession,
+  sessionActivityAt,
   OPEN_SESSION_SCAN_CAP,
   recentlyTouchedFilter,
   touchLiveSession,
@@ -289,26 +290,120 @@ export async function tryResumeOwnLapsedSessionInTx(
   tx: Prisma.TransactionClient,
   sessionId: string,
 ): Promise<ResumeRefusalReason | null> {
+  return (await resumeOwnSessionFromHostInTx(ctx, tx, sessionId)).reason;
+}
+
+/**
+ * #8433 (hrn:node:hadronmemory.com:specs:cor:agt:020:03, Proposed clause; QABL, allow): the host a `resumeSession` came
+ * from, and whether the caller takes the session over. Only `resumeSession` on an OPEN session passes one; every other
+ * resume (a post, a read, a mark-read) names no host and is judged exactly as before.
+ */
+export interface ResumeDriver {
+  /** The caller's self-reported host (`ResumeSessionInput.host`); blank or null means none was sent. */
+  host: string | null | undefined;
+  /** The informed takeover (#940's contract): the caller was shown who drives the session and proceeds anyway. */
+  force: boolean;
+  /**
+   * #8673: the driver the caller was shown (`ResumeSessionInput.expectedDrivenFrom`), compared trimmed. Null or omitted
+   * means none was named, and nothing is compared.
+   */
+  expectedDrivenFrom?: string | null;
+}
+
+/**
+ * The session is LIVE and was last driven from another host (#8433), or its driver is not the one the caller named
+ * (#8673, `changed`). `drivenFrom` is the compared value (`lastDrivenFromHost`, else `host`; null when neither records
+ * one), and `lastSeenAt` the session's own derived activity: both are about the caller's OWN session, which this gate
+ * admits only after ownership, so nothing here is about anyone else's.
+ */
+export interface DrivenElsewhere {
+  drivenFrom: string | null;
+  lastSeenAt: Date;
+  changed: boolean;
+}
+
+/** What a resume answered: it resumed (both null), was refused for a named condition, or was held out as driven elsewhere. */
+export interface ResumeOutcome {
+  reason: ResumeRefusalReason | null;
+  drivenElsewhere: DrivenElsewhere | null;
+}
+
+/**
+ * {@link tryResumeOwnLapsedSessionInTx} plus the cross-host guard of #8433. Under the same App `FOR SHARE` and Worker
+ * `FOR UPDATE` locks, after {@link resumeDecision} permits the resume and before the touch write:
+ *
+ * - If the caller sent a host and the session records another one (`lastDrivenFromHost`, falling back to `host`), and
+ *   the session is LIVE (the one derived predicate WORKER_TAKEN and every post gate use, {@link isSessionLive}, judged
+ *   at the DATABASE clock, not the app's), the resume is held out (`drivenElsewhere`) unless `force`. Nothing is written.
+ * - #8673: if the caller named the driver it was shown and the recorded one differs, the resume is held out the same way,
+ *   with or without `force`, live or idle, and whether or not the caller sent a host of its own. No recorded driver
+ *   differs from every name (fails closed). The one exception: the recorded driver is the caller's own host, so nobody is
+ *   displaced (a repeated takeover whose answer was lost).
+ * - Otherwise it passes and records the caller's host in `lastDrivenFromHost`; a takeover also touches `updatedBy`.
+ *   `Session.host` and `transcriptPath` are never overwritten: the session carries the machine it ran on and where its
+ *   transcript lives (cor:dmo:070:05).
+ *
+ * Same host, no recorded host, no host sent and a session idle past its window all pass. Every binding and resume of
+ * one worker serializes on the Worker lock, so the host read here is the one the write follows: two concurrent resumes
+ * from two hosts cannot both pass. The host is self-reported: this is a guard against honest duplicates, not a security
+ * boundary, and not fencing (that is the per-session credential).
+ */
+export async function resumeOwnSessionFromHostInTx(
+  ctx: ContextBase,
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+  driver?: ResumeDriver,
+): Promise<ResumeOutcome> {
+  const refused = (reason: ResumeRefusalReason): ResumeOutcome => ({ reason, drivenElsewhere: null });
   const principal = resumingPrincipal(ctx);
-  if (!principal) return 'NOT_OWNER';
+  if (!principal) return refused('NOT_OWNER');
   const pre = await tx.session.findUnique({
     where: { id: sessionId },
     select: { userId: true, appId: true, workerId: true, worker: { select: { appId: true } } },
   });
-  if (!pre?.workerId || !pre.worker) return 'NOT_OWNER';
+  if (!pre?.workerId || !pre.worker) return refused('NOT_OWNER');
   // Refuse foreign refs before taking another tenant's lifecycle locks
   // (#1741, Rook P3). This is only an early rejection: resumeVerdict and the
   // guarded update still re-check ownership after the App/Worker lock wait.
   if (principal === 'user' ? pre.userId !== ctx.userId
-    : pre.userId !== null || pre.appId !== ctx.appId || pre.worker.appId !== ctx.appId) return 'NOT_OWNER';
+    : pre.userId !== null || pre.appId !== ctx.appId || pre.worker.appId !== ctx.appId) return refused('NOT_OWNER');
   const [app] = await tx.$queryRaw<Array<{ deleted_at: Date | null; uninstalled_at: Date | null }>>`
     SELECT deleted_at, uninstalled_at FROM apps WHERE id = ${pre.worker.appId} FOR SHARE`;
-  if (!app || app.deleted_at || app.uninstalled_at) return 'NOT_OWNER';
+  if (!app || app.deleted_at || app.uninstalled_at) return refused('NOT_OWNER');
   await tx.$queryRaw`SELECT id FROM workers WHERE id = ${pre.workerId} FOR UPDATE`;
   const now = new Date();
   const db = tx as unknown as Context['db'];
   const decision = await resumeDecision(ctx, db, sessionId, now);
-  if (decision.verdict !== 'OK') return decision.reason;
+  if (decision.verdict !== 'OK') return refused(decision.reason);
+
+  // #8433: the cross-host guard, after ownership and every lifecycle condition (so it tells only the session's own
+  // holder anything), under the Worker lock, before any write.
+  const callerHost = driver?.host?.trim() || null;
+  let hostWrite: { lastDrivenFromHost: string; updatedBy?: string } | null = null;
+  const expectedHost = driver?.expectedDrivenFrom?.trim() ?? null;
+  if (driver && (callerHost || expectedHost !== null)) {
+    const stored = await tx.session.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: {
+        host: true, lastDrivenFromHost: true,
+        type: true, startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, expiresAt: true,
+      },
+    });
+    const drivenFrom = (stored.lastDrivenFromHost ?? stored.host)?.trim() || null;
+    const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
+    const changed = expectedHost !== null && drivenFrom !== expectedHost && (drivenFrom === null || drivenFrom !== callerHost);
+    if (changed || (takeover && !driver.force)) {
+      const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+      const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
+      if (changed || isSessionLive(stored, lastEventAt, dbNow)) {
+        return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt), changed } };
+      }
+    }
+    if (callerHost && stored.lastDrivenFromHost !== callerHost) {
+      hostWrite = { lastDrivenFromHost: callerHost, ...(takeover && ctx.userId ? { updatedBy: ctx.userId } : {}) };
+    }
+  }
+
   const touched = await tx.session.updateMany({
     where: {
       id: sessionId, workerId: pre.workerId, endedAt: null, deletedAt: null,
@@ -316,10 +411,10 @@ export async function tryResumeOwnLapsedSessionInTx(
       ...(ctx.userId ? { userId: ctx.userId } : { userId: null, appId: ctx.appId }),
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
-    data: { updatedAt: now },
+    data: { updatedAt: now, ...(hostWrite ?? {}) },
   });
   // A guarded write that matched nothing means the session ended or expired between the decision and the write.
-  return touched.count === 1 ? null : 'ENDED';
+  return touched.count === 1 ? { reason: null, drivenElsewhere: null } : refused('ENDED');
 }
 
 /** #1617 B: resume in a transaction of its own, for an act (a served read) that has no write to join. */

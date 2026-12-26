@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role, or changes or removes an owner; an
@@ -260,7 +260,7 @@ describe('the owner role is given, changed and removed by an owner or a platform
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const locked = new Promise<number>((resolve) => { held = resolve; });
       const holder = db.$transaction(async (tx) => {
-        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
         held(pid);
         await gate;
