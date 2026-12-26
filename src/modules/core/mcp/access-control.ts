@@ -167,7 +167,9 @@ export async function getMemoryAccess(
   // in this set; their strict-owner path in canReadMemory / canWriteToMemory
   // is the sole gate and runs before this map is consulted.
   if (auth.userId) {
-    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId)) {
+    // hadron-internal#249 (cor:acl:100:03): a scoped session reads inside its one shared organization, as GraphQL's
+    // access list does: the organization, group and managed-definition arms are held to it; PUBLIC stays public.
+    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, { restrictToOrgId: auth.impersonation?.orgId })) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
@@ -206,6 +208,13 @@ export async function getMemoryAccess(
 
     // ── #2044: install memories — read for participants, write for managers ──
     for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
+  }
+
+  // hadron-internal#23 (cor:acl:100:03): ownership is the person's own, as `isOwnerOrOrgMember` judges it. Several arms
+  // above can carry a row the person owns, so the one test is here, after all of them. One more read, for that view alone.
+  if (auth.impersonation && auth.userId && access.size > 0) {
+    const theirs = await db.memory.findMany({ where: { id: { in: [...access.keys()] }, ownerUserId: auth.userId }, select: { id: true } });
+    for (const { id } of theirs) access.delete(id);
   }
 
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
@@ -593,7 +602,7 @@ async function canWriteToMemoryRowAsHolder(
   // Worker's working memory also admits its current holder. The shared Worker
   // gate checks the live casting, row shape, and matching App tenant owner.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     const teamSpaceMember = opts.teamSpaceMemberIds
       ? opts.teamSpaceMemberIds.has(memoryId)
@@ -897,7 +906,7 @@ async function canReadMemoryRowAsHolder(
   // The only non-owner reach into a user-owned non-strict memory is the
   // current holder of a live Worker's working memory, and the grant arm above.
   if (memory.ownerUserId !== null) {
-    if (auth.userId === memory.ownerUserId) return true;
+    if (!auth.impersonation && auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
     if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory })) return true;
     return memory.class === 'app' &&
@@ -924,26 +933,27 @@ async function canReadMemoryRowAsHolder(
   // on this memory via *any* of their App memberships?"
   // #6715 (QMT A, QMX A; cor:dmo:050:13): never for an Agent's instructions, a `system` row a live Agent points at (an
   // install memory answered above). A platform ADMIN/OWNER, by that role, does not read them; a manager reads them
-  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
-  // live Agent points at is nobody's instructions and keeps the shortcut.
-  let platformAdminOnDefinition = false;
+  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts).
+  // hadron-internal#32 (cor:acl:120:01): a `system` row opens through a live Agent, as the record gate
+  // (`systemMemoryReadGrants`) has it, so the role shortcut is for every other class and the rows below reach the map.
+  let platformAdminOnSystemRow = false;
   if (isPlatformAdmin(auth)) {
-    if (!await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
-    // #6715 fix forward: an Agent's instructions, which the role does not open. The commonest way a platform admin
-    // still reads them is managing the Agent: ask that one question before the whole access map below, which carries
-    // the same answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches
-    // (an App the admin takes part in, for one).
+    if (memory.class !== 'system') return true;
+    // A `system` row, which the role does not open. The commonest way a platform admin still reads one is managing
+    // its Agent (#6715 fix forward): ask that one question before the whole access map below, which carries the same
+    // answer (`definitionManagers.managed`, orgReadableMemory.ts) among everything else the caller reaches (an App the
+    // admin takes part in, for one).
     if (opts.managedDefinitionIds?.has(memory.id)) return true;
     if (!opts.access && !opts.managedDefinitionIds &&
       await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId: memory.id })) return true;
-    platformAdminOnDefinition = true;
+    platformAdminOnSystemRow = true;
   }
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
   // #6715 fix forward: for the case #6826 added (a platform admin on an Agent's instructions), one map per MCP tool call
   // (memoryAccessMemo.ts), so a tool that reads several Agents' instructions builds it once.
-  const access = opts.access ?? (platformAdminOnDefinition
+  const access = opts.access ?? (platformAdminOnSystemRow
     ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
     : await getMemoryAccess(db, auth));
   if (access.has(memory.id)) return true;

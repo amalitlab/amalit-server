@@ -5,13 +5,14 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and an App is `platform`'s. The App helpers the memory layer's own gates still call stay in that file for now.
  */
-import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { log } from '../../../../../shared/lib/log/index.js';
+import { ownerRoleOfPerson } from '../../../lib/auth/appManagement.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
@@ -90,16 +91,23 @@ export function orgAppMemberWhere(userId: string): Prisma.AppWhereInput {
 }
 
 /**
- * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role
- * (who manages the App, in the organization or not). The prefilter of the inverse install lists.
+ * #5761 (cor:dmo:050:12): the organization's-App twin of {@link userOwnedAppOwnerMemberWhere}, a member holding the OWNER role,
+ * which on an organization's App counts only for a live member of it ({@link ownerRoleOfPerson}, hadron-internal#125).
+ * The prefilter of the inverse install lists.
  */
 export function orgAppOwnerMemberWhere(userId: string): Prisma.AppWhereInput {
-  return { ...liveOrgAppWhere(), members: { some: { userId, role: APP_OWNER_MEMBER_ROLE } } };
+  return { ...liveOrgAppWhere(), members: { some: ownerRoleOfPerson(userId) } };
 }
 
-/** #5761 (cor:dmo:050:12): is the caller an OWNER-role member of this live organization's App (a manager, in the organization or not)? */
-export function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
-  return orgAppMemberRow(ctx, app, APP_OWNER_MEMBER_ROLE);
+/** #5761 (cor:dmo:050:12): does the caller hold an owner role that counts on this live organization's App ({@link ownerRoleOfPerson})? */
+export async function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
+  const member = await ctx.db.appMember.findFirst({
+    where: { appId: app.id, ...ownerRoleOfPerson(ctx.userId), app: { deletedAt: null, ...liveOrgAppWhere() } },
+    select: { appId: true },
+  });
+  return member !== null;
 }
 
 /**
@@ -126,9 +134,9 @@ export async function appViewIsMemberOnly(
 /**
  * #5761 (R1, R2, QAX A, QAY A): the organization's-App half of {@link appViewIsMemberOnly}. A real, non-impersonated user
  * who reads an organization's App without reading its organization (not a platform ADMIN, not a live member of the owning
- * organization) and without managing it as an owner-role member gets the member projection. Everyone who read the App before
- * #5761 reached it through the organization (or the platform role) and is not narrowed; an outside owner-role member keeps
- * the manager's view (cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
+ * organization) and without an owner role that counts there gets the member projection. Everyone who read the App before
+ * #5761 reached it through the organization (or the platform role) and is not narrowed. An owner role held from outside the
+ * organization does not count (hadron-internal#125, cor:dmo:050:12). The organization's role is read with {@link isOrgMemberOrAdmin}, the read gate's own
  * predicate. A deleted App fails closed (withheld). The caller passes the App row's `organizationId` (required, so no
  * fresh read is ever hidden here); an App with neither owner, which `chk_app_owner_xor` makes impossible, fails closed too.
  */
@@ -167,15 +175,35 @@ export async function isUserOwnedAppOwnerMember(
   // deleted after it was loaded is refused here rather than trusted from the
   // caller's earlier read.
   const member = await ctx.db.appMember.findFirst({
-    where: {
-      appId: app.id,
-      userId: ctx.userId,
-      role: APP_OWNER_MEMBER_ROLE,
-      app: { deletedAt: null, ownerUserId: { not: null } },
-    },
+    where: userOwnedAppOwnerMemberRowWhere(ctx.userId, [app.id]),
     select: { appId: true },
   });
   return member !== null;
+}
+
+/**
+ * hadron-internal#106: the ONE `where` of "a current owner-role AppMember row of this user on a live
+ * USER-owned App", shared by the point query {@link isUserOwnedAppOwnerMember} and its batch sibling
+ * {@link userOwnedAppOwnerMemberIds}, so the two never drift. The live App and the role are decided in the same statement.
+ */
+function userOwnedAppOwnerMemberRowWhere(userId: string, appIds: string[]): Prisma.AppMemberWhereInput {
+  return {
+    appId: { in: appIds },
+    userId,
+    role: APP_OWNER_MEMBER_ROLE,
+    app: { deletedAt: null, ownerUserId: { not: null } },
+  };
+}
+
+/**
+ * hadron-internal#106: the batch form of {@link isUserOwnedAppOwnerMember}: of these App ids, the live
+ * USER-owned Apps the user holds a CURRENT owner-role row on, in ONE statement (a demotion or removal committed before it
+ * refuses). The caller decides who may ask (a real, non-impersonated user); an empty id list reads nothing.
+ */
+export async function userOwnedAppOwnerMemberIds(db: DbClient, userId: string, appIds: string[]): Promise<Set<string>> {
+  if (appIds.length === 0) return new Set();
+  const rows = await db.appMember.findMany({ where: userOwnedAppOwnerMemberRowWhere(userId, appIds), select: { appId: true } });
+  return new Set(rows.map((m) => m.appId));
 }
 
 /** An admission and the request context whose read wrote it: a record is honoured only for that same context. */
@@ -217,7 +245,7 @@ export async function appAsItsOwnReadAnswers<T extends { id: string; organizatio
 /** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */
 export function appAdmissionOf(ctx: Context, app: object | null | undefined): AppAdmission | undefined {
   const record = app ? appAdmissions.get(app) : undefined;
-  return record && record.ctx === ctx ? { via: record.via, ownerRoleMember: record.ownerRoleMember } : undefined;
+  return record && record.ctx === ctx ? { via: record.via } : undefined;
 }
 
 /**
@@ -227,8 +255,7 @@ export function appAdmissionOf(ctx: Context, app: object | null | undefined): Ap
  */
 export function memberOnlyFromAdmission(ctx: Context, admission: AppAdmission): boolean {
   if (!ctx.userId || ctx.impersonation) return false;
-  if (admission.via === 'member') return !admission.ownerRoleMember;
-  return false;
+  return admission.via === 'member';
 }
 
 /**

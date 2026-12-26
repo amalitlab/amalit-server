@@ -14,7 +14,7 @@
  * and its items (grant, then selection: the order the guards take). Withdrawal locks the same grants, then the selection.
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
+import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { signingRequestTtlSeconds } from '../../../auth/lib/signing/config.js';
 import { CURRENT_GRANT_SELECTION_PAYLOAD_VERSION, GRANT_SELECTION_CAP } from './grantSelectionPayload.js';
 import { GrantSigningRefusal } from './grantRequests.js';
@@ -23,7 +23,7 @@ import { newSigningRequestId, requesterAccount, type SigningRequester } from '..
 interface SelectionGrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
-  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; expired: boolean;
+  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null; expired: boolean;
 }
 
 /** The refs as one ascending, repeat-free list, or the refusal. Judged before any read (the cap is not a number a read may shape). */
@@ -38,6 +38,11 @@ export function normalizeSelectionRefs(refs: readonly string[]): string[] {
     seen.add(ref);
   }
   return [...refs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Null only for a tag no terms tag follows; the current tag is in the closed list, so this is a code fault, never a request's. */
+function failNoTermsTag(): never {
+  throw new Error('the current selection payload version implies no terms tag');
 }
 
 /** `FOR UPDATE` each grant of `appId`, ascending, one statement each (so a race pin can pause between them). */
@@ -56,7 +61,7 @@ export async function createGrantSelectionInTransaction(
   // Judged in a second statement, on ONE clock read taken after the last lock.
   const rows = await tx.$queryRaw<SelectionGrantRow[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at,
+           version, activated_at, revoked_at, holder_departed_at, secret_deleted_at,
            (expires_at IS NOT NULL AND expires_at <= hadron_signing_now()) AS expired
       FROM grants WHERE app_id = ${opts.appId} AND id IN (${Prisma.join(ids)})`;
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -64,17 +69,18 @@ export async function createGrantSelectionInTransaction(
   for (const id of ids) {
     const g = byId.get(id);
     if (!g) throw new GrantSigningRefusal('GRANT_NOT_FOUND', 'Grant not found', { grantRef: id });
-    if (g.activated_at || g.revoked_at || g.holder_departed_at) {
+    if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) {
       throw new GrantSigningRefusal('GRANT_NOT_PENDING', 'Only a pending grant can be signed.', { grantRef: id });
     }
     if (g.expired) throw new GrantSigningRefusal('GRANT_EXPIRED', 'This grant is past its expiry, so it can no longer be signed.', { grantRef: id });
     try {
       pins.push({
         id, version: g.version,
-        termsHash: grantTermsHash(grantTermsFromRow({
+        // #8431: the terms tag follows the selection's payload tag (one tag for every item; the database refuses an item that differs).
+        termsHash: grantTermsHashForPayload(grantTermsFromRow({
           appId: g.app_id, userId: g.user_id, agentId: g.agent_id, workerId: g.worker_id, granteeAppId: g.grantee_app_id,
           action: g.action, values: g.action_values, startsAt: g.starts_at, expiresAt: g.expires_at, maxUses: g.max_uses, reason: g.reason,
-        })),
+        }), CURRENT_GRANT_SELECTION_PAYLOAD_VERSION) ?? failNoTermsTag(),
       });
     } catch (error) {
       if (error instanceof GrantTermsError) {

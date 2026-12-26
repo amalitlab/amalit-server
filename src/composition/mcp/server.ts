@@ -241,7 +241,6 @@ import {
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
-import { type PrismaClient } from '../../generated/prisma/index.js';
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
@@ -1521,7 +1520,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
   }
@@ -1565,7 +1564,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return false;
@@ -1640,7 +1639,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return;
@@ -2719,7 +2718,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
         return textResult(
@@ -2735,7 +2734,7 @@ export function createMcpServerInstance(
 
   off(
     'amalit_resume_session',
-    '#1956 (cor:agt:020:03): recover your worker binding after a context reset — call this FIRST, with no arguments, when you do not know which worker session you are. One unused resume claim of yours binds it and returns the boot briefing and handoff, exactly as amalit_start_session would: the same open session after a shed, or the worker\'s next session after a rotation that ended the last one. Several claims are LISTED (worker name, description, session id) and nothing is bound: ask the human which, then call again with session. With no claim, if exactly one of your worker sessions is live it is resumed; several are listed, never guessed. Nothing to resume refuses NOTHING_TO_RESUME and binds nothing — then ask the human which worker you are and use amalit_start_session. A claim never overrides the worker\'s current state: if the name moved, you lost the App, or another session of the worker is live, it refuses RESUME_REFUSED. This never posts or records anything as you or anyone else.',
+    '#1956 (cor:agt:020:03): recover your worker binding after a context reset — call this FIRST, with no arguments, when you do not know which worker session you are. One unused resume claim of yours binds it and returns the boot briefing and handoff, exactly as amalit_start_session would: the same open session after a shed, or the worker\'s next session after a rotation that ended the last one. Several claims are LISTED (worker name, description, session id) and nothing is bound: ask the human which, then call again with session. With no claim, if exactly one of your worker sessions is live it is resumed; several are listed, never guessed. Nothing to resume refuses NOTHING_TO_RESUME and binds nothing — then ask the human which worker you are and use amalit_start_session. A claim never overrides the worker\'s current state: if the name moved, you lost the App, or another session of the worker is live, it refuses RESUME_REFUSED. This never posts or records anything as you or anyone else. #8433: this tool sends neither `host` nor `force`, so it never takes part in the cross-host guard; the GraphQL resumeSession refuses SESSION_DRIVEN_ELSEWHERE when a live open session was last driven from another host (a stop-gap, not fencing, until the per-session credential is in effect).',
     SHAPE_HADRON_RESUME_SESSION,
     async ({ session, description, llmModel, family }) => {
       const mcpCtx: Context = {
@@ -2749,7 +2748,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
       try {
         r = await resolvers.Mutation.resumeSession(
@@ -3362,6 +3361,8 @@ export function createMcpServerInstance(
       const resolverCtx = args.session && auth.userId
         ? { ...chatCtx(), sessionId: undefined }
         : chatCtx();
+      // #8803: this tool is switched off (#3082) and its text prints the exact `total`, so no `countAll: false` here; if it is
+      // switched back on, pass it and reword that line (src/composition/test/mcpChatReadsDisabled8803.test.ts fails until then).
       const page = await resolvers.Query.channelMessages(
         {},
         { channelRef, replyToSeq: args.replyToSeq ?? null, sinceSeq: args.sinceSeq ?? null, beforeSeq: args.beforeSeq ?? null, mentionsRef: args.mentions ?? null, teamHeadRef: args.teamHeadRef ?? null, untagged: args.untagged ?? null, limit: args.limit ?? null, offset: args.offset ?? null, expectedIncarnation: args.expectedIncarnation ?? null },
@@ -3939,6 +3940,8 @@ export function createMcpServerInstance(
           ? (await resolveAppRef(db, appRef)).id
           : null;
         const captured = pilotAppId ? await locateTeamChatChannel(resolverCtx, pilotAppId) : null;
+        // #8803: this tool is switched off (#3082) and its text prints the exact `total`, so no `countAll: false` here; if it is
+        // switched back on, pass it and reword that line (src/composition/test/mcpChatReadsDisabled8803.test.ts fails until then).
         const page = await resolvers.Query.teamChatMessages(
           {},
           {
@@ -4554,7 +4557,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
   // #1162: one eligibility implementation across transports.
   off(
     'amalit_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
+    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion (WORKER_IN_USE); retire workers with history. A concurrent change that aborts the delete answers WORKER_CHANGED_CONCURRENTLY: nothing was deleted, retrying is safe and re-checks everything, and it may succeed or be refused. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {

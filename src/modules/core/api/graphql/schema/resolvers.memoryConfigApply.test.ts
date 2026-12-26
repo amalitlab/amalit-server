@@ -11,7 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../formatError.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -253,11 +253,11 @@ describe('RULE_LOCKED: nobody edits a locked rule casually (Holger, 2026-09-27, 
 describe('apply under concurrency (#1399 review)', () => {
   /** Run `hold` in its own transaction, resolve once it holds its locks, commit on release(). */
   function holder(hold: (tx: any) => Promise<void>) {
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (held = r));
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const done = db.$transaction(async (tx) => { await hold(tx); held(); await gate; }, { timeout: 15_000 });
+    const done = db.$transaction(async (tx) => { const pid = await backendPid(tx); await hold(tx); held(pid); await gate; }, { timeout: 15_000 });
     return { holding, release: () => { release(); return done; } };
   }
 
@@ -268,9 +268,9 @@ describe('apply under concurrency (#1399 review)', () => {
       const config = await tx.memoryConfig.create({ data: { id: generateId(), memoryId: mem.id } });
       await tx.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'spec' } });
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // the apply is blocked on the holder's uncommitted rows
+    await waitForLockWaitersBlockedBy(db, holderPid); // the apply is blocked on the holder's uncommitted rows
     await h.release();
     const r = await pending;
     expect(code(r)).toBe('CONFLICT');
@@ -285,9 +285,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const h = holder(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "node_role_rules" WHERE "id" = ${rule.id} FOR UPDATE`;
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // the apply has passed its pre-checks and is queued behind the rule lock
+    await waitForLockWaitersBlockedBy(db, holderPid); // the apply has passed its pre-checks and is queued behind the rule lock
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     const r = await pending;
@@ -303,9 +303,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const h = holder(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "memory_configs" WHERE "id" = ${config.id} FOR UPDATE`;
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the config row
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the config row
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
@@ -319,9 +319,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const h = holder(async (tx) => {
       await lockMemoryConfigExclusive(tx, mem.id);
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the rulebook lock
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the rulebook lock
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
@@ -337,9 +337,9 @@ describe('apply under concurrency (#1399 review)', () => {
       await lockMemoryConfigExclusive(tx, mem.id);
       await tx.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'spec' } });
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await h.release();
     expect(code(await pending)).toBe('CONFLICT');
     expect((await rulesOf(mem.id)).map((x) => x.role)).toEqual(['notes', 'spec']);
@@ -375,9 +375,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const h = holder(async (tx) => {
       await lockMemoryConfigExclusive(tx, mem.id);
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the rulebook lock, past its first reference check
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the rulebook lock, past its first reference check
     await db.orgMember.deleteMany({ where: { organizationId: other.id, userId: orgAdmin } });
     await h.release();
     expect(code(await pending)).toBe('NODE_NOT_FOUND');
@@ -390,9 +390,9 @@ describe('apply under concurrency (#1399 review)', () => {
     const h = holder(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "memory_config_templates" WHERE "id" = ${t.id} FOR UPDATE`;
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id, { v: 99 }); // stale revision
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await db.orgMember.updateMany({ where: { organizationId: org.id, userId: orgAdmin }, data: { role: 'CONTRIBUTOR' } });
     await h.release();
     const r = await pending;
@@ -407,9 +407,9 @@ describe('apply under concurrency (#1399 review)', () => {
       await tx.$queryRaw`SELECT 1 FROM "memories" WHERE "id" = ${mem.id} FOR UPDATE`;
       await tx.memory.delete({ where: { id: mem.id } });
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = apply(as(orgAdmin), t.id, mem.id);
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await h.release();
     expect(code(await pending)).toBe('MEMORY_NOT_FOUND');
   });
@@ -427,23 +427,24 @@ describe('apply under concurrency (#1399 review)', () => {
     // UPDATE first, then the hard delete of their memories (the cascade takes
     // the referenced node). Its LATER statement — the user-owned template
     // deleteMany — runs only once the apply is already queued.
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     const done = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
         await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
-        held();
+        held(pid);
         await gate;
         await tx.memoryConfigTemplate.deleteMany({ where: { ownerUserId: personalOwner } });
       },
       { timeout: 15_000 },
     );
-    await holding;
+    const holderPid = await holding;
     const pending = apply(as(personalOwner), t.id, mem.id);
-    await waitForLockWaiters(db); // queued on the owner row; on an unfixed tree, on the deleted node with the template held
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the owner row; on an unfixed tree, on the deleted node with the template held
     open();
     const r = await pending;
     await done;
@@ -459,14 +460,15 @@ describe('apply under concurrency (#1399 review)', () => {
     // user row while the deletion queues on the target row — a cycle.
     const ptask = await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'tasks:sign2', name: 'Sign2', isRunnable: true } });
     const t = await tpl(as(personalOwner), 'USER', null, { name: 'mine2', rules: [{ role: 'spec', authorTaskRef: ptask.id }] });
-    let held!: () => void;
-    const holding = new Promise<void>((r) => (held = r));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((r) => (held = r));
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     const done = db.$transaction(
       async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${personalOwner} AND deleted_at IS NULL FOR UPDATE`;
-        held();
+        held(pid);
         await gate;
         // Both later statements of the deletion, run once the apply is queued.
         await tx.memory.deleteMany({ where: { OR: [{ userId: personalOwner }, { ownerUserId: personalOwner }] } });
@@ -474,9 +476,9 @@ describe('apply under concurrency (#1399 review)', () => {
       },
       { timeout: 15_000 },
     );
-    await holding;
+    const holderPid = await holding;
     const pending = apply(as(personalOwner), t.id, personal.id);
-    await waitForLockWaiters(db); // queued on the owner row; with a late barrier, on the user row HOLDING the target
+    await waitForLockWaitersBlockedBy(db, holderPid); // queued on the owner row; with a late barrier, on the user row HOLDING the target
     open();
     const r = await pending;
     await done;

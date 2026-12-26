@@ -45,7 +45,7 @@ import { rebaseEventKeys, servingOrderDigest, type RebaseReport } from '../../sr
 const RUNTIME_ROLE_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const AUDIT_SCHEMA = 'hadron_restore';
 /** CONNECTION LIMIT during the working phase: the pipeline's session plus pg_restore's. Not a fence. */
-const WORKING_CONNECTION_LIMIT = 4;
+export const WORKING_CONNECTION_LIMIT = 4;
 
 /** Points where a test injects a failure. The CLI never sets one. */
 export type FaultPoint = 'S1-reply' | 'S1-error' | 'S3' | 'S4' | 'final-verify' | 'pre-release' | 'release-reply';
@@ -264,9 +264,15 @@ async function terminateBackend(adminUrl: string, pid: number): Promise<void> {
  * connection: is the target there, and is it provably this run's? The CREATE named its own oid (`OID = chosen`), so
  * provably = the row under `name` carries exactly that oid, every attribute the CREATE set (owner, admission off, the
  * working connection limit, the default ACL) and a creating xid at or above `before`, the xmax read just before the
- * CREATE. A database that fails any of these is reported, never dropped. A competing creator that took the name first
- * makes this run's CREATE fail with an ERROR reply, which S1 treats as definitive and never reconciles (blind P1 on
- * 338deec1). Named residual: the reply to that refusal is ALSO lost, and the competitor got exactly the random oid
+ * CREATE. A database that fails any of these is reported, never dropped.
+ *
+ * The xid test is the row's own 32-bit xmin against `before` modulo 2^32, in PostgreSQL's circular order
+ * (TransactionIdFollowsOrEquals), never `xmax - age(xmin)` (#8419): `age` counts back from the NEXT xid, and `xmax`
+ * stops at the last COMPLETED one, so every xid another session had taken after the CREATE and not finished pushed the
+ * answer lower and could turn this run's own CREATE into `mine = false` (`uncertain`, never dropped).
+ *
+ * A competing creator that took the name first makes this run's CREATE fail with an ERROR reply, which S1 treats as
+ * definitive and never reconciles (blind P1 on 338deec1). Named residual: the reply to that refusal is ALSO lost, and the competitor got exactly the random oid
  * this run chose: by the server's own oid counter (accident), or on purpose by a CREATEDB role that read the chosen oid
  * from this run's live S1 `creating` log line before the CREATE and raced it with `OID = n` (that log is the
  * operator's, so keep it where only operators read it).
@@ -286,7 +292,11 @@ export async function reconcileCreate(
     const r = await c.query<{ oid: number; mine: boolean }>(
       `SELECT d.oid::int AS oid,
               (d.oid = $2::oid AND d.datdba = $3::regrole AND NOT d.datallowconn AND d.datconnlimit = $4 AND d.datacl IS NULL
-               AND pg_snapshot_xmax(pg_current_snapshot())::text::numeric - age(d.xmin) >= $5::numeric) AS mine
+               /* xids 0 to 2 are special (invalid, bootstrap, frozen): none is a CREATE this run issued */
+               AND d.xmin::text::numeric >= 3
+               /* xmin follows or equals before in the 32-bit circle: their difference modulo 2^32 (4294967296) is below
+                  2^31 (2147483648); the added 2^32 keeps the remainder from being negative */
+               AND (d.xmin::text::numeric - ($5::numeric % 4294967296) + 4294967296) % 4294967296 < 2147483648) AS mine
          FROM pg_database d WHERE d.datname = $1`,
       [name, chosenOid, ownerRole, WORKING_CONNECTION_LIMIT, before],
     );

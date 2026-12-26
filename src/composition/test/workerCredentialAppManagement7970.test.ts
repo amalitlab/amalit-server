@@ -471,7 +471,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // Judged by participation, the memory and task gates, an organization role or the caller's own session; where a
     // memory gate reaches the manager right, it is through an install memory's audience, which asks managesApp.
     const notManagement = words(`
-      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess node findNodes object findObjects
+      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess effectiveAccesses node findNodes object findObjects
       globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport nodeUsage nodeRevisions nodeRevisionsPage nodeRevision
       nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode validateMemory checkNodeSchema specBacklinksPage specDocument
       specUnresolvedReferencesPage teamSpecSchema memory memories memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig
@@ -581,11 +581,67 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect([...(await managesAppBatch(gone, apps, 'manage')).values()]).toEqual(apps.map(() => false));
   }, 60_000);
 
-  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
+  /** The literals a manager-predicate call builds in place, in `text`, with the comment block directly above each call. */
+  const MANAGER_CALL = /\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g;
+  function callLiterals(text: string): Array<{ literal: string; above: string }> {
+    const lines = text.split('\n');
+    return [...text.matchAll(MANAGER_CALL)].map((m) => {
+      let depth = 0, end = m.index! + m[0].length - 1;
+      for (; end < text.length; end++) {
+        if (text[end] === '{') depth++;
+        else if (text[end] === '}' && --depth === 0) break;
+      }
+      const line = text.slice(0, m.index!).split('\n').length; // 1-based line of the call
+      // The comment block directly above the call's line: the lines up to the first one that is not a comment.
+      let top = line - 1;
+      while (top > 0 && /^\s*(\/\/|\/\*|\*)/.test(lines[top - 1])) top--;
+      return { literal: text.slice(m.index! + m[0].length - 1, end + 1), above: lines.slice(top, line - 1).join('\n') };
+    });
+  }
+  /** Literals that name neither the caller's credential, a spread of the caller's context, nor a stated `null`. */
+  const dropsTheCredential = (text: string) => callLiterals(text).filter(({ literal }) => !literal.includes('...') && !/\bworkerCredential\b/.test(literal)).map((c) => c.literal);
+  /**
+   * Literals that state `workerCredential: null` with no reason: no comment inside the literal and no comment block directly above the call.
+   *
+   * The scan proves that a reason is PRESENT, not what it says: any comment inside the literal or directly above the
+   * call satisfies it, one that does not name the credential (`// eslint-disable-next-line`) and a `//` inside a string
+   * in the literal included. A reviewer reads the reason. A call nested on a line of its own in an argument list
+   * (`expect(\n  await managesApp({ workerCredential: null ...`) has no comment block directly above it, so a reason
+   * written above the enclosing statement is refused, not accepted: the scan fails closed there, and that is kept
+   * (reading the enclosing statement would accept an unrelated comment); put the reason inside the literal.
+   */
+  const unexplainedNull = (text: string) =>
+    callLiterals(text)
+      .filter(({ literal, above }) => /\bworkerCredential:\s*null\b/.test(literal) && !/\/\/|\/\*/.test(literal) && above === '')
+      .map((c) => c.literal);
+  /** The `judgesAnother` entries whose file no longer has an unexplained null: an allowance nothing needs (it would excuse a new one unseen). */
+  const staleAllowances = (judgesAnother: Record<string, string>, read: (file: string) => string) =>
+    Object.keys(judgesAnother).filter((file) => unexplainedNull(read(file)).length === 0);
+
+  it('the scan\'s own rules: a null with no reason is refused, a stated reason or a spread is accepted, a dropped field is found', () => {
+    const bare = 'await managesApp({ workerCredential: null, db, userId, roles }, app);';
+    expect(unexplainedNull(bare)).toHaveLength(1);
+    expect(unexplainedNull(`// The issuer is judged here, not the caller.\n${bare}`)).toEqual([]);
+    expect(unexplainedNull('await managesApp({ workerCredential: null, // the issuer, not the caller\n db }, app);')).toEqual([]);
+    expect(unexplainedNull('await managesApp({ workerCredential: ctx.workerCredential, db }, app);')).toEqual([]);
+    expect(unexplainedNull(`// unrelated\nconst x = 1;\n${bare}`)).toHaveLength(1); // a comment that is not directly above does not count
+    expect(dropsTheCredential('await managesApp({ db, userId }, app);')).toHaveLength(1);
+    expect(dropsTheCredential('await managesApp({ ...ctx, userId }, app);')).toEqual([]);
+    // Fail closed on a nested call: a reason above the enclosing statement is not directly above the call, so it is refused.
+    expect(unexplainedNull(`// The issuer is judged here.\nexpect(\n  await managesApp({ workerCredential: null, db }, app),\n).toBe(true);`)).toHaveLength(1);
+    expect(unexplainedNull('expect(\n  await managesApp({ workerCredential: null, // the issuer\n db }, app),\n).toBe(true);')).toEqual([]);
+    // An allowance for a file that no longer has an unexplained null is found; one that still needs it is not.
+    const files: Record<string, string> = { 'a.ts': 'await managesApp({ workerCredential: ctx.workerCredential, db }, app);', 'b.ts': bare };
+    expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'b.ts': 'the issuer is judged here' }, (f) => files[f])).toEqual(['a.ts']);
+  });
+
+  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person and says so', () => {
     // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
     // names `workerCredential` (#8140: the field is required, so a context that judges someone other than the caller says
     // `workerCredential: null`, as the grant issuer's standing does in instructedAct.ts: the caller's own right is
-    // allowsHolder on ctx). None is left that does neither.
+    // allowsHolder on ctx). A `null` carries its reason in a comment inside the literal or in the comment block directly above the
+    // call (#8224), or an entry in `judgesAnother` (file -> reason, for a site where a comment cannot sit). None is left
+    // that does neither.
     const judgesAnother: Record<string, string> = {};
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const path = `${dir}/${e.name}`;
@@ -593,19 +649,18 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
       return e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [path] : [];
     });
     const found: Record<string, string[]> = {};
+    const unexplained: Record<string, string[]> = {};
     for (const file of files('src')) {
       const text = readFileSync(file, 'utf8');
-      for (const m of text.matchAll(/\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g)) {
-        let depth = 0, end = m.index! + m[0].length - 1;
-        for (; end < text.length; end++) {
-          if (text[end] === '{') depth++;
-          else if (text[end] === '}' && --depth === 0) break;
-        }
-        const literal = text.slice(m.index! + m[0].length - 1, end + 1);
-        if (!literal.includes('...') && !/\bworkerCredential\b/.test(literal)) (found[file] ??= []).push(literal);
-      }
+      const dropped = dropsTheCredential(text);
+      if (dropped.length) found[file] = dropped;
+      const bare = unexplainedNull(text);
+      if (bare.length && !judgesAnother[file]) unexplained[file] = bare;
     }
-    expect(Object.keys(found).sort()).toEqual(Object.keys(judgesAnother).sort());
+    expect(Object.keys(found).sort()).toEqual([]);
+    expect(unexplained).toEqual({});
+    for (const [file, reason] of Object.entries(judgesAnother)) expect(reason.trim().length, file).toBeGreaterThan(10);
+    expect(staleAllowances(judgesAnother, (file) => readFileSync(file, 'utf8')), 'a judgesAnother entry whose file has no unexplained null any more: remove it').toEqual([]);
   });
 
   it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
@@ -699,8 +754,8 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
 
   it('App.properties of an organization\'s App: the credential is refused as an outsider is, never served them; Leo\'s key reads them', async () => {
     for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
-    // The App read itself is bounded for the credential (hadron-internal#202): the denial an outsider gets on that App.
-    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('FORBIDDEN: Forbidden');
+    // The App read itself is bounded for the credential (hadron-internal#202): the answer an outsider gets on that App (a missing App, null, hadron-internal#110).
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe('OK {"app":null}');
     expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
     expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
   }, 60_000);

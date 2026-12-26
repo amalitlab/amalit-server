@@ -53,7 +53,7 @@ const CLOSED_QUERY = `
   chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatHistoryPage chatServedPrompts chatToolChoiceFor chatTurnLimitMaximums comment commentThreads
   compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
   dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deletedAppsWithPiiAccessRecord deleteWorkerPreview
-  deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveActionPolicy effectiveModelGroups
+  deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveAccesses effectiveActionPolicy effectiveModelGroups
   exchangeConnections exchangeConnectionsPage exchangeFolders exchangeFoldersPage exchangeMessages externalTasksReport findObjects globalSearch grant
   grantActions grantSigningRequest grantSigningSelection grants heldWorkers homeAssistantInstance homeAssistantInstanceOps
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
@@ -61,7 +61,7 @@ const CLOSED_QUERY = `
   marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServerToolsPage mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
   memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
-  nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
+  nodeEdgeRemovals nodeEdgeRemovalsPage nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
   principalGrants publicAgents publicOrganization pullRequestReadiness question questionLog questionLogs questions quotaCounters
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
@@ -140,7 +140,7 @@ const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: s
   'src/modules/core/mcp/urnResolution.ts': { calls: { mcpBranchPrefixesFor: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: the MCP twin of resolvers.nodeRefAccess.ts (a branch grant containing a moved-node claimant counts as read for the ambiguity refusal). Admits no node and returns no row' },
   'src/modules/core/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, reachDetail: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map (#6153 S5: moved down from platform/mcp/branchRead.ts; the detail asked through the register)' },
   // #7499 PR 2: the four read tools moved, unchanged, from src/composition/mcp/server.ts to core; the calls split, same total.
-  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 6, mcpBranchPrefixesFor: 5, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), amalit_get_nodes, amalit_list_nodes' },
+  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), amalit_get_nodes, amalit_list_nodes' },
   'src/modules/core/mcp/nodeFindTools.ts': { calls: { mcpNodeBranchScopes: 1 }, because: 'ADMITTED: amalit_find_nodes' },
   'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };

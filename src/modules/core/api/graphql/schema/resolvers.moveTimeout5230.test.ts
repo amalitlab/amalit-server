@@ -13,7 +13,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { findLiveNodesByLoc, findHeldEdgeLocs } from '../../../lib/nodeSubtreeMove.js';
-import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../../../shared/test/teamEventHorizon.js';
 
 const M = resolvers.Mutation as any;
 const MESSAGE = 'The move ran out of time and was rolled back, so nothing was moved. Move it in smaller parts.';
@@ -63,7 +62,7 @@ describe('the content-link target lookup at any size', () => {
     expect(await findLiveNodesByLoc(db as never, src.id, [])).toEqual([]);
   });
 
-  it('plans and performs a cross-memory move of content with more link targets than the bind cap', { timeout: 180_000 + 2 * LONG_TRANSACTION_GATE_WAIT_MS }, async ({ signal }) => {
+  it('plans and performs a cross-memory move of content with more link targets than the bind cap', { timeout: 180_000 + 2 * 120_000 /* #8569: the retired #6101 gate's former wait, kept so the timeout is unchanged */ }, async () => {
     const locs = Array.from({ length: 33_000 }, (_, i) => `t${i}`);
     // The targets live in both memories, so neither lookup falls through to the per-target alias search.
     for (const memoryId of [src.id, dest.id]) {
@@ -74,11 +73,11 @@ describe('the content-link target lookup at any size', () => {
     const root = await createDbNode(db, { memoryId: src.id, loc: 'linker' });
     await db.node.update({ where: { id: root.id }, data: { content: locs.map((l) => `[[${l}]]`).join(' ') } });
     const args = { sourceRef: root.id, targetUrn: nodeUrn(dest, 'linker') };
-    // #6101: each of these holds one transaction open for up to a minute on a CI runner; the gate keeps it out of
-    // every other worker's horizon wait (src/test/teamEventHorizon.ts).
-    const plan: any = await withLongTransactionGate(() => M.planNodeMove(null, args, ctx()), signal);
+    // Each of these holds one transaction open for up to a minute on a CI runner. #8569: that no longer holds another
+    // worker's horizon, so the #6101 gate that used to wrap them is retired.
+    const plan: any = await M.planNodeMove(null, args, ctx());
     expect(plan.linkWarnings).toHaveLength(33_000);
-    const moved: any = await withLongTransactionGate(() => M.moveNode(null, args, ctx()), signal);
+    const moved: any = await M.moveNode(null, args, ctx());
     expect(moved.moveLinkWarnings).toHaveLength(33_000);
     expect(new Set(moved.moveLinkWarnings.map((w: { status: string }) => w.status))).toEqual(new Set(['RETARGETED']));
     expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).memoryId).toBe(dest.id);
@@ -110,7 +109,7 @@ describe('the edge-slot lookup at any size', () => {
     expect(await findHeldEdgeLocs(db as never, src.id, [])).toEqual(new Set());
   });
 
-  it('moves a subtree with more rebased bases than the lookup could bind, and rebases them as before', { timeout: 300_000 + LONG_TRANSACTION_GATE_WAIT_MS }, async ({ signal }) => {
+  it('moves a subtree with more rebased bases than the lookup could bind, and rebases them as before', { timeout: 300_000 + 120_000 /* #8569: the retired #6101 gate's former wait, kept so the timeout is unchanged */ }, async () => {
     const root = await createDbNode(db, { memoryId: src.id, loc: 'many' });
     const child = await createDbNode(db, { memoryId: src.id, loc: 'many:c' });
     const names = Array.from({ length: 16_500 }, (_, i) => `n${i}`);
@@ -123,8 +122,8 @@ describe('the edge-slot lookup at any size', () => {
     // A soft-deleted edge already holds one landing slot in the LAST chunk: its mover takes the numbered suffix.
     const heldBase = deriveEdgeLoc('moved', 'n16499', 'moved:c');
     await db.edge.create({ data: { id: generateId(), memoryId: src.id, sourceId: child.id, targetId: root.id, loc: heldBase, name: 'held', deletedAt: new Date() } });
-    // #6101: one move transaction of about a minute on a CI runner; see the gate in src/test/teamEventHorizon.ts.
-    await withLongTransactionGate(() => M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx()), signal);
+    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate).
+    await M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx());
     const rows = await db.edge.findMany({ where: { sourceId: root.id }, select: { name: true, loc: true } });
     expect(rows).toHaveLength(16_500);
     const wrong = rows.filter((r) => r.loc !== deriveEdgeLoc('moved', r.name!, 'moved:c') + (r.name === 'n16499' ? ':2' : ''));

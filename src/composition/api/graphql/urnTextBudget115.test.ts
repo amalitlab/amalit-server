@@ -9,7 +9,7 @@
  * Not here: no URN is refused for its own length (the grammar has no such rule), pinned in `shared/lib/urnTextBudget.test.ts`
  * with the ~20 KB node URN of 5,000 segments; and here, a request of such URNs well inside the budget is answered whole.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -121,7 +121,6 @@ describe('the operator setting and /mcp, with a small budget', () => {
     const user = await db.user.create({ data: { id: generateId(), handle: 'u115-reader', roles: ['READER'] } });
     key = (await mintUserApiKey(db, { userId: user.id, label: 'k', createdBy: user.id, issuedVia: 'admin' })).rawKey;
   });
-  afterEach(() => undefined);
 
   it('GraphQL takes the budget from REQUEST_MAX_URN_TEXT_CHARS at boot', async () => {
     const a = await post(base, refOf(1000), 5, key);
@@ -160,6 +159,24 @@ describe('the operator setting and /mcp, with a small budget', () => {
     const sid = await session();
     expect(await call(sid, `hrn:node:acme.example:notes:${'a'.repeat(BUDGET + 10)}`)).toContain('too much URN text');
     expect(await call(sid, 'hrn:node:acme.example:notes:small')).not.toContain('too much URN text');
+  });
+
+  // #250 item 7: one POST carrying a JSON-RPC batch is one request, so its calls draw on one budget; separate POSTs each have their own.
+  it('two calls of 400 characters (about 2,000 charged each) in one batch share the 3,000 budget (the second is refused); as two POSTs both are answered', async () => {
+    const sid = await session();
+    const callOf = (n: number) => ({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_get_node', arguments: { urn: `hrn:node:acme.example:notes:${'a'.repeat(n)}` } } });
+    const batch = await (await mcp([callOf(400), callOf(400)], sid)).text();
+    expect(batch).toContain('too much URN text');
+    expect(await (await mcp(callOf(400), sid)).text()).not.toContain('too much URN text');
+    expect(await (await mcp(callOf(400), sid)).text()).not.toContain('too much URN text');
+  });
+});
+
+describe('the memory-only server (#250 item 7)', () => {
+  it('has no /mcp route, or opens withUrnTextBudget on it: a route added without the budget fails here', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../memoryOnly/server.ts', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    if (/['"`]\/mcp['"`]/.test(src)) expect(src).toContain('withUrnTextBudget');
   });
 });
 

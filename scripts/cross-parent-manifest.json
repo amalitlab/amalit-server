@@ -290,6 +290,7 @@
     "TickerPage": "envelope",
     "NodePage": "envelope",
     "NodeRevisionPage": "envelope",
+    "NodeEdgeRemovalPage": "envelope",
     "SessionPage": "envelope",
     "UsageEventPage": "envelope",
     "ExchangeConnectionPage": "envelope",
@@ -727,6 +728,12 @@
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::selfJoin",
       "gate": "canReadApp"
+    },
+    "App.viewerManageSources": {
+      "target": "AccessGrant",
+      "class": "closed-projection",
+      "projection": "AccessGrant",
+      "why": "AccessGrant(source,role,via): only the viewer's own claims that managesAppBatch admits (appManageSourcesBatch names nothing it refuses); via is the viewer's own organization URN or null; no other member's grant, no key, no secret"
     },
     "AppAgent.agent": {
       "target": "Agent",
@@ -1314,7 +1321,7 @@
     },
     "EffectiveAccess.grants": {
       "class": "parent-implies-child",
-      "audience": "EffectiveAccess is returned only by Query.effectiveAccess after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
+      "audience": "EffectiveAccess is returned only by Query.effectiveAccess and Query.effectiveAccesses (#8600: the same gates per resource, admitAudit) after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
       "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
       "target": "AccessGrant"
@@ -1838,6 +1845,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
       "target": "NodeRevision"
     },
+    "NodeEdgeRemovalPage.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who can read the node's memory (nodeRevisionsScope); an entry recorded in an unreadable memory is dropped, and the deleted target's loc and the edge's loc are null where the target's memory is unreadable (maskEdgeRemovals)",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
+      "target": "NodeEdgeRemoval"
+    },
     "NodeRoleRule.sourceTemplate": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
@@ -1892,8 +1905,11 @@
       "target": "ExchangeConnection"
     },
     "Organization.members": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "class": "parent-implies-child",
+      "audience": "a reader of the organization: every door hands the roster only with a row its own gate admitted (preloaded ORG_OWN_INCLUDE, or attached after the READER gate by attachOrganizationMembers, #8588); a closed organization lists none; an App key or userless caller gets []; the field reads no roster of its own; OrgMember.role re-gated (cor:acl:070:01)",
+      "spec": "cor:acl:110:02",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::Organization.members",
+      "gate": "isKeyOrUserlessCaller",
       "target": "OrgMember"
     },
     "Organization.memories": {

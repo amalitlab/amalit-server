@@ -20,15 +20,28 @@
  *   are redacted: the safe side, at the cost of a word of the message.
  * - A command nested in another with no break or quote keeps the outer command's exception unless it is one of
  *   `NESTED_PASSWORD_COMMANDS`, a closed list.
- * - A secret piped into `--password-stdin` (`echo S | docker login --password-stdin`) is an argument of `echo`, which no rule names.
+ * - A secret piped into `--password-stdin` (`echo S | docker login --password-stdin`) is an argument of `echo`, which no rule names; so is one piped
+ *   into `redis-cli` (`echo "AUTH S" | redis-cli`, `printf 'AUTH S\n' | redis-cli`). An `AUTH` on a LATER line than `redis-cli` is not read either: the rule
+ *   reads one line (#8463). These are declared limits, a product decision and not a gap awaiting a fix (#8630): both shapes are plausible in real use.
+ * - The here-document or here-string of `--password-stdin` is read when it starts on the flag's own line and is the first on it. A `<<EOF` on the next
+ *   line after a `\` continuation, and a second here-document on the same line (`<<A; cat <<B`), keep their bodies (#8463).
+ * - `mongostat`, `mongotop` and `mongofiles` are on `NESTED_PASSWORD_COMMANDS` (#8463): the `-p` exception of a command that runs one (`ssh db mongostat -p
+ *   12345`) does not apply.
+ * - The lower-case `basic` rules read `/` and `=` as digit-like: `basic auth/config` and `basic src/index.ts` are partly redacted, and the word is
+ *   printed as `Basic`. The cost of reading the word in any case (#8287, #8463).
+ * - A `;` or `|` stuck to the end of a flag's value is part of the value (`mysql -u a; other -pthread`): the command break is lost and `-pthread`
+ *   is read as the mysql family's. The safe side; a secret may hold either character (#8057, #8463).
  * - A `Basic` value (any case of the word) that is neither long enough for the shapes the rules below name nor decodes to printable ASCII
  *   `user:password` is printed: a short word with a digit, `+` or `/` that is not base64 of a pair is prose.
  * - After `redis-cli` on a line, the word `auth` in any case and everything after it is redacted, prose (`redis-cli: auth is not set`) included (#8287).
  * - A client's name more than 240 characters before a spaced `-p` or `-u` is not known, and that flag is redacted; an attached `-pX` reads the whole
  *   command before it for a mysql-family name (#8287).
  * - Cost: a long run of short flags costs a few microseconds per character, many times a line without them. It is linear, so it is not cached.
- *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287). An
- *   input over the bound prints nothing of itself, `tail: true` included: a build log over a million units says why it failed in no message.
+ *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287). It runs in one test only, at that size on purpose (#8630). An
+ *   input over the bound prints only a fixed line that names the bound, `tail: true` included: a build log over a million units does not say in the message why it failed.
+ *   Why `tail: true` does not cut first: the failure reason of a long log is at its end, but a cut made before redaction can part a secret from the
+ *   name or the `BEGIN` line that marks it, and the printer cannot know where a safe cut is. A caller that wants the reason of a log over the bound
+ *   cuts it itself, at a line boundary, and passes the tail (#8463).
  */
 
 /** The longest diagnostic printed, in characters. */
@@ -132,7 +145,7 @@ const COLOUR = /\x1b\[[0-9;:]*m/g;
  */
 const LINE_JOINERS = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Zl}\p{Zp}]/u;
 /** Commands that take a password, and `login`: after one of these words no `-p` or `-u` exception applies, whatever command runs it (#8173). */
-const NESTED_PASSWORD_COMMANDS = new Set(['sshpass', 'curl', 'mongo', 'mongosh', 'mongodump', 'mongorestore', 'mongoimport', 'mongoexport', 'redis-cli', 'htpasswd', 'login']);
+const NESTED_PASSWORD_COMMANDS = new Set(['sshpass', 'curl', 'mongo', 'mongosh', 'mongodump', 'mongorestore', 'mongoimport', 'mongoexport', 'mongostat', 'mongotop', 'mongofiles', 'redis-cli', 'htpasswd', 'login']);
 /** The options of a wrapper that take no value, the only ones read past before the command: `sudo -E mkdir -p x`, `env -i git push -u`. */
 const WRAPPER_FLAGS = new Set(['-E', '-i', '-n', '-H', '-S', '-b', '-k', '-P', '-v']);
 /** Commands whose `-p` is `--parents`, `--preserve` or `--partial`, and whose `-u` is `--unique`, `--update` or an upstream. A closed list: add one here with its pin. */
@@ -239,18 +252,20 @@ function redactShortFlags(text, { keeps = true } = {}) {
     return `${pre}${flag}${gap}[REDACTED]`;
   });
   // The attached form is read against the whole command before it, not the last 240 characters: `mycli <long options> -pSECRET` (#8287). The first
-  // mysql-family word of each command is found once, so the cost stays the text's length.
-  const attached = mysqlWordIndex(text);
-  return text.replace(new RegExp(`(^|\\s)-p(?=\\S)(?!-)(${FLAG_VALUE})`, 'g'), (match, pre, value, offset) =>
+  // mysql-family word of each command is found once, so the cost stays the text's length; and only when an attached `-pX` is there to judge (#8463).
+  let hasMysqlWordBefore;
+  return text.replace(new RegExp(`(^|\\s)-p(?=\\S)(?!-)(${FLAG_VALUE})`, 'g'), (match, pre, value, offset) => {
+    hasMysqlWordBefore ??= mysqlWordBefore(text);
     // Any word of the command: `docker exec db mysql -pSECRET` runs mysql, and redacting more is the safe side here.
-    attached(offset + pre.length) ? `${pre}-p[REDACTED]` : match);
+    return hasMysqlWordBefore(offset + pre.length) ? `${pre}-p[REDACTED]` : match;
+  });
 }
 
 /**
- * For each command of the text (see `COMMAND_BREAK`), where its first mysql-family word starts; the answer is whether one starts before an index
+ * For each command of the text (see `COMMAND_BREAK`), where its first mysql-family word starts; returns a predicate: whether one starts before an index
  * in the same command. A word is read whole, so the flag's own word is never one.
  */
-function mysqlWordIndex(text) {
+function mysqlWordBefore(text) {
   const starts = [0];
   for (const m of text.matchAll(COMMAND_BREAK)) starts.push(m.index + m[0].length);
   const first = new Array(starts.length).fill(Infinity);
@@ -289,8 +304,9 @@ function redactClientSecrets(line) {
   // psql's `-W` asks for a prompt and takes no value; a word typed after it is taken for the password it was meant to be.
   after(/(?<![\w-])(?:psql|pg_dump|pg_dumpall|pg_restore)(?![\w-])/, flagValue('-W', true));
   // htpasswd's batch mode takes the password as its last argument: everything after the flag goes, the file and user with it.
-  // `.htpasswd` in a path is a file, not the client (#8287): no `.` before the name, and no `.` and word after it (`htpasswd.bak`).
-  after(/(?<![\w.-])htpasswd(?![\w-]|\.\w)/, (rest) => rest.replace(/(\s-(?=[A-Za-z0-9]*b)[A-Za-z0-9]+)\s+\S.*$/, '$1 [REDACTED]'));
+  // `.htpasswd` in a path is a file, not the client (#8287): no `.` before the name, and none of the backup suffixes after it (`htpasswd.bak`,
+  // `.old`, `.orig`). Any other suffix is a client with one (`htpasswd.exe -b f u S`, #8463).
+  after(/(?<![\w.-])htpasswd(?![\w-]|\.(?:bak|old|orig)(?![\w-]))/, (rest) => rest.replace(/(\s-(?=[A-Za-z0-9]*b)[A-Za-z0-9]+)\s+\S.*$/, '$1 [REDACTED]'));
   // A here-string is the password of `--password-stdin`, to the end of the line.
   if (line.includes('--password-stdin')) line = line.replace(/<<<.*$/, '<<<[REDACTED]');
   return line;
@@ -309,15 +325,18 @@ function redactStdinBodies(text) {
   for (let i = 0; i < lines.length; i += 1) {
     out.push(lines[i]);
     if (!lines[i].includes('--password-stdin')) continue;
-    const doc = /(?<!<)<<(?!<)-?[ \t]*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(lines[i]);
+    // The tag may be quoted (`'EOF'`, `"EOF"`) or have a backslash before it (`<<\EOF`): each stops the shell expanding the body, not reading it (#8463).
+    const doc = /(?<!<)<<(?!<)-?[ \t]*(?:(["'])([A-Za-z_][A-Za-z0-9_]*)\1|\\?([A-Za-z_][A-Za-z0-9_]*))/.exec(lines[i]);
     if (doc) {
+      const tag = doc[2] ?? doc[3];
       let end = i + 1;
-      while (end < lines.length && lines[end].trim() !== doc[2]) end += 1;
+      while (end < lines.length && lines[end].trim() !== tag) end += 1;
       if (end > i + 1) out.push('[REDACTED]');
       i = end - 1;
       continue;
     }
-    const str = /<<<[ \t]*(?:\$(?=')|(?=["']))(["'])/.exec(lines[i]);
+    // `$'...'` (ANSI-C) and `$"..."` (locale) are read like the quote they carry (#8463).
+    const str = /<<<[ \t]*(?:\$(?=['"])|(?=["']))(["'])/.exec(lines[i]);
     if (!str) continue;
     // Read the quote the way the shell does: a backslash takes the next character in `"..."` and `$'...'`, not in `'...'`.
     const escapes = str[1] === '"' || lines[i][str.index + str[0].length - 2] === '$';
@@ -338,6 +357,17 @@ function redactStdinBodies(text) {
   }
   return out.join('\n');
 }
+
+/** The word `Basic` in any case, whole, and the space after it: the front of the three bare-`Basic` rules in `safeDiagnostic` (one copy, #8463). */
+const BASIC = String.raw`\b[Bb][Aa][Ss][Ii][Cc]\s+`;
+/**
+ * The three bare-`Basic` rules, compiled once (#8630): they were built again on every call. A global pattern given to `replace` starts at index 0 each time, and none
+ * of the three callbacks reads the text again, so sharing them keeps no state from one call to the next. Use them with `replace` only: a `.test()` or `.exec()` on a
+ * global pattern carries `lastIndex` into the next call.
+ */
+const BASIC_LONG = new RegExp(String.raw`${BASIC}(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}`, 'g');
+const BASIC_CAPITALS = new RegExp(String.raw`${BASIC}(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}`, 'g');
+const BASIC_PAIR = new RegExp(String.raw`${BASIC}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])`, 'g');
 
 /** A `Basic` value (base64, any length from four) that decodes to a printable `user:password`; a word of prose decodes to bytes that are not text. */
 function redactBasicPair(match, encoded) {
@@ -408,10 +438,10 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     // A bare `Basic <base64>`: eight or more base64 characters with a digit, `+`, `/` or `=` in them, so prose (`Basic installation`)
     // stays; and a digit-less one of sixteen or more letters with at least three capitals, which prose does not have.
     // The word is read in any case (`basic <base64>`, #8287); only the word is, so the capitals of the second rule still tell a value from prose.
-    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g, 'Basic [REDACTED]')
-    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}/g, 'Basic [REDACTED]')
+    .replace(BASIC_LONG, 'Basic [REDACTED]')
+    .replace(BASIC_CAPITALS, 'Basic [REDACTED]')
     // Any shorter run: only if it decodes to a printable `user:password` (a short value with a digit, `+` or `/` as well, #8287).
-    .replace(/\b[Bb][Aa][Ss][Ii][Cc]\s+([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/g, redactBasicPair)
+    .replace(BASIC_PAIR, redactBasicPair)
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\S+/g, redactUserinfo)

@@ -37,6 +37,7 @@ import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../lib/memoryInheritance.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
+import { normalizeFindNodesPaging, offsetPastBoundRefusal } from '../lib/findNodesPaging.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
 import { splitNodeUrnTolerant } from '../lib/splitNodeUrnTolerant.js';
@@ -102,6 +103,39 @@ export async function resolveInheritedChildMemory(
     if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) return null;
     throw e;
   }
+}
+
+/**
+ * The moved node an old address names, as `amalit_get_node` admits it (cor:urn:030:02: an old address is judged under the same
+ * predicates as the current one; cor:api:140:03: what the caller may not read answers as a missing node). The one place both of
+ * that tool's paths (a memory read whole, a memory read only by a `branch` grant) build and judge the candidates, so they cannot drift.
+ *
+ * Candidates, in order: the literal old address, then, for a `#data` ref (`literalLoc` and `fragment` set), its parent. Each is
+ * judged as it resolves, by the node's CURRENT memory and loc, never the old address's: read whole (`branch` undefined), or a `branch`
+ * grant whose prefixes contain its current loc. One the caller may not read is a miss and the next is tried. Nothing is returned
+ * unjudged. `null` means no candidate is readable; the caller answers its own not-found text.
+ */
+async function movedNodeCandidate(
+  rawUrn: string,
+  ref: { literalLoc?: string; fragment?: string },
+  auth: AuthContext,
+): Promise<{ id: string; memoryId: string; loc: string; branch: readonly string[] | undefined; matchedLiteral: boolean } | null> {
+  const candidates = ref.literalLoc && ref.fragment ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))] : [rawUrn];
+  for (const candidate of candidates) {
+    let target: { id: string; memoryId: string; loc: string } | null = null;
+    try {
+      const { id } = await resolveNodeRefForAuth(candidate, auth);
+      target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
+    } catch (e) {
+      if (!(e instanceof NodeNotFoundError)) throw e;
+    }
+    if (!target) continue;
+    const matchedLiteral = candidate === rawUrn && !!ref.literalLoc;
+    if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) return { ...target, branch: undefined, matchedLiteral };
+    const branch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+    if (branch && branchAdmitsLoc(branch, target.loc)) return { ...target, branch, matchedLiteral };
+  }
+  return null;
 }
 
 export function registerNodeReadTools(
@@ -301,21 +335,13 @@ export function registerNodeReadTools(
         const literal = !!hit && !!literalLoc;
         if (!hit && literalLoc) hit = await admitted(loc);
         if (!hit) {
-          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch.
-          let target: { id: string; memoryId: string; loc: string } | null = null;
-          try {
-            const { id } = await resolveNodeRefForAuth(rawUrn, auth);
-            target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
-          } catch (e) {
-            if (!(e instanceof NodeNotFoundError)) throw e;
+          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch (hadron-internal#256).
+          const movedHit = await movedNodeCandidate(rawUrn, { literalLoc, fragment }, auth);
+          if (movedHit) {
+            const { matchedLiteral: matchedMovedLiteral, ...target } = movedHit;
+            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: movedHit.branch });
           }
-          if (!target) return missing();
-          if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
-            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment });
-          }
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, branch: targetBranch });
+          return missing();
         }
         return serveNodeReadProjection(hit, { rawUrn, contentScope, raw, fragment, matchedLiteral: literal, branch });
       }
@@ -350,26 +376,22 @@ export function registerNodeReadTools(
         });
       }
       let inheritedFrom: InheritedFrom | null = null;
-      let movedId: string | undefined;
+      // The moved node an old address names, as this read admits it: read whole (`branch` undefined), or by a `branch` grant whose
+      // prefixes contain its CURRENT loc.
+      let moved: { id: string; memoryId: string; loc: string; branch: readonly string[] | undefined } | undefined;
       if (!node) {
         // #1391 — the old memory or loc can have vanished on a move. Resolve
         // the full address (LIVE first, alias on miss) before gating the node
         // at its CURRENT memory. Even when the old memory is unreadable, a live
         // occupant there must beat a historical alias to another node.
-        const aliasRefs = literalLoc && fragment
-          ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))]
-          : [rawUrn];
-        for (const aliasRef of aliasRefs) {
-          try {
-            ({ id: movedId } = await resolveNodeRefForAuth(aliasRef, auth));
-            if (aliasRef === rawUrn && literalLoc) matchedLiteral = true;
-            break;
-          } catch (e) {
-            if (e instanceof NodeNotFoundError) continue;
-            throw e;
-          }
+        //
+        // The candidates and their judgement are `movedNodeCandidate`'s, shared with the branch-only path above.
+        const movedHit = await movedNodeCandidate(rawUrn, { literalLoc, fragment }, auth);
+        if (movedHit) {
+          moved = { id: movedHit.id, memoryId: movedHit.memoryId, loc: movedHit.loc, branch: movedHit.branch };
+          if (movedHit.matchedLiteral) matchedLiteral = true;
         }
-        if (!movedId) {
+        if (!moved) {
           // #1885 (cor:dmo:050:14) — no node of its own at the loc, and none
           // moved from it: an Agent's system memory reads through to the
           // nearest base that passes one down (GraphQL's node(ref:) resolves
@@ -385,25 +407,15 @@ export function registerNodeReadTools(
           inheritedFrom = effective.inheritedFrom;
         }
       }
-      if (!node && movedId) {
-        const target = await db.node.findFirst({
-          where: { id: movedId, deletedAt: null },
-          select: { memoryId: true, loc: true },
-        });
-        if (!target) return missing();
-        if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
-          // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT memory
-          // this caller reads only through a `branch` grant is served when its current loc is inside the branch, whatever the old
-          // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
+      if (!node && moved) {
+        if (moved.branch) {
           // `rawUrn` stays the OLD address the caller asked for on purpose: the projection keys on the node it is handed (`id`, `memoryId`,
           // `loc`, all CURRENT), and prints the node's current address, so the old address yields the same output as the current one.
-          const movedNode = { id: movedId, memoryId: target.memoryId, loc: target.loc };
-          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+          const movedNode = { id: moved.id, memoryId: moved.memoryId, loc: moved.loc };
+          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: moved.branch });
         }
         node = await db.node.findFirst({
-          where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
+          where: { id: moved.id, memoryId: moved.memoryId, deletedAt: null },
           include: nodeReadInclude,
         });
         if (!node) return missing();
@@ -674,19 +686,24 @@ export function registerNodeReadTools(
         // set. Without this, 200 historical refs did their target gate and
         // projection serially, turning a batch read back into N+1 round trips.
         const movedIdByRef = new Map<string, string>();
-        let nextFallback = 0;
-        const resolveFallbackWorker = async () => {
-          while (nextFallback < movedFallbacks.length) {
-            const r = movedFallbacks[nextFallback++];
-            const aliasRefs = r.literalLoc && fragmentByRef.has(r.raw)
-              ? [r.raw, r.raw.slice(0, r.raw.lastIndexOf('#'))]
-              : [r.raw];
-            for (const aliasRef of aliasRefs) {
+        // A ref's candidates, in order: the literal address, then (a `#data` ref) its parent. The parent is resolved only when
+        // the literal names no node this caller may read: an unreadable literal is a miss, exactly as a missing one is
+        // (cor:api:140:03), so it can never stop the parent from answering. Each round resolves one candidate per pending ref
+        // and judges all of them together under the gate below, so the batch stays at a few queries per round.
+        let pending = movedFallbacks.map((r) => ({
+          r,
+          candidates: r.literalLoc && fragmentByRef.has(r.raw) ? [r.raw, r.raw.slice(0, r.raw.lastIndexOf('#'))] : [r.raw],
+        }));
+        const readableMemory = new Map<string, boolean>();
+        const allowedById = new Map<string, { id: string; memoryId: string; loc: string }>();
+        for (let round = 0; pending.length > 0; round++) {
+          const resolvedId = new Map<string, string>();
+          let next = 0;
+          const resolveWorker = async () => {
+            while (next < pending.length) {
+              const { r, candidates } = pending[next++];
               try {
-                const { id } = await resolveNodeRefForAuth(aliasRef, auth);
-                movedIdByRef.set(r.raw, id);
-                if (aliasRef === r.raw && r.literalLoc) fragmentByRef.delete(r.raw);
-                break;
+                resolvedId.set(r.raw, (await resolveNodeRefForAuth(candidates[round]!, auth)).id);
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
                 // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
@@ -695,26 +712,34 @@ export function registerNodeReadTools(
                 throw e;
               }
             }
+          };
+          await Promise.all(Array.from({ length: Math.min(8, pending.length) }, () => resolveWorker()));
+          const ids = [...new Set(resolvedId.values())].filter((id) => !allowedById.has(id));
+          const probes = ids.length
+            ? await db.node.findMany({
+                where: { id: { in: ids }, deletedAt: null, memory: { deletedAt: null } },
+                select: { id: true, memoryId: true, loc: true },
+              })
+            : [];
+          await Promise.all([...new Set(probes.map((n) => n.memoryId))].filter((m) => !readableMemory.has(m)).map(async (memoryId) => {
+            readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
+          }));
+          // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
+          for (const n of probes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
+          for (const n of probes) if (readableMemory.get(n.memoryId) || branchNodeIds.has(n.id)) allowedById.set(n.id, n);
+          const stillPending: typeof pending = [];
+          for (const entry of pending) {
+            const id = resolvedId.get(entry.r.raw);
+            if (id !== undefined && allowedById.has(id)) {
+              movedIdByRef.set(entry.r.raw, id);
+              if (round === 0 && entry.r.literalLoc) fragmentByRef.delete(entry.r.raw);
+            } else if (round + 1 < entry.candidates.length) {
+              stillPending.push(entry);
+            }
           }
-        };
-        await Promise.all(Array.from(
-          { length: Math.min(8, movedFallbacks.length) },
-          () => resolveFallbackWorker(),
-        ));
-        const movedIds = [...new Set(movedIdByRef.values())];
-        const movedProbes = movedIds.length
-          ? await db.node.findMany({
-              where: { id: { in: movedIds }, deletedAt: null, memory: { deletedAt: null } },
-              select: { id: true, memoryId: true, loc: true },
-            })
-          : [];
-        const readableMemory = new Map<string, boolean>();
-        await Promise.all([...new Set(movedProbes.map((n) => n.memoryId))].map(async (memoryId) => {
-          readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
-        }));
-        // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
-        for (const n of movedProbes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
-        const allowedProbes = movedProbes.filter((n) => readableMemory.get(n.memoryId) || branchNodeIds.has(n.id));
+          pending = stillPending;
+        }
+        const allowedProbes = [...allowedById.values()];
         const movedRows = allowedProbes.length
           ? await db.node.findMany({
               where: { OR: allowedProbes.map((n) => ({ id: n.id, memoryId: n.memoryId })), deletedAt: null },
@@ -1129,9 +1154,9 @@ export function registerNodeReadTools(
 
   server.tool(
     'amalit_list_nodes',
-    'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
+    'Browse the tree structure of an Amalit memory. Returns an indented tree view of at most 20 entries by default (limit, up to 200); a cut listing ends with a [cut] line naming the next offset. Offset paging reads the tree as it is at each call, so a node added or removed between calls can shift later pages: an entry may be skipped or shown twice.',
     SHAPE_HADRON_LIST_NODES,
-    async ({ parentRel, memoryUrn, depth, isRunnable }) => {
+    async ({ parentRel, memoryUrn, depth, isRunnable, limit, offset }) => {
       try {
         validateParentRel(parentRel);
       } catch (e) {
@@ -1147,6 +1172,12 @@ export function registerNodeReadTools(
       if (!memoryUrn && !trimmedParentRel) {
         return textResult('Please provide a memoryUrn or parentRel.');
       }
+
+      // #8602 (cor:api:120:04): one paging rule on every transport, as amalit_find_nodes holds it: the page is normalized
+      // with the shared normalizer and an offset past the shared bound is refused loudly, before any read (#8635 item 4).
+      const pastBound = offsetPastBoundRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
+      const paging = normalizeFindNodesPaging(limit, offset);
 
       const memoryIds = await getAccessibleMemoryIds(db, auth);
       const maxDepth = depth ?? 1;
@@ -1222,8 +1253,13 @@ export function registerNodeReadTools(
         if (inheritance.excludeNodeIds.length > 0) where.id = { notIn: inheritance.excludeNodeIds };
       }
 
-      let allNodes: Array<Awaited<ReturnType<typeof db.node.findMany>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
-        await db.node.findMany({ where, orderBy: { loc: 'asc' } });
+      // #8602: the tree view reads only these columns of a node, so the read of a whole subtree leaves out the content, the
+      // data and the vectors (the bulk of a row) that it never shows.
+      // `role` is read for retainEffective below: it drops an inherited row whose version as read is a boot prompt (#8635 item 1).
+      const listedColumns = { id: true, memoryId: true, loc: true, name: true, nodeType: true, role: true, isLink: true, isRunnable: true } as const;
+      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
+      let allNodes: Array<Awaited<ReturnType<typeof listedNodeRows>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
+        await listedNodeRows();
       // The exclusion list was a snapshot: re-check what was read (P2-1).
       if (inheritance && inheritance.inheritedFrom.size > 0) allNodes = await retainEffective(db, allNodes, inheritance);
       if (inheritance && memoryId && inheritance.inheritedFrom.size > 0) {
@@ -1378,19 +1414,30 @@ export function registerNodeReadTools(
         return compareLocs(a.loc, b.loc);
       });
 
+      // #8602 (cor:api:120:04): the bound sits on the COUNTED entry set, the rows above after the depth window, the runnable
+      // filter and the synthesized parents, in tree order. It is never a raw row cut: a `take` on the query would part a node
+      // from its children, and the synthesize-parent walk and the child counts read rows deeper than the window.
+      const total = sortedRows.length;
+      const pageRows = sortedRows.slice(paging.offset, paging.offset + paging.limit);
+      if (pageRows.length === 0) {
+        // A page past the end is an empty page, said out loud (never the "No child nodes" of an empty subtree).
+        return textResult(`offset ${paging.offset} is past the end of this listing (${total} entries); send an offset below ${total}.`);
+      }
+
+      // Direct-child counts come from the full node set (not just the visible rows), so the hint reflects what is in the memory
+      // even when the depth window hides the children. One pass over the set, keyed by the parent loc.
+      const childCounts = new Map<string, number>();
+      for (const c of nodes) {
+        const idx = c.loc.lastIndexOf(':');
+        if (idx === -1) continue;
+        const k = dedupKey(c.memoryId, c.loc.substring(0, idx));
+        childCounts.set(k, (childCounts.get(k) ?? 0) + 1);
+      }
+
       const memoryUrnOf = memoizedMemoryUrnLookup();
-      const lines = await Promise.all(sortedRows.map(async (row) => {
+      const lines = await Promise.all(pageRows.map(async (row) => {
         const indent = '  '.repeat(row.depth - 1);
-        // Direct-child count uses the full node set (not just visible
-        // rows) so the hint reflects what's actually in the memory,
-        // even when the depth window hides them.
-        const childPrefix = row.loc + ':';
-        const rowSegCount = row.loc.split(':').length;
-        const childCount = nodes.filter((c) =>
-          c.memoryId === row.memoryId &&
-          c.loc.startsWith(childPrefix) &&
-          c.loc.split(':').length === rowSegCount + 1,
-        ).length;
+        const childCount = childCounts.get(dedupKey(row.memoryId, row.loc)) ?? 0;
         const childInfo = childCount > 0 ? ` (${childCount} children)` : '';
         const real = row.node as { realMemoryId?: string; inheritedFrom?: InheritedFrom } | null | undefined;
         const nUrn = await nodeUrn(row.loc, real?.realMemoryId ?? row.memoryId, memoryUrnOf);
@@ -1403,8 +1450,18 @@ export function registerNodeReadTools(
         return `${indent}├── ${nUrn} — (missing — use amalit_create_parent_node to materialize)${childInfo}`;
       }));
 
+      // #8602: a listing that does not fit says so, loudly, and is the page's LAST line. An unpaged listing (all entries shown
+      // from offset 0) has the format it always had.
+      const first = paging.offset + 1;
+      const last = paging.offset + pageRows.length;
+      const note =
+        last < total
+          ? `\n[cut] Showing entries ${first}-${last} of ${total} (limit ${paging.limit}); send offset: ${last} for the next page.`
+          : paging.offset > 0
+            ? `\n[end] Showing entries ${first}-${last} of ${total} (limit ${paging.limit}); no more entries.`
+            : '';
       const header = `Tree: ${prefix || memoryUrn}`;
-      return textResult(`${header}\n${lines.join('\n')}`);
+      return textResult(`${header}\n${lines.join('\n')}${note}`);
     },
   );
 }

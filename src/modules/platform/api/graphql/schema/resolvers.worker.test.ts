@@ -19,7 +19,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -266,13 +266,20 @@ describe('castWorker — confusable naming (#1677)', () => {
     let acquired!: () => void;
     const held = new Promise<void>((resolve) => { acquired = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const holder = db.$transaction(async (tx) => { await lockWorkerNames(tx, app.id); acquired(); await gate; }, { timeout: 20_000 });
+    let holderPid = 0;
+    const holder = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      holderPid = pid;
+      await lockWorkerNames(tx, app.id);
+      acquired();
+      await gate;
+    }, { timeout: 20_000 });
     await held;
     const results = Promise.allSettled([
       cast({ agentRef: roleAgent.id, name: 'Alice' }),
       cast({ agentRef: roleAgent.id, name: 'Ａlice' }),
     ]);
-    try { await waitForLockWaiters(db, 2); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid, 2); } finally { release(); }
     await holder;
     const settled = await results;
     expect(settled.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
@@ -1920,7 +1927,10 @@ describe('#1050 — worker name holding', () => {
       const gate = new Promise<void>((r) => { unblock = r; });
       let locked!: () => void;
       const lockedNow = new Promise<void>((r) => { locked = r; });
+      let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
+        holderPid = pid;
         // NO KEY UPDATE: it conflicts with the bind's FOR UPDATE but NOT with the
         // KEY SHARE the session insert's foreign key takes, so only the bind's
         // own Worker lock can park it here.
@@ -1930,7 +1940,7 @@ describe('#1050 — worker name holding', () => {
       }, { timeout: 20_000 });
       await lockedNow;
       const binding = bind(contrib.id, w.id);
-      await waitForLockWaiters(db, 1, 3_000); // the bind is parked on the Worker lock
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000); // the bind is parked on the Worker lock
       unblock();
       await blocker;
       expect((await binding).workerId).toBe(w.id);
@@ -1942,7 +1952,10 @@ describe('#1050 — worker name holding', () => {
       const gate = new Promise<void>((r) => { unblock = r; });
       let locked!: () => void;
       const lockedNow = new Promise<void>((r) => { locked = r; });
+      let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
+        holderPid = pid;
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR UPDATE`;
         locked();
         await gate;
@@ -1953,7 +1966,7 @@ describe('#1050 — worker name holding', () => {
       }, { timeout: 20_000 });
       await lockedNow;
       const binding = bind(contrib.id, w.id).catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1, 3_000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();
       await blocker;
       expect(await binding).toMatchObject({ extensions: { code: 'WORKER_TAKEN' } });
@@ -1965,7 +1978,10 @@ describe('#1050 — worker name holding', () => {
       const gate = new Promise<void>((r) => { unblock = r; });
       let locked!: () => void;
       const lockedNow = new Promise<void>((r) => { locked = r; });
+      let holderPid = 0;
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
+        holderPid = pid;
         // NO KEY UPDATE, so only the bind's own Worker lock parks it (see above).
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;
         locked();
@@ -1975,7 +1991,7 @@ describe('#1050 — worker name holding', () => {
       }, { timeout: 20_000 });
       await lockedNow;
       const binding = bind(contrib.id, w.id, true).catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1, 3_000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();
       await blocker;
       expect(await binding).toMatchObject({ extensions: { code: 'WORKER_HELD' } });

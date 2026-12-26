@@ -20,12 +20,12 @@ const read = (id: string) => db.$queryRawUnsafe<G[]>(`SELECT id, app_id, user_id
 
 describe('deleteUser', () => {
   it('erasing the issuer nulls issuer_user_id, keeps the reason, and leaves the grant otherwise as it was', async () => {
-    const id = await insertGrant(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id, reason: 'kept words' });
+    const id = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id, reason: 'kept words' });
     await deleteUserAccount(db, { targetUserId: w.user2Id, actorUserId: w.user2Id });
     expect(await read(id)).toMatchObject({ id, issuer_user_id: null, reason: 'kept words', app_id: w.appId });
   });
   it('erasing someone else leaves the issuer link', async () => {
-    const id = await insertGrant(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id });
+    const id = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id });
     await deleteUserAccount(db, { targetUserId: w.userId, actorUserId: w.userId });
     expect((await read(id)).issuer_user_id).toBe(w.user2Id);
   });

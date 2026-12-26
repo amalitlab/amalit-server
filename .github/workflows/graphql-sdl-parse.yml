@@ -90,7 +90,7 @@ concurrency:
 
 jobs:
   graphql-sdl-parse:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     env:
       # prisma.config.ts loader requires DATABASE_URL even though
       # nothing here connects to a DB. Dummy value; mirrors tsc.yml.

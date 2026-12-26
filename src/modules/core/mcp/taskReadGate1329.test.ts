@@ -109,12 +109,10 @@ describe('#1329 the MCP refusal and the MCP read', () => {
     // below is the whole of it; a pair added or dropped fails here BY NAME instead of moving a bare count. #5669 aligned four
     // direct-owner reads. #6352 aligns three more: a signed-in grantee reads a MemoryShare over MCP (user/sharedV,
     // hybridA/sharedV), and a worker-bound session of the grantee gets no share arm on either surface (GraphQL's share fold
-    // asks MCP's refusal rule), so hybridASess/sharedV leaves too.
+    // asks MCP's refusal rule), so hybridASess/sharedV leaves too. hadron-internal#141 aligns the creator arm of a holding: an
+    // App-bound holding is reached through its App on both surfaces, so the six holdingB/holdingC pairs leave.
     expect(surface.sort()).toEqual([
-      'hybridA/holdingB', 'hybridA/holdingC',
-      'hybridASess/holdingB', 'hybridASess/holdingC', 'hybridASess/personalA', 'hybridASess/personalB',
-      'hybridASess/personalC', 'hybridASess/privateB',
-      'user/holdingB', 'user/holdingC',
+      'hybridASess/personalA', 'hybridASess/personalB', 'hybridASess/personalC', 'hybridASess/privateB',
     ]);
   }, 120_000);
 

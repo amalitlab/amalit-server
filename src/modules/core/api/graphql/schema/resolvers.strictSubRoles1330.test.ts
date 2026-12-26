@@ -14,7 +14,7 @@ import { writeNodeCore } from './resolvers.mutation.node.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryConfigExclusive, lockMemoryConfigShared } from '../../../lib/governedRole.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 let admin: { id: string };
 let memoryId: string;
@@ -159,11 +159,11 @@ describe('#1330 — strictSubRoles at writeNodeCore', () => {
 
   it('rule writers take the rulebook lock BEFORE re-asking their gate: a demotion while queued is refused (#1400 review)', async () => {
     const hold = () => {
-      let held!: () => void;
-      const holding = new Promise<void>((r) => (held = r));
+      let held!: (pid: number) => void;
+      const holding = new Promise<number>((r) => (held = r));
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      const done = db.$transaction(async (tx) => { await lockMemoryConfigShared(tx, memoryId); held(); await gate; }, { timeout: 15_000 });
+      const done = db.$transaction(async (tx) => { const pid = await backendPid(tx); await lockMemoryConfigShared(tx, memoryId); held(pid); await gate; }, { timeout: 15_000 });
       return { holding, release: () => { release(); return done; } };
     };
     const M = resolvers.Mutation as any;
@@ -176,9 +176,9 @@ describe('#1330 — strictSubRoles at writeNodeCore', () => {
     ] as const) {
       await db.orgMember.updateMany({ where: { userId: admin.id }, data: { role: 'ADMIN' } });
       const h = hold(); // a node write holds the shared side
-      await h.holding;
+      const holderPid = await h.holding;
       const pending = errCode(write());
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await db.orgMember.updateMany({ where: { userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
       await h.release();
       expect(await pending, label).not.toBeNull();

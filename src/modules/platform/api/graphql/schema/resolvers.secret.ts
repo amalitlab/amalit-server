@@ -603,7 +603,7 @@ function asTime(v: Date | string | null | undefined): Date | null {
  * refusal here is only a reason not to anchor, and the gate inside the transaction refuses again under the secret row lock. Judged on
  * the pooled connection without the request's caches, as judgeBeforeAnchoring does (hadron-internal#216): reads only, no lock.
  */
-async function anchorableHolderAgent(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
+async function holderAgentIdToAnchor(ctx: Context, secretId: string, appId: string, agentId: string, autoDelete: boolean): Promise<string | null> {
   try {
     await requireSecretReadClientIssuer(withoutRequestCaches(ctx), secretId, autoDelete);
   } catch (error) {
@@ -643,7 +643,7 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   const app = await loadLiveApp(ctx, found.ownerId);
   if (!app) throw denied();
   const agentAnchor = input.holderKind === 'AGENT' && typeof input.holderRef === 'string'
-    ? await anchorableHolderAgent(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
+    ? await holderAgentIdToAnchor(ctx, found.id, app.id, input.holderRef, input.autoDelete) : null;
   try {
     return await withAuthorizedTx(
       ctx,
@@ -666,7 +666,7 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
         await requireProtectedSecretHolder(tx, found.id, userId, holder.kind === 'user' ? holder.id : null);
         const live = await tx.$queryRaw<Array<{ n: bigint }>>`
           SELECT count(*) AS n FROM secret_read_clients c JOIN grants g ON g.id = c.grant_id
-           WHERE c.secret_id = ${found.id} AND c.ended_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL`;
+           WHERE c.secret_id = ${found.id} AND c.ended_at IS NULL AND g.revoked_at IS NULL AND g.holder_departed_at IS NULL AND g.secret_deleted_at IS NULL`;
         if (Number(live[0]?.n ?? 0) >= MAX_LIVE_READ_CLIENTS) {
           throw readClientRefusal('SECRET_READ_CLIENT_LIMIT', 'This secret already has the most read clients it may have.');
         }

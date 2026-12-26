@@ -1,6 +1,7 @@
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import { admitCredentialList, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -17,7 +18,6 @@ import {
   pageArgs,
   requireOrgRole,
   requireAppRead,
-  APP_OWNER_MEMBER_ROLE,
   liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
@@ -25,7 +25,7 @@ import {
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
-import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
+import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere, userOwnedAppOwnerMemberWhere, orgAppOwnerMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -134,8 +134,8 @@ async function recordListAppAdmissions(
   const rest: typeof items = [];
   for (const app of items) {
     if (app.ownerUserId !== null || app.organizationId === null || app.deletedAt) continue;
-    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false });
-    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
+    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform' });
+    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization' });
     else rest.push(app);
   }
   if (rest.length === 0) return;
@@ -145,12 +145,11 @@ async function recordListAppAdmissions(
       appId: { in: rest.map((a) => a.id) },
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { appId: true, role: true },
+    select: { appId: true },
   });
-  const roleOf = new Map(rows.map((m) => [m.appId, m.role] as const));
+  const memberOf = new Set(rows.map((m) => m.appId));
   for (const app of rest) {
-    const role = roleOf.get(app.id);
-    if (role !== undefined) recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE });
+    if (memberOf.has(app.id)) recordAppAdmission(ctx, app, { via: 'member' });
   }
 }
 
@@ -236,7 +235,11 @@ export const appQueries = {
             { ownerUserId: null },
             { ownerUserId: ctx.userId ?? '__none__' },
           ];
-          if (ctx.userId && !ctx.impersonation && f.agentRef == null) adminClauses.push(userOwnedAppMemberWhere(ctx.userId));
+          // hadron-internal#106 (cor:dmo:050:12): under an agent filter, the owner-role arm only, as `Agent.apps` (a plain
+          // member is withheld the install fact, cor:dmo:050:02); without one, a member of any role, as before.
+          if (ctx.userId && !ctx.impersonation) {
+            adminClauses.push(f.agentRef == null ? userOwnedAppMemberWhere(ctx.userId) : userOwnedAppOwnerMemberWhere(ctx.userId));
+          }
           where = { deletedAt: null, OR: adminClauses, ...agentClause };
         } else {
           // Org-scoped view. In the DEFAULT (no orgRef) view, also surface the
@@ -249,14 +252,16 @@ export const appQueries = {
           // so the leak did not depend on filter.ownedByMe.
           if (!scopedToOrg && ctx.userId && !ctx.impersonation) {
             ownerClauses.push({ ownerUserId: ctx.userId });
-            // #2089: user-owned Apps the caller manages as an owner-role
-            // member. In the `where` itself, so count and paging see them.
-            // Not under an agent filter: that would answer the install question
-            // App.agents WITHHOLDS from this reader (Riana's P3).
-            if (f.agentRef == null) ownerClauses.push(userOwnedAppMemberWhere(ctx.userId));
-            // #5761 (R1, cor:dmo:050:04): an organization's App the caller is a member of, in the organization or not. The
-            // same exclusion under an agent filter, for the same reason.
-            if (f.agentRef == null) ownerClauses.push(orgAppMemberWhere(ctx.userId));
+            // #2089: user-owned Apps the caller is a member of. In the `where` itself, so count and paging see them.
+            // #5761 (R1, cor:dmo:050:04): and an organization's App the caller is a member of, in the organization or not.
+            // hadron-internal#106 (cor:dmo:050:02, :12): under an agent filter these arms take the OWNER role only, the audience
+            // of `Agent.apps`: a plain member is withheld the install fact, an owner-role member holds the owner's
+            // right to it.
+            if (f.agentRef == null) {
+              ownerClauses.push(userOwnedAppMemberWhere(ctx.userId), orgAppMemberWhere(ctx.userId));
+            } else {
+              ownerClauses.push(userOwnedAppOwnerMemberWhere(ctx.userId), orgAppOwnerMemberWhere(ctx.userId));
+            }
           }
           where = { deletedAt: null, OR: ownerClauses, ...agentClause };
         }
@@ -304,7 +309,15 @@ export const appQueries = {
       // decrypted AI config) keeps its own gates (appKeys / resolveAIConfig).
       // #2089: the App-specific read gate (org arms unchanged, plus a current
       // owner-role member of a user-owned App). Children stay gated per field.
-      const admission = await requireAppRead(ctx, app);
+      // hadron-internal#110 (cor:api:120:01): an App the caller may not read answers as a missing App does, null, by id and by
+      // address alike. Only the gate's denial is that answer; any other failure (a database fault) propagates.
+      let admission: Awaited<ReturnType<typeof requireAppRead>>;
+      try {
+        admission = await requireAppRead(ctx, app);
+      } catch (e) {
+        if (!isAuthorizationDenial(e)) throw e;
+        return null;
+      }
       // #5965: the member-only decision is taken from the statement that admitted the App, and carried on the object this read
       // returns: a fresh shallow copy per resolution, so two aliases or two operations never share a record. Not a role cache.
       return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;

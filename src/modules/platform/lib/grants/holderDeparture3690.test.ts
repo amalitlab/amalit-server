@@ -191,13 +191,13 @@ describe('2/10: person erasure ends what the person HOLDS and leaves what the pe
 
 describe('3: the issuer link goes only on an actual erasure', () => {
   it('nulling issuer_user_id of a LIVE person is refused by the database; after the soft delete, or a hard delete, it goes', async () => {
-    const id = await insertGrant(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id });
+    const id = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.user2Id });
     await refused(exec('UPDATE grants SET issuer_user_id = NULL WHERE id = $1', id), /grants are append-only/);
     expect((await read(id))!.issuer_user_id).toBe(w.user2Id);
     await db.user.update({ where: { id: w.user2Id }, data: { deletedAt: new Date() } });
     await exec('UPDATE grants SET issuer_user_id = NULL WHERE id = $1', id);
     expect((await read(id))!.issuer_user_id).toBeNull();
-    const hard = await insertGrant(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.userId });
+    const hard = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, issuer_user_id: w.userId });
     await db.user.delete({ where: { id: w.userId } });
     expect((await read(hard))!.issuer_user_id).toBeNull();
   });
@@ -234,9 +234,9 @@ describe('9: a soft-deleted scope App allows nothing', () => {
     await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
     expect((await read(id))!.live).toBe(false);
     const fields = { activatedAt: new Date(0), revokedAt: null, startsAt: null, expiresAt: null, maxUses: null, useCount: 0, holderDepartedAt: null, actionMaxUses: null, actionLifetimeSeconds: null };
-    expect(isGrantLive({ ...fields, appDeletedAt: null }, new Date())).toBe(true);
-    expect(isGrantLive({ ...fields, appDeletedAt: new Date() }, new Date())).toBe(false);
-    expect(isGrantLive({ ...fields, appDeletedAt: null, holderDepartedAt: new Date() }, new Date())).toBe(false);
+    expect(isGrantLive({ ...fields, secretDeletedAt: null, appDeletedAt: null }, new Date())).toBe(true);
+    expect(isGrantLive({ ...fields, secretDeletedAt: null, appDeletedAt: new Date() }, new Date())).toBe(false);
+    expect(isGrantLive({ ...fields, secretDeletedAt: null, appDeletedAt: null, holderDepartedAt: new Date() }, new Date())).toBe(false);
   });
 });
 

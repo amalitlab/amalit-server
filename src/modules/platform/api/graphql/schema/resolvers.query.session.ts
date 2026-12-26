@@ -36,6 +36,7 @@ import {
   getAccessibleMemoryIds,
   recordedKeyRead,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageOfKeyedRows } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent, mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
@@ -369,17 +370,6 @@ async function readCalendars(ctx: Context, connectionRef: string): Promise<ToolC
   return calendars;
 }
 
-/**
- * #8378 (#2213 S5, cor:api:120:02): a page of rows a provider tool returned. The tool's order can differ between two
- * calls and each page request makes a fresh call, so the page is ordered by the unique `id` (code-unit order, never a
- * locale collation) before it is sliced; `total` is the number of rows the tool returned for THIS request.
- */
-function pageOfToolRows<T extends { id: string }>(rows: T[], args: { limit?: number | null; offset?: number | null }) {
-  const { take, skip } = pageArgs(args);
-  const ordered = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return pageEnvelope(ordered.slice(skip, skip + take), ordered.length, skip);
-}
-
 export const sessionQueries = {
     sessions: recordedKeyRead(async (
       _: unknown,
@@ -578,7 +568,7 @@ export const sessionQueries = {
       ctx: Context,
     ) => {
       const rows = await readExchangeFolders(ctx, args.connectionId);
-      return pageOfToolRows(rows, args);
+      return pageOfKeyedRows(rows, (r) => r.id, args);
     },
 
     // ── Calendar reads (hadrontool-google-cal) ─────────────────────────
@@ -594,7 +584,7 @@ export const sessionQueries = {
       _: unknown,
       args: { connectionRef: string; limit?: number | null; offset?: number | null },
       ctx: Context,
-    ) => pageOfToolRows(await readCalendars(ctx, args.connectionRef), args),
+    ) => pageOfKeyedRows(await readCalendars(ctx, args.connectionRef), (c) => c?.id, args),
 
     calendarEvents: async (
       _: unknown,

@@ -582,6 +582,21 @@ export async function createDbAppMember(
 }
 
 /**
+ * Insert a live OrgMember row (hadron-internal#263: the one fixture line `db.orgMember.create({ data: { organizationId, userId,
+ * role } })` that the owner-role pins repeated). `role` is the organization role string (`ADMIN`, `OWNER`, `CONTRIBUTOR`, `READER`).
+ */
+export async function createDbOrgMember(
+  db: PrismaClient,
+  organizationId: string,
+  userId: string,
+  role: string = 'READER',
+) {
+  return db.orgMember.create({
+    data: { organizationId, userId, role } as never,
+  });
+}
+
+/**
  * 008-agent-installation: insert an AgentImport row directly. Bypasses the
  * publishAgentImport validation (grant check, 1-level enforcement) — useful
  * when seeding fixtures where you want to assert *post-publish* behavior

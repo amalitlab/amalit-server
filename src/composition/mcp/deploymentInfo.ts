@@ -1,5 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
+import { loadServerVersion } from './versionNotes.js';
 
 /**
  * Server-identity / deployment-info surface — answers "which hadron-server
@@ -19,10 +20,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
- * Bump when the MCP/API surface changes in a way callers should be
+ * Moves when the MCP/API surface changes in a way callers should be
  * able to detect: new tool/query added, tool removed or renamed, response-
  * shape break, semantics change that would surprise a previously-
- * working caller.
+ * working caller. A change that does so ADDS one note file under
+ * `version-notes/` (see versionNotes.ts); nobody edits the number.
  *
  * Intentionally NOT tied to `package.json`'s version — that tracks the
  * repo's release identity (deploy / npm-publish cadence), and the two
@@ -751,11 +753,28 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // target and SOLE_ORG_OWNER, so those callers no longer see BAD_USER_INPUT, SOLE_ORG_OWNER, PASSKEY_CONFIRMATION_REQUIRED or
 // PASSKEY_CONFIRMATION_UNAVAILABLE here. A caller with no user keeps UNAUTHENTICATED. The passkey confirmation of 0.100.0 still follows for a
 // person who passes, and a confirmation page's completion is not asked for a sign-in. No migration, no MCP change.
-// 0.136.0 — ADDITIVE (GraphQL) (#8504, cor:dmo:090:01, cor:api:090:02 Proposed on merge): `NodeFilter.excludeChannelRoots: Boolean`. On `appNodes` and
-// `appNodesPage`, true leaves out the chat root of every live Channel that `channels(filter: {appRef})` lists to the same caller for the same App, through
-// that query's predicate, before `total` and paging; it ANDs with the other filters inside the App's scope. A deleted Channel's root is not left out under
-// `includeDeleted`. false, null and omitted read as before. `findNodes` refuses true with BAD_USER_INPUT naming the field. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.136.0';
+// 0.134.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#38, QZE = B): in the unfiltered `aiServiceConfigs` list (platform staff, the cross-owner view), a row owned by a personal Agent answers
+// `hasApiKey` and a null `apiKeyPreview`, as `Agent.aiApiKeyPreview` and `aiServiceConfig(ref)` do. Rows of every other owner class, the filtered form and the owner's own reads are as before. No migration, no MCP change.
+// 0.137.0 — ANSWER CHANGE (GraphQL) (hadron-internal#127, cor:dmo:050:12; QABC, QABM): `createUserApiKey` and `revokeUserApiKey`
+// are person-only acts, as `deleteUserApiKey` already is. A worker session (a published worker actor, a worker session row, an
+// ambiguous actor, a refused binding) or a run is refused FORBIDDEN and nothing is written. For `createUserApiKey` that answer is
+// where passkey confirmation is off; where it is on, the PASSKEY_CONFIRMATION_UNAVAILABLE answer of 0.111.0 is unchanged. A person
+// acting as themselves is unchanged. No migration, no MCP change.
+// 0.138.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#110, cor:api:120:01): `Query.app(ref:)` answers `null` for an App the caller may not read, as it does for a missing App, by ID and by URN
+// alike, where it answered an authorization error. A readable App is unchanged. No migration, no MCP change.
+// 0.140.0 — BEHAVIOUR (GraphQL; no SDL shape change) (hadron-internal#106, cor:dmo:050:02, cor:dmo:050:12): `apps(filter: {agentRef})`,
+// `Agent.apps` and `Agent.appAgents` answer "this App runs this Agent" to one audience: the members of the App's owning organization,
+// its owning user, and a CURRENT owner-role member of the App (in a platform ADMIN/OWNER's view through that membership too); a plain
+// member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
+// in its `where`, so `total` counts the same rows. No migration, no MCP change.
+// 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
+// 0.143.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
+/**
+ * The server version, `0.<142 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
+ */
+export const HADRON_SERVER_VERSION = loadServerVersion();
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

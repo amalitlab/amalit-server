@@ -28,7 +28,7 @@ export async function seedBranchRig(orgName: string): Promise<void> {
 }
 
 /** The pure App key's auth context. */
-export const keyAuth = (): AuthContext => ({ workerCredential: null, appId: rig.app.id, appKeyId: rig.keyId, roles: [], clientId: `app:${rig.app.id}` } as AuthContext);
+export const keyAuth = (): AuthContext => ({ workerCredential: null, appId: rig.app.id, appKeyId: rig.keyId, roles: [], clientId: `app:${rig.app.id}` } satisfies AuthContext);
 
 /** A knowledge memory in an organization alice owns (the App's org holds no part of it). */
 export async function alicesMemory() {

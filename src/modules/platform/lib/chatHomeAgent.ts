@@ -1,6 +1,8 @@
-import type { Agent, PrismaClient, Prisma } from '../../../generated/prisma/index.js';
+import type { Agent, Prisma } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
+import { LINK_CAP_MEMORY_SELECT, cappedLinkLevel } from './auth/agentMemoryLinkCap.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 
 /** The principal fields reach is judged from, and nothing else (#4105): deliberately NOT the GraphQL Context, so lib code
@@ -23,7 +25,7 @@ type AgentReachRow = { id: string; systemMemoryId?: string | null; deletedAt?: D
  * error and no new oracle (cor:cht:020:01).
  */
 export async function chatHomeAgentIfReachable<T extends AgentReachRow>(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   home: { appId: string | null },
   agent: T | null,
   caller?: ChatCaller,
@@ -41,7 +43,7 @@ export async function chatHomeAgentIfReachable<T extends AgentReachRow>(
  * #4105: a row that carries `systemMemoryId` and `deletedAt` is judged as it is: every caller passes the row its own lookup
  * read a moment before ({@link resolveChatHomeAgent}), so the send path resolves the Agent once per turn instead of twice.
  * A row without those columns is re-read through the same handle. A caller holding an OLD row must re-read it itself. */
-async function callerReachesAgent(db: PrismaClient | Prisma.TransactionClient, caller: ChatCaller, agent: AgentReachRow): Promise<boolean> {
+async function callerReachesAgent(db: DbClient, caller: ChatCaller, agent: AgentReachRow): Promise<boolean> {
   const current = 'systemMemoryId' in agent && 'deletedAt' in agent
     ? agent
     : await db.agent.findUnique({ where: { id: agent.id }, select: { systemMemoryId: true, deletedAt: true } });
@@ -53,7 +55,7 @@ async function callerReachesAgent(db: PrismaClient | Prisma.TransactionClient, c
  * AGENT_NOT_FOUND, exactly as the serve gate refuses it, but BEFORE any protected read (the pinned revision
  * included). App-bearing homes are unchanged (licence arm, empty result). Nothing has been written at this point. */
 export async function refuseUnreachableChatHomeAgent(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   home: { appId: string | null },
   agent: AgentReachRow | null,
   caller: ChatCaller,
@@ -70,7 +72,7 @@ export async function refuseUnreachableChatHomeAgent(
  * `deletedAgentId` names a pointer's soft-deleted Agent so a caller can keep its own refusal.
  */
 export async function resolveChatHomeAgent(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   memory: { id: string; appId: string | null; sharedMemoryOfAgentId: string | null; userMemoryOfAgentId: string | null },
   caller: ChatCaller | undefined,
   // #5027 (BLIND F8 on #5391): required, so a new caller states whether it has a chat root (null: none, the pointer decides).
@@ -101,14 +103,15 @@ export async function resolveChatHomeAgent(
 /**
  * #3464 slice C: the legacy arm of the chat-home choice, batched. For each memory, the first non-deleted Agent that has a
  * system memory and is linked to it by a LIVE (not soft-deleted) memory item, in the documented order (createdAt, id).
- * A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
+ * A link counts only when `cappedLinkLevel` admits it for the Agent's tenant (an item that confers nothing does not choose
+ * the Agent). A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
  * Only a memory with neither a recorded Agent nor a pointer reaches this arm.
  *
  * "Has a system memory" refuses NULL and '' alike, as the JS check this replaced did (#7884): the column has no foreign
  * key, so '' is storable, and {@link callerReachesAgent} reads '' as no definition too.
  */
 export async function legacyChatHomeAgents(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   memoryIds: readonly string[],
 ): Promise<Map<string, Agent>> {
   const chosen = new Map<string, Agent>();
@@ -120,20 +123,28 @@ export async function legacyChatHomeAgents(
     memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
   };
   const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
-  // One memory (the turn): every Agent the query finds is linked to it, so the first is the choice and the links need not
-  // be read back.
-  if (memoryIds.length === 1) {
-    const first = await db.agent.findFirst({ where, orderBy: order });
-    if (first) chosen.set(memoryIds[0], first);
-    return chosen;
-  }
+  // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. Only a memory with neither a
+  // recorded Agent nor a pointer gets here, and the Agents linked to one such memory are few, so the single-memory case
+  // reads them all rather than paging. A link counts only as far as the Agent's tenant reaches the memory on its own
+  // (`cappedLinkLevel`, as `sharedChatKnowledgeMemoryIds` applies): an item that confers nothing does not choose the
+  // Agent. The Agents come in the documented order, so the first one with a counted link to a memory is that memory's
+  // choice.
   const agents = await db.agent.findMany({
     where,
     orderBy: order,
-    include: { memoryItems: { where: { memoryId: { in: [...memoryIds] }, deletedAt: null }, select: { memoryId: true } } },
+    include: {
+      memoryItems: {
+        where: { memoryId: { in: [...memoryIds] }, deletedAt: null },
+        select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
+      },
+    },
   });
   for (const { memoryItems, ...agent } of agents) {
-    for (const item of memoryItems) if (!chosen.has(item.memoryId)) chosen.set(item.memoryId, agent);
+    const tenant = { organizationId: agent.organizationId, ownerUserId: agent.ownerUserId };
+    for (const item of memoryItems) {
+      if (chosen.has(item.memoryId)) continue;
+      if (cappedLinkLevel(tenant, item.memory, item.role) !== null) chosen.set(item.memoryId, agent);
+    }
   }
   return chosen;
 }

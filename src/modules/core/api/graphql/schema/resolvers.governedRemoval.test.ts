@@ -30,7 +30,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 let orgId: string;
 let memoryId: string;
@@ -361,7 +361,7 @@ function deferred<T = void>() {
  * holds its rows while the test starts a competing write, with nothing else
  * changed about the operation under test.
  */
-function pausingAfterRowLock(onLocked: () => Promise<void>) {
+function pausingAfterRowLock(onLocked: (holderPid: number) => Promise<void>) {
   return new Proxy(db, {
     get(target, property) {
       if (property !== '$transaction') return Reflect.get(target, property, target);
@@ -373,7 +373,7 @@ function pausingAfterRowLock(onLocked: () => Promise<void>) {
               if (prop !== '$queryRaw') return Reflect.get(t, prop, t);
               return async (strings: TemplateStringsArray, ...values: unknown[]) => {
                 const out = await (t.$queryRaw as (...a: unknown[]) => Promise<unknown>)(strings, ...values);
-                if (strings.join('?').includes('FROM nodes') && strings.join('?').includes('FOR NO KEY UPDATE')) await onLocked();
+                if (strings.join('?').includes('FROM nodes') && strings.join('?').includes('FOR NO KEY UPDATE')) await onLocked(await backendPid(tx));
                 return out;
               };
             },
@@ -391,16 +391,18 @@ describe('races: a marker edit against the removal, in both orders', () => {
     const d = await node('r:d');
     const holding = deferred();
     const release = deferred();
+    let holderPid!: number;
     // An uncommitted marker edit holds the descendant's row.
     const edit = db.$transaction(async (tx) => {
       await tx.node.update({ where: { id: d.id }, data: { role: 'review' } });
+      holderPid = await backendPid(tx);
       holding.resolve();
       await release.promise;
     });
     await holding.promise;
     const parent = await at('r');
     const op = captured(resolvers.Mutation.deleteNode({}, { nodeRef: parent.id, recursive: true } as never, ctx()));
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release.resolve();
     await edit;
     expect((await op).code).toBe('ROLE_GOVERNED');
@@ -413,13 +415,14 @@ describe('races: a marker edit against the removal, in both orders', () => {
     await node('q:d');
     const locked = deferred();
     const release = deferred();
-    const paused = pausingAfterRowLock(async () => { locked.resolve(); await release.promise; });
+    let holderPid!: number;
+    const paused = pausingAfterRowLock(async (pid) => { holderPid = pid; locked.resolve(); await release.promise; });
     const parent = await at('q');
     const del = captured(resolvers.Mutation.deleteNode({}, { nodeRef: parent.id, recursive: true } as never, { ...ctx(), db: paused }));
     await locked.promise;
     let doorDone = false;
     const door = code(M.updateReviewNode({}, { input: { memoryRef: memoryId, loc: 'q:d', role: 'review' } }, ctx())).then((c) => { doorDone = true; return c; });
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     // The edit is held behind the delete's rows: it has not completed.
     expect(doorDone).toBe(false);
     release.resolve();
@@ -452,14 +455,16 @@ describe('races: a marker edit against the removal, in both orders', () => {
     const d = await node('s:d');
     const holding = deferred();
     const release = deferred();
+    let holderPid!: number;
     const edit = db.$transaction(async (tx) => {
       await tx.node.update({ where: { id: d.id }, data: { isRunnable: true } });
+      holderPid = await backendPid(tx);
       holding.resolve();
       await release.promise;
     });
     await holding.promise;
     const op = mcp().callToolText('amalit_delete_node', { urn: nodeUrn('s'), recursive: true });
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release.resolve();
     await edit;
     expect(await op).toContain('ROLE_GOVERNED');

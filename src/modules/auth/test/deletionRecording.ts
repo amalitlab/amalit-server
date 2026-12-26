@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { isTestDatabaseName } from '../../../shared/test/dbWorkers.js';
+import { isTestDatabaseName, quoteDbIdent } from '../../../shared/test/dbWorkers.js';
 
 /** Fixed ids, so the order of every sorted id list is the same in every run. */
 const id = (n: number): string => `6153${String(n).padStart(28, '0')}`;
@@ -178,6 +178,13 @@ export async function reverseRowOrder(): Promise<number> {
   return moved;
 }
 
+/** The statement that sets or resets one planner setting as a database default; the name is quoted as an identifier (#8238 8.F1). */
+export function scanSettingSql(database: string, action: 'off' | 'reset', setting: string): string {
+  return action === 'off'
+    ? `ALTER DATABASE ${quoteDbIdent(database)} SET ${setting} = off`
+    : `ALTER DATABASE ${quoteDbIdent(database)} RESET ${setting}`;
+}
+
 /**
  * Run `fn` with the planner of THIS WORKER'S test database held to one kind of scan, so that a read with no stated
  * order returns its rows in heap order (`'sequential'`) or in an index's order (`'index'`). The setting is the
@@ -188,13 +195,13 @@ export async function withScans<T>(kind: 'sequential' | 'index', fn: () => Promi
   if (!isTestDatabaseName(name)) throw new Error('withScans changes a database default: a test database only');
   const off = kind === 'sequential' ? ['enable_indexscan', 'enable_indexonlyscan', 'enable_bitmapscan'] : ['enable_seqscan'];
   try {
-    for (const setting of off) await db.$executeRawUnsafe(`ALTER DATABASE "${name}" SET ${setting} = off`);
+    for (const setting of off) await db.$executeRawUnsafe(scanSettingSql(name, 'off', setting));
     await db.$disconnect();
     const [{ value }] = await db.$queryRawUnsafe<Array<{ value: string }>>(`SELECT current_setting('${off[0]}') AS value`);
     if (value !== 'off') throw new Error(`the planner setting ${off[0]} did not take`);
     return await fn();
   } finally {
-    for (const setting of off) await db.$executeRawUnsafe(`ALTER DATABASE "${name}" RESET ${setting}`);
+    for (const setting of off) await db.$executeRawUnsafe(scanSettingSql(name, 'reset', setting));
     await db.$disconnect();
   }
 }

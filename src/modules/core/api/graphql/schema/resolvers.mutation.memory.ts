@@ -126,6 +126,7 @@ import {
 import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
+import { memoryNameUnavailable, refuseLateMemoryAddressHolder } from '../../../lib/memoryNameUnavailable.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
@@ -159,6 +160,8 @@ import { requireCallerIdentity,
   requireMemorySharePrincipal,
   isMemorySharePrincipal,
   memoryShareForbidden,
+  assertMemberTargetRefShape,
+  isLiveMemoryMember,
   isMemoryMemberManager,
   memoryMemberForbidden,
   resolveMemoryRefForMemberGate,
@@ -719,18 +722,14 @@ export const memoryMutations = {
       // #5203 S3: a slug DERIVED from the name never refuses the create (hrn:node:hadronmemory.com:specs:cor:urn:010:01):
       // it skips a reserved word and every row holding the URN, live or deleted, as `urn` or `legacyUrn` (the probe
       // mintMemoryUrnV2 uses), so a new memory never shadows a legacy redirect. Not reclaiming a deleted holder (it stays
-      // restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps today's answers below:
-      // a deleted holder is reclaimed, a live one refused CONFLICT. #5300: the probe is one query per batch of
+      // restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps its answers below: a
+      // deleted holder the caller may reclaim is reclaimed, any other holder is refused MEMORY_NAME_UNAVAILABLE
+      // (hadron-internal#71). #5300: the probe is one query per batch of
       // candidates, and the create runs again when it loses the race for a derived slug (retryDerivedSlugRace below).
       const derived = slug == null;
       const mintDerivedMemoryUrn = async () =>
         `${memRoot}:${await nextFreeDerivedSlug(memorySlug, memoryTakenAmong(ctx.db, memRoot))}`;
       const suppliedUrn = derived ? null : `${memRoot}:${memorySlug}`;
-      // The one refusal of a supplied URN that is taken, from the pre-check below or (#6081) from the insert when the holder
-      // committed after that read: one builder, so the two answers are byte-equal.
-      const suppliedUrnConflict = () => new GraphQLError(`A memory with URN "${suppliedUrn}" already exists`, {
-        extensions: { code: 'CONFLICT' },
-      });
       // Check for existing memory with the same URN (a supplied slug only: a derived one was minted free above)
       const existing = suppliedUrn != null ? await ctx.db.memory.findUnique({ where: { urn: suppliedUrn } }) : null;
       if (existing) {
@@ -742,8 +741,8 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw suppliedUrnConflict();
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below (#6081).
+          throw memoryNameUnavailable();
         }
       }
 
@@ -851,7 +850,7 @@ export const memoryMutations = {
         }
         return created;
       }));
-      }, suppliedUrnConflict);
+      }, memoryNameUnavailable);
 
       return memory;
     },
@@ -1176,7 +1175,8 @@ export const memoryMutations = {
         if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
           // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
           // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
-          // corpus); a live holder, or another user's personal tombstone, is one CONFLICT. Under the memory's row lock and
+          // corpus); any other holder is MEMORY_NAME_UNAVAILABLE (hadron-internal#71), the refusal create, clone
+          // and extract give, naming no URN. Under the memory's row lock and
           // inside the rename's transaction, so the takeover and the rename commit or roll back together.
           const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
           if (holder && holder.id !== id) {
@@ -1185,7 +1185,7 @@ export const memoryMutations = {
               if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
               await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
-              throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+              throw memoryNameUnavailable();
             }
           }
         }
@@ -1246,10 +1246,9 @@ export const memoryMutations = {
         },
         include: MEMORY_INCLUDE,
         }).catch((e: unknown) => {
-          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create).
-          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) {
-            throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
-          }
+          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create;
+          // hadron-internal#71).
+          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) throw memoryNameUnavailable();
           throw e;
         });
         // #1349 (@codex, PR #1357) — inside the SAME transaction as the
@@ -1542,8 +1541,8 @@ export const memoryMutations = {
       // The clone's display name is derived from the target slug (the arg that
       // named it), matching the URN the caller asked for.
       const name = targetSlug;
-      // URN collision handling matches createMemory: a soft-deleted holder
-      // is hard-deleted, a live one is an error.
+      // URN collision handling matches createMemory: a deleted holder the caller
+      // may reclaim is hard-deleted, any other is MEMORY_NAME_UNAVAILABLE.
       const existing = await ctx.db.memory.findUnique({ where: { urn: newUrn } });
       if (existing) {
         if (existing.deletedAt && tombstoneReclaimableBy(existing, ctx.userId)) {
@@ -1554,15 +1553,14 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below.
+          throw memoryNameUnavailable();
         }
       }
 
       const isUserOwned = source.class === 'personal' || source.class === 'private';
-      const { memoryId } = await cloneMemoryGraph(ctx.db, {
+      // A holder that commits after the read above meets the insert: the same refusal (hadron-internal#71, as #6081).
+      const { memoryId } = await refuseLateMemoryAddressHolder((e) => isUrnUniqueViolationOf(e, ['Memory']), async () => cloneMemoryGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnCloneClaim(ctx, tx, source.id),
         sourceMemoryId: source.id,
@@ -1575,7 +1573,7 @@ export const memoryMutations = {
         actorId: ctx.userId ?? ctx.clientId ?? null,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      });
+      }));
 
       // 033 — the clone carries the source's vector-index config but no
       // vectors; stamp every node pending so the sweep (or prompt-drain on
@@ -1797,17 +1795,16 @@ export const memoryMutations = {
           await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
           await repairs.run(ctx.db);
         } else {
-          // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
-          throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {
-            extensions: { code: 'CONFLICT' },
-          });
+          // Any other holder (hadron-internal#70, #71): the one refusal, also given by the insert below.
+          throw memoryNameUnavailable();
         }
       }
 
       // The parent becomes the new memory's root — its rebased loc is the
       // slug (a valid loc), and the display name is the slug the caller chose.
       const vectorIndexEnabled = newClass === 'knowledge';
-      const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
+      // A holder that commits after the read above meets the insert: the same refusal (hadron-internal#71, as #6081).
+      const { memoryId } = await refuseLateMemoryAddressHolder((e) => isUrnUniqueViolationOf(e, ['Memory']), () => mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         authorizeSource: (tx) => requireOwnRead(tx, ctx, source.id),
         sourceMemoryId: source.id,
@@ -1828,7 +1825,7 @@ export const memoryMutations = {
         principal: ctx,
         // #2167 — every copied include tag is checked against the copier's reads.
         copierReadableMemoryIds: await getAccessibleMemoryIds(ctx),
-      }));
+      })));
 
       // The extract carries the subtree's content but no vectors; stamp every
       // node pending so the sweep embeds it (no-op when not indexed).
@@ -3157,13 +3154,19 @@ export const memoryMutations = {
       // their target resolution maps any miss to the same FORBIDDEN and the
       // resolved id must equal the caller — an unknown handle/email is then
       // indistinguishable from a real user they can't act on.
+      // A malformed target reference answers the same on every memory, so it is judged before the memory is looked up. A
+      // blank memoryRef keeps its own shape answer first.
+      if (memoryRef?.trim()) assertMemberTargetRefShape(userRef);
       const resolvedMemoryId = await resolveMemoryRefForMemberGate(ctx, memoryRef);
       let resolvedUserId: string;
       if (await isMemoryMemberManager(ctx, resolvedMemoryId)) {
         resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
       } else {
+        // A blank ref is a shape error and still surfaces as such (cor:api:140:01); every answer that depends on what exists is
+        // the one FORBIDDEN, and the caller is judged on the memory here, before any anchor is taken.
         resolvedUserId = await resolveSelfUserRefForMemberGate(ctx, userRef);
         if (resolvedUserId !== ctx.userId) throw memoryMemberForbidden();
+        if (!(await isLiveMemoryMember(ctx, resolvedMemoryId))) throw memoryMemberForbidden();
       }
       await requireMemoryMemberOwnerOrSelf(ctx, resolvedMemoryId, resolvedUserId);
       try {

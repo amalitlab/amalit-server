@@ -8,8 +8,9 @@
  *
  * Chosen on 2026-12-03 from two full-suite runs: every test that took 5 seconds or more in BOTH a run on the shared
  * Linux host (4 workers, before the row-aware cleanDb) and a run on a 14-core Mac (13 workers, after it). The comment
- * above each entry gives the two measured times in that order. 70 tests in 37 files, about 1,050 s of the first run's
- * 11,927 s of summed test time. These are tests that are slow because of what they pin (a rate window, a statement
+ * above each entry gives the two measured times in that order. 74 tests in 38 files: the 70 tests in 37 files that met that
+ * rule, about 1,050 s of the first run's 11,927 s of summed test time, and the four inner-run cases of
+ * `keepFailedClone8502.child.test.ts` (#8547), which are listed for what they are, not for two 5 s measurements (see its entry). These are tests that are slow because of what they pin (a rate window, a statement
  * timeout, a large fixture, a migration replay, an inner vitest run), not because the suite was busy.
  *
  * To take a test off the list, make it fast and delete its entry. To add one, measure it in a full run first: a test
@@ -17,7 +18,9 @@
  */
 export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
   "src/shared/test/keepFailedClone8502.child.test.ts": [
-    // #8502: each case is an inner vitest run (its own globalSetup, worker and clone). 3.6 s, 4.4 s, 5.3 s, 5.0 s on this host (one full run).
+    // #8502: listed for its inner runs, not for the 5 s rule above: each case is a child `vitest run` (its own globalSetup, worker and
+    // clone) that a whole-suite run should not start four times over. Measured once, on this host: 3.6 s, 4.4 s, 5.3 s, 5.0 s; two
+    // of the four are under 5 s and there is no second reference run.
     "#8502 a child vitest run with the flag set keeps the clone of a failing test, with a keep note and the state read at the failure",
     "#8502 a child vitest run with the flag set keeps the clone of a file whose beforeAll throws, with a keep note and the state read at the failure",
     "#8502 a child vitest run with the flag set keeps nothing for a passing file",

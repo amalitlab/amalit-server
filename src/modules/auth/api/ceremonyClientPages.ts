@@ -18,6 +18,8 @@ import { createHash } from 'node:crypto';
 import { ceremonyShell } from './ceremonyShell.js';
 import { passkeyRpId } from '../lib/signing/config.js';
 import { readRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { getPortalBaseUrl } from '../../../shared/lib/portalUrl.js';
+import type { NextPage } from './freshSignInRoutes.js';
 
 export const CEREMONY_SCRIPT_PATH = '/passkeys/assets/ceremony.js';
 
@@ -33,15 +35,15 @@ const CLIENT_PAGE_HEADERS = {
   'X-Frame-Options': 'DENY',
 };
 
-const signInForms = (next: 'register' | 'window' | 'revoke' | 'sign-in', providersOnly = false) => `
+const signInForms = (next: NextPage, providersOnly = false) => `
 <div class="signin">
 ${(['github', 'google', 'apple'] as const).map((p) => `<form method="post" action="/passkeys/sign-in/${p}/start"><input type="hidden" name="next" value="${next}"><button type="submit">Confirm with ${p === 'github' ? 'GitHub' : p === 'google' ? 'Google' : 'Apple'}</button></form>`).join('\n')}
 ${providersOnly ? '<p class="hint">An email link can\'t be used to remove a passkey.</p>' : `<form id="email-form"><input type="hidden" name="next" value="${next}"><label>Or email me a link <input type="email" name="email" required maxlength="320" autocomplete="email"></label> <button type="submit">Send link</button></form>
-<p class="hint">Open the link in this browser. It confirms who you are to this page only, and does not sign you in.</p>`}
+<p class="hint">Open the link in this browser. The link works for 15 minutes.</p>`}
 </div>`;
 
-// #3700 R4: the passkey list's rows and status badge.
-const LIST_CSS = '#passkey-list ul{list-style:none;margin:0 0 1rem;padding:0}#passkey-list li{padding:.5rem 0;border-bottom:1px solid rgba(127,127,127,.4)}.badge{display:inline-block;padding:0 .5rem;border:1px solid currentColor;border-radius:1rem;font-size:.875rem}details summary{cursor:pointer;min-height:2.75rem}';
+// #3700 R4: the passkey list's rows and status badge. amalit-server#8429: an alert line, and the result area's buttons.
+const LIST_CSS = '.alert{border-left:4px solid #b45309;padding-left:.75rem}[role=status]:empty{display:none}' + '#passkey-list ul{list-style:none;margin:0 0 1rem;padding:0}#passkey-list li{padding:.5rem 0;border-bottom:1px solid rgba(127,127,127,.4)}.badge{display:inline-block;padding:0 .5rem;border:1px solid currentColor;border-radius:1rem;font-size:.875rem}details summary{cursor:pointer;min-height:2.75rem}';
 
 function send(res: Response, title: string, body: string): void {
   res.status(200).set(CLIENT_PAGE_HEADERS).type('html')
@@ -56,37 +58,72 @@ async function liveSignIn(req: Request) {
   return raw ? peekFreshSignIn(db, { browserNonceHash: createHash('sha256').update(raw).digest('hex') }) : null;
 }
 
+/**
+ * amalit-server#8429: where the register page returns to, from a FIXED list (never a URL from the request). `account` is
+ * the portal's account page (amalit-portal links there); `action` is a page opened in a new tab from an action that
+ * needed a passkey, so returning is closing the tab. Anything else is no return target: the page still serves.
+ */
+type ReturnTarget = 'account' | 'action';
+const returnTargetOf = (v: unknown): ReturnTarget | null => (v === 'account' || v === 'action' ? v : null);
+const NEXT_FOR_RETURN: Record<ReturnTarget, NextPage> = { account: 'register-account', action: 'register-action' };
+
+/** The Cancel line, and what the page offers after a successful add, for a return target. */
+function returnMarkup(target: ReturnTarget | null): { cancel: string; after: string } {
+  const portal = getPortalBaseUrl();
+  if (target === 'action') {
+    return { cancel: '<p class="hint">Changed your mind? Close this tab to go back to what you were doing. Nothing is added.</p>',
+      after: 'Next: close this tab and go back to what you were doing.' };
+  }
+  if (portal) {
+    const href = target === 'account' ? `${portal}/app/account` : `${portal}/app`;
+    return { cancel: `<p><a href="${href}">Cancel</a></p>`, after: '' };
+  }
+  return { cancel: '', after: '' };
+}
+
 /** Mount the pages; called from the dark ceremony mount only. */
 export function mountCeremonyClientPages(app: Express, opts: { windowHours: number }): void {
   app.get('/passkeys/register', async (req, res) => {
     // #1897 B2: a person sent here from an email sign-in with no passkey is led back to it once the passkey is added.
-    const next: 'register' | 'sign-in' = req.query.next === 'sign-in' ? 'sign-in' : 'register';
-    // Uma P2-1: show step 1 as done when this browser holds a live confirmation, and gate step 2 on it.
+    // amalit-server#8429: otherwise a fixed return target, carried through the email round trip as the leg's `next`.
+    const target = req.query.next === 'sign-in' ? null : returnTargetOf(req.query.return);
+    const next: NextPage = req.query.next === 'sign-in' ? 'sign-in' : target ? NEXT_FOR_RETURN[target] : 'register';
+    const { cancel, after } = returnMarkup(target);
+    // Uma P2-1: show step 1 as done while this browser holds a live confirmation. amalit-server#8429: the sign-in choices
+    // stay on the page, hidden, so an expiry shows them again in place; the add button is never disabled.
     const live = await liveSignIn(req).catch(() => null);
-    const step1 = live
-      ? `<p class="done" role="status"><strong>Confirmed with ${METHOD_NAMES[live.method] ?? live.method}</strong>, ${Math.max(1, Math.ceil(live.secondsLeft / 60))} minute(s) left to add your passkey.</p>`
-      : `<p>Confirm who you are in this browser. The confirmation lasts 10 minutes.</p>\n${signInForms(next)}`;
-    send(res, 'Add a passkey', `<main data-page="register" data-next="${next}" data-rp-id="${passkeyRpId()}">
+    const minutes = live ? Math.max(1, Math.ceil(live.secondsLeft / 60)) : 0;
+    const liveLine = live
+      // Uma (#8640 UX 2): the confirmation is the status; the countdown is a timer, which is not announced on each change.
+      ? `<p class="done" id="confirm-live"><span role="status"><strong>Confirmed with ${METHOD_NAMES[live.method] ?? live.method}</strong>.</span> <span id="minutes-left" data-seconds-left="${live.secondsLeft}" role="timer">${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left</span> to add your passkey.</p>`
+      : '';
+    send(res, 'Add a passkey', `<main data-page="register" data-next="${next}" data-after="${after}" data-window-hours="${opts.windowHours}" data-rp-id="${passkeyRpId()}">
 <h1>Add a passkey</h1>
-<p>A passkey lets you sign Amalit changes with your fingerprint, face or device PIN. Your first passkey goes through a
-<strong>cooling-off window of ${opts.windowHours} hours</strong>: anything it signs stays pending until the window ends, and we email you a link to remove it if you didn't add it.</p>
+<p>A passkey lets you approve changes on Amalit with your fingerprint, face or device PIN. You never need one to sign in.</p>
+${cancel}
 <h2>Your first passkey</h2>
-<h3>1. Confirm who you are</h3>
-${step1}
+<section id="confirm-step" tabindex="-1" aria-labelledby="confirm-heading">
+<h3 id="confirm-heading">1. Confirm it's you</h3>
+${liveLine}
+<div id="confirm-choices"${live ? ' hidden' : ''}>
+<p id="confirm-expired" class="alert" hidden><strong>Your confirmation has expired. Confirm again to continue.</strong></p>
+<p>Confirm who you are in this browser. The confirmation lasts 10 minutes.</p>
+${signInForms(next)}
+</div>
+</section>
 <h3>2. Name and add it</h3>
 <p><label>Name for this passkey <input id="label" maxlength="64" placeholder="for example, Work laptop"></label></p>
-<div><button id="add-first"${live ? '' : ' disabled aria-describedby="add-first-why"'}>Add my first passkey</button>
+<div><button id="add-first">Add my first passkey</button>
 <div id="account-check" hidden>
 <p id="account" role="alert" tabindex="-1"></p>
 <p><button id="confirm-account">Continue</button> <button id="stop-account">Not my account: stop</button></p>
 </div></div>
-${live ? '' : '<p id="add-first-why" class="hint">Available once step 1 is done.</p>'}
-<p id="status-first" role="status" aria-live="polite"></p>
+<div id="status-first" role="status" aria-live="polite" tabindex="-1"></div>
 ${next === 'sign-in' ? '<p id="continue-signin" hidden><a href="/auth/passkey/sign-in">Continue signing in</a></p>' : ''}
-<h2>Already have a passkey?</h2>
-<p>Use it to vouch for the new one. A passkey still in its cooling-off window can't vouch.</p>
-<div><button id="add-later">Use my passkey, then add another</button></div>
-<p id="status-later" role="status" aria-live="polite"></p>
+<h2>Add another passkey using one you have</h2>
+<p>Use a passkey you already have, on this device or another, to approve the new one. A passkey added in the last ${opts.windowHours} hours can't do this yet.</p>
+<div><button id="add-later">Use a passkey I have</button></div>
+<div id="status-later" role="status" aria-live="polite" tabindex="-1"></div>
 </main>`);
   });
 
@@ -136,7 +173,19 @@ ${viaProvider}
 const CEREMONY_SCRIPT = String.raw`'use strict';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var say = function (id, msg) { var s = $(id); if (s) s.textContent = msg; };
+  // amalit-server#8640 UX 1: a message that asks for an action carries the button that does it.
+  var say = function (id, msg, action) {
+    var s = $(id); if (!s) return;
+    s.textContent = action ? msg + ' ' : msg;
+    if (action) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
+      b.onclick = function () { s.textContent = ''; action.run(); };
+      s.appendChild(b);
+    }
+  };
+  // Back to step 1, in place: the confirmation a failed attempt used is spent, so the choices to confirm again are shown.
+  var restartRevoke = function () { idpSpent(); var b = $('revoke-passkey'); if (b) b.focus(); };
+  var restartWindow = function () { var b = document.querySelector('main form button'); if (b) b.focus(); };
   var enc = function (buf) {
     var s = ''; var b = new Uint8Array(buf);
     for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
@@ -191,12 +240,67 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       };
     });
   };
-  var create = function (ceremonyId, options) {
-    var pk = options.publicKey;
-    pk.challenge = dec(pk.challenge);
-    pk.user.id = dec(pk.user.id);
-    pk.excludeCredentials = pk.excludeCredentials.map(function (c) { return { type: c.type, id: dec(c.id) }; });
-    return navigator.credentials.create({ publicKey: pk }).then(function (cred) {
+  // amalit-server#8429: a status line can carry the button that does what it asks, in the same place.
+  var show = function (id, msg, action) {
+    var s = $(id); if (!s) return;
+    s.textContent = '';
+    if (msg) s.appendChild(document.createElement('p')).textContent = msg;
+    if (action) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = action.label;
+      b.onclick = function () { s.textContent = ''; action.run(); };
+      s.appendChild(b);
+      // #8640 QA 1: a result that asks for something takes focus, so its button is the next stop.
+      if (s.focus) s.focus();
+    }
+  };
+  // amalit-server#8429: the confirmation is spent, expired or missing: show the sign-in choices again, in place.
+  var showConfirmAgain = function (expired) {
+    if ($('confirm-live')) $('confirm-live').hidden = true;
+    if ($('confirm-choices')) $('confirm-choices').hidden = false;
+    if ($('confirm-expired')) $('confirm-expired').hidden = !expired;
+    if ($('confirm-step')) $('confirm-step').focus();
+  };
+  // "N minutes left" while the confirmation is live; at zero the choices come back with the expired heading.
+  var left = $('minutes-left');
+  if (left) {
+    var ends = Date.now() + 1000 * Number(left.dataset.secondsLeft || 0);
+    var tick = function () {
+      var s = Math.round((ends - Date.now()) / 1000);
+      if (s <= 0) { stopCountdown(); if (!registering) showConfirmAgain(true); return; }
+      var m = Math.max(1, Math.ceil(s / 60));
+      left.textContent = m + (m === 1 ? ' minute' : ' minutes') + ' left';
+    };
+    var timer = setInterval(tick, 15000);
+    // A tab back from sleep shows the right minutes at once, not at the next tick (#8640 LOCAL F5).
+    if (document.addEventListener) document.addEventListener('visibilitychange', function () { if (timer) tick(); });
+  }
+  // The confirmation is spent once register/start binds it: nothing counts down to an expiry after that (#8640 F1).
+  // #8654 N1: the last "N minutes left" must not stay on screen; "Confirmed with X. Ready to add your passkey." is true.
+  // #8654 F3: at zero the timer is cleared too, so a tab coming back does not re-run tick and move focus again.
+  var stopCountdown = function () { if (timer) { clearInterval(timer); timer = null; } if (left) left.textContent = 'Ready'; };
+  var confirmedHere = function () { return !!(left && $('confirm-live') && !$('confirm-live').hidden); };
+  var NOT_CREATED = 'Your passkey wasn\'t created. The prompt may have been closed or timed out, or this device may not be able to keep a passkey. You can try again, or use another device or browser, or a passkey manager.';
+  // One open ceremony (#3700 BLIND P2: one account check serves both openers). amalit-server#8429: a failed or
+  // cancelled creation keeps it, so "Try again" re-prompts inside the same ceremony (its 5 minutes), spending nothing new.
+  var registering = false;
+  var open = null; // { ceremonyId, publicKey, vouch, until }
+  var finished = function (vouch, done) {
+    var out = vouch ? 'status-later' : 'status-first';
+    var first = done.kind === 'first';
+    var after = main.dataset.next === 'sign-in' && first ? 'Next: continue signing in.' : (main.dataset.after || 'Next: nothing more to do here; you can close this page.');
+    show(out, (first
+      ? 'Passkey added. For the next ' + main.dataset.windowHours + ' hours, anything it signs stays pending and it can\'t approve a grant; we emailed you a link to remove it if this wasn\'t you. '
+      : 'Passkey added. We emailed you a notice. ') + after);
+    show(vouch ? 'status-first' : 'status-later', '');
+    if (first && main.dataset.next === 'sign-in' && $('continue-signin')) $('continue-signin').hidden = false;
+    if (first && $('confirm-live')) $('confirm-live').hidden = true;
+    if (first) stopCountdown();
+  };
+  var createAndFinish = function () {
+    var c = open; var out = c.vouch ? 'status-later' : 'status-first';
+    show(out, 'Follow the prompt on your device to create the passkey.');
+    return navigator.credentials.create({ publicKey: c.publicKey }).then(function (cred) {
+      show(out, 'Saving your passkey...');
       var response = {
         id: cred.id, rawId: enc(cred.rawId), type: cred.type,
         response: {
@@ -206,21 +310,51 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
         clientExtensionResults: cred.getClientExtensionResults()
       };
       var label = (($('label') || {}).value || '').trim() || 'Passkey';
-      return post('/passkeys/register/finish', { ceremonyId: ceremonyId, response: response, label: label });
+      // Once finish is sent the ceremony may be consumed, whatever comes back: no retry inside it (#8640 LOCAL F2).
+      c.finishSent = true;
+      return post('/passkeys/register/finish', { ceremonyId: c.ceremonyId, response: response, label: label }).then(function (r) {
+        if (!r.ok) { var e = new Error('finish'); e.finish = true; throw e; }
+        return r.json();
+      });
+    }).then(function (done) { open = null; registering = false; finished(c.vouch, done); }, function (e) {
+      registering = false;
+      if (e && e.message === TOO_MANY) return show(out, TOO_MANY);
+      // #8654 N2: once finish was sent, a lost or failed reply does not say whether the passkey was saved. Say so, and
+      // point at the list; nothing is re-sent. A non-vouched page shows its sign-in choices again, as before.
+      if (c.finishSent) {
+        open = null;
+        // The choices come back first, so the message and its button keep focus (#8798 BLIND P3 a, UX N3).
+        if (!c.vouch) showConfirmAgain(true);
+        show(out, 'We couldn\'t confirm your passkey was saved. It may not have been, or it may already be added. Check your passkeys before adding another. You\'ll be asked to confirm it\'s you again.',
+          { label: 'Open my passkey list', run: function () { window.location.assign('/passkeys/revoke'); } });
+        return;
+      }
+      var stillOpen = Date.now() < c.until;
+      if (stillOpen) return show(out, NOT_CREATED, { label: 'Try again', run: function () { registering = true; createAndFinish(); } });
+      open = null;
+      if (!c.vouch) { show(out, ''); return showConfirmAgain(true); }
+      show(out, 'That took too long, so nothing was added.', { label: 'Start again', run: function () { register(true); } });
     });
   };
-  // #3700 (BLIND P2): one account check serves both openers, so a second attempt while one is pending is ignored.
-  var registering = false;
   var register = function (vouch) {
     var out = vouch ? 'status-later' : 'status-first';
     // #4621 item 4: an ignored click says why, on the clicked opener's own line, and leaves the pending check alone.
-    if (registering) { say(out, 'Finish or stop the passkey you are adding first.'); return; }
+    if (registering) { show(out, 'Finish or stop the passkey you are adding first.'); return; }
+    // amalit-server#8429: with no confirmation here, the click leads to step 1 instead of failing.
+    if (!vouch && !confirmedHere()) {
+      show(out, 'Confirm it\'s you first (step 1), then add your passkey.');
+      return showConfirmAgain(!!left);
+    }
+    // A capability hint, never the only gate: the button is still offered and the attempt still made.
+    if (!window.PublicKeyCredential) show(out, 'This browser may not support passkeys. If nothing happens, try another browser or device.');
     registering = true;
-    say('status-first', ''); say('status-later', '');
+    show(vouch ? 'status-first' : 'status-later', '');
+    show(out, 'Getting ready...');
     var ceremonyId;
     challenge().then(function (c) {
       ceremonyId = c.ceremonyId;
       if (!vouch) return post('/passkeys/register/start', { ceremonyId: ceremonyId });
+      show(out, 'Use the passkey you have to approve the new one.');
       return navigator.credentials.get({ publicKey: { challenge: dec(c.challenge), rpId: main.dataset.rpId, userVerification: 'required', allowCredentials: [] } })
         .then(function (a) {
           return post('/passkeys/register/start', { ceremonyId: ceremonyId, vouch: {
@@ -228,22 +362,35 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
             clientDataJson: enc(a.response.clientDataJSON), signature: enc(a.response.signature) } });
         });
     }).then(function (r) {
-      if (!r.ok) throw new Error(vouch ? 'That passkey can\'t vouch: it may be removed or still in its cooling-off window.' : 'Confirm who you are first (step 1), in this browser, within the last 10 minutes.');
-      return r.json();
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        var e = new Error('refused'); e.code = b && b.error; throw e;
+      });
     }).then(function (options) {
-      return confirmAccount(options.account.handle, $(vouch ? 'add-later' : 'add-first')).then(function () { return create(ceremonyId, options); });
-    }).then(function (r) {
-      if (!r.ok) throw new Error('The passkey was not added. Start again.');
-      return r.json();
-    }).then(function (done) {
-      var nextStep = main.dataset.next === 'sign-in' && done.kind === 'first' ? ' Next: continue signing in.' : ' Next: nothing more to do here; you can close this page.';
-      say(out, (done.kind === 'first'
-        ? 'Passkey added. Anything it signs stays pending for its cooling-off window. We emailed you a link to remove it if this wasn\'t you.'
-        : 'Passkey added. We emailed you a notice.') + nextStep);
-      say(out === 'status-later' ? 'status-first' : 'status-later', ''); // an ignored click's message does not outlive the attempt
-      if (done.kind === 'first' && main.dataset.next === 'sign-in' && $('continue-signin')) $('continue-signin').hidden = false;
-      registering = false;
-    }).catch(function (e) { registering = false; say(out === 'status-later' ? 'status-first' : 'status-later', ''); say(out, e && e.message && e.message !== 'refused' ? e.message : 'That didn\'t work. Start again.'); });
+      // A decoded copy: the server's answer is left as it came.
+      var src = options.publicKey;
+      var pk = Object.assign({}, src, {
+        challenge: dec(src.challenge),
+        user: Object.assign({}, src.user, { id: dec(src.user.id) }),
+        excludeCredentials: (src.excludeCredentials || []).map(function (x) { return { type: x.type, id: dec(x.id) }; })
+      });
+      if (!vouch) stopCountdown();
+      open = { ceremonyId: ceremonyId, publicKey: pk, vouch: vouch, until: Date.now() + 270000 };
+      show(out, ''); // the account check is the visible step now
+      return confirmAccount(options.account.handle, $(vouch ? 'add-later' : 'add-first')).then(createAndFinish);
+    }).catch(function (e) {
+      registering = false; open = null;
+      show(vouch ? 'status-first' : 'status-later', ''); // an ignored click's message does not outlive the attempt
+      if (e && e.message === TOO_MANY) return show(out, TOO_MANY);
+      if (e && e.name === 'NotAllowedError' && vouch) return show(out, 'Nothing was added: the passkey prompt was closed or timed out.', { label: 'Try again', run: function () { register(true); } });
+      if (vouch) return show(out, e && e.message && e.message !== 'refused' ? e.message : 'That passkey can\'t approve a new one: it may have been removed, or it was added in the last ' + main.dataset.windowHours + ' hours.', { label: 'Try another passkey', run: function () { register(true); } });
+      if (e && e.code === 'has-passkey') {
+        return show(out, 'This account already has a passkey, so the new one must be approved by a passkey you have.', { label: 'Use a passkey I have', run: function () { register(true); } });
+      }
+      if (e && e.message && e.message !== 'refused') return show(out, e.message);
+      show(out, ''); // the expired heading above says it, in place (#8640 QA 3)
+      showConfirmAgain(true);
+    });
   };
   // #1631 PR3: the revocation page.
   var revokeCeremony = null;
@@ -290,7 +437,8 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       b.onclick = function () {
         if (!window.confirm('Remove the passkey "' + p.label + '"? This also signs out the sessions it signed in.')) return;
         post('/passkeys/revoke/finish', { ceremonyId: revokeCeremony, credentialId: p.credentialId }).then(function (r) {
-          say('status-revoke', r.ok ? 'Removed "' + p.label + '". Next: start again from step 1 to remove another passkey, or close this page.' : 'Not removed. Start again.');
+          say('status-revoke', r.ok ? 'Removed "' + p.label + '". Next: start again from step 1 to remove another passkey, or close this page.' : 'Not removed. Prove it\'s you again to try once more.',
+            r.ok ? null : { label: 'Prove it\'s you again', run: restartRevoke });
           if (r.ok) { $('passkey-list').textContent = ''; revokeCeremony = null; }
         }).catch(function (e) { say('status-revoke', e.message); });
       };
@@ -331,7 +479,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
     }).then(function (b) { renderList(b.passkeys); $('passkey-list').focus && $('passkey-list').focus(); })
       .catch(function (e) {
         if (e && e.name === 'NotAllowedError') return say('status-revoke', 'Cancelled. Nothing was removed.');
-        say('status-revoke', e && e.message && e.message !== 'refused' ? e.message : 'That didn\'t work. Start again.');
+        say('status-revoke', e && e.message && e.message !== 'refused' ? e.message : 'That didn\'t work, so nothing was removed.', { label: 'Prove it\'s you again', run: restartRevoke });
       });
   };
   if ($('revoke-passkey')) $('revoke-passkey').addEventListener('click', function () { revokeStart(true); });
@@ -353,12 +501,14 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       // Uma P2-4: the case this preview exists to catch.
       n.onclick = function () {
         b.hidden = true; n.hidden = true;
-        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact Amalit support if you need help.');
+        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact Amalit support if you need help.',
+          { label: 'Remove a passkey', run: function () { window.location.assign('/passkeys/revoke'); } });
       };
       b.onclick = function () {
         b.hidden = true; $('not-mine-window').hidden = true;
         post('/passkeys/window/end').then(function (r) {
-          say('status-window', r.ok ? 'The cooling-off window has ended. Anything the passkey signed is no longer pending. Next: nothing more to do here; you can close this page.' : 'Not ended. Start again.');
+          say('status-window', r.ok ? 'The cooling-off window has ended. Anything the passkey signed is no longer pending. Next: nothing more to do here; you can close this page.' : 'Not ended. Confirm who you are again, then press Continue.',
+            r.ok ? null : { label: 'Confirm again', run: restartWindow });
         }).catch(function (e) { say('status-window', e.message); });
       };
     }).catch(function (e) { say('status-window', e.message); });

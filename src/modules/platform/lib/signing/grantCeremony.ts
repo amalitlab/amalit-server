@@ -33,6 +33,7 @@ import { consumeCeremony, decideCeremonyAssertion, verifyCeremonyAssertion } fro
 import { PLATFORM_ACTIONS } from '../grants/actions.js';
 import { GraphQLError } from 'graphql';
 import * as issuers from '../grants/issuers.js';
+import { issuerRuleOrgs, lockIssuerRuleRows, readsSecret, sameIssuerInputs } from './issuerRuleRows.js';
 import { GrantSummaryError, renderGrantSummary } from '../grants/summary.js';
 import { GrantTermsError, grantTermsFromRow, grantTermsHashForPayload } from '../grants/terms.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
@@ -134,7 +135,7 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
 export interface GrantRow {
   id: string; app_id: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; reason: string;
-  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null;
+  version: number; activated_at: Date | null; revoked_at: Date | null; holder_departed_at: Date | null; secret_deleted_at: Date | null;
   requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_run_id: string | null;
   requested_by_agent_id: string | null;
 }
@@ -142,7 +143,7 @@ export interface GrantRow {
 export async function readGrant(tx: Prisma.TransactionClient, grantId: string, appId: string): Promise<GrantRow | null> {
   const [row] = await tx.$queryRaw<GrantRow[]>`
     SELECT id, app_id, user_id, agent_id, worker_id, grantee_app_id, action, action_values, starts_at, expires_at, max_uses, reason,
-           version, activated_at, revoked_at, holder_departed_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id,
+           version, activated_at, revoked_at, holder_departed_at, secret_deleted_at, requested_by_user_id, requested_by_worker_id, requested_by_run_id,
            requested_by_agent_id
       FROM grants WHERE id = ${grantId} AND app_id = ${appId}`;
   return row ?? null;
@@ -166,7 +167,7 @@ function termsHashOf(g: GrantRow, payloadVersion: string): string | null {
  * the deadline must read EXPIRED here, not reach the activation guard and fail as a raw refusal (Anne P2, #3805).
  */
 export function grantEnded(g: GrantRow, req: RequestPins, now: Date): 'STALE' | 'EXPIRED' | null {
-  if (g.activated_at || g.revoked_at || g.holder_departed_at) return 'STALE';
+  if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) return 'STALE';
   // A grant past its expiry can never be signed (ruling 0255 item 16).
   if (g.expires_at !== null && g.expires_at.getTime() <= now.getTime()) return 'EXPIRED';
   if (g.version !== req.version || termsHashOf(g, req.payloadVersion) !== req.termsHash) return 'STALE';
@@ -448,26 +449,35 @@ export async function currentGrantSigningChallenge(db: PrismaClient, a: { reques
   return { ceremonyId: cer.id, challenge: challenge.toString('base64url'), rpId: a.rpId, allowCredentials: creds.map((c) => Buffer.from(c.credential_id).toString('base64url')) };
 }
 
-interface Located { request: RequestPins & { state: string; expiresAt: Date }; appId: string; action: string; anchors: AuthorityAnchor[]; app: { organizationId: string | null; ownerUserId: string | null }; signerId: string }
+interface Located {
+  request: RequestPins & { state: string; expiresAt: Date }; appId: string; action: string; anchors: AuthorityAnchor[];
+  app: { organizationId: string | null; ownerUserId: string | null }; signerId: string;
+  /** #8417: the organizations other than the App's that the grant's named memories and Agents lead to; anchored with the App's. */
+  issuerOrgs: string[];
+}
 
 /** The unlocked pre-read that NAMES the anchors and rows to lock. It authorizes nothing: everything is read again under the locks. */
-async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: string }): Promise<Located> {
+async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: string }, o: { issuerRows: boolean }): Promise<Located> {
   const request = await db.grantSigningRequest.findUnique({ where: { id: a.requestId } });
   // #5001: a selection item never completes or declines through the one-grant ceremony.
   if (!request || request.selectionId) throw new CeremonyRefused();
-  const grant = await db.grant.findUnique({ where: { id: request.grantId }, select: { appId: true, action: true } });
+  const grant = await db.grant.findUnique({ where: { id: request.grantId }, select: { appId: true, action: true, values: true } });
   if (!grant) throw new CeremonyRefused();
   const app = await db.app.findUnique({ where: { id: grant.appId }, select: { organizationId: true, ownerUserId: true } });
   if (!app) throw new CeremonyRefused();
   const [peek] = await db.$queryRaw<Array<{ user_id: string | null }>>`
     SELECT user_id FROM passkey_ceremonies WHERE id = ${a.ceremonyId} AND purpose = 'GRANT_SIGN'`;
   if (!peek?.user_id) throw new CeremonyRefused();
+  // #8417: the issuer rule may read rows of another organization (a named memory's, an Agent's): anchor it as the App's own.
+  // A decline holds none of this (QAAV = A), so it anchors none.
+  const issuerOrgs = o.issuerRows ? await issuerRuleOrgs(db, [{ action: grant.action, action_values: grant.values }], app.organizationId) : [];
   const anchors: AuthorityAnchor[] = [
     { kind: 'app', id: grant.appId },
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...issuerOrgs.map((id) => ({ kind: 'org' as const, id })),
     ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
   ];
-  return { request, appId: grant.appId, action: grant.action, anchors, app, signerId: peek.user_id };
+  return { request, appId: grant.appId, action: grant.action, anchors, app, signerId: peek.user_id, issuerOrgs };
 }
 
 /**
@@ -479,7 +489,9 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
 }) {
   // S4: secret before ceremony/grant/request/credential, matching protection and reveal.
   const pre=await readGrant(tx,loc.request.grantId,loc.appId);
-  if(pre?.action==='secret.reveal') {
+  // #8417: the read-client issuer rule reads the secret, its newest version and its events, which are written under the secret
+  // row's lock: held for every action that rule judges (`secret.use` as well as `secret.reveal`).
+  if(pre && readsSecret(pre.action)) {
    const secretId=(pre.action_values as Record<string,unknown>).secret;
    if(typeof secretId!=='string' || !(await lockSecretRow(tx,secretId))) throw new CeremonyRefused();
 
@@ -495,11 +507,15 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (!cer) throw new CeremonyRefused();
   // The signer's memberships, held so a demotion or removal that commits first is seen and one that comes later waits for this
   // commit. #8365: the App row as well as the org row, as the GraphQL manage doors hold them (#3307), because an owner-role App
-  // member is a manager (cor:acl:140:04). A role change (ensureAppMember's GraphQL door) holds the anchors SHARED, as this
-  // transaction does, so only this row lock orders it against the decision. Every door that DELETES the row takes an anchor this
-  // transaction holds shared, exclusive, before any row (leaveApp and removeAppMember the App, an org departure the org, a merge or
-  // an erasure the signer), so those serialize on the anchor. Pins, including the real leaveApp: grantSigningCompletion8365.test.ts.
+  // member is a manager (cor:acl:140:04). Every door that DELETES a membership row takes an authority anchor this transaction holds
+  // shared, exclusive and before any row (leaveApp and removeAppMember the App, an org departure the org, a merge or an erasure
+  // the signer), so those serialize on the anchor and cannot cycle with this row lock. A role CHANGE (the GraphQL ensureAppMember
+  // door) takes the anchors SHARED, as this transaction does, so it does not serialize on them: it updates the row, and the row
+  // lock taken here is what makes it wait for this commit (or be seen when it commits first). Pins, including the real leaveApp
+  // and the ensureAppMember door: grantSigningCompletion8365.test.ts.
   await lockAppManagerMemberships(tx, loc.signerId, { id: loc.appId, organizationId: loc.app.organizationId, ownerUserId: loc.app.ownerUserId });
+  // #8417 (QAAX = all): every other row the issuer rule reads, from the grant's stored values (issuerRuleRows.ts lists them).
+  if (!pre || !(await lockIssuerRuleRows(tx, loc.signerId, [pre], loc.app.organizationId, loc.issuerOrgs))) throw new CeremonyRefused();
   // Through the module export: the reverse-order race pins pause a real completion right after this lock.
   if (!(await grantLocks.lockGrantForSigning(tx, loc.request.grantId, loc.appId))) throw new CeremonyRefused();
   const g = await readGrant(tx, loc.request.grantId, loc.appId);
@@ -531,6 +547,9 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (state !== 'open') throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This signing request has ended.', { state: state.toUpperCase() });
   const ended = grantEnded(g, pins, now);
   if (ended) throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This grant can no longer be signed.', { state: ended });
+  // The rows held above were named from the grant as first read: one whose action or named inputs changed since is not covered by
+  // them, so it is not judged (a change of terms moves its version, which `grantEnded` already ended; this keeps the locks honest).
+  if (!pre || !sameIssuerInputs(pre, g)) throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This grant can no longer be signed.', { state: 'STALE' });
   // The signer must still be able to ISSUE the grant (cor:acl:140:04), judged under the locks on the transaction's context.
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
   // hadron-internal#121: nobody signs it (the proof already showed it as not signable).
@@ -561,7 +580,7 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
 export async function completeGrantSigning(db: PrismaClient, a: {
   requestId: string; ceremonyId: string; browserNonceHash: string; credentialId: Buffer; assertion: AssertionParts;
 }): Promise<void> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: true });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
     const { g, pins, credential, rpId } = await lockAndJudge(tx, txCtx, loc, a);
@@ -633,7 +652,7 @@ export async function ensureSecretReadClient(tx: Prisma.TransactionClient, g: Gr
 
 /** Decline: the proven issuer's own signing ceremony turns the request down. The grant stays pending. */
 export async function declineGrantSigning(db: PrismaClient, a: { requestId: string; ceremonyId: string; browserNonceHash: string }): Promise<void> {
-  const loc = await locate(db, a);
+  const loc = await locate(db, a, { issuerRows: false });
   const ctx = { db, userId: loc.signerId, roles: [] } as unknown as Context;
   await withAuthorizedTx(ctx, loc.anchors, async () => undefined, async (tx, txCtx) => {
     const [app] = await tx.$queryRaw<Array<{ organization_id: string | null; owner_user_id: string | null }>>`

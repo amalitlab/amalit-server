@@ -46,7 +46,7 @@ const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ whe
 async function readIncluding(body: string): Promise<string> {
   const loc = `inc:${generateId()}`;
   await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: body } });
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, as());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, as());
   return nodeResolvers.content(n, {}, as(), {});
 }
 
@@ -59,7 +59,7 @@ async function sign(nodeId: string, signerId = writerId) {
   }));
   await db.$transaction(tx => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId, credentialId: key.credentialId, mayWrite: async () => true,
-    assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+    assertion: key.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
   }));
 }
 

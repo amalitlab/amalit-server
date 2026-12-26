@@ -13,6 +13,10 @@ const args = { sourceUserId: 'source', targetUserId: 'target', actorUserId: 'act
 const abort = (code = 'P2034', state?: string) => new Prisma.PrismaClientKnownRequestError('retry probe', {
   code, clientVersion: 'test', ...(state ? { meta: { code: state } } : {}),
 });
+// The engine's message for a typed query, copied by hand: the predicate reads this text, so a Prisma upgrade that
+// rewords it leaves these pins green. The real-engine case is src/tools/gh/integrations/github/rootPageDeadlock5798.test.ts.
+const typedDeadlock = () => new Prisma.PrismaClientUnknownRequestError(
+  'Error in connector: PostgresError { code: "40P01", message: "deadlock detected" }', { clientVersion: 'test' });
 const asDb = ($transaction: ReturnType<typeof vi.fn>) => ({ $transaction }) as unknown as PrismaClient;
 
 function recordDelays(): number[] {
@@ -40,9 +44,31 @@ describe('mergeUsers retry timing', () => {
     expect(mergeConsentAlreadyApplied).not.toHaveBeenCalled();
   });
 
-  it.each([['P2034', undefined], ['P2010', '40001']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
+  // 40P01 (#8420 item 4): a deadlock loser is re-run like a serialization abort; its re-run judges everything again.
+  it.each([['P2034', undefined], ['P2010', '40001'], ['P2010', '40P01']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
     const delays = recordDelays();
     const error = abort(code, state);
+    const txn = vi.fn().mockRejectedValue(error);
+    await expect(mergeUsers(asDb(txn), args)).rejects.toBe(error);
+    expect(txn).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([5, 10, 20]);
+  });
+
+  it.each([
+    ['raw', () => abort('P2010', '40P01')],
+    ['typed', () => typedDeadlock()],
+  ])('re-runs after a %s-query deadlock and returns the merge that then succeeds', async (_n, deadlock) => {
+    const delays = recordDelays();
+    const winner = { id: 'target' };
+    const txn = vi.fn().mockRejectedValueOnce(deadlock()).mockResolvedValue(winner);
+    await expect(mergeUsers(asDb(txn), args)).resolves.toBe(winner);
+    expect(txn).toHaveBeenCalledTimes(2);
+    expect(delays).toEqual([5]);
+  });
+
+  it('retries a deadlock a typed query raised (PrismaClientUnknownRequestError, #5798) the same way', async () => {
+    const delays = recordDelays();
+    const error = typedDeadlock();
     const txn = vi.fn().mockRejectedValue(error);
     await expect(mergeUsers(asDb(txn), args)).rejects.toBe(error);
     expect(txn).toHaveBeenCalledTimes(4);

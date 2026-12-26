@@ -28,7 +28,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 type U = { id: string };
 let orgId: string;
@@ -337,14 +337,15 @@ describe('order and disclosure', () => {
 
 /** A transaction that holds the memory's rulebook lock until released. */
 function holdRulebook(work: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void> = async () => {}) {
-  let held!: () => void;
-  const holding = new Promise<void>((res) => (held = res));
+  let held!: (pid: number) => void;
+  const holding = new Promise<number>((res) => (held = res));
   let release!: () => void;
   const gate = new Promise<void>((res) => (release = res));
   const done = db.$transaction(async (tx) => {
+    const pid = await backendPid(tx);
     await lockMemoryConfigExclusive(tx, memoryId);
     await work(tx);
-    held();
+    held(pid);
     await gate;
   }, { timeout: 15_000 });
   return { holding, release, done };
@@ -358,9 +359,9 @@ describe('races: the removal is judged on the committed state', { timeout: 20_00
     const h = holdRulebook(async (tx) => {
       await tx.nodeRoleRule.update({ where: { id: open.id }, data: { writers: 'ADMIN' } });
     });
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = del(contrib, 't');
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     h.release();
     await h.done;
     expect(await pending).toBe(REFUSED);
@@ -370,9 +371,9 @@ describe('races: the removal is judged on the committed state', { timeout: 20_00
   it('an admin demoted while their delete is queued is refused: the audience is read after the lock', async () => {
     await node('t', { role: 'policy' });
     const h = holdRulebook();
-    await h.holding;
+    const holderPid = await h.holding;
     const pending = del(admin, 't');
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     await db.orgMember.update({
       where: { organizationId_userId: { organizationId: orgId, userId: admin.id } },
       data: { role: 'CONTRIBUTOR' },
@@ -385,18 +386,19 @@ describe('races: the removal is judged on the committed state', { timeout: 20_00
 
   it('a role change INTO an ADMIN role that commits while the delete waits on the row is seen', async () => {
     const t = await node('t', { role: 'misc' });
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
     const roleChange = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
       await tx.$executeRaw`UPDATE nodes SET role = 'policy' WHERE id = ${t.id}`;
-      held();
+      held(pid);
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = del(contrib, 't');
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await roleChange;
     expect(await pending).toBe(REFUSED);
@@ -406,14 +408,14 @@ describe('races: the removal is judged on the committed state', { timeout: 20_00
   it('a role change OUT of an ADMIN role that arrives after the delete holds the row waits, and the delete judges the role it locked', async () => {
     const t = await node('t', { role: 'policy' });
     const h = holdRulebook();
-    await h.holding;
+    const holderPid = await h.holding;
     // The delete locks the row, then waits on the rulebook lock held above.
     const pending = del(contrib, 't');
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     // A declassification by a direct row write now waits behind the delete's row lock.
     // A Prisma raw query is lazy: `.then` sends it now, without awaiting it.
     const declassify = db.$executeRaw`UPDATE nodes SET role = NULL WHERE id = ${t.id}`.then((n) => n);
-    await waitForLockWaiters(db, 2);
+    await waitForLockWaitersBlockedBy(db, holderPid, 2);
     h.release();
     await h.done;
     expect(await pending).toBe(REFUSED);
@@ -429,20 +431,21 @@ describe('races: the removal is judged on the committed state', { timeout: 20_00
       const t = await node('t', { role: 'open' });
       const policy = await db.nodeRoleRule.findFirstOrThrow({ where: { role: 'policy' } });
       await db.nodeRoleRule.update({ where: { id: policy.id }, data: { descriptionNodeId: t.id } });
-      let held!: () => void;
-      const holding = new Promise<void>((res) => (held = res));
+      let held!: (pid: number) => void;
+      const holding = new Promise<number>((res) => (held = res));
       let release!: () => void;
       const gate = new Promise<void>((res) => (release = res));
       const ruleWrite = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT 1 FROM node_role_rules WHERE id = ${policy.id} FOR UPDATE`;
-        held();
+        held(pid);
         await gate;
         await lockMemoryConfigExclusive(tx, memoryId);
         await tx.nodeRoleRule.update({ where: { id: policy.id }, data: { writers: 'ADMIN' } });
       }, { timeout: 15_000 });
-      await holding;
+      const holderPid = await holding;
       const pending = door === 'GraphQL' ? del(admin, 't', { hard: true }) : mcpDel(admin, 't', { hard: true });
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       release();
       await ruleWrite;
       const result = await pending;

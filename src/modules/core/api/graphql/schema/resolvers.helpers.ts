@@ -35,7 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { isForeignUserHolding, isHoldingCreatorPrincipal, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import {
@@ -50,7 +50,7 @@ import {
   validateNodeDataExtractionSpecs,
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
-import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
+import { assertUserRefOrEmailShape, resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
   UserNotFoundError,
@@ -647,8 +647,9 @@ export function memoryIdsHeldIndependently(ctx: ContextBase, onlyMemoryId?: stri
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
  * `canReadMemoryRecord` requires — omitting one can fail it open (#1104).
+ * `batch` (#8600) is a list's per-caller snapshot, as {@link filterReadableMemoryRecords} uses one; a point read passes none.
  */
-export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string): Promise<boolean> {
+export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string, batch?: MemoryRecordReadBatch): Promise<boolean> {
   const record = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: {
@@ -663,7 +664,7 @@ export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string
       deletedAt: true,
     },
   });
-  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record));
+  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record, batch));
 }
 
 /**
@@ -761,6 +762,13 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
+  /**
+   * #8600: the memories a list of NAMED memories asks about. The whole accessible set leaves out a PUBLIC memory the caller
+   * has no tie to, where a point read of that memory admits it; naming the list's ids here (getAccessibleMemoryIds'
+   * `publicTargetIds`) makes the batched answer for each of them the point read's answer. A list that names no memories
+   * (a search, a listing) leaves it unset and keeps the whole-set narrowing.
+   */
+  publicTargetIds?: readonly string[];
   personalAppKeyIds?: Promise<readonly string[]>;
   /**
    * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
@@ -893,7 +901,7 @@ export async function canReadMemoryRecord(
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
-    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
+    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx, undefined, batch.publicTargetIds ? { publicTargetIds: batch.publicTargetIds } : undefined))
     : getAccessibleMemoryIds(ctx, memory.id);
   const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
@@ -1305,7 +1313,7 @@ export async function requireMemoryManageAccess(
   // source and a push would publish it, a grant would serve it). Doors that do not call this gate (delete, the source-memory delete of a
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
-  if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  if (isUserHolding(memory) && !isHoldingCreatorPrincipal(ctx, memory)) throw authorizationDenied();
   // #6961: a run holds the conjunction of its App's authority and its user's (cor:agt:010:01, cor:acl:040:02), and an App
   // that installs an Agent does not make its managers the Agent's managers (cor:dmo:050:13). The App has no right to
   // manage the Agent, so its run has none on the memory that holds the Agent's instructions, whoever it acts for: the
@@ -1363,7 +1371,7 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 }
 
 /**
- * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
+ * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (any role) on this live
  * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
  * the membership together (the #2089 shape),
  * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
@@ -1371,30 +1379,19 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 export async function orgAppMemberRow(
   ctx: Context,
   app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
 ): Promise<boolean> {
-  return (await orgAppMemberRoleRow(ctx, app, role)) !== null;
-}
-
-/** #5965: {@link orgAppMemberRow}'s one statement, answering the member row's role (`null` = not a current member). */
-async function orgAppMemberRoleRow(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
-): Promise<string | null> {
-  if (app.ownerUserId !== null || app.deletedAt) return null;
-  if (ctx.impersonation || !ctx.userId) return null;
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
   const member = await ctx.db.appMember.findFirst({
     where: {
       appId: app.id,
       userId: ctx.userId,
-      ...(role ? { role } : {}),
       // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { role: true },
+    select: { appId: true },
   });
-  return member === null ? null : member.role;
+  return member !== null;
 }
 
 /**
@@ -1403,11 +1400,6 @@ async function orgAppMemberRoleRow(
  */
 export function isOrgAppMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
   return orgAppMemberRow(ctx, app);
-}
-
-/** #5965: the caller's role on this live organization's App (`null` = not a current member), in the one statement {@link isOrgAppMember} runs. */
-function orgAppMemberRole(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<string | null> {
-  return orgAppMemberRoleRow(ctx, app);
 }
 
 /**
@@ -1433,10 +1425,11 @@ export async function isUserOwnedAppMember(
  * never a role to reuse: it is keyed on the App OBJECT that read returned (see {@link recordAppAdmission}), and it dies with it.
  */
 export interface AppAdmission {
-  /** The arm that admitted: the platform role, the owning organization, or a member row of the App itself. */
+  /**
+   * The arm that admitted: the platform role, the owning organization, or a member row of the App itself. A `member`
+   * admission is of someone outside the organization, so no role on that row makes them a manager (cor:dmo:050:12).
+   */
   via: 'platform' | 'organization' | 'member';
-  /** Only for `member`: the admitting member row holds the App's owner role (a manager, cor:dmo:050:12). */
-  ownerRoleMember: boolean;
 }
 
 /**
@@ -1470,13 +1463,11 @@ async function holderAppRead(
   try {
     await requireOwnerOrOrgRole(ctx, app, 'READER');
     // #5965: admitted by the organization's own arm (the platform role, or a live member of the organization): never member-only.
-    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization', ownerRoleMember: false };
+    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization' };
   } catch (denied) {
     if (!isAuthorizationDenial(denied)) throw denied;
-    // #5965: the member arm's own statement also says whether the admitting row holds the owner role (no extra read).
-    const role = await orgAppMemberRole(ctx, app);
-    if (role === null) throw denied;
-    return { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE };
+    if (!(await isOrgAppMember(ctx, app))) throw denied;
+    return { via: 'member' };
   }
 }
 
@@ -1841,13 +1832,11 @@ async function accessibleMemoryIdsWithin(
     // 035-visibility-enum-cleanup rationale for `class IN (knowledge, group)`
     // (app/system reached via AppMember/the agent surface, not this node
     // query) now lives in that helper's header.
-    const orgPublicIds = await getOrgReadableMemoryIds(
-      ctx.db,
-      ctx.userId,
-      only,
-      ctx.impersonation?.orgId,
-      ctx.membershipReadsCache,
-    );
+    const orgPublicIds = await getOrgReadableMemoryIds(ctx.db, ctx.userId, {
+      onlyMemoryId: only,
+      restrictToOrgId: ctx.impersonation?.orgId,
+      memo: ctx.membershipReadsCache,
+    });
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
     // scope admits ONLY the org/public/subscription set computed above.
@@ -1865,7 +1854,7 @@ async function accessibleMemoryIdsWithin(
         OR: [
           { class: { in: ['personal', 'private'] as any }, userId: ctx.userId },
           // hadron-internal#88: a run principal carrying the creator's id does not read a holding by virtue of it.
-          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
+          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
           // spec 047: a user-owned memory is readable ONLY by its owner.
           //
           // NON-personal classes, for the reason MCP's `getMemoryAccess` states
@@ -2445,6 +2434,26 @@ export async function isMemoryMemberOwner(ctx: ContextBase, memoryId: string): P
 }
 
 /**
+ * Is the caller a member, in any role, of a live memory whose organization (if it has one) is live? The judgement of
+ * the caller on the memory for a surface that lets a member act on their own row: a memory that is missing, deleted or
+ * in a deleted organization, and a memory the caller is not a member of, all read false alike, so the refusal built from
+ * it is one answer (cor:api:140:02).
+ */
+export async function isLiveMemoryMember(ctx: ContextBase, memoryId: string): Promise<boolean> {
+  if (!ctx.userId) return false;
+  const memory = await ctx.db.memory.findUnique({
+    where: { id: memoryId },
+    select: { deletedAt: true, organization: { select: { deletedAt: true } } },
+  });
+  if (!memory || memory.deletedAt || memory.organization?.deletedAt) return false;
+  const member = await ctx.db.memoryMember.findUnique({
+    where: { memoryId_userId: { memoryId, userId: ctx.userId } },
+    select: { role: true },
+  });
+  return member !== null;
+}
+
+/**
  * #801 (QJP = B, hrn:node:hadronmemory.com:specs:cor:dmo:060:07): the organization-OWNER arm of the member-management
  * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
  * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
@@ -2569,6 +2578,19 @@ export async function resolveMemoryRefConcealed(
     if (e instanceof MemoryNotFoundError || e instanceof AmbiguousLegacyUrnError) throw forbidden();
     throw e;
   }
+}
+
+/**
+ * The refusals of the target reference of a member surface that depend on its text alone (blank, unstorable characters,
+ * not an id or a fully qualified URN), judged BEFORE the memory is looked up, so one malformed reference gets one answer
+ * whatever the memory is. An email has no URN shape to check, but its unstorable characters are refused too.
+ */
+export function assertMemberTargetRefShape(ref: string): void {
+  const chosen = ref?.trim();
+  if (!chosen) {
+    throw new GraphQLError('userRef is required.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  assertUserRefOrEmailShape(chosen);
 }
 
 /**

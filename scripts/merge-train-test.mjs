@@ -91,7 +91,8 @@ export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), 
  * databases. Its creation is a host step (the role, the base database, the empty template and the pg_hba lines are in
  * scripts/merge-train.md, "The test database role").
  */
-const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
+/** The batch's own default URL: the train's role and base database (merge-train8028.test.ts pins the literal once). */
+export const DEFAULT_TEST_DATABASE_URL = 'postgresql://hadron_train@localhost:5432/hadron_train_test';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
 /**
  * The query parameters a test database URL may carry (#8028). Any other one could change who the batch connects as, or

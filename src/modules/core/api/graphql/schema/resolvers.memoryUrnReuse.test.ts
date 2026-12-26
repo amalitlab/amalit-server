@@ -91,8 +91,9 @@ describe('URN reuse after a soft delete: personal/private memories (hadron-inter
       it(`${door}: a caller other than the owner gets the live-holder answer (tombstone class ${cls})`, async () => {
         const id = await tombstone(cls, aliceId);
         const r = await refusal(call(as(bobId, ['ADMIN'])));
-        expect(r.extensions?.code).toBe('CONFLICT');
-        expect(r.message).toBe(`A memory with URN "${orgUrn}:diary" already exists`);
+        // hadron-internal#71: the one refusal for a held address, which names no URN.
+        expect(r.extensions).toEqual({ code: 'MEMORY_NAME_UNAVAILABLE' });
+        expect(r.message).toBe('That name can\'t be used for a memory here. Choose another one.');
         expect(await survives(id)).toEqual({ memory: 1, nodes: 1 });
       });
     }

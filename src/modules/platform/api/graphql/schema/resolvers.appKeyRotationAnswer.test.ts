@@ -64,7 +64,7 @@ describe('the answer type', () => {
 
 describe('what the answer carries for each person who may rotate the key', () => {
   const rotates: Array<[Person, 'org' | 'user']> = [
-    ['orgAdmin', 'org'], ['orgReaderOwnerMember', 'org'], ['outsiderOwnerMember', 'org'], ['userAppOwner', 'user'], ['userAppOwnerMember', 'user'],
+    ['orgAdmin', 'org'], ['orgReaderOwnerMember', 'org'], ['userAppOwner', 'user'], ['userAppOwnerMember', 'user'],
   ];
   for (const [p, kind] of rotates) {
     it(`${p}: the key, and the App exactly as Query.app answers them`, async () => {
@@ -76,6 +76,15 @@ describe('what the answer carries for each person who may rotate the key', () =>
       expect(answer.data.regenerateAppKey.app).toEqual(direct.errors ? null : direct.data.app);
     });
   }
+
+  // hadron-internal#125: the owner role of an org App counts only for a live member of that organization.
+  it('outsiderOwnerMember: an owner-role row of a person who is not in the organization does not rotate the key', async () => {
+    const before = await db.appKey.count({ where: { appId: orgApp.id, revokedAt: null } as never });
+    const answer = await ask(`mutation { regenerateAppKey(appRef: "${orgApp.id}") { rawKey app { id urn name } } }`, ctxOf('outsiderOwnerMember'));
+    expect(answer.errors).toBeDefined();
+    expect(answer.data?.regenerateAppKey ?? null).toBeNull();
+    expect(await db.appKey.count({ where: { appId: orgApp.id, revokedAt: null } as never })).toBe(before);
+  });
 });
 
 describe('an App handed along by some other authority is the App its own read answers', () => {
