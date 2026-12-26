@@ -478,7 +478,7 @@ describe('resolution (item 3, 4, 5)', () => {
   it('every task operation takes the handle', everyOperationTakesTheHandle);
 
   it('#6138: the same operations answer while another transaction holds the horizon open (the cause of the flake)', async () => {
-    // The horizon (xmin) is instance-wide: a transaction ANY test file holds open, in any database of the cluster, keeps the
+    // The horizon was instance-wide then (#8569 made it this database's): a transaction ANY test file held open, in any database of the cluster, kept the
     // forward events read from serving a row committed after it began. Before the fix this test read the forward feed, so it
     // waited up to 20 s for such a transaction and failed with "team event horizon: an older transaction stayed open".
     const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });

@@ -182,6 +182,7 @@ import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { emitTaskWarnings, readAssigneeFacts, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import type { GraphQLResolveInfo } from 'graphql';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { thisDatabaseEventHorizon } from '../../../../../shared/integrations/db/eventHorizon.js';
 
 // ── Limits ────────────────────────────────────────────────────────────────
 
@@ -3826,9 +3827,11 @@ export const agentTaskQueries = {
    * Commit-safe order (Glen's blind P2 on #4089): `created_at` is stamped when a row is written, not when it commits, so
    * paging by it lets a reader pass a change whose transaction is still open, and never see it. The order is
    * `(tx_id, created_at, id)`, where `tx_id` is the writing transaction's id (set by the database), and only changes
-   * whose transaction id is below this read's snapshot xmin are served: every transaction that could still add a row
-   * has an id at or above xmin, so nothing can later appear behind a served cursor. A change is served once its
-   * transaction and every older one have ended (xmin is cluster-wide); it may lag, it is never skipped. Rows from
+   * whose transaction id is below this read's horizon are served (`thisDatabaseEventHorizon`, #8569: the snapshot's
+   * oldest transaction that could still write this database): every transaction that could still add a row has an id
+   * at or above it, so nothing can later appear behind a served cursor. A change is served once its transaction and
+   * every older one of this database have ended; a transaction proven to be in another database no longer holds it
+   * (#8569), anything unknown still does. It may lag, it is never skipped. Rows from
    * before the column hold '0' and keep their (created_at, id) order. `tx_id` is never null: nothing writes it, and the
    * column default fills every insert.
    *
@@ -3877,7 +3880,7 @@ export const agentTaskQueries = {
           ) r ON true
           WHERE e.app_id = ${app.id}
             AND e.type IN (${Prisma.join(types)})
-            AND e.tx_id < pg_snapshot_xmin(pg_current_snapshot())
+            AND e.tx_id < ${thisDatabaseEventHorizon()}
             ${args.after != null ? Prisma.sql`AND (e.tx_id, e.created_at, e.id) > (SELECT tx_id, created_at, id FROM agent_team_events WHERE id = ${args.after})` : Prisma.empty}
         ) x
         WHERE x."externalId" IS NOT NULL
@@ -3987,7 +3990,7 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
                CASE WHEN min(created_at) IS NULL THEN NULL
                     ELSE round(extract(epoch FROM ((clock_timestamp() AT TIME ZONE 'UTC') - min(created_at))) * 1000)::int END AS "oldestAgeMs"
         FROM agent_team_events
-        WHERE app_id = ${appId} AND tx_id >= pg_snapshot_xmin(pg_current_snapshot())`,
+        WHERE app_id = ${appId} AND tx_id >= ${thisDatabaseEventHorizon()}`,
       // Baylor F2: bounded — the probe's promise settles at 5 s even if its statement never returns (the
       // pool connection heals when the statement eventually does; the bookkeeping does not wait for it).
       new Promise<never>((_, reject) => {
@@ -4112,7 +4115,7 @@ export async function readTeamEvents(c: ContextBase, app: { id: string }, args: 
   // #3934: an alarm is in effect only while unacknowledged and without a stored escalation end.
   const inEffect: Prisma.AgentTeamEventWhereInput = args.alarmsInEffect ? { escalationEnd: { is: null } } : {};
   // #4098: every oldest-first page, including the first, advances in the same commit-safe key as #4089.
-  // tx_id below snapshot xmin is sealed: no transaction can later add a row behind a served cursor. A later
+  // tx_id below the horizon (thisDatabaseEventHorizon, #8569) is sealed: no transaction can later add a row behind a served cursor. A later
   // transaction with a backdated caller stamp still sorts later by tx_id. Within a sealed transaction, every
   // event is already visible, so (created_at,id) safely breaks ties. Historic tx_id=0 rows retain their old order.
   // The forward statement applies every filter and projects the row in ONE snapshot, including the mutable alarm
@@ -4131,7 +4134,7 @@ export async function readTeamEvents(c: ContextBase, app: { id: string }, args: 
       e.acknowledged_at AS "acknowledgedAt", e.payload, e.created_at AS "createdAt", e.episode_start AS "episodeStart"
     FROM agent_team_events e
     WHERE e.app_id = ${app.id}
-      AND e.tx_id < pg_snapshot_xmin(pg_current_snapshot())
+      AND e.tx_id < ${thisDatabaseEventHorizon()}
       ${afterKey ? Prisma.sql`AND (e.tx_id,e.created_at,e.id) > (${afterKey.txId}::xid8, ${afterKey.createdAt}::timestamp, ${afterKey.id})` : Prisma.empty}
       ${since ? Prisma.sql`AND e.created_at > ${since.toISOString()}::timestamp` : Prisma.empty}
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}

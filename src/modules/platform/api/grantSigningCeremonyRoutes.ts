@@ -34,6 +34,7 @@ import {
 } from '../lib/signing/grantCeremony.js';
 import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
 import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { bindRequestId } from '../../../shared/lib/requestContext.js';
 
 const PATH = GRANT_SIGNING_CEREMONY_PATH;
 const COOKIE = 'amalit_grant_signing';
@@ -210,7 +211,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     res.set(PAGE_HEADERS).type('html').status(200).send(SHELL);
   });
 
-  app.post(`${PATH}/:id/proof/challenge`, limiter, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/proof/challenge`, limiter, bindRequestId, async (req: Request, res: Response) => {
     try {
       const requestId = requestIdOf(req.params.id);
       if (!originAllowed(req) || !requestId) return void refuse(res);
@@ -222,7 +223,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     } catch (e) { refuseAndLog(res, 'proof/challenge', e); }
   });
 
-  app.post(`${PATH}/:id/proof`, limiter, perRequest, body, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/proof`, limiter, perRequest, body, bindRequestId, async (req: Request, res: Response) => {
     try {
       const parsed = parseAssertion(req);
       if (!parsed) return void refuse(res);
@@ -233,7 +234,7 @@ export function mountGrantSigningCeremonyRoutes(app: Express, env: NodeJS.Proces
     } catch (e) { refuseAndLog(res, 'proof', e); }
   });
 
-  app.post(`${PATH}/:id/challenge`, limiter, perRequest, async (req: Request, res: Response) => {
+  app.post(`${PATH}/:id/challenge`, limiter, perRequest, bindRequestId, async (req: Request, res: Response) => {
     try {
       const requestId = requestIdOf(req.params.id);
       const nonce = cookieValue(req);
@@ -297,6 +298,10 @@ export function ceremonyFailureClass(e: unknown): string | null {
  * The catch of the three logging routes: one warning line through the server logger (fixed route name and class, see
  * ceremonyFailureClass), then the uniform 403. #8406 item 2: writing the line is wrapped, so a logger that throws never
  * changes the answer; the 403 is sent exactly as before. The response itself is never logged.
+ *
+ * #8627: these three routes mount `bindRequestId`, so the logger puts the server-minted `requestId` (the response's
+ * `X-Request-Id`) on the line. It is the last middleware before the handler, after the body parser (the pattern
+ * `requestContext.ts` gives: a parser resumes on stream events, which can drop the async context).
  */
 function refuseAndLog(res: Response, route: LoggingRoute, e: unknown): void {
   try {

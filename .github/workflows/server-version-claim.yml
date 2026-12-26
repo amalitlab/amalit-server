@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   server-version-claim:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

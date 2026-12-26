@@ -70,6 +70,8 @@ describe('the root text counts as loaded text', () => {
     expect(await readUnder('v', { maxLoadedBytes: 53 })).toEqual({ content: null, limit: 'loaded' });
   });
 
+  // Passes on main by design (#8680); a mutant shows it red: the loaded charge in ResolutionBudget.chargeLoaded
+  // counting text.length instead of utf8Bytes(text), or spliceIncludes charging the root by its character count.
   it('the root is charged in UTF-8 bytes, not characters: a multibyte root at the loaded boundary', async () => {
     const root = '{{#no}}' + 'é€😀'.repeat(5) + '{{/no}}'; // 34 UTF-16 units, 59 bytes (2 + 3 + 4 per repeat)
     expect(root.length).toBe(34);
@@ -94,12 +96,16 @@ describe('the root text counts as loaded text', () => {
     expect((refused as ContentResolutionLimitError).limit).toBe('loaded');
   });
 
+  // Passes on main by design (#8680); a mutant shows it red: the render in compileTemplate charging the root
+  // again (budget.chargeLoaded(content) before renderBudgeted).
   it('compileTemplate charges the root once across the splice and the render, not again in the render', async () => {
     const root = 'a{{#no}}' + 'x'.repeat(40) + '{{/no}}b'; // 56 bytes; charged twice it would need 112
     const budget = new ResolutionBudget({ maxLoadedBytes: utf8Bytes(root) });
     expect(await compileTemplate(root, {}, memoryId, db, {}, undefined, { budget })).toBe('ab');
   });
 
+  // Passes on main by design (#8680); a mutant shows it red: spliceIncludes declared without async, so its root
+  // charge throws synchronously.
   it('spliceIncludes refuses by rejecting its promise, never by throwing synchronously', async () => {
     const root = '{{> t}}';
     let pending: Promise<string> | undefined;
