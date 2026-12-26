@@ -18,6 +18,7 @@ on:
       - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
   merge_group:
@@ -29,6 +30,7 @@ on:
       - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
 
@@ -38,14 +40,14 @@ concurrency:
 
 jobs:
   smoke-test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_smoke
     services:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # #4487: PG17 like prod (the pg16 floor lane is test.yml's shard 1).
-        image: pgvector/pgvector:pg17
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_smoke
@@ -60,6 +62,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # need history so we can checkout origin/main
+      # hadron-internal#264: on a private copy of this repository the job runs on the team2-private runner, which has no
+      # Docker, so the service above gets an empty image and does not start; this step gives the job the runner's own
+      # Postgres 17 under the same credentials instead. Skipped on this public repository.
+      - name: Use the runner's Postgres (private repository only)
+        if: github.event.repository.private
+        run: bash scripts/ci/local-postgres.sh hadron_smoke
 
       # No `version:` — read from package.json `packageManager` field.
       - uses: pnpm/action-setup@v4
@@ -126,7 +134,7 @@ jobs:
   # `postgres` (its default privileges attach to the runner), so `postgres` is used only to create roles and
   # databases; everything else runs as the migrator.
   serve-role-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     env:
       ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
       # The migrator: owns every relation. DATABASE_URL is what baseline/migrate/prisma read.
@@ -138,7 +146,7 @@ jobs:
       SERVE_ROLE: hadron_app
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -152,6 +160,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # hadron-internal#264: on a private copy of this repository the job runs on the team2-private runner, which has no
+      # Docker, so the service above gets an empty image and does not start; this step gives the job the runner's own
+      # Postgres 17 under the same credentials instead. Skipped on this public repository.
+      - name: Use the runner's Postgres (private repository only)
+        if: github.event.repository.private
+        run: bash scripts/ci/local-postgres.sh postgres
 
       - uses: pnpm/action-setup@v4
 
