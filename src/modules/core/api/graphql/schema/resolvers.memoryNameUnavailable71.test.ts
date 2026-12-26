@@ -263,6 +263,12 @@ describe('hadron-internal#254 (QAEO = A): a deleted org-owned holder the caller 
     createMemory: async (slug: string) => M.createMemory({}, { orgRef: orgId, name: 'Diary', slug, memoryClass: 'personal' }, as(carolId)),
     cloneMemory: async (slug: string) => M.cloneMemory({}, { ref: (await mine()).id, targetUrn: target(slug) }, as(carolId)),
     updateMemory: async (slug: string) => M.updateMemory({}, { ref: (await mine()).id, urn: slug }, as(carolId)),
+    // Her own personal source: the personal/private arm takes a non-reader membership, not memory.create.
+    extractParentNodeToMemory: async (slug: string) => {
+      const own = await mine();
+      const parent = await db.node.create({ data: { id: generateId(), memoryId: own.id, loc: 'sec', name: 'Sec', content: 'x' } });
+      return M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: target(slug) }, as(carolId));
+    },
   } as const;
 
   for (const [door, attempt] of Object.entries(carolDoors)) {
