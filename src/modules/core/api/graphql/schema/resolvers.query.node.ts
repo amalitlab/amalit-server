@@ -2695,20 +2695,17 @@ export const nodeQueries = {
     nodeRevisions: async (_: unknown, { nodeRef, limit }: { nodeRef: string; limit?: number }, ctx: Context) => {
       const scope = await nodeRevisionsScope(ctx, nodeRef);
       if (!scope) return [];
-      const { nodeId, memoryId, canRead } = scope;
+      const { nodeId, memoryId, accessible } = scope;
+      // #8616: the per-snapshot memory gate is in the `where`, before `take`, with the same accessible set `nodeRevisionsPage` tests, so a
+      // snapshot captured while the node lived in a memory the caller cannot read never takes a place in the cut: the call returns
+      // `limit` readable snapshots when that many exist. Legacy rows (memoryId NULL) fall back to the node's current memory, already
+      // authorized by the scope. The order ends in `id`, so the cut inside equal timestamps is the same on every call.
       const revisions = await ctx.db.nodeRevision.findMany({
-        where: { nodeId },
-        orderBy: { createdAt: 'desc' },
+        where: { nodeId, OR: [{ memoryId: { in: accessible } }, { memoryId: null }] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: clampListTake(limit), // #8601: at most LIST_PAGE_MAX; the page answer is nodeRevisionsPage
       });
-      // Drop snapshots captured while the node lived in a memory the caller
-      // can't read. Legacy rows (memoryId NULL) fall back to the node's current
-      // memory, already authorized above. (Filter after take: a >limit-revision
-      // node spanning inaccessible memories may under-return near the limit —
-      // safe, never over-returns.)
-      return decryptReadableRevisions(
-        ctx.db, revisions.filter((v) => canRead(v.memoryId ?? memoryId)), memoryId,
-      );
+      return decryptReadableRevisions(ctx.db, revisions, memoryId);
     },
 
     /**
