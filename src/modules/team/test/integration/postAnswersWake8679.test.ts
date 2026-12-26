@@ -150,15 +150,17 @@ describe('#8679 the record: channel_read_states.last_responded_at', () => {
     await postTeam(session.id);
     const [first] = await rows();
     expect(first.last_responded_at).toBeInstanceOf(Date);
-    // `now()` is one value per statement, so back-date the first stamp to a known past instant instead of sleeping.
-    await db.$executeRaw`UPDATE channel_read_states SET last_responded_at = ${at(-30)} WHERE worker_id = ${worker.id}`;
+    // `now()` is one value per statement, so back-date the first stamp instead of sleeping. Written in SQL on the column's own clock
+    // (`now() AT TIME ZONE 'UTC'`, as `stampChannelResponse` writes it): a Date parameter into this timestamp-without-tz column is
+    // converted by the session's time zone, which made the train host (not UTC) read back an hour off (#8753, train 310).
+    await db.$executeRaw`UPDATE channel_read_states SET last_responded_at = (now() AT TIME ZONE 'UTC') - interval '30 minutes' WHERE worker_id = ${worker.id}`;
     const [backdated] = await rows();
-    expect(backdated.last_responded_at).toEqual(at(-30));
+    expect((backdated.last_responded_at as Date).getTime()).toBeLessThan((first.last_responded_at as Date).getTime());
     await postTeam(session.id);
     const all = await rows();
     expect(all).toHaveLength(1);
     const [second] = all;
-    expect((second.last_responded_at as Date).getTime()).toBeGreaterThan(at(-30).getTime());
+    expect((second.last_responded_at as Date).getTime()).toBeGreaterThan((backdated.last_responded_at as Date).getTime());
     expect((second.last_responded_at as Date).getTime()).toBeGreaterThanOrEqual((first.last_responded_at as Date).getTime());
     expect({ ...second, last_responded_at: null }).toEqual({ ...backdated, last_responded_at: null });
   });
