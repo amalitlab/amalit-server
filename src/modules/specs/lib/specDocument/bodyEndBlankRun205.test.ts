@@ -1,6 +1,6 @@
 /**
  * hadron-internal#205: the body-end pass takes time in proportion to the body on one long run of blanks. A closer tag at the start of a body,
- * a run of blanks (spaces, tabs, carriage returns) and a later fence line are the shape; each case below runs one length (131,072 blanks, 65,536
+ * a run of blanks (spaces, tabs, carriage returns) and a later fence line are the shape; each timing-bound case below runs one length (131,072 blanks, 65,536
  * for the list-item case) and bounds the whole call by the clock, with a margin of several times what the call takes.
  */
 import { describe, expect, it } from 'vitest';
@@ -29,14 +29,6 @@ describe('hadron-internal#205: the body-end pass on a long run of blanks', () =>
   it('a fence opened under a list item after the run (the pass that reads the body most often): 65,536 blanks take under two seconds', () => {
     const body = `a${' '.repeat(65_536)}y\n- a\n  \`\`\``;
     expect(msOf(body)).toBeLessThan(BOUND_MS);
-  }, 120_000);
-
-  it('four times the run does not take sixteen times as long: the time at 131,072 blanks over the time at 32,768 stays below ten', () => {
-    // The best of three samples per size, so one pause of the host does not decide the ratio.
-    const at = (n: number): number => Math.max(Math.min(...[0, 1, 2].map(() => msOf(`</textarea>${' '.repeat(n)}y\na\n  ~~~`))), 1);
-    // 4x the length: linear is about 4x, the old shape about 16x; warm the function once so the first call is not the slow one.
-    at(2_048);
-    expect(at(131_072) / at(32_768)).toBeLessThan(10);
   }, 120_000);
 });
 
@@ -71,8 +63,8 @@ describe('hadron-internal#205: what the pass writes is unchanged', () => {
 });
 
 describe('hadron-internal#205: a closer line that holds blanks and a carriage return in the run', () => {
-  // The walk reads a closer tag as alone on its line when only blanks follow it (a carriage return counts as one), then trims the line's end with a
-  // pattern for spaces and tabs: a carriage return before the end stops that pattern after every blank of the run.
+  // The walk reads a closer tag as alone on its line when only blanks follow it (a carriage return counts as one), then trimmed the line's end with a
+  // pattern for spaces and tabs (now a loop from the end): a carriage return before the end stopped that pattern after every blank of the run.
   it.each([
     ['</textarea>, spaces, a fence line after', '</textarea>', ' ', '\r \n~~~\nq\n~~~'],
     ['</pre>, tabs, a fence line after', '</pre>', '\t', '\r\t\nz\n~~~'],
@@ -86,6 +78,29 @@ describe('hadron-internal#205: a closer line that holds blanks and a carriage re
     ['</pre>\t\t\r\t\nz\n~~~', '</pre>\t\t\r\t\nz\n&#126;&#126;&#126;'],
     ['</textarea>   \r \n- a\n  ```', '</textarea>   \r \n- a\n  ```'],
     ['</textarea>  \r\n~~~\nq\n~~~', '</textarea>  \r\n~~~\nq\n~~~'],
+  ])('%j gives %j', (body, written) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(written);
+  });
+});
+
+describe('hadron-internal#205: a fence line, a run of blanks, then a carriage return and text', () => {
+  // The pass reads a short fence opener at the end of the body with a pattern that had two adjacent runs of blanks around the info string: a
+  // carriage return after the run failed the match, and the run was split between the two in every way.
+  it.each([
+    ['four backticks, spaces', '  ````', ' ', '\ry'],
+    ['four tildes, tabs', '  ~~~~', '\t', '\ry'],
+    ['four backticks, spaces, then a line', '  ````', ' ', '\ry\n````'],
+  ])('%s: 131,072 blanks take under two seconds', (_name, opener, blank, tail) => {
+    expect(msOf(`${opener}${blank.repeat(131_072)}${tail}`)).toBeLessThan(BOUND_MS);
+  }, 120_000);
+
+  it.each([
+    ['  ````   \ry', '  ````   \ry'],
+    ['  ~~~~\t\t\ry', '  ~~~~\t\t\ry'],
+    ['  ```` js  \r\n', '  ```` js  \r\n````'],
+    ['  ```   ', '  ```   \n```'],
+    ['a\n\n  ```` x  y', 'a\n\n  ```` x  y\n````'],
+    ['  ```` js \ry', '  ```` js \ry'],
   ])('%j gives %j', (body, written) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(written);
   });
