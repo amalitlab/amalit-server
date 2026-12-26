@@ -290,6 +290,7 @@
     "TickerPage": "envelope",
     "NodePage": "envelope",
     "NodeRevisionPage": "envelope",
+    "NodeEdgeRemovalPage": "envelope",
     "SessionPage": "envelope",
     "UsageEventPage": "envelope",
     "ExchangeConnectionPage": "envelope",
@@ -1837,6 +1838,12 @@
       "audience": "callers who can read the node's memory (nodeRevisionsScope); a revision whose own memoryId is unreadable is dropped",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
       "target": "NodeRevision"
+    },
+    "NodeEdgeRemovalPage.items": {
+      "class": "parent-implies-child",
+      "audience": "callers who can read the node's memory (nodeRevisionsScope); an entry recorded in an unreadable memory is dropped, and the deleted target's loc and the edge's loc are null where the target's memory is unreadable (maskEdgeRemovals)",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeRevisionsScope",
+      "target": "NodeEdgeRemoval"
     },
     "NodeRoleRule.sourceTemplate": {
       "class": "open",
