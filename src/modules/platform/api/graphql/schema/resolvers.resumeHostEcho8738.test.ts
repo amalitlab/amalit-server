@@ -111,6 +111,14 @@ describe('the refusal echoes the stored host without control characters (#8738)'
     expect(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(e.message)).toBe(false);
   });
 
+  it('only the exact shown form or the exact stored form names the driver: a prefix, a suffix or a longer text does not', async () => {
+    await start(holder, ada, { host: RAW });
+    for (const expectedDrivenFrom of ['a b', SHOWN.slice(0, -1), `${SHOWN}x`, `x${SHOWN}`, 'a']) {
+      const e = await refusal(resume(ctx(holder), { host: 'host-b', force: true, expectedDrivenFrom }));
+      expect(e.extensions, expectedDrivenFrom).toMatchObject({ code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: SHOWN });
+    }
+  });
+
   it('a host of only control characters shows as a marker, never as nothing, and the marker can be sent back', async () => {
     const s = await start(holder, ada, { host: '\u001b\u0007' });
     const e = await refusal(resume(ctx(holder), { host: 'host-b' }));
