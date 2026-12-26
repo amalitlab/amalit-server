@@ -1681,7 +1681,10 @@ async function readChannelRoot(
     // #8802: a mentions read on a plain channel with no other filter counts and selects in SQL: one count, one page of ids.
     // The predicate is `mentionReachSql` (the SQL twin of `reachesWorker`) plus the worker's own-post exclusion, or, for a
     // user ref, its handle among the stored mentions.
-    const sqlCountable = mentionsRef != null && !memEncInfo.isEncrypted && envelopeFilters.length === 0;
+    // The no-`total` read keeps its bounded batch scan (below): it is one query for the common request, which the database
+    // operations baseline (#7101) counts, and it already loads at most a batch.
+    const countsAll = opts.countAll !== false || take === 0;
+    const sqlCountable = countsAll && mentionsRef != null && !memEncInfo.isEncrypted && envelopeFilters.length === 0;
     if (sqlCountable) {
       const own = workerId !== null ? Prisma.sql`ARRAY[${workerId}]::text[]` : null;
       const reach = workerId !== null
@@ -1696,19 +1699,10 @@ async function readChannelRoot(
       const order = backward ? Prisma.sql`n.seq DESC, n.created_at DESC, n.loc DESC` : Prisma.sql`n.seq ASC, n.created_at ASC, n.loc ASC`;
       const selectIds = async (limit: number, off: number): Promise<string[]> => limit <= 0 ? [] : (await ctx.db.$queryRaw<{ id: string }[]>(
         Prisma.sql`SELECT n.id FROM nodes n WHERE ${inRange} ORDER BY ${order} LIMIT ${limit} OFFSET ${off}`)).map((r) => r.id);
-      let pageIds: string[];
-      if (opts.countAll !== false || take === 0) {
-        total = Number((await ctx.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM nodes n WHERE ${inRange}`))[0]!.n);
-        pageIds = await selectIds(take, backward ? 0 : skip);
-      } else {
-        // #2980: nobody shows `total`: read only as far as the page needs; a forward page reads one match past itself.
-        const want = backward ? take : skip + take + 1;
-        const found = await selectIds(want, 0);
-        total = found.length;
-        pageIds = backward ? found.slice(0, take) : found.slice(skip, skip + take);
-      }
+      total = Number((await ctx.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM nodes n WHERE ${inRange}`))[0]!.n);
+      const pageIds = await selectIds(take, backward ? 0 : skip);
       pageRows = pageIds.length === 0 ? [] : await ctx.db.node.findMany({ where: { AND: [where, { id: { in: pageIds } }] }, orderBy, select });
-    } else if (opts.countAll !== false || take === 0) {
+    } else if (countsAll) {
       // An exact `total` needs every match in the range (and `limit: 0` is a pure count). #8802: walked ascending in keyset
       // batches, never the whole range at once; only the page's rows are kept. The direction is applied to the result.
       const keep: MessageRow[] = [];
