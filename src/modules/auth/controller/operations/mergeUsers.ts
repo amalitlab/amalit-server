@@ -210,7 +210,7 @@ function isUniqueViolation(e: unknown): boolean {
  * transaction the victim. The re-run judges the starter's standing, the proof and the rows again from the start, so it can
  * only reach a refusal or a merge the lock allows; the retry budget (MERGE_RETRIES) bounds it.
  */
-function isSerializationAbort(e: unknown): boolean {
+function isRetryableAbort(e: unknown): boolean {
   // The shared predicate judges both forms of 40P01: raw (P2010) and a typed query's PrismaClientUnknownRequestError (#5798).
   if (isDeadlock(e)) return true;
   if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
@@ -415,7 +415,7 @@ export async function mergeUsers(
   if (sourceUserId === targetUserId) {
     throw new Error('mergeUsers: source and target must be different users');
   }
-  let aborted = false;
+  let hadRetryableAbort = false;
   for (let attempt = 1; ; attempt++) {
     try {
       const limitChanges: OwnerLimitChange[] = [];
@@ -423,16 +423,16 @@ export async function mergeUsers(
       logOwnerLimitChanges(actorUserId ?? null, limitChanges);
       return merged;
     } catch (e) {
-      const serialization = isSerializationAbort(e);
-      aborted ||= serialization;
-      if ((e instanceof MergeRaceError || e instanceof AuthoritySnapshotStale || serialization) && attempt <= MERGE_RETRIES) {
+      const retryable = isRetryableAbort(e);
+      hadRetryableAbort ||= retryable;
+      if ((e instanceof MergeRaceError || e instanceof AuthoritySnapshotStale || retryable) && attempt <= MERGE_RETRIES) {
         await waitForSerializationRetry(attempt);
         continue;
       }
       // #1770 (cor:api:010:02): after losing a race, if the winner was a merge
       // of this very proof, say so with a typed refusal; never surface the raw
       // 40001 or the tombstoned source the re-run meets.
-      if (aborted && consentProof && await mergeConsentAlreadyApplied(db, consentProof, sourceUserId, targetUserId, actorUserId))
+      if (hadRetryableAbort && consentProof && await mergeConsentAlreadyApplied(db, consentProof, sourceUserId, targetUserId, actorUserId))
         throw new GraphQLError('This merge was already applied by a concurrent request.',
           { extensions: { code: 'MERGE_ALREADY_APPLIED' } });
       throw e;
