@@ -290,7 +290,8 @@ export function safeNodeUrnV2Result(memBareUrn: string, loc: string): SafeUrnEmi
 }
 
 /**
- * Read-path node-URN emission that CANNOT throw. Byte-identical to
+ * Read-path node-URN emission that does not throw for any stored value (only the request's URN-text budget refusal,
+ * {@link UrnTextBudgetError}, passes through). Byte-identical to
  * {@link emitNodeUrnV2} for well-formed data; on a stored form the strict
  * emitter rejects it logs the offending row and returns the best-effort flat
  * join instead.
@@ -314,7 +315,7 @@ export function safeNodeUrnV2(memBareUrn: string, loc: string): string {
   return safeEmit('node', memBareUrn, loc).urn;
 }
 
-/** Read-path edge-URN emission that cannot throw. See {@link safeNodeUrnV2}. */
+/** Read-path edge-URN emission; throws only what {@link safeNodeUrnV2} does. */
 export function safeEdgeUrnV2(memBareUrn: string, loc: string): string {
   return safeEmit('edge', memBareUrn, loc).urn;
 }

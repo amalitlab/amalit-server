@@ -65,7 +65,7 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
     families: coreNeeds.use('ownedNodeFamilies'), rules: coreNeeds.use('memoryAccessRules'),
     acts: coreNeeds.use('appRowActs'), actsProvider: coreNeeds.providers().appRowActs[0]!,
     gitFields: coreNeeds.use('memoryGitFields'), gitFieldsProvider: coreNeeds.providers().memoryGitFields[0]!,
-    agentListsTask: coreNeeds.use('agentListsTask'),
+    agentListsTask: coreNeeds.use('agentListsTask'), softDeleted: coreNeeds.use('afterMemorySoftDeleted'),
     clientErrors: coreNeeds.use('clientErrorMappings'), clientErrorsProvider: coreNeeds.providers().clientErrorMappings[0]!,
     toolRefusal: coreNeeds.use('toolRefusal'), toolRefusalProvider: coreNeeds.providers().toolRefusal[0]!,
   };
@@ -77,6 +77,7 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
   coreNeeds.provide('appRowActs', others.actsProvider, others.acts);
   coreNeeds.provide('memoryGitFields', others.gitFieldsProvider, others.gitFields);
   coreNeeds.provide('agentListsTask', 'platform', others.agentListsTask);
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', others.softDeleted);
   coreNeeds.provide('clientErrorMappings', others.clientErrorsProvider, others.clientErrors);
   coreNeeds.provide('toolRefusal', others.toolRefusalProvider, others.toolRefusal);
   for (const [slot, fn] of Object.entries(fill)) coreNeeds.provide(slot as never, 'filler', fn as never);

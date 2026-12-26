@@ -263,6 +263,15 @@ export const coreTypeDefs = `#graphql
     where: NodeWhereInput
     "#1591 — only nodes in this approval state (read from the stored revision; a node changed outside a revisioned writer is reconciled on its next read)."
     approvalState: NodeApprovalState
+    """
+    #8504 (hrn:node:hadronmemory.com:specs:cor:dmo:090:01) — appNodes and appNodesPage only. true leaves out the chat root of every live Channel that
+    channels(filter: {appRef}) lists to this caller for the same App, through that query's predicate, so a root is in
+    exactly one of the two lists and nothing is shown about a Channel the caller cannot list. It ANDs with the other
+    filters inside the App's scope and applies before total and paging. A deleted Channel's root is not left out
+    (includeDeleted). false, null and omitted read as without it. findNodes has no App and refuses true with
+    BAD_USER_INPUT naming the field.
+    """
+    excludeChannelRoots: Boolean
   }
 
   "Per-hit vector-retrieval lineage (cor:api:090:04), present when a hit came from the vector index."

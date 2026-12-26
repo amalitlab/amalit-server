@@ -46,6 +46,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { passkeyRpId, signingCeremonyOrigins, SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
 import { effectiveRequestState } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal } from './grantRequests.js';
+import { personTakesPartInApp } from '../grants/personHolder.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import * as grantLocks from './grantActivationLocks.js';
 import { CeremonyRefused } from '../../../auth/lib/signing/signingCeremony.js';
@@ -133,12 +134,27 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
 }
 
 /**
+ * hadron-internal#248 (cor:acl:140:05): a `secret.reveal` grant held by a person who does not take part in the grant's App.
+ * Judged by the one predicate `issueSecretReadClient` uses, at the same four signing doors as {@link workerAskedForPerson}; a pending row
+ * is judged again here and nothing about it is changed. A signed row is not read here.
+ */
+export async function personHolderOutsideApp(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
+  return g.action === 'secret.reveal' && g.user_id !== null && !(await personTakesPartInApp(tx, g.user_id, g.app_id));
+}
+
+/** A grant no one may sign: a worker session asked for it for a person (#121), or its person holder does not take part in the App (#248). A manager clears it with revokeGrant. */
+export async function grantNotSignable(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
+  return workerAskedForPerson(g) || (await personHolderOutsideApp(tx, g));
+}
+
+/**
  * hadron-internal#247: the one sentence a signing view carries when the viewer, who may issue the grant, cannot sign it, and the way out
  * (cor:acl:140:05: `revokeGrant` ends a grant at once, for whoever manages the App; a decline needs the signing ceremony, which is
  * minted only for a grant that can be signed). It names no node, holder or term, so it adds nothing to what the view already shows.
  */
 export const UNSIGNABLE_REASON = {
   WORKER_ASKED: 'A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
+  HOLDER_NOT_IN_APP: 'The person this grant is held by no longer takes part in the App, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
   UNREADABLE: 'You cannot sign this grant: you cannot read everything it refers to, or its text cannot be written from its values; someone who can may sign it, or someone who manages the App can clear it with revokeGrant.',
 } as const;
 
@@ -160,9 +176,14 @@ export const ENDED_REASON: Record<EndedState, string> = {
 /** The answer for a request that ended: its state and the sentence that goes with it. */
 export const endedAnswer = (state: string) => ({ outcome: 'ended' as const, state, unsignableReason: ENDED_REASON[state as EndedState] ?? null });
 
-/** The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. */
-export function unsignableReasonOf(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>, summary: string | null): string | null {
+
+/**
+ * The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. `holderOutsideApp` is the
+ * answer of {@link personHolderOutsideApp} (hadron-internal#248), read by the caller, which has the transaction.
+ */
+export function unsignableReasonOf(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>, summary: string | null, holderOutsideApp = false): string | null {
   if (workerAskedForPerson(g)) return UNSIGNABLE_REASON.WORKER_ASKED;
+  if (holderOutsideApp) return UNSIGNABLE_REASON.HOLDER_NOT_IN_APP;
   return summary === null ? UNSIGNABLE_REASON.UNREADABLE : null;
 }
 
@@ -438,7 +459,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
       expiresAt: g.expires_at?.toISOString() ?? null,
       maxUses: g.max_uses,
       requestExpiresAt: row.expiresAt.toISOString(),
-      unsignableReason: unsignableReasonOf(g, summary),
+      unsignableReason: unsignableReasonOf(g, summary, await personHolderOutsideApp(tx, g)),
     };
     // As node signing: the signing ceremony is bound to a FRESH server-chosen browser nonce (no fixation), and a newer proof
     // in this browser retires this person's earlier GRANT_SIGN ceremony. Only GRANT_SIGN rows of THIS prover: a node proof
@@ -590,8 +611,8 @@ async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, lo
   if (!pre || !sameIssuerInputs(pre, g)) throw new GrantSigningRefusal('SIGNING_REQUEST_ENDED', 'This grant can no longer be signed.', { state: 'STALE' });
   // The signer must still be able to ISSUE the grant (cor:acl:140:04), judged under the locks on the transaction's context.
   if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'You can no longer issue this grant.');
-  // hadron-internal#121: nobody signs it (the proof already showed it as not signable).
-  if (workerAskedForPerson(g)) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
+  // hadron-internal#121, #248: nobody signs it (the proof already showed it as not signable).
+  if (await grantNotSignable(tx, g)) throw new GrantSigningRefusal('SIGNER_NOT_ELIGIBLE', 'This grant cannot be signed.');
   // #4001/#4594: historical pending rows must also obey the finite deletion rule at activation. Judged only here, after the ceremony's
   // binding to this request, the request state and the issuer check: the typed answer (#4635) must not tell a caller who is not the proven
   // issuer of this grant one of its terms.

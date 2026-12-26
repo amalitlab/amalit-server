@@ -22,7 +22,7 @@
  * | Deleting an owner, all required, in the order of a person's erasure: | |
  * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
- * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
+ * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
  * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  * | Is a worker session's credential live, required: `checkWorkerSessionCredential` | `platform` (the switch, the first switch-on, the session and its hold) |
@@ -31,6 +31,7 @@
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
+ * | `afterMemorySoftDeleted` (required, #8736) | `platform` (the Agents' links to a soft-deleted memory are removed in the delete's transaction) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
  * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
@@ -174,6 +175,7 @@ import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRu
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
 import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
 import { moduleToolRefusal } from './mcp/toolRefusals.js';
+import { removeAgentLinksOfMemory, removeAgentLinksOfOrganization } from '../modules/platform/lib/agentMemoryLinkCascade.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
@@ -224,6 +226,7 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
   authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
+  authNeeds.provide('removeOrganizationAgentMemoryLinks', 'platform', async (tx, organizationId) => { await removeAgentLinksOfOrganization(tx, organizationId); });
   // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
   // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
@@ -258,6 +261,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await removeAgentLinksOfMemory(tx, memoryId); });
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
   // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);

@@ -94,8 +94,9 @@ function setTitle(t){$('title').textContent=t;document.title=t;}
 const home=msg.parentNode;
 const stamp=(d)=>d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
 function finish(title,text,lines){home.appendChild(msg);view.replaceChildren();start.hidden=true;view.hidden=false;view.appendChild(el('p',text));if(lines){const ul=el('ul');for(const l of lines)ul.appendChild(el('li',l));view.appendChild(ul);}setTitle(title);say('');focusTitle();}
-function ended(state){const w={COMPLETED:'These grants were already signed.',DECLINED:'This request was declined.',EXPIRED:'This request has expired.',STALE:'The grants changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
- finish('This request has ended',(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
+const reasonOf=(r)=>typeof r==='string'&&r!==''?r:null;
+function ended(state,reason){const w={COMPLETED:'These grants were already signed.',DECLINED:'This request was declined.',EXPIRED:'This request has expired.',STALE:'The grants changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
+ const why=reasonOf(reason);finish('This request has ended',why!==null?why:(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
 function row(dl,k,v){dl.appendChild(el('dt',k));dl.appendChild(el('dd',v));}
 const OUT={ACTIVATED:'signed and now active',STALE:'not signed: it changed or ended after this was requested',EXPIRED:'not signed: it has expired',SIGNER_NOT_ELIGIBLE:'not signed: you can no longer issue it',SECRET_AUTO_DELETE_NEEDS_LIMIT:'not signed: a secret grant that deletes its secret needs a limit',SECRET_PROTECTED_TWO_PERSON_REQUIRED:'not signed: a protected secret needs a different person to hold it'};
 function render(out){
@@ -107,7 +108,7 @@ function render(out){
  const label={};
  v.items.forEach((it,k)=>{
   const sec=el('section');sec.appendChild(el('h2','Grant '+(k+1)+' of '+v.items.length));
-  const note=it.status==='OFFERED'?null:it.status==='ENDED'?'This grant can no longer be signed ('+(it.endedState||'ended')+').':'This grant is not shown and will not be signed: you cannot read everything it refers to, or its text cannot be written from its values.';
+  const note=it.status==='OFFERED'?null:reasonOf(it.unsignableReason)!==null?reasonOf(it.unsignableReason):it.status==='ENDED'?'This grant can no longer be signed ('+(it.endedState||'ended')+').':'This grant is not shown and will not be signed: you cannot read everything it refers to, or its text cannot be written from its values.';
   sec.appendChild(el('p',it.status==='OFFERED'?it.summary:(note),'terms'));
   const dl=el('dl');
   row(dl,'Held by',(it.holder.name||'(unnamed)')+' ('+it.holder.kind+')');
@@ -177,7 +178,7 @@ go.addEventListener('click',async()=>{
   const r=await post('proof',assertion(cred,opt.ceremonyId));
   if(!r.ok)throw new Error('refused');
   const out=await r.json();
-  if(out.outcome==='ended')ended(out.state);else render(out);
+  if(out.outcome==='ended')ended(out.state,out.unsignableReason);else render(out);
  }catch(e){say('That did not work. You may not be able to sign these grants, or the request may no longer be available. Try again.');go.disabled=false;go.focus();}
 });
 })();`;

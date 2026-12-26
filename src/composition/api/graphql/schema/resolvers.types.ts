@@ -74,6 +74,7 @@ import {
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
   AGENT_INCLUDE,
+  AGENT_LINK_MEMORY_LIVE,
   APP_INCLUDE,
   getAccessibleMemoryIds,
   holdsContentReadIndependently,
@@ -1855,11 +1856,15 @@ export const typeResolvers = {
       const needsFetch = !eager || eager.some((i) => i.memory === undefined);
       const items = needsFetch
         ? ((await ctx.db.agentMemoryItem.findMany({
-            where: { agentId: a.id, deletedAt: null, memory: { deletedAt: null } },
+            where: { agentId: a.id, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE }, // #8736: and not of a deleted organization
             include: { memory: true },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], // #6666: the order AGENT_INCLUDE gives
           })) as Item[])
         : eager;
+      // #8736 (cor:api:140:03): a link whose memory is soft-deleted, or belongs to a soft-deleted organization, names nothing to
+      // anyone: both loads leave it out in their `where` (`AGENT_LINK_MEMORY_LIVE`), before the PUBLIC fast path below could
+      // admit a PUBLIC memory of a deleted organization. The delete doors now remove such links; rows written before that
+      // dangle until the backfill runs.
       const kept: Item[] = [];
       for (const item of items) {
         // A malformed persisted role grants no audience, even when the linked

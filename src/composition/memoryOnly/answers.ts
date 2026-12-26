@@ -10,7 +10,7 @@
  * |---|---|---|
  * | `auth.erasePersonOwnedData` | `core`'s own part of `platform`'s filler: collect the file keys of the person's memories, delete the memories; return the purge of the files | `platform`'s filler deletes the person's Apps, runs and Agents first, and calls `core` for the memories. A filler that did nothing would report the person erased and keep their memories |
  * | `auth.erasePersonMemberships` | `core`'s own part again: the person's memory shares and memberships, then their configuration templates | as above: `platform`'s filler calls these two of `core` between its own tables |
- * | `auth.ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` (the credit ledger, `billing`), `releasePersonHoldsAndSessions`, `erasePersonConnections`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `endDepartedMemberGrants`, `personAccessReduced` (`platform`) | nothing to do | the tables they write belong to modules this server lacks, and are empty: the record of installed modules (`auth/lib/installedModules.ts`) refuses this server on a database that a server with those modules has used |
+ * | `auth.ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` (the credit ledger, `billing`), `releasePersonHoldsAndSessions`, `erasePersonConnections`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks`, `endDepartedMemberGrants`, `personAccessReduced` (`platform`) | nothing to do | the tables they write belong to modules this server lacks, and are empty: the record of installed modules (`auth/lib/installedModules.ts`) refuses this server on a database that a server with those modules has used |
  * | `auth.checkWorkerSessionCredential` | not live, reason `unknown` (the answer `auth/needs.ts` names for a server without worker sessions) | there are no worker sessions; the credential is refused as any unknown key is |
  * | `auth.workerSessionCredentialLiveInTx` | `false` | it is asked only for a credential the token step accepted, which never happens here; `false` refuses, never admits |
  * | `core.beforeMemoryRemoved`, `core.beforeMemoryReconfigured` | nothing | nothing holds a memory: the question logs are `platform`'s |
@@ -109,6 +109,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   authNeeds.provide('detachOwnerFromLedger', p, nothingToDo);
   authNeeds.provide('endPersonGrants', p, nothingToDo);
   authNeeds.provide('removeOrganizationChatTools', p, nothingAfterCommit);
+  authNeeds.provide('removeOrganizationAgentMemoryLinks', p, nothingToDo);
   // `auth`: a member leaves an organization; a person's access is reduced; a worker session's credential.
   authNeeds.provide('endDepartedMemberGrants', p, nothingToDo);
   authNeeds.provide('personAccessReduced', p, nothingToDo);
@@ -129,6 +130,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   coreNeeds.provide('memoryEncryptionHeldBack', p, memoryOnlyEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', p, memoryOnlyBeforeVisibilityChange);
   coreNeeds.provide('memoryVisibilityChanged', p, memoryOnlyVisibilityChanged);
+  coreNeeds.provide('afterMemorySoftDeleted', p, nothingToDo);
   // The database client.
   dbClientNeeds.provide('refusalOfDatabaseError', p, () => null);
 }

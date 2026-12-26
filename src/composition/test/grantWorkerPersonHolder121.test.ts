@@ -67,6 +67,7 @@ beforeEach(async () => {
   ola = await person('ola', other.id, 'ADMIN');
   jo = await person('jo', other.id, 'CONTRIBUTOR');
   appId = (await db.app.create({ data: { organizationId: org.id, name: 'app', urn: `${org.urn}:app` } })).id;
+  await db.appMember.create({ data: { appId, userId: jo.id, role: 'member' } }); // #248
   agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'agent', urn: `${org.urn}:agent` } })).id;
   await db.appAgent.create({ data: { appId, agentId } }); // installed here, so its role agent may hold a grant
   const worker = async (slug: string) => (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: slug, slug } })).id;
@@ -223,7 +224,7 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     expect(page.proved.view.items.find((i: { grantId: string }) => i.grantId === theirs.id)?.unsignableReason).toBeNull();
 
     // Completion judges again: a grant flipped after the proof offered it.
-    const later = await byManager(input('USER', jo.id));
+    const later = await byManager(input('USER', jo.id)); // Jo takes part as an AppMember: a person who does not is refused at create (#248)
     const other = await byManager(input('USER', max.id));
     const page2 = await proveSelection([later.id, other.id]);
     expect([...page2.proved.offered].sort()).toEqual([later.id, other.id].sort());

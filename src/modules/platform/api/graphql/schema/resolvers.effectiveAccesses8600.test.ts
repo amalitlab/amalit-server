@@ -348,9 +348,27 @@ describe('#8600 effectiveAccesses: the whole-call refusals', () => {
     expect((badList as Error).message).toBe((bad as Error).message);
   });
 
-  it('more than 200 resources is BAD_USER_INPUT before any work (the database is never touched)', async () => {
-    const untouchable = new Proxy({}, { get: () => { throw new Error('the database was touched before the cap'); } });
-    const c = ctx({ userId: platformAdmin, roles: ['ADMIN'], db: untouchable as Context['db'] });
+  it('more than 200 resources is BAD_USER_INPUT before any work: only its one rate unit is spent, no resource is read', async () => {
+    // The one unit a refused call spends (#8699, cor:api:260:02) is the rate admission's own transaction, and inside it no
+    // table but the rate tables (a model delegate is a lower-case name; Prisma's own members are `$` or `_`); any other use
+    // of the database before the cap would read a subject or a resource.
+    const rateOnly = (k: string | symbol) => typeof k !== 'string' || !/^[a-z]/.test(k) || k.startsWith('rateLimit');
+    const onlyRate = new Proxy(db, {
+      get: (t, k) => {
+        if (k !== '$transaction') throw new Error(`the database was touched before the cap: ${String(k)}`);
+        return (fn: (tx: unknown) => unknown, ...rest: unknown[]) =>
+          (t.$transaction as (...x: unknown[]) => unknown)(
+            (tx: object) => fn(new Proxy(tx, {
+              get: (x, key, r) => {
+                if (!rateOnly(key)) throw new Error(`the rate transaction touched ${String(key)} before the cap`);
+                return Reflect.get(x, key, r);
+              },
+            })),
+            ...rest,
+          );
+      },
+    });
+    const c = ctx({ userId: platformAdmin, roles: ['ADMIN'], db: onlyRate as Context['db'] });
     const refs = Array.from({ length: EFFECTIVE_ACCESSES_MAX + 1 }, (_, i) => `hrn:mem:o8600.test:n${i}`);
     const got = await list(generateId(), refs, c);
     expect(got).toMatchObject({ err: { extensions: { code: 'BAD_USER_INPUT' } } });

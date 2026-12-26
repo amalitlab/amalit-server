@@ -197,10 +197,24 @@ function validateIdentity(identity: RateIdentity) {
   if (identity.internal && (!identity.principal?.startsWith('APP:') || identity.key || identity.ip)) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
 }
 export interface RateDecision { admitted: boolean; retryAfterSeconds: number; fieldClass: FieldClass }
-/** Caller supplies the transaction: consent proof and counters share commit/rollback. */
-export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity): Promise<RateDecision> {
+/**
+ * A weighted operation's charge (#8699, cor:api:260:02 QAET): the units one admission spends from each budget. A whole
+ * number from 1; anything else is a programming error, refused before the store is touched.
+ */
+function validateWeight(weight: number): bigint {
+  if (!Number.isSafeInteger(weight) || weight < 1) throw new RateConfigurationError();
+  return BigInt(weight);
+}
+
+/**
+ * Caller supplies the transaction: consent proof and counters share commit/rollback. `weight` (default 1) is what an
+ * admitted call spends from each budget. Whether to admit is judged as for one unit: a budget with room admits, and the
+ * weight is then spent in full, so a weighted call may take a budget past its limit (the next call is refused).
+ */
+export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity: RateIdentity, weight = 1): Promise<RateDecision> {
   readRateKeys(); // Configuration/readiness failures are never a store-outage fail-open path.
   validateIdentity(identity);
+  const units = validateWeight(weight);
   const snapshot=await policySnapshot(tx,fieldClass);
   if (!snapshot) return unknownMode(fieldClass);
   const {p,manifest,keys}=snapshot;
@@ -231,9 +245,9 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     }
     if (over && p.enforcementMode === 'ENFORCING') throw new RateLimited(fieldClass, retry);
     for (const { dim: d, used } of counts) for (const subject of d.aliases) {
-      if (used >= MAX_COUNT) throw new RateConfigurationError();
+      if (used > MAX_COUNT - units) throw new RateConfigurationError();
       await tx.rateLimitBucket.upsert({ where: { fieldClass_dimension_subject_windowStart: { fieldClass, dimension: d.dim, subject, windowStart } },
-        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+1n, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+1n } });
+        create: { id: generateId(), fieldClass, dimension: d.dim, subject, windowStart, used: used+units, expiresAt: new Date(windowStart.getTime()+p.windowSeconds*1000+RETENTION_MS) }, update: { used: used+units } });
     }
     await tx.$executeRawUnsafe('RELEASE SAVEPOINT rate_limit_admission');
     return { admitted: true, retryAfterSeconds: over ? retry : 0, fieldClass };
@@ -245,11 +259,12 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
     return { admitted: true, retryAfterSeconds: 0, fieldClass };
   }
 }
-export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity) {
+export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
   readRateKeys();
   validateIdentity(identity);
+  validateWeight(weight);
   if (!RATE_CLASSES.includes(fieldClass)) throw new RateConfigurationError();
-  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity)); }
+  try { return await db.$transaction(tx => admitRateInTx(tx, fieldClass, identity, weight)); }
   catch (error) {
     if (!storeUnavailable(error)) throw error;
     return unknownMode(fieldClass);
@@ -259,13 +274,13 @@ export async function admitRate(db: PrismaClient, fieldClass: FieldClass, identi
 // opening admission transactions, so one wide operation cannot occupy the pool
 // with connections all waiting on its own principal. Every alias still charges.
 const operationAdmissions=new WeakMap<object,Promise<void>>();
-export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity) {
+export async function admitOperationRate(operation: object, db: PrismaClient, fieldClass: FieldClass, identity: RateIdentity, weight = 1) {
   const previous=operationAdmissions.get(operation) ?? Promise.resolve();
   let release!:()=>void;
   const done=new Promise<void>(r=>release=r);
   operationAdmissions.set(operation,done);
   await previous;
-  try {return await admitRate(db,fieldClass,identity);}
+  try {return await admitRate(db,fieldClass,identity,weight);}
   finally {release();if(operationAdmissions.get(operation)===done)operationAdmissions.delete(operation);}
 }
 /** Cleanup uses the same config→subject order and checks expiry after waits; never refreshes a refusal. */

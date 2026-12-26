@@ -20,6 +20,8 @@ import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorization
 import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.org.js';
 import { platformAdminOpensMemoryMetadata } from '../../../../core/lib/auth/platformAdminMetadata.js';
 import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
+import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
+import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 
 /**
  * May this caller OPEN the resolved resource? (`cor:acl:060:01`, amended
@@ -279,6 +281,12 @@ export const effectiveAccessQueries = {
       { user, resources }: { user: string; resources: string[] },
       ctx: Context,
     ) => {
+      // #8699 (cor:api:260:02, QAET = A, gate ruling on #8828 F1): a weighted operation in FAN_OUT_READS. A call refused
+      // before any resource is resolved (over the cap, an unknown subject) spends one unit, as does an empty list (answered []). A call that starts
+      // resolving spends N, N = the resources named (a repeated or absent one included), whatever its outcome: a whole-call
+      // FORBIDDEN found at the last name has paid for every name. The single form is not charged.
+      const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
+      await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', rateIdentity);
       if (resources.length > EFFECTIVE_ACCESSES_MAX) {
         throw new GraphQLError(
           `effectiveAccesses: ${resources.length} resources exceeds the ${EFFECTIVE_ACCESSES_MAX}-resource cap. Split into smaller calls; the list form does not silently truncate.`,
@@ -286,6 +294,9 @@ export const effectiveAccessQueries = {
         );
       }
       const subjectUser = await loadAuditSubject(ctx, user);
+      // The rest of the charge, before the first resource is resolved. Refused here (RATE_LIMITED), the call has read no
+      // resource and the one unit stays spent.
+      if (resources.length > 1) await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', rateIdentity, resources.length - 1);
       // The three loops below run one resource at a time, on purpose. The shared lookups do not need it: `recordBatch` and the
       // memo's system-memory batch store each lookup's promise before it is awaited (`??=`, and a map entry set at once), so
       // two resources in flight would share one read. What does: (1) the admission loop stops at the first FORBIDDEN, so no
