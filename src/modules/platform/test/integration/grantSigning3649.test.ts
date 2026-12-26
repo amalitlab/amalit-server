@@ -13,14 +13,14 @@ import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../lib/grants/terms.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../lib/grants/terms.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
 } from '../../lib/signing/grantRequests.js';
 
 const RP = 'localhost';
-const V1 = 'hadron-grant-signature-v1';
+const V1 = 'hadron-grant-signature-v1'; // the raw rows below are pre-flip shaped; the creator's own pin is asserted as amalit-* (#8431)
 const HASH = 'a'.repeat(64);
 const exec = (sql: string, ...params: unknown[]) => db.$executeRawUnsafe(sql, ...params);
 const query = <T>(sql: string, ...params: unknown[]) => db.$queryRawUnsafe<T[]>(sql, ...params);
@@ -386,9 +386,9 @@ describe('the request module: typed refusals before any write, the pins it recor
     const g = await insertGrant(w, { action_values: { entryNode: 'n1' }, reason: 'to run the nightly job' });
     const row = await create(g);
     const grant = await db.grant.findUniqueOrThrow({ where: { id: g } });
-    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: V1, state: 'open', requesterUserId: w.userId,
+    expect(row).toMatchObject({ grantId: g, version: await versionOf(g), payloadVersion: 'amalit-grant-signature-v1', state: 'open', requesterUserId: w.userId,
       requesterAppId: null, requesterWorkerId: w.workerId, requesterSessionId: w.sessionId });
-    expect(row.termsHash).toBe(grantTermsHash(grantTermsFromRow(grant)));
+    expect(row.termsHash).toBe(grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT));
     expect(row.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 

@@ -6,7 +6,7 @@ import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
 import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, spendAdmittedGrant, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
@@ -237,6 +237,7 @@ async function admitMemberAct(
   refuse: () => Error,
   expected?: StaffActAdmission,
   lock = false,
+  spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
@@ -245,7 +246,7 @@ async function admitMemberAct(
   // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
   if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
-    { name: 'app.members', lock });
+    { name: 'app.members', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
   return admission;
 }
@@ -356,7 +357,8 @@ async function removeAppMemberWithAdmission(
         throw new Error('App ownership changed; retry member management');
       }
       if (isRefusedPrincipal(txCtx)) throw forbidRemove();
-      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true);
+      // #6549 / QKD A: admitted, not yet spent: a use is spent only when this call deletes a member row (below).
+      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true, false);
       if (!(await callerManagesAppMembers(txCtx, current, resolvedAppId)) && resolvedUserId !== txCtx.userId) {
         throw forbidRemove();
       }
@@ -369,6 +371,7 @@ async function removeAppMemberWithAdmission(
       });
       const { count } = await tx.appMember.deleteMany({ where: { appId: resolvedAppId, userId: resolvedUserId } });
       // #2766: an idempotent no-op (no row) records nothing.
+      if (count > 0) await spendAdmittedGrant(tx, admission, resolvedAppId, ctx.sessionId, forbidRemove);
       if (count > 0 && existing) {
         await appendMemberRemovedEvent(tx, { appId: resolvedAppId, actor: staffingActActor(admission), userId: resolvedUserId, role: existing.role, instruction: staffingInstruction(admission) });
       } else {

@@ -269,13 +269,14 @@ describe('#965 — App.sharedMemory', () => {
     expect(await A.sharedMemory(app, {}, ctx(member.id))).toBeNull();
   });
 
-  it('an App-only owner-role member (not an org member) reads the shared memory (#982 review, Codex P1; #5761 manager view)', async () => {
-    // The external/B2C shape: an AppMember with no OrgMember row. They
-    // participate in the App's shared memory (team chat + worklog admit
-    // them) — the record gate must not send them the org-membership way.
-    // #5761: an outside member holding the owner role manages the App (cor:dmo:050:12) and reads this field as an org ADMIN does.
+  it('an owner-role member reads the shared memory only as a live member of the organization (#982 review, Codex P1; #5761 manager view)', async () => {
+    // An AppMember row with no OrgMember row. They still participate in the App's shared memory (team chat + worklog admit
+    // them, the record gate), but the owner role on that row counts only for a live member of the organization
+    // (hadron-internal#125, cor:dmo:050:12), so this field answers them as it answers any outside member.
     const app = await createApp('External Member App');
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
+    expect(await A.sharedMemory(app, {}, ctx(outsider.id))).toBeNull();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: outsider.id, role: 'READER' } });
     const mem = await A.sharedMemory(app, {}, ctx(outsider.id));
     expect(mem).not.toBeNull();
     expect(mem.appId).toBe(app.id);

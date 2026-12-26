@@ -24,9 +24,13 @@ const OVERSIZE: IncludePinWarning = {
 /**
  * hadron-internal#40 (ruling 0197 (3)): a write whose stored text alone is over the resolved-read byte limit WARNS and
  * never refuses. It judges the written text only (no include is followed, nothing is resolved or read), so it needs no
- * access and cannot fail. A body with no template syntax is served as stored and gets no warning. The splice charges
- * the root's literal text against the same limit, so such a read is refused unless removed tag text brings it back
- * under (hadron-internal#42): "almost always", not "always".
+ * access and cannot fail. A body with no template syntax is served as stored and gets no warning. Two limits apply to
+ * a resolved read of such a body, and they do different things:
+ * - the output limit (`maxBytes`, 1 MiB, the limit this warning compares to): the splice charges the root's literal
+ *   text to it as it copies that text into the spliced output (`chargeSpliced`), so a body over 1 MiB is refused
+ *   unless removed tag text brings its literal text back under: "almost always", not "always";
+ * - the loaded limit (`maxLoadedBytes`, 4 MiB, hadron-internal#42): the whole root text is charged to it once, before
+ *   its tags are located (`chargeLoaded`), together with every text its includes load.
  */
 export function oversizeContentWarnings(content: string | null | undefined): IncludePinWarning[] {
   if (!content?.includes('{{')) return [];

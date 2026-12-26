@@ -124,11 +124,13 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
   });
 
   it('the access map owned arm leaves it out', async () => {
+    expect((await getMemoryAccess(db, plain(u.id))).get(owned.id)).toBe('READ_WRITE'); // control: the person's own map holds it
     expect((await getMemoryAccess(db, viewer())).has(owned.id)).toBe(false);
     expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(owned.id);
   });
 
   it('the access map organization set leaves out the definition of an Agent the person owns', async () => {
+    expect((await getMemoryAccess(db, plain(u.id))).get(memId)).toBe('READ_WRITE'); // control: the person's own map holds it
     expect((await getMemoryAccess(db, viewer())).has(memId)).toBe(false);
     expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(memId);
   });
@@ -138,6 +140,7 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
   });
 
   it('the write gate refuses it', async () => {
+    for (const id of [memId, owned.id]) expect(await canWriteToMemory(db, plain(u.id), id)).toBe(true); // control: the person may write
     for (const id of [memId, owned.id]) expect(await canWriteToMemory(db, viewer(), id)).toBe(false);
   });
 
@@ -166,7 +169,11 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
       const space = await memoryWithNode({ class: 'app', appId: app.id, ownerUserId: ownerId });
       const working = await memoryWithNode({ class: 'app', appId: app.id, ownerUserId: ownerId });
       await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: s, slug: s, memoryId: working.id, heldByUserId: u.id } });
+      const mine = await getMemoryAccess(db, plain(u.id));
       for (const id of [space.id, working.id]) {
+        // Positive controls: the owner's own map holds both, so their absence from the viewer's is the view's doing.
+        expect(mine.has(id)).toBe(true);
+        expect(await getAccessibleMemoryIds(db, plain(u.id))).toContain(id);
         expect(await canReadMemory(db, plain(u.id), id)).toBe(true);
         expect((await getMemoryAccess(db, viewer())).has(id)).toBe(false);
         expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(id);
@@ -185,6 +192,8 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
     const search = (a: AuthContext) => mcp(a).callToolText('amalit_find_nodes', { query: LOC, allMemories: true });
     const spaceNode = emitNodeUrnV2(space.urn, LOC);
     expect(await search(plain(u.id))).toContain(spaceNode);
+    // The plain search returns the Agent's definition node, so its absence below is the view's doing.
+    expect(await search(plain(u.id))).toContain(nodeUrn());
     const got = await search(viewer());
     expect(got).not.toContain(spaceNode);
     expect(got).not.toContain(nodeUrn());
@@ -193,6 +202,19 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
       expect((await getMemoryAccess(db, viewer())).has(id)).toBe(false);
       expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(id);
     }
+  });
+
+  it('an install memory of another person\'s App the person participates in stays out of the support view too', async () => {
+    const s = generateId().toLowerCase();
+    const app = await db.app.create({ data: { id: generateId(), ownerUserId: support.id, name: s, urn: `u${s}:theirs` } });
+    await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    // An install memory of another person's App: owned by that person, read by the App's participants.
+    const theirs = await memoryWithNode({ class: 'system', isInstallMemory: true, appId: app.id, ownerUserId: support.id, installOfAgentId: agent.id });
+    expect((await getMemoryAccess(db, plain(u.id))).get(theirs.id)).toBe('READ_ONLY'); // control: the person reaches it as themselves
+    expect((await getMemoryAccess(db, viewer())).has(theirs.id)).toBe(false);
+    expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(theirs.id);
+    expect(await canReadMemory(db, viewer(), theirs.id)).toBe(false);
   });
 
   it('a memory of the shared organization reads as before', async () => {
