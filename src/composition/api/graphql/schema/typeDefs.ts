@@ -1203,6 +1203,15 @@ const restTypeDefs = `#graphql
     stop-gap until the per-session credential is in effect, not fencing. Omitted or false: no takeover.
     """
     force: Boolean
+    """
+    #8673 (hrn:node:hadronmemory.com:specs:cor:agt:020:03): the driver you were shown, the drivenFrom of a
+    SESSION_DRIVEN_ELSEWHERE refusal, sent with the \`force\` retry. When an open session's driver (compared trimmed) is no
+    longer that one, the resume refuses SESSION_DRIVEN_ELSEWHERE again with the current drivenFrom and lastSeenAt, nothing
+    written and a claim unspent. A session that records no driver refuses it too, with drivenFrom null. It passes when the
+    driver is already \`host\`. Judged whenever sent, with or without \`force\`. Omitted or null: nothing is compared.
+    Blank: BAD_USER_INPUT, before any claim is read.
+    """
+    expectedDrivenFrom: String
   }
 
   type UsageEvent {
@@ -1537,7 +1546,7 @@ const restTypeDefs = `#graphql
     version: Int!
     "The terms hash pinned at creation (64 lowercase hex, hrn:node:hadronmemory.com:specs:cor:acl:140:09)."
     termsHash: String!
-    "The payload version the signer signs: hadron-grant-signature-v1. It also verifies as amalit-grant-signature-v1; new requests still report hadron-grant-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
+    "The payload version the signer signs: amalit-grant-signature-v1. It also verifies as the earlier hadron-grant-signature-v1; a row keeps the tag it was signed with, so a request or signature made before the change reports hadron-grant-signature-v1."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningRequestState!
@@ -1575,7 +1584,7 @@ const restTypeDefs = `#graphql
     id: ID!
     "The items in ascending grant id order (the order the signed bytes list them)."
     items: [GrantSigningRequest!]!
-    "The payload version the signer signs: hadron-grant-selection-signature-v1. It also verifies as amalit-grant-selection-signature-v1; new requests still report hadron-grant-selection-signature-v1 until the signing flip, and a row keeps the tag it was signed with."
+    "The payload version the signer signs: amalit-grant-selection-signature-v1. It also verifies as the earlier hadron-grant-selection-signature-v1; a row keeps the tag it was signed with, so a selection or signature made before the change reports hadron-grant-selection-signature-v1."
     payloadVersion: String!
     "The effective state."
     state: GrantSigningSelectionState!
@@ -2140,7 +2149,7 @@ const restTypeDefs = `#graphql
     hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
     owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
     one who just set the window through updateApp; and a user who reads an organization's App without reading the
-    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    organization (an outside member; an owner role does not count there, hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A plain member reads the same window as
     TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
@@ -6174,7 +6183,7 @@ const restTypeDefs = `#graphql
   #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05): what a caller asks for: a bound worker, or a person who manages the App. There is deliberately no field for activation, a verifier, a signature, a use count, a version or an issuer: a new grant is born pending and only signing (#3649) can make it live.
   """
   input CreateGrantInput {
-    "#3711: the App a PERSON who manages it creates the grant in (id or URN). A bound worker session omits it: the worker's own App is used and a value naming another is refused. Whoever manages an App creates for a worker of it, or an agent installed in it (or, for the actions CreateGrantInput.holderKind allows, the App itself or a person); a new row is still born pending."
+    "#3711: the App a PERSON who manages it creates the grant in (id or URN). A bound worker session omits it: the worker's own App is used and a value naming another is refused. Whoever manages an App creates for a worker of it, or an agent installed and licensed in it (or, for the actions CreateGrantInput.holderKind allows, the App itself or a person); a new row is still born pending."
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
@@ -7757,6 +7766,26 @@ const restTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03).
     """
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
+
+    """
+    #8600: effectiveAccess for up to 200 resources at once, for one subject: one entry per
+    resource, in the order asked (a repeated resource is answered at each of its places).
+    Each entry equals the effectiveAccess answer for that resource, with its refusals placed
+    so a list can carry them:
+
+    - an absent resource and one the caller may not open: that entry is null, the same null
+      for both, so the list never reveals that a resource exists (the single form's NOT_FOUND;
+      hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03);
+    - a refusal about the caller (the impersonation scope, or a cross-subject audit the caller
+      is not privileged for): the whole call is FORBIDDEN, one error whichever resources caused it;
+    - an unknown subject: the whole call is NOT_FOUND with extensions.subject 'user';
+    - more than 200 resources: BAD_USER_INPUT before any work, never a shorter list
+      (hrn:node:hadronmemory.com:specs:cor:api:040:02, hrn:node:hadronmemory.com:specs:cor:api:120:04).
+
+    The gates are the single form's, asked per resource; only lookups that depend on the
+    caller or the subject alone are shared, so a long list costs far less than as many calls.
+    """
+    effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
 
     """
     Cross-entity global search across organizations, memories, nodes, agents,
@@ -10939,6 +10968,10 @@ const restTypeDefs = `#graphql
     anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
     database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
 
+    #8673: send drivenFrom back as \`input.expectedDrivenFrom\` with force, so the takeover is refused if another host has
+    driven the session since you were shown it (see ResumeSessionInput.expectedDrivenFrom). Without that field force
+    passes whoever drives.
+
     This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
     the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to
     hrn:node:hadronmemory.com:specs:cor:agt:020's "No engagement lease or lock" (an exception the owner decided): derived from activity, no stored lease, always
@@ -11079,7 +11112,7 @@ const restTypeDefs = `#graphql
     link (even after losing read); the memory's owner and the person who manages the App remove every link of that memory in
     that App. So does an administrator of the memory's organization (an ADMIN or OWNER member), for that organization's
     shared memories only (knowledge, group and app), never a personal or private memory, even one anchored in the
-    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). The App's manager has a say only over a link of that memory in that App; with none, they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The memory is judged first. A caller with authority over a link in a live App
+    organization (hrn:node:hadronmemory.com:specs:cor:dmo:060:22, Decided). The App's manager has a say only over a link of that memory in that App; with none, managing the App gives no authority. For the owner and the organization administrator, no link to remove is success. The memory is judged first. A caller with authority over a link in a live App
     needs no read. A caller with no authority gets FORBIDDEN if they can read the memory, and MEMORY_NOT_FOUND (the same
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
@@ -11768,7 +11801,7 @@ const restTypeDefs = `#graphql
     # A user-owned App has no anonymous chats: a start there with no userId,
     # session user or signed-in user is refused BAD_USER_INPUT and writes nothing.
     # A start that finds no memory to keep the chat in is refused BAD_USER_INPUT.
-    startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
+    startChat(agentRef: ID!, userId: String, conversationName: String, "Omitted: memoryRef decides when given, else the Agent's defaultChatHome, else private (#5027). With memoryRef it must be omitted or equal the label the named memory's class derives, else BAD_USER_INPUT, judged after the memoryRef gate so it never discloses the class of a memory the caller cannot use, and before anything is written." scope: ChatScope, "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the memory the chat is saved in, an id or URN. It must be readable and writable by the caller as themselves, of class app, group, personal or private, and of this App's scope; anything else is refused CHAT_HOME_INVALID with one fixed message, before anything is created. An encrypted memory is allowed; with no cached key the start answers MEMORY_ENCRYPTED_NO_KEY." memoryRef: ID, isTestRun: Boolean = false, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it. A non-null value from an App key (no person signed in) is refused BAD_USER_INPUT before the id is looked at, whatever it is, as on sendChatMessage: a person in the chat stores the choice." aiConfigChoice: String, "#5394 (hrn:node:hadronmemory.com:specs:cor:cht:010:02): the App this chat runs under (ID or URN), for a caller whose credential carries no App; the CLI's global --app. Naming another App than the credential's is refused CHAT_APP_NOT_IDENTIFIED." appRef: ID): ChatStartResult!
     """
     Process a user message (saves message, builds context, returns next prompt).
     #3501: CHAT_STATE_INVALID refuses unusable conversational state before the turn writes or builds a model prompt.
@@ -12707,7 +12740,9 @@ const restTypeDefs = `#graphql
     Empty normally ended and released stints are repairable; persisted
     attribution, including tombstones/history, refuses WORKER_IN_USE. A reference census that does not
     finish within its bound (#4809) refuses WORKER_CENSUS_INCOMPLETE: nothing is deleted, no reference was
-    found, retry or retire.
+    found, retry or retire. The delete runs SERIALIZABLE: when a concurrent change aborts it (#8655) it refuses
+    WORKER_CHANGED_CONCURRENTLY with extensions.retryable true: nothing was deleted, the cause is not named, and a retry
+    re-judges everything, so it may succeed or be refused (WORKER_IN_USE, FORBIDDEN). It is never a reason to retire.
     The requester must explicitly verify no signed commit, trailer, PR,
     comment, review or published artifact attributes work to this Worker.
     Database counts cannot prove external absence: known or uncertain

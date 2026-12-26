@@ -241,7 +241,6 @@ import {
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
-import { type PrismaClient } from '../../generated/prisma/index.js';
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
@@ -1521,7 +1520,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
   }
@@ -1565,7 +1564,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return false;
@@ -1640,7 +1639,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return;
@@ -2719,7 +2718,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       try {
         const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
         return textResult(
@@ -2749,7 +2748,7 @@ export function createMcpServerInstance(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
-      } as Context;
+      } satisfies Context;
       let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
       try {
         r = await resolvers.Mutation.resumeSession(
@@ -4554,7 +4553,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
   // #1162: one eligibility implementation across transports.
   off(
     'amalit_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
+    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion (WORKER_IN_USE); retire workers with history. A concurrent change that aborts the delete answers WORKER_CHANGED_CONCURRENTLY: nothing was deleted, retrying is safe and re-checks everything, and it may succeed or be refused. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {

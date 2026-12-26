@@ -361,6 +361,12 @@ export const chatMutations = {
       // not by a role, so the role check applies to user principals only.
       const pureAppKey = Boolean(ctx.appId && !ctx.userId);
       if (!pureAppKey) requireRole(ctx, 'READER');
+      // #7706 (cor:dmo:050:10, QUF A): the chat's AI config choice is a person's; a key may not set it, here as in
+      // `sendChatMessage`. Refused before the id is validated, so "default" and an id that does not exist answer alike and a
+      // key cannot probe the App's config ids; nothing is written. A person in the chat stores the choice as before.
+      if (pureAppKey && aiConfigChoice != null) {
+        throw new GraphQLError('An App key cannot set a chat\'s AI config choice; the chat\'s stored choice applies.', { extensions: { code: 'BAD_USER_INPUT', field: 'aiConfigChoice' } });
+      }
       // Validate before provisioning memory, nodes or a subscription. This input grants nothing.
       const reportedModel = clientReportedChatModel(llmModel);
 

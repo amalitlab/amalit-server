@@ -17,7 +17,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../../lib/grants/terms.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { grantSigningFieldResolvers } from './resolvers.grantSigning.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
@@ -92,7 +92,7 @@ describe('R1p: a bound worker asks for one pending grant to be signed', () => {
     expect(r.errors).toBeUndefined();
     const grant = await db.grant.findUniqueOrThrow({ where: { id: g } });
     expect(r.data.requestGrantSignature).toMatchObject({
-      grantId: g, version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant)), payloadVersion: 'hadron-grant-signature-v1',
+      grantId: g, version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT), payloadVersion: 'amalit-grant-signature-v1',
       state: 'OPEN', endedAt: null, requestedBy: { userId: w.userId, appId: null, workerId: w.workerId, sessionId },
     });
     expect(await requestCount()).toBe(1);

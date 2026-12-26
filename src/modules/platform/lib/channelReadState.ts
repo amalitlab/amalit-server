@@ -331,7 +331,7 @@ export async function renderAttentionSection(
   // canonical accessible set — the same Context{appId, userId?} the kernel's
   // tools run under (cor:agt:010:01) — before rendering or advancing.
   const principal = {
-    db: db,
+    db,
     appId: run.appId,
     userId: run.userId ?? undefined,
     // #5077: a person's run carries no organization (as runAuthContext).

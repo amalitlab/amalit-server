@@ -28,8 +28,8 @@ export function isAcceptedGrantSignaturePayloadVersion(version: string): version
   return (ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS as readonly string[]).includes(version);
 }
 
-/** The grant payload version new grant signing requests pin: still `hadron-*` until the signing flip. */
-export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V1;
+/** The grant payload version new grant signing requests pin: `amalit-*` since the signing flip (#8431). A row keeps the tag it was signed with. */
+export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V1_AMALIT;
 
 export interface GrantSignaturePayloadInput {
   grantId: string;
