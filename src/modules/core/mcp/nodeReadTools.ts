@@ -37,7 +37,7 @@ import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../lib/memoryInheritance.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
-import { normalizeFindNodesPaging } from '../lib/findNodesPaging.js';
+import { normalizeFindNodesPaging, offsetPastBoundRefusal } from '../lib/findNodesPaging.js';
 import { sortSiblings } from '../lib/siblingOrder.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
 import { splitNodeUrnTolerant } from '../lib/splitNodeUrnTolerant.js';
@@ -56,9 +56,6 @@ import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
-
-/** #8602: the GraphQL Int bound `offset` is held to on every transport (as `MAX_FIND_NODES_OFFSET` in nodeFindTools.ts). */
-const MAX_LIST_NODES_OFFSET = 2147483647;
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -1163,7 +1160,7 @@ export function registerNodeReadTools(
 
   server.tool(
     'amalit_list_nodes',
-    'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
+    'Browse the tree structure of an Amalit memory. Returns an indented tree view of at most 20 entries by default (limit, up to 200); a cut listing ends with a [cut] line naming the next offset. Offset paging reads the tree as it is at each call, so a node added or removed between calls can shift later pages: an entry may be skipped or shown twice.',
     SHAPE_HADRON_LIST_NODES,
     async ({ parentRel, memoryUrn, depth, isRunnable, limit, offset }) => {
       try {
@@ -1183,10 +1180,9 @@ export function registerNodeReadTools(
       }
 
       // #8602 (cor:api:120:04): one paging rule on every transport, as amalit_find_nodes holds it: the page is normalized
-      // with the shared normalizer and an offset past the GraphQL Int bound is refused loudly, before any read.
-      if (typeof offset === 'number' && offset > MAX_LIST_NODES_OFFSET) {
-        return refusalResult(`offset must be at most ${MAX_LIST_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
-      }
+      // with the shared normalizer and an offset past the shared bound is refused loudly, before any read (#8635 item 4).
+      const pastBound = offsetPastBoundRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
       const paging = normalizeFindNodesPaging(limit, offset);
 
       const memoryIds = await getAccessibleMemoryIds(db, auth);
@@ -1265,8 +1261,9 @@ export function registerNodeReadTools(
 
       // #8602: the tree view reads only these columns of a node, so the read of a whole subtree leaves out the content, the
       // data and the vectors (the bulk of a row) that it never shows.
-      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
+      // `role` is read for retainEffective below: it drops an inherited row whose version as read is a boot prompt (#8635 item 1).
       const listedColumns = { id: true, memoryId: true, loc: true, name: true, nodeType: true, role: true, isLink: true, isRunnable: true } as const;
+      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
       let allNodes: Array<Awaited<ReturnType<typeof listedNodeRows>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
         await listedNodeRows();
       // The exclusion list was a snapshot: re-check what was read (P2-1).
