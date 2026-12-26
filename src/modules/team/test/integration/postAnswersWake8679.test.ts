@@ -144,6 +144,25 @@ describe('#8679 the record: channel_read_states.last_responded_at', () => {
     expect({ ...after, last_responded_at: null }).toEqual({ ...before, last_responded_at: null });
   });
 
+  // #8729 (F4 of #8698): the two cases above reach the ON CONFLICT branch only against a row `stampChannelCheck` made. Here the row was
+  // made by a post, so the second post meets a row `stampChannelResponse` itself inserted: one row, the stamp advanced.
+  it('a second post advances last_responded_at on the row the first post made: one row, nothing else moves', async () => {
+    await postTeam(session.id);
+    const [first] = await rows();
+    expect(first.last_responded_at).toBeInstanceOf(Date);
+    // `now()` is one value per statement, so back-date the first stamp to a known past instant instead of sleeping.
+    await db.$executeRaw`UPDATE channel_read_states SET last_responded_at = ${at(-30)} WHERE worker_id = ${worker.id}`;
+    const [backdated] = await rows();
+    expect(backdated.last_responded_at).toEqual(at(-30));
+    await postTeam(session.id);
+    const all = await rows();
+    expect(all).toHaveLength(1);
+    const [second] = all;
+    expect((second.last_responded_at as Date).getTime()).toBeGreaterThan(at(-30).getTime());
+    expect((second.last_responded_at as Date).getTime()).toBeGreaterThanOrEqual((first.last_responded_at as Date).getTime());
+    expect({ ...second, last_responded_at: null }).toEqual({ ...backdated, last_responded_at: null });
+  });
+
   it('a person\'s post (asMe) and a read leave it NULL', async () => {
     await postTeam(null);
     expect(await rows()).toEqual([]);
