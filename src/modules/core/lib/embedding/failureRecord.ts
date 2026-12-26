@@ -1,8 +1,7 @@
 /**
  * What an embedding failure leaves behind: the CODE that goes in `nodes.embedding_error` (and so to every reader), and
- * one structured server log line for the operator. Neither carries the error's message text: it can quote the endpoint
- * URL (with userinfo or query), an AWS account, or node content, and a log sits outside the memory's access rules and
- * encryption.
+ * one structured server log line for the operator. Neither carries the error's message text; the log line holds only
+ * ids, codes, names, a number and a host.
  */
 import { EmbeddingDimensionMismatchError, EmbeddingRequestError } from './client.js';
 import type { VectorIndexErrorCode } from './errorCode.js';

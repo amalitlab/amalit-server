@@ -2,7 +2,8 @@
  * An embedding failure stores a CODE, and every reader gets the code (cor:api:260:01): never the error's own text.
  *
  * Fixtures are what a failed attempt can throw: a URL with userinfo and query, an AWS ARN, a host:port network message.
- * Each is thrown on the permanent and on the retryable path, then read through all three surfaces
+ * Fixtures take the retryable path (a 5xx or an unclassified error) or the permanent one (a 4xx or a dimension
+ * mismatch), and the URL fixture runs on both. Each is then read through all three surfaces
  * (`Node.embeddingError`, the EMBED_FAILED finding of `validateMemory`, `Memory.vectorIndex.lastError`) as a plain
  * reader, a reader of a PUBLIC memory and a manager. The log line is pinned too: code and names, no message text.
  */
@@ -19,7 +20,7 @@ import {
 } from '../../../modules/core/lib/embedding/index.js';
 import { embedErrorCode } from '../../../modules/core/lib/embedding/failureRecord.js';
 import { loadVectorIndexHealth } from '../../../modules/core/lib/embedding/vectorIndexHealth.js';
-import { drainEmbeddingQueue, embeddingDispatcher } from '../../../modules/core/jobs/embedNodes.js';
+import { drainEmbeddingQueue, embedNode, embeddingDispatcher } from '../../../modules/core/jobs/embedNodes.js';
 import { stampEmbeddingObligation } from '../../../modules/core/services/embedding/obligation.js';
 
 const Q = resolvers.Query as any;
@@ -33,6 +34,12 @@ const FIXTURES: Array<{ name: string; err: () => unknown; code: string; logged: 
     err: () => new EmbeddingRequestError(`HTTP 502 from ${URL_WITH_USERINFO}`, { status: 502, host: 'tei.internal:8080' }),
     code: 'http-5xx',
     logged: { status: 502, host: 'tei.internal:8080' },
+  },
+  {
+    name: 'a URL with userinfo and query on the permanent path',
+    err: () => new EmbeddingRequestError(`HTTP 404 from ${URL_WITH_USERINFO}`, { retryable: false, status: 404, host: 'tei.internal:8080' }),
+    code: 'http-4xx',
+    logged: { status: 404, host: 'tei.internal:8080' },
   },
   {
     name: 'an AWS ARN',
@@ -148,14 +155,30 @@ describe('#136 every surface returns the code, for every reader class', () => {
 
     const health = (await loadVectorIndexHealth(db, [memId])).get(memId)!;
     expect(health.failed).toBe(3);
-    expect(['unknown', code]).toContain(health.lastError);
     expect(JSON.stringify(health)).not.toMatch(SECRET);
+    // The legacy and blank rows are the newest failures and read `unknown`; with only the fresh node, lastError is its code.
+    await db.node.deleteMany({ where: { id: { in: [legacy.id, blank.id] } } });
+    const fresh = (await loadVectorIndexHealth(db, [memId])).get(memId)!;
+    expect(fresh.failed).toBe(1);
+    expect(fresh.lastError).toBe(code);
   });
 
-  it('an encrypted memory keeps encrypted-no-plaintext', async () => {
+  it.each([
+    // The retryable path keeps the fixed marker for an encrypted memory; the permanent path (as before) records why.
+    ['retryable', new EmbeddingRequestError(`HTTP 502 from ${URL_WITH_USERINFO}`, { status: 502 }), 'encrypted-no-plaintext'],
+    ['permanent', new EmbeddingRequestError(`HTTP 404 from ${URL_WITH_USERINFO}`, { retryable: false, status: 404 }), 'http-4xx'],
+  ])('an encrypted memory, %s path, with plaintext in hand: the stored value is a code', async (_p, err, expected) => {
     await db.memory.update({ where: { id: memId }, data: { isEncrypted: true, vectorIndexEncryptedAckAt: new Date() } });
-    const node = await failedNode(new EmbeddingRequestError(`HTTP 502 from ${URL_WITH_USERINFO}`, { status: 502 }));
-    expect(N.embeddingError(node)).toBe('encrypted-no-plaintext');
+    const n = await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'enc', name: 'n', abstract: 'a', content: 'body' } });
+    await db.$transaction((tx) => stampEmbeddingObligation(tx, n.id, memId));
+    const embed = vi.fn(async () => { throw err; });
+    const client = { provider: 'test', model: 'stub', dim: 768, embed };
+    await embedNode(db, n.id, { abstract: 'a', content: 'body' }, client);
+    expect(embed).toHaveBeenCalled(); // the catch is really reached
+    const node = await db.node.findUniqueOrThrow({ where: { id: n.id } });
+    expect(node.embeddingFailedAt).not.toBeNull();
+    expect(N.embeddingError(node)).toBe(expected);
+    expect(JSON.stringify(N.embeddingError(node))).not.toMatch(SECRET);
   });
 });
 

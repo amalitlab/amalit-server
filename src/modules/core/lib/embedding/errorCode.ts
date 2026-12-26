@@ -3,9 +3,9 @@
  * in `nodes.embedding_error`) and every reader (the `Node.embeddingError` field, the EMBED_FAILED finding of
  * `validateMemory`, `Memory.vectorIndex.lastError`).
  *
- * A code is all a caller ever sees (cor:api:260:01). The thrown error's own text can name the endpoint, an account or
- * quoted content, so it is neither stored nor returned; the server log line from `describeEmbedFailure` carries the
- * diagnosis instead (code, error class, HTTP status, exception name, host).
+ * A code is all a caller ever sees (cor:api:260:01). The thrown error's own text is neither stored nor returned; the
+ * server log line from `logEmbedFailure` carries the diagnosis instead (code, error class, HTTP status, exception
+ * name, host).
  */
 import { FRESH_PLAINTEXT_REQUIRED } from '../../services/embedding/obligation.js';
 
