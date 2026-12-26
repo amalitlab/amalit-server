@@ -1,0 +1,232 @@
+/**
+ * #8700 (QAES = a, Holger 2026-12-26; hrn:node:hadronmemory.com:specs:cor:acl:060:01 as amended by Vera, cor:acl:010:01 R2):
+ * a platform ADMIN with no other claim opens a person's knowledge or group memory, and a person's App, as a METADATA-ONLY
+ * record: `memory(ref)` and `app(ref)`, by id and by URN, return it; every field outside the metadata list answers nothing
+ * (the #552 class: a nested field does not re-check the parent's gate, so the record must not carry them). A personal or
+ * private memory of another person, a missing one, and a caller without the stored platform role stay null, the same
+ * answer as a missing reference. `effectiveAccess`, `effectiveAccesses` and `resolveUrn` agree. The list queries are
+ * unchanged (not decided, item 5 of the gate).
+ *
+ * The field list is read from the schema itself, so a field added later is judged here: it answers nothing on a
+ * metadata record until someone adds it to the list on purpose.
+ */
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { randomBytes } from 'node:crypto';
+import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+
+const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+
+type Row = { id: string };
+let lee: Row, pat: Row, kim: Row, orgAdmin: Row, org: Row;
+let app: Row, agentId: string, K: Row, G: Row, P: Row, V: Row;
+
+const as = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
+const asPat = (over: Partial<Context> = {}) => as(pat, ['ADMIN'], over);
+
+/**
+ * The metadata a role-only admin sees (Vera's FIT, issuecomment-8087709450: name, class, owner, and what the caller may
+ * do). `id`/`urn`/`portalUrl` address it; `createdAt`/`updatedAt` date it; `shareable` is the class restated; `appType` is
+ * an App's class. The `can*`/`viewer*` fields are the caller's own capabilities, each judged by its own gate.
+ */
+const MEMORY_METADATA = [
+  'id', 'urn', 'portalUrl', 'name', 'class', 'shareable', 'ownerUserId', 'organizationId', 'organization',
+  'createdAt', 'updatedAt', 'canDelete', 'canWrite', 'canSeeShares',
+];
+const APP_METADATA = [
+  'id', 'urn', 'portalUrl', 'name', 'appType', 'ownerUserId', 'organizationId', 'organization',
+  'createdAt', 'updatedAt', 'canDelete', 'viewerManages', 'viewerManageSources',
+];
+
+const api = new ApolloServer<Context>({ typeDefs, resolvers });
+afterAll(() => api.stop());
+async function ask(query: string, c: Context): Promise<any> {
+  const { body } = await api.executeOperation({ query }, { contextValue: c });
+  if (body.kind !== 'single') throw new Error('unexpected incremental response');
+  return JSON.parse(JSON.stringify(body.singleResult));
+}
+
+type TypeRef = { kind: string; name: string | null; ofType: TypeRef | null };
+type Field = { name: string; type: TypeRef; args: Array<{ name: string; type: TypeRef }> };
+async function fieldsOf(type: string): Promise<Field[]> {
+  const ref = 'kind name ofType { kind name ofType { kind name ofType { kind name } } }';
+  const out = await ask(`{ __type(name: "${type}") { fields { name type { ${ref} } args { name type { ${ref} } } } } }`, { db, roles: [] } as unknown as Context);
+  return out.data.__type.fields;
+}
+const named = (t: TypeRef): TypeRef => (t.ofType ? named(t.ofType) : t);
+/** What a metadata record answers for a field it does not carry: null, an empty list, or (non-null scalar) a refusal. */
+const shapeOf = (t: TypeRef): 'null' | 'empty' | 'refused' =>
+  t.kind !== 'NON_NULL' ? 'null' : t.ofType?.kind === 'LIST' ? 'empty' : 'refused';
+const selection = (f: Field, extraArgs: Record<string, string>): string => {
+  const required = f.args.filter((a) => a.type.kind === 'NON_NULL').map((a) => `${a.name}: ${extraArgs[a.name] ?? '"x"'}`);
+  const args = required.length ? `(${required.join(', ')})` : '';
+  const kind = named(f.type).kind;
+  return `${f.name}${args}${kind === 'OBJECT' || kind === 'INTERFACE' || kind === 'UNION' ? ' { __typename }' : ''}`;
+};
+
+async function memory(cls: string, slug: string): Promise<Row> {
+  const strict = cls === 'personal' || cls === 'private';
+  return db.memory.create({
+    data: {
+      name: slug, urn: `lee8700:${slug}`, class: cls as never, ownerUserId: lee.id, userId: strict ? lee.id : null,
+      visibility: cls === 'knowledge' ? 'ORGANIZATION' : cls === 'group' ? 'GROUP' : null, createdBy: lee.id,
+      description: `about ${slug}`, tags: ['t'], data: { secret: slug },
+    } as never,
+    select: { id: true },
+  });
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  const user = (k: number, name: string, roles: string[]) =>
+    db.user.create({ data: { githubId: k * 1_000_000 + n, githubUsername: `${name}-${n}`, handle: `${name}8700`, roles: roles as never }, select: { id: true } });
+  lee = await user(91, 'lee', ['READER']);
+  pat = await user(92, 'pat', ['ADMIN']);
+  kim = await user(93, 'kim', ['READER']);
+  orgAdmin = await user(94, 'orgadmin', ['READER']);
+  org = await db.organization.create({ data: { name: 'Vendor', urn: `vendor-${n}.example` }, select: { id: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: orgAdmin.id, role: 'ADMIN' } });
+  agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent', visibility: 'PUBLIC' }, as(orgAdmin))).id;
+  app = await db.app.create({
+    data: { ownerUserId: lee.id, name: 'L', urn: 'lee8700:l', description: 'lee app', policy: { p: 1 }, properties: { q: 2 } } as never,
+    select: { id: true },
+  });
+  await db.appMember.create({ data: { appId: app.id, userId: lee.id, role: 'owner' } });
+  await db.appMember.create({ data: { appId: app.id, userId: kim.id, role: 'member' } });
+  await db.appAgent.create({ data: { appId: app.id, agentId } });
+  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  await db.appKey.create({ data: { appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) } as never });
+  K = await memory('knowledge', 'k');
+  G = await memory('group', 'g');
+  await db.memoryMember.create({ data: { memoryId: G.id, userId: lee.id, role: 'owner' } });
+  P = await memory('personal', 'p');
+  V = await memory('private', 'v');
+  await db.node.create({ data: { memoryId: K.id, loc: 'a', name: 'A', content: 'secret of K', createdBy: lee.id } as never });
+});
+
+describe('#8700 a role-only admin opens a person\'s memory as its metadata record', () => {
+  it.each([['knowledge', () => K, 'k'], ['group', () => G, 'g']] as const)('%s memory, by id and by URN', async (_cls, row, slug) => {
+    for (const ref of [row().id, `hrn:mem:lee8700:${slug}`]) {
+      const out = await ask(`{ memory(ref: "${ref}") { ${MEMORY_METADATA.map((f) => (f === 'organization' ? 'organization { id }' : f)).join(' ')} } }`, asPat());
+      expect(out.errors, ref).toBeUndefined();
+      expect(out.data.memory, ref).toMatchObject({
+        id: row().id, name: slug, class: _cls.toUpperCase(), ownerUserId: lee.id, organizationId: null, organization: null,
+        canDelete: true, canWrite: false, canSeeShares: false,
+      });
+    }
+  });
+
+  it('the owner still opens the whole record', async () => {
+    const out = await ask(`{ memory(ref: "${K.id}") { description tags data } }`, as(lee));
+    expect(out.data.memory).toEqual({ description: 'about k', tags: ['t'], data: { secret: 'k' } });
+  });
+});
+
+describe('#8700 every other Memory field answers nothing on the metadata record (#552)', async () => {
+  const fields = (await fieldsOf('Memory')).filter((f) => !MEMORY_METADATA.includes(f.name));
+  it('the schema has fields to judge', () => expect(fields.length).toBeGreaterThan(30));
+  it.each(fields.map((f) => [f.name, f] as const))('Memory.%s', async (_name, f) => {
+    const out = await ask(`{ memory(ref: "${K.id}") { id ${selection(f, {})} } }`, asPat());
+    const shape = shapeOf(f.type);
+    if (shape === 'refused') {
+      expect(out.data.memory).toBeNull();
+      expect(out.errors?.map((e: any) => [e.path, e.extensions?.code])).toEqual([[['memory', f.name], 'FORBIDDEN']]);
+    } else {
+      expect(out.errors).toBeUndefined();
+      expect(out.data.memory).toEqual({ id: K.id, [f.name]: shape === 'empty' ? [] : null });
+    }
+  });
+});
+
+describe('#8700 a role-only admin opens a person\'s App as its metadata record', () => {
+  it('by id and by URN', async () => {
+    for (const ref of [app.id, 'hrn:app:lee8700:l']) {
+      const out = await ask(`{ app(ref: "${ref}") { ${APP_METADATA.map((f) => (f === 'organization' ? 'organization { id }' : f === 'viewerManageSources' ? 'viewerManageSources { source }' : f)).join(' ')} } }`, asPat());
+      expect(out.errors, ref).toBeUndefined();
+      expect(out.data.app, ref).toMatchObject({
+        id: app.id, name: 'L', ownerUserId: lee.id, organizationId: null, organization: null, canDelete: true, viewerManages: true,
+        viewerManageSources: [{ source: 'PLATFORM_ROLE' }],
+      });
+    }
+  });
+
+  it('the owner still opens the whole App', async () => {
+    const out = await ask(`{ app(ref: "${app.id}") { description policy members { userId } } }`, as(lee));
+    expect(out.data.app).toMatchObject({ description: 'lee app', policy: { p: 1 } });
+    expect(out.data.app.members).toHaveLength(2);
+  });
+});
+
+describe('#8700 every other App field answers nothing on the metadata record (#552)', async () => {
+  const fields = (await fieldsOf('App')).filter((f) => !APP_METADATA.includes(f.name));
+  it('the schema has fields to judge', () => expect(fields.length).toBeGreaterThan(30));
+  it.each(fields.map((f) => [f.name, f] as const))('App.%s', async (_name, f) => {
+    const out = await ask(`{ app(ref: "${app.id}") { id ${selection(f, { agentRef: `"${agentId}"` })} } }`, asPat());
+    const shape = shapeOf(f.type);
+    if (shape === 'refused') {
+      expect(out.data.app).toBeNull();
+      expect(out.errors?.map((e: any) => [e.path, e.extensions?.code])).toEqual([[['app', f.name], 'FORBIDDEN']]);
+    } else {
+      expect(out.errors).toBeUndefined();
+      expect(out.data.app).toEqual({ id: app.id, [f.name]: shape === 'empty' ? [] : null });
+    }
+  });
+});
+
+describe('#8700 stays null, the same answer as a missing reference (cor:acl:010:02, cor:acl:060:01)', () => {
+  const missing = '01a2b0000000700000000000000000ff';
+  const q = (ref: string) => `{ memory(ref: "${ref}") { id name } }`;
+  const qa = (ref: string) => `{ app(ref: "${ref}") { id name } }`;
+
+  it('a personal or private memory of another person', async () => {
+    const absent = await ask(q(missing), asPat());
+    expect(absent).toEqual({ data: { memory: null } });
+    for (const ref of [P.id, V.id, 'hrn:mem:lee8700:p', 'hrn:mem:lee8700:v']) expect(await ask(q(ref), asPat()), ref).toEqual(absent);
+  });
+
+  it('a caller without the platform role, or with it only on a stale token', async () => {
+    expect(await ask(q(K.id), as(kim))).toEqual({ data: { memory: null } });
+    expect(await ask(qa(app.id), as(orgAdmin))).toEqual({ data: { app: null } });
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
+    expect(await ask(q(K.id), asPat())).toEqual({ data: { memory: null } });
+    expect(await ask(qa(app.id), asPat())).toEqual({ data: { app: null } });
+  });
+
+  it('the admin under impersonation, or through an App key', async () => {
+    const imp = asPat({ impersonation: { orgId: org.id, actorUserId: kim.id, sessionId: 's' } as never });
+    expect(await ask(q(K.id), imp)).toEqual({ data: { memory: null } });
+    expect(await ask(qa(app.id), imp)).toEqual({ data: { app: null } });
+    const keyed = asPat({ appId: app.id, appKeyId: 'k' } as never);
+    expect(await ask(q(K.id), keyed)).toEqual({ data: { memory: null } });
+  });
+});
+
+describe('#8700 parity: effectiveAccess, effectiveAccesses and resolveUrn agree with memory(ref)/app(ref)', () => {
+  const MANAGE_ONLY = { canRead: false, canWrite: false, canManage: true };
+
+  it('the admin audits themselves on the memory and the App', async () => {
+    expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:mem:lee8700:k' }, asPat())).toMatchObject(MANAGE_ONLY);
+    expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:app:lee8700:l' }, asPat())).toMatchObject(MANAGE_ONLY);
+    const many = await Q.effectiveAccesses({}, { user: pat.id, resources: ['hrn:mem:lee8700:g', 'hrn:app:lee8700:l'] }, asPat());
+    expect(many.map((r: any) => r.access ?? r)).toEqual([expect.objectContaining(MANAGE_ONLY), expect.objectContaining(MANAGE_ONLY)]);
+  });
+
+  it('resolveUrn names the memory and the App, and not a personal memory', async () => {
+    expect(await Q.resolveUrn({}, { urn: 'hrn:mem:lee8700:k' }, asPat())).toMatchObject({ kind: 'memory', id: K.id });
+    expect(await Q.resolveUrn({}, { urn: 'hrn:app:lee8700:l' }, asPat())).toMatchObject({ kind: 'app', id: app.id });
+    expect(await Q.resolveUrn({}, { urn: 'hrn:mem:lee8700:p' }, asPat())).toBeNull();
+  });
+
+  it('the list queries are unchanged: neither lists the person\'s memory or App for the admin (item 5, not decided)', async () => {
+    const mems = await Q.memories({}, {}, asPat());
+    expect(mems.items.map((m: Row) => m.id)).not.toEqual(expect.arrayContaining([K.id]));
+    const apps = await Q.apps({}, {}, asPat());
+    expect(apps.items.map((a: Row) => a.id)).not.toContain(app.id);
+  });
+});
