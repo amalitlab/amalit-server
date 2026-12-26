@@ -460,10 +460,7 @@ describe('#5077 a run of a person\'s App with no user acts as the App\'s own key
     const a = await person('pd5077');
     const b = await person('pe5077');
     const runOf = (p: Person) => ({ db, appId: p.app.id, roles: [], clientId: `run:${generateId()}` }) as unknown as Context;
-    // hadron-internal#223: a userless run cannot load an entry in the App's own memory, and neither can this principal, so
-    // its launch answers as for a missing entry. The key's run is minted directly for the read and cancel pins below.
-    expect(((await trigger(a, runOf(a)).catch((e: unknown) => e)) as Error).message).toBe(MISSING);
-    const launched = await mint(a);
+    const launched = await trigger(a, runOf(a));
     expect(await Q.appRun({}, { ref: launched.id }, runOf(a))).toMatchObject({ id: launched.id });
     expect(code(await M.cancelAppRun({}, { ref: launched.id }, runOf(a)).catch((e: unknown) => e))).toBe('FORBIDDEN');
     expect(code(await trigger(a, runOf(b)).catch((e: unknown) => e))).toBe('FORBIDDEN');

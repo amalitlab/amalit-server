@@ -126,21 +126,18 @@ describe('#5454 item 3: amalit_run_task hands runTask the request session mcpReq
       .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: initSession, sessionBindingRefused: false });
 
-    // hadron-internal#223: a session-bound key reads no entry in the App's own memory, and nor would its userless run, so
-    // the door answers as for a missing node. Which session `runTask` was handed is what this pins.
-    const KEY_ANSWER = 'Could not start run: NODE_NOT_FOUND: nothing found for the given ref.';
     // App-key transport: the request's own header session wins over the initialization's (N5 is request-local, #1749).
     const key = { appId: a.app.id, roles: [], clientId: `app:${a.app.id}`, sessionId: keyInit };
     expect(await mcpAs({ ...key, requestSession: { sessionId: keyRequest, refused: false } })
-      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe(KEY_ANSWER);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: keyRequest, sessionBindingRefused: false });
 
     // App-key transport, this request with no header: the initialization's binding is the floor (hadron-internal#122,
     // cor:aut:020:02), as the MCP gates read it; a key bound on `initialize` is never served unbound on a later request.
     expect(await mcpAs({ ...key, requestSession: { sessionId: undefined, refused: false } })
-      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe(KEY_ANSWER);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: keyInit, sessionBindingRefused: false });
-    expect(await db.appRun.count()).toBe(1);
+    expect(await db.appRun.count()).toBe(3);
   });
 
   it('item 4: a refused binding reaches runTask with both keys of the helper (the flag set, no session)', async () => {
