@@ -5,21 +5,23 @@
  * pinned here once more; the read-time half is what these pins are red for: an owner row whose holder is no longer a
  * live member (a row older than the write-time check, or one a departure did not reach) must not authorize.
  *
- * Readers pinned here: `managesApp`, `managesAppBatch`, `appManagerUserIds` and the question-log gate (`createQuestionLog`); the
- * App read surfaces (member-only view, apps list, install lists) are pinned in resolvers.orgAppMemberRead5761.test.ts. The
- * owner arm of `listableInstallMemoryIds` and the login candidates go through the same two predicates but have no pin of
- * their own: a legacy owner is still an App participant, so the install-memory listing reaches them by that arm (a pin
- * written against the owner arm passed with the old predicate restored), and the login candidates are not reachable from
- * a test without the host. Only the owner ROLE is in scope: a non-owner role of someone outside the organization is not. A USER-owned App has no organization to be a member of and is unchanged (control rows).
+ * Readers pinned here: `managesApp`, `managesAppBatch`, `appManagerUserIds`, the question-log gate (`createQuestionLog`), the
+ * query `ownerRolesOfApp` builds (the claims of the caller's App row checked against the stored App) and the owner arm of
+ * `listableInstallMemoryIds`; the App read surfaces (member-only view, apps list, install lists) are pinned in
+ * resolvers.orgAppMemberRead5761.test.ts and the warning recipients in accountLogin/ownerRecipients125.test.ts. The owner arm of
+ * the install-memory listing is pinned on a soft-deleted App: on a live App an owner-role holder is also an App participant and
+ * the listing reaches them by that other arm, so a pin written there passed with the old predicate restored (hadron-internal#263).
+ * The login candidates are not reachable from a test without the host. Only the owner ROLE is in scope: a non-owner role of someone outside the organization is not. A USER-owned App has no organization to be a member of and is unchanged (control rows).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgMember } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { appManagerUserIds, managesApp, managesAppBatch } from './appManagement.js';
+import { appManagerUserIds, managesApp, managesAppBatch, ownerRolesOfApp } from './appManagement.js';
+import { listableInstallMemoryIds } from './installMemory.js';
 import type { AuthRequest } from '../../../auth/lib/auth/authRequest.js';
 
 const uid = () => generateId().slice(-10);
@@ -52,11 +54,9 @@ beforeEach(async () => {
   orgId = org.id; orgUrn = org.urn;
   const org2 = await db.organization.create({ data: { name: 'o2', urn: `o2-${uid()}.test` } });
   otherOrgId = org2.id;
-  await db.orgMember.createMany({ data: [
-    { organizationId: orgId, userId: admin, role: 'OWNER' },
-    { organizationId: orgId, userId: member, role: 'CONTRIBUTOR' },
-    { organizationId: otherOrgId, userId: legacy, role: 'CONTRIBUTOR' }, // a member of a DIFFERENT organization only
-  ] });
+  await createDbOrgMember(db, orgId, admin, 'OWNER');
+  await createDbOrgMember(db, orgId, member, 'CONTRIBUTOR');
+  await createDbOrgMember(db, otherOrgId, legacy, 'CONTRIBUTOR'); // a member of a DIFFERENT organization only
   appId = (await db.app.create({ data: { name: 'a', urn: `${org.urn}:a`, organizationId: orgId } })).id;
   app2Id = (await db.app.create({ data: { name: 'b', urn: `${org.urn}:b`, organizationId: orgId } })).id;
   otherOrgAppId = (await db.app.create({ data: { name: 'x', urn: `${org2.urn}:x`, organizationId: otherOrgId } })).id;
@@ -108,7 +108,7 @@ describe('managesAppBatch (App.viewerManages)', () => {
   const batch = async (userId: string, ids: string[]) =>
     managesAppBatch({ db, userId, roles: ['READER'], workerCredential: null }, await Promise.all(ids.map(appRow)));
 
-  it('answers each App on its own: the legacy owner is refused on the organization\'s Apps and admitted on the other cases', async () => {
+  it('answers each App on its own: the legacy owner is refused on the organization\'s Apps and on a user-owned App they hold no role in, and admitted on their own organization\'s App', async () => {
     const got = await batch(legacy, [appId, app2Id, otherOrgAppId, userAppId]);
     expect([...got.entries()]).toEqual(expect.arrayContaining([[appId, false], [app2Id, false], [otherOrgAppId, true], [userAppId, false]]));
   });
@@ -195,5 +195,68 @@ describe('a removal racing a manage call', () => {
     await expect(removal).resolves.toBe(true);
     expect(await roleOf(appId, member)).toBeNull();
     expect(await manages(member)).toBe(false);
+  });
+});
+
+/**
+ * hadron-internal#263 item 1: `ownerRolesOfApp` takes the caller's App row and checks its claims against the stored App in the same
+ * query. A row whose `organizationId` or `ownerUserId` disagrees with the stored App admits nobody; a row naming neither owner
+ * admits nobody. Each case holds a person the stored App WOULD admit (a live member with an owner row), so dropping either check
+ * turns it red.
+ */
+describe('ownerRolesOfApp checks the row\'s claims against the stored App', () => {
+  const owners = async (row: { id: string; organizationId: string | null; ownerUserId: string | null }) =>
+    (await db.appMember.findMany({ where: ownerRolesOfApp(row), select: { userId: true } })).map((m) => m.userId);
+
+  it('control: the stored row admits its live-member owner and not the legacy owner', async () => {
+    expect(await owners(await appRow(appId))).toEqual([member]);
+  });
+
+  it('an organizationId that is not the stored App\'s admits nobody, though the claimed organization has a live member who holds an owner row', async () => {
+    // `legacy` is a live member of otherOrg and holds an owner row on appId: only the App-side check keeps the claim from admitting them.
+    expect(await owners({ id: appId, organizationId: otherOrgId, ownerUserId: null })).toEqual([]);
+  });
+
+  it('an ownerUserId that is not the stored App\'s admits nobody, though the App has live-member owners', async () => {
+    expect(await owners({ id: appId, organizationId: orgId, ownerUserId: userOwner })).toEqual([]);
+    expect(await owners({ id: appId, organizationId: null, ownerUserId: userOwner })).toEqual([]);
+  });
+
+  it('a user-owner claim that names the wrong person for a user-owned App admits nobody; the right one admits its owner-role holder', async () => {
+    expect(await owners({ id: userAppId, organizationId: null, ownerUserId: admin })).toEqual([]);
+    expect(await owners({ id: userAppId, organizationId: null, ownerUserId: userOwner })).toEqual([stranger]);
+  });
+
+  it('a row naming neither owner admits nobody', async () => {
+    expect(await owners({ id: appId, organizationId: null, ownerUserId: null })).toEqual([]);
+  });
+});
+
+/**
+ * hadron-internal#263 item 3: the owner arm of `listableInstallMemoryIds`. A SOFT-DELETED App's retained install memory is
+ * listed to whoever manages the App (R45) and is not readable content, so only the owner arm can list it to an owner-role member:
+ * the live-member owner finds it, the legacy owner (a member of another organization only) does not.
+ */
+describe('the owner arm of listableInstallMemoryIds', () => {
+  let installId: string;
+  beforeEach(async () => {
+    const agent = await db.agent.create({ data: { name: 'Ag', urn: `${orgUrn}:ag-${uid()}`, organizationId: orgId } });
+    installId = (await db.memory.create({
+      data: { id: generateId(), class: 'system', name: 'install', urn: `${orgUrn}:install-${uid()}`, organizationId: orgId, appId, installOfAgentId: agent.id, isInstallMemory: true },
+    })).id;
+    await db.app.update({ where: { id: appId }, data: { deletedAt: new Date() } });
+  });
+  const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [] } as never);
+
+  it('lists the retained install memory of the deleted App to a live-member owner, and not to a legacy non-member owner or a stranger', async () => {
+    expect(await listed(member)).toContain(installId);
+    expect(await listed(legacy)).not.toContain(installId);
+    expect(await listed(stranger)).not.toContain(installId);
+  });
+
+  it('a member who leaves the organization stops listing it, the owner row left in place', async () => {
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: member } }, data: { deletedAt: new Date() } });
+    expect(await roleOf(appId, member)).toBe('owner');
+    expect(await listed(member)).not.toContain(installId);
   });
 });

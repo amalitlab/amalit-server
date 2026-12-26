@@ -2,15 +2,19 @@
  * hadron-internal#150 (cor:acl:010:01 "Stays out", cor:acl:100:03): the share arm's refusal is structural at every GraphQL
  * door, not a convention each door keeps.
  *
- * - G1: no non-MCP source file names the raw `granteeShareAccess` (a call, an import, an alias of it, a member access). Its
+ * - G1: no non-MCP source file names the raw `granteeShareAccess` (a call, an import, an alias of it, a member access by dot
+ *   or by a constant string key, `ns['granteeShareAccess']` or `ns['granteeShare' + 'Access']`; a key computed at run time is
+ *   for review, no scan sees it). Its
  *   users are its own file, MCP's gate (behind `actsAsThemselves`) and `granteeShareAccessFor`, the one GraphQL way, which
  *   carries the refusal. A new door that asks the raw predicate fails here. It guards that function, not the idea: a door
  *   that reads `memoryShare` rows itself is for review and for the door tests of memoryShareDoors149.
  * - G2 (F8 of the #84 review): the rows below name every branch of `refusedShareArm` as the source states it. The body
- *   is exactly the `binding` declaration and one `return` of `||` branches; a branch added to that return without a row
- *   fails, a row for a branch no longer there fails, and so does any other statement in the body (an early return).
+ *   is exactly two statements, the `binding` declaration and one `return` of `||` branches; a branch added to that return
+ *   without a row fails, a row for a branch no longer there fails, and so does any other statement in the body (an early
+ *   return, a bare `return`, a second `return`).
  * - G3: each row is refused by `refusedShareArm` and by `granteeShareAccessFor`, which still admits the grantee acting
- *   as themselves and a context the server builds for the person.
+ *   as themselves and a context the server builds for the person. Each row is refused by its own branch alone: lifting
+ *   what that branch reads leaves the caller unrefused, so no other field the row sets refuses it too.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -47,6 +51,18 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
+/** The string a constant key expression spells (`'a'`, `` `a` ``, `'a' + 'b'`, parenthesized), or null when it is computed. */
+function constantString(e: ts.Expression): string | null {
+  if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
+  if (ts.isParenthesizedExpression(e)) return constantString(e.expression);
+  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = constantString(e.left);
+    const right = left === null ? null : constantString(e.right);
+    return right === null ? null : left + right;
+  }
+  return null;
+}
+const RAW = 'granteeShareAccess';
 const parseText = (rel: string, text: string) => ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
 const parse = (rel: string) => parseText(rel, readFileSync(join(ROOT, rel), 'utf8'));
 
@@ -64,7 +80,7 @@ function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
   const uses: string[] = [];
   const visit = (n: ts.Node): void => {
     // Identifiers only (a comment is not code); an import specifier, an export, a call and a reference all count.
-    if (ts.isIdentifier(n) && n.text === 'granteeShareAccess') {
+    if (ts.isIdentifier(n) && n.text === RAW) {
       const fn = enclosingFunction(n);
       const inImport = ts.findAncestor(n, ts.isImportDeclaration) !== undefined;
       // An import of it under another name (`import { granteeShareAccess as raw }`) hides the later calls from this scan.
@@ -73,6 +89,10 @@ function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
       // A type-only lookup of its signature (Parameters<typeof granteeShareAccess>) is no call.
       const inTypeof = ts.findAncestor(n, ts.isTypeQueryNode) !== undefined;
       if (!inWrapper && !inTypeof) uses.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+    }
+    // A member access by a constant string key has no identifier to find: `ns['granteeShareAccess']`, `ns['granteeShare' + 'Access']`.
+    if (ts.isElementAccessExpression(n) && constantString(n.argumentExpression) === RAW) {
+      uses.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
     }
     ts.forEachChild(n, visit);
   };
@@ -87,25 +107,32 @@ function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
 const usesByFile = new Map<string, string[]>();
 
 /** Every non-test source file under `src` except `skip`, scanned for the raw predicate. */
-function scanSource(skip: ReadonlySet<string>): { uses: string[]; visited: number } {
+function scanSource(skip: ReadonlySet<string>): { uses: string[]; visited: number; files: string[] } {
   const uses: string[] = [];
+  const files: string[] = [];
   let visited = 0;
   for (const full of sourceFiles(join(ROOT, 'src'))) {
     const rel = relative(ROOT, full);
     if (skip.has(rel)) continue;
     visited++;
+    files.push(rel);
     let found = usesByFile.get(rel);
     if (!found) usesByFile.set(rel, found = rawPredicateUses(parse(rel), rel));
     uses.push(...found);
   }
-  return { uses, visited };
+  return { uses, visited, files };
 }
 
 describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller', () => {
   it('names granteeShareAccess only in its own file, in MCP\'s gate and inside granteeShareAccessFor', () => {
-    const { uses, visited } = scanSource(new Set([LIB, MCP_GATE]));
-    // A positive control: a scan that visits nothing, or skips more than it should, would pass on an empty list.
-    expect(visited, 'the scan walked the source tree').toBeGreaterThan(300);
+    const { uses, visited, files } = scanSource(new Set([LIB, MCP_GATE]));
+    // A positive control: a scan that visits nothing, or skips more than it should, would pass on an empty list. The floor
+    // sits near the real count (about 1,200 files), so a walk that drops a whole module fails; the named files prove the
+    // GraphQL doors are in the walk, not only the tree's size.
+    expect(visited, 'the scan walked the source tree').toBeGreaterThan(1000);
+    expect(files, 'the scan reached the GraphQL wrapper').toContain(HELPERS);
+    expect(files.filter((f) => /\/api\/graphql\/.*resolvers[^/]*\.ts$/.test(f) && f !== HELPERS).length, 'the scan reached other GraphQL resolver files').toBeGreaterThan(0);
+    expect(files, 'MCP\'s gate is exempt, so not walked').not.toContain(MCP_GATE);
     expect(uses, 'ask granteeShareAccessFor(ctx, memory, opts) instead').toEqual([]);
   }, SCAN_TIMEOUT);
 
@@ -115,6 +142,13 @@ describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller'
     expect(uses.every((u) => u.startsWith(MCP_GATE))).toBe(true);
   }, SCAN_TIMEOUT);
 
+  it('lifting the wrapper\'s allowance makes the scan report it (a positive control for the GraphQL door)', () => {
+    // The same file read as any other path has no allowance: the import and the wrapper's one call are both reported.
+    const asOther = rawPredicateUses(parse(HELPERS), 'src/composition/api/graphql/schema/door.ts');
+    expect(asOther.length).toBeGreaterThanOrEqual(2);
+    expect(rawPredicateUses(parse(HELPERS), HELPERS)).toEqual([]);
+  });
+
   it('the scan sees an aliased import in the helpers, a call through a namespace and a new export (mutants of the guard)', () => {
     const at = (text: string) => rawPredicateUses(parseText(HELPERS, text), HELPERS);
     expect(at(`import { granteeShareAccess, refusedShareArm } from './x.js';`)).toEqual([]);
@@ -122,6 +156,16 @@ describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller'
     expect(at(`import * as g from './x.js'; export const f = () => g.granteeShareAccess();`)).toHaveLength(1);
     expect(at(`import { granteeShareAccess } from './x.js'; export { granteeShareAccess };`)).toHaveLength(1);
     expect(at(`import { granteeShareAccess } from './x.js'; export const door = () => granteeShareAccess();`)).toHaveLength(1);
+  });
+
+  it('the scan sees a member access by a constant string key, and not an unrelated one (mutants of the guard)', () => {
+    const at = (text: string) => rawPredicateUses(parseText('src/composition/door.ts', text), 'src/composition/door.ts');
+    expect(at(`import * as g from './x.js'; export const f = () => g['granteeShareAccess']();`)).toHaveLength(1);
+    expect(at(`import * as g from './x.js'; export const f = () => g['granteeShare' + 'Access']();`)).toHaveLength(1);
+    expect(at('import * as g from \'./x.js\'; export const f = () => g[`granteeShareAccess`]();')).toHaveLength(1);
+    expect(at(`import * as g from './x.js'; export const f = () => g[('granteeShare' + 'Acc') + 'ess']();`)).toHaveLength(1);
+    expect(at(`import * as g from './x.js'; export const f = () => g['granteeShareAccessFor']();`)).toEqual([]);
+    expect(at(`const o: Record<string, number> = {}; export const f = (k: string) => o[k] + o['other'];`)).toEqual([]);
   });
 
   it('the wrapper is the only caller in resolvers.helpers.ts, and it asks the refusal itself', () => {
@@ -150,51 +194,58 @@ const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Con
 
 /**
  * One row per branch of `refusedShareArm`, keyed by the branch's source text (whitespace removed), each a caller the
- * branch alone refuses.
+ * branch alone refuses. The third member lifts what the branch reads and nothing else: the caller left must not be refused,
+ * which shows no other field the row sets refuses it too (`runAuthContext` sets an App id, a user and an organization besides
+ * its client id).
  */
-const rows: Readonly<Record<string, readonly [string, () => AuthContext]>> = {
-  '!!auth.appKeyId': ['an App key carrying the grantee', () => userKey(grantee, { appKeyId: generateId() })],
+type Row = readonly [what: string, make: () => AuthContext, lift: (auth: AuthContext) => AuthContext];
+const without = (auth: AuthContext, ...keys: Array<keyof AuthContext>): AuthContext => {
+  const rest = { ...auth };
+  for (const k of keys) delete rest[k];
+  return rest;
+};
+const rows: Readonly<Record<string, Row>> = {
+  '!!auth.appKeyId': ['an App key carrying the grantee', () => userKey(grantee, { appKeyId: generateId() }), (a) => without(a, 'appKeyId')],
   '!!auth.impersonation': ['an impersonation of the grantee', () => userKey(grantee, {
     // The real shape (ImpersonationContext), so a renamed field fails to compile instead of passing on truthiness.
     impersonation: { sessionId: generateId(), actorUserId: owner, orgId, expiresAt: new Date(Date.now() + 3_600_000) },
-  })],
-  'isRunPrincipal(auth)': ['a run for the grantee', () => runAuthContext({ id: generateId(), appId: generateId(), userId: grantee, organizationId: orgId })],
-  '!!binding.sessionId': ['a session bound at init', () => userKey(grantee, { sessionId: generateId() })],
-  'binding.sessionBindingRefused===true': ['a refused binding', () => userKey(grantee, { sessionBindingRefused: true })],
+  }), (a) => without(a, 'impersonation')],
+  'isRunPrincipal(auth)': ['a run for the grantee', () => runAuthContext({ id: generateId(), appId: generateId(), userId: grantee, organizationId: orgId }), (a) => ({ ...a, clientId: `email:${grantee}@example.test` })],
+  '!!binding.sessionId': ['a session bound at init', () => userKey(grantee, { sessionId: generateId() }), (a) => without(a, 'sessionId')],
+  'binding.sessionBindingRefused===true': ['a refused binding', () => userKey(grantee, { sessionBindingRefused: true }), (a) => without(a, 'sessionBindingRefused')],
 };
 
 /** Other shapes `refusedShareArm` refuses through the same binding branches (`mcpRequestSessionContext` derives them). */
-const bindingShapes: ReadonlyArray<readonly [string, () => AuthContext]> = [
-  ['a session bound per request', () => userKey(grantee, { requestSession: { sessionId: generateId(), refused: false } } as Partial<AuthContext>)],
-  ['a binding refused per request', () => userKey(grantee, { requestSession: { sessionId: undefined, refused: true } } as unknown as Partial<AuthContext>)],
+const bindingShapes: readonly Row[] = [
+  ['a session bound per request', () => userKey(grantee, { requestSession: { sessionId: generateId(), refused: false } } as Partial<AuthContext>), (a) => without(a, 'requestSession')],
+  ['a binding refused per request', () => userKey(grantee, { requestSession: { sessionId: undefined, refused: true } } as unknown as Partial<AuthContext>), (a) => without(a, 'requestSession')],
 ];
 
 /** The operands of `refusedShareArm`'s return, as the source writes them. */
 function refusedShareArmBranches(text?: string): string[] {
   const sf = text === undefined ? parse(LIB) : parseText(LIB, text);
   let ret: ts.Expression | undefined;
-  const others: string[] = [];
+  let body: ts.NodeArray<ts.Statement> | undefined;
   const visit = (n: ts.Node): void => {
-    if (ts.isFunctionDeclaration(n) && n.name?.text === 'refusedShareArm') {
-      for (const st of n.body!.statements) {
-        if (ts.isReturnStatement(st)) ret = st.expression;
-        else others.push(st.getText(sf).replace(/\s+/g, ''));
-      }
-    }
+    if (ts.isFunctionDeclaration(n) && n.name?.text === 'refusedShareArm') body = n.body!.statements;
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  // The one statement besides the return reads the session binding; any other (an `if (...) return`) is a branch this
-  // test cannot enumerate, so it fails instead of passing unseen.
-  if (others.length !== 1 || others[0] !== 'constbinding=mcpRequestSessionContext(auth);') {
-    throw new Error(`refusedShareArm's body is no longer the binding declaration and one return: ${others.join(' | ')}`);
+  // Exactly two statements: the one that reads the session binding, then the one return. Any other (an `if (...) return`, a
+  // bare `return`, a second `return` above the real one) is a branch this test cannot enumerate, so it fails instead of
+  // passing unseen.
+  const shape = (body ?? []).map((st) => st.getText(sf).replace(/\s+/g, ''));
+  const last = body?.[1];
+  if (!body || body.length !== 2 || shape[0] !== 'constbinding=mcpRequestSessionContext(auth);' || !last || !ts.isReturnStatement(last) || !last.expression) {
+    throw new Error(`refusedShareArm's body is no longer the binding declaration and one return: ${shape.join(' | ')}`);
   }
+  ret = last.expression;
   const out: string[] = [];
   const flatten = (e: ts.Expression): void => {
     if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.BarBarToken) { flatten(e.left); flatten(e.right); }
     else out.push(e.getText(sf).replace(/\s+/g, ''));
   };
-  flatten(ret!);
+  flatten(ret);
   return out;
 }
 
@@ -209,6 +260,10 @@ describe('hadron-internal#150 G2: every branch of refusedShareArm has a refused-
     expect(live).toContain(decl);
     expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  if (auth.clientId) return true;`))).toThrow(/no longer the binding declaration and one return/);
     expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  if (auth.apiKeyId) return false;`))).toThrow(/no longer the binding declaration and one return/);
+    // A bare `return` or a second `return <branches>` above the real one: the last return alone used to be read.
+    expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  return;`))).toThrow(/no longer the binding declaration and one return/);
+    expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  return !!auth.apiKeyId || !!auth.userId;`))).toThrow(/no longer the binding declaration and one return/);
+    expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  return !!auth.apiKeyId;\n`).replace(/\n  return /, `\n  return !!auth.userId;\n  return `))).toThrow(/no longer the binding declaration and one return/);
     expect(() => refusedShareArmBranches(live)).not.toThrow();
   });
 });
@@ -226,11 +281,11 @@ describe('hadron-internal#150 G3: the wrapper refuses each refused shape and adm
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: grantee, grantorId: owner, role: 'writer' } });
   });
 
-  const everyShape: Array<[string, string, () => AuthContext]> = [
-    ...Object.entries(rows).map(([branch, [what, make]]) => [what, branch, make] as [string, string, () => AuthContext]),
-    ...bindingShapes.map(([what, make]) => [what, 'binding', make] as [string, string, () => AuthContext]),
+  const everyShape: Array<[string, string, Row[1], Row[2]]> = [
+    ...Object.entries(rows).map(([branch, [what, make, lift]]) => [what, branch, make, lift] as [string, string, Row[1], Row[2]]),
+    ...bindingShapes.map(([what, make, lift]) => [what, 'binding', make, lift] as [string, string, Row[1], Row[2]]),
   ];
-  for (const [what, branch, make] of everyShape) {
+  for (const [what, branch, make, lift] of everyShape) {
     it(`${what} (${branch}) is refused by the predicate and holds no share, read or write`, async () => {
       const auth = make();
       expect(refusedShareArm(auth)).toBe(true);
@@ -238,6 +293,12 @@ describe('hadron-internal#150 G3: the wrapper refuses each refused shape and adm
       expect(await granteeShareAccessFor(ctxOf(auth), shared, { requireWrite: true })).toBe(false);
       // Narrowed by userPrincipalOnly (the binding dropped, the refusal kept), it stays refused.
       expect(await granteeShareAccessFor(userPrincipalOnly(ctxOf(auth)), shared)).toBe(false);
+    });
+
+    it(`${what} (${branch}) is refused by that branch alone: lifting what it reads leaves the grantee's share held`, async () => {
+      const lifted = lift(make());
+      expect(refusedShareArm(lifted), 'another field the row sets also refuses it').toBe(false);
+      expect(await granteeShareAccessFor(ctxOf(lifted), shared)).toBe(true);
     });
   }
 
