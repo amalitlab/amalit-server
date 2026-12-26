@@ -7807,8 +7807,9 @@ const restTypeDefs = `#graphql
     FAN_OUT_READS budgets, one unit per resource NAMED (an absent or repeated one included),
     from the caller's budget and the address's alike, whatever the call's outcome once it has
     started resolving (a whole-call FORBIDDEN included). A call refused before any resource is
-    resolved (over 200, an unknown subject, an empty list) spends one. A caller with no room left
-    is refused RATE_LIMITED with retryAfterSeconds. The single form effectiveAccess is not charged.
+    resolved (over 200, or an unknown subject) spends one, and so does an empty list, which is
+    answered [] with nothing resolved. A caller with no room left is refused RATE_LIMITED with
+    retryAfterSeconds. The single form effectiveAccess is not charged.
     """
     effectiveAccesses(user: ID!, resources: [ID!]!): [EffectiveAccess]!
 

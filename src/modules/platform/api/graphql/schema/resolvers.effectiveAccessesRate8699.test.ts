@@ -3,7 +3,7 @@
  * A call that starts resolving spends N from the user's budget and N from the address's, N = the resources it NAMES (an
  * absent or unopenable entry costs the same as one that resolves), whatever its outcome: a whole-call FORBIDDEN found at
  * the last name included (gate ruling on #8828 F1). A call refused before any resource is resolved (over the cap, an
- * unknown subject, an empty list) spends one. The single form `effectiveAccess` is not charged, as before.
+ * unknown subject) spends one, as does an empty list, which is answered [] with nothing resolved. The single form `effectiveAccess` is not charged, as before.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';

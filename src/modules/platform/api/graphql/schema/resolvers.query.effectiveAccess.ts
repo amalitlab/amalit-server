@@ -294,7 +294,7 @@ export const effectiveAccessQueries = {
       ctx: Context,
     ) => {
       // #8699 (cor:api:260:02, QAET = A, gate ruling on #8828 F1): a weighted operation in FAN_OUT_READS. A call refused
-      // before any resource is resolved (over the cap, an unknown subject, an empty list) spends one unit. A call that starts
+      // before any resource is resolved (over the cap, an unknown subject) spends one unit, as does an empty list (answered []). A call that starts
       // resolving spends N, N = the resources named (a repeated or absent one included), whatever its outcome: a whole-call
       // FORBIDDEN found at the last name has paid for every name. The single form is not charged.
       const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
