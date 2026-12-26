@@ -309,12 +309,9 @@ export const effectiveAccessQueries = {
       // The rest of the charge, before the first resource is resolved. Refused here (RATE_LIMITED), the call has read no
       // resource and the one unit stays spent.
       if (resources.length > 1) await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', rateIdentity, resources.length - 1);
-      // The three loops below run one resource at a time, on purpose. The shared lookups do not need it: `recordBatch` and the
-      // memo's system-memory batch store each lookup's promise before it is awaited (`??=`, and a map entry set at once), so
-      // two resources in flight would share one read. What does: (1) the admission loop stops at the first FORBIDDEN, so no
-      // statement is spent on the resources after it; (2) one call holds one pool connection at a time, where up to
-      // EFFECTIVE_ACCESSES_MAX resources in flight would hold many and queue other requests past the pool's start deadline.
-      // A change to bounded concurrency must keep (1), and keep the batches filling by promise.
+      // The three loops below take one resource at a time on purpose, though the shared lookups would not need it (they store
+      // the promise before it is awaited): (1) admission stops at the first FORBIDDEN, spending nothing on the rest; (2) one
+      // call holds one pool connection, not up to EFFECTIVE_ACCESSES_MAX. Bounded concurrency must keep (1) and the batches.
       // A duplicate ref is judged once and answered at each of its places.
       const distinct = [...new Set(resources)];
       const resolvedByRef = new Map<string, ResolvedResource>();

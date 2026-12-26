@@ -1,7 +1,9 @@
 /**
  * #8600: `effectiveAccesses(user, resources)`, the list form of `effectiveAccess`. Each entry must be the single form's
  * answer for that resource, over every resource kind, memory class and caller shape below, with the single form's
- * refusals placed as follows (QAEB = A, 2026-12-25):
+ * refusals placed as follows (cor:acl:060:01, the list-form paragraph,
+ * https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:specs:cor:acl:060:01; ruled in QAEB, answer A,
+ * https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAEB):
  *  - absent and unopenable: that entry is null, the same null for both;
  *  - a refusal about the caller (impersonation scope, caller gate): the whole call fails FORBIDDEN, one error whichever
  *    resource caused it;
@@ -26,6 +28,13 @@ const Q = resolvers.Query as unknown as {
   effectiveAccesses: (p: unknown, a: { user: string; resources: string[] }, c: Context) => Promise<unknown[]>;
 };
 const ctx = (over: Partial<Context>): Context => ({ db, workerCredential: null, ...over }) as Context;
+/** An impersonated session of `userId` in the seeded org, with every field of the context, so a new one does not compile away. */
+function impersonating(userId: string): Context {
+  const impersonation: NonNullable<Context['impersonation']> = {
+    sessionId: 'imp-8600', actorUserId: platformAdmin, orgId, expiresAt: new Date(Date.now() + 3_600_000),
+  };
+  return ctx({ userId, roles: [], impersonation });
+}
 
 type Outcome = { ok: unknown } | { err: { message: string; extensions: unknown } };
 const settle = async (p: () => Promise<unknown>): Promise<Outcome> => {
@@ -200,7 +209,7 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
   });
 
   it('an impersonated session: in-scope entries are the single answers; an out-of-scope resource is FORBIDDEN for the call', async () => {
-    const imp = ctx({ userId: reader, roles: [], impersonation: { orgId } as Context['impersonation'] });
+    const imp = impersonating(reader);
     await expectSameAnswer(reader, [R.knowledge, R.app, R.absent], imp);
     const out = await expectSameAnswer(reader, [R.knowledge, R.otherPublic], imp);
     expect(out).toEqual({ err: FORBIDDEN });
@@ -212,7 +221,7 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
     const plain = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], ctx({ userId: orgAdmin, roles: ['READER'] }));
     expect(sources(plain)).toEqual([['PLATFORM_ROLE'], ['PLATFORM_ROLE']]);
     // An impersonated session carries no platform role, for the subject it audits either: both forms answer no grant.
-    const imp = ctx({ userId: orgAdmin, roles: [], impersonation: { orgId } as Context['impersonation'] });
+    const imp = impersonating(orgAdmin);
     const scoped = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], imp);
     expect(sources(scoped)).toEqual([[], []]);
     // The single form, on its own.
@@ -394,15 +403,20 @@ describe('#8600 effectiveAccesses over GraphQL', () => {
   });
 });
 
+/** The installed Agent's system memory, resolved as the list resolver does; no other kind of ref is asked for here. */
+function resolveSysInstalled() {
+  return resolveResource(db, R.sysInstalled, {
+    parseType: () => 'memory',
+    resolveMemoryRef: async () => ({ id: (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:sys-installed' } })).id }),
+    resolveNodeRef: async () => { throw new Error('unused'); }, resolveAppRef: async () => { throw new Error('unused'); },
+    resolveAgentRef: async () => { throw new Error('unused'); }, resolveOrgRef: async () => { throw new Error('unused'); },
+    resolveUserRef: async () => { throw new Error('unused'); },
+  });
+}
+
 describe('#8600 the per-call memo serves only the subject and scope it was built for', () => {
   it('computeEffectiveAccess refuses a memo built for another subject, or for another impersonation scope', async () => {
-    const resolved = await resolveResource(db, R.sysInstalled, {
-      parseType: () => 'memory',
-      resolveMemoryRef: async () => ({ id: (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:sys-installed' } })).id }),
-      resolveNodeRef: async () => { throw new Error('unused'); }, resolveAppRef: async () => { throw new Error('unused'); },
-      resolveAgentRef: async () => { throw new Error('unused'); }, resolveOrgRef: async () => { throw new Error('unused'); },
-      resolveUserRef: async () => { throw new Error('unused'); },
-    });
+    const resolved = await resolveSysInstalled();
     const subject: Subject = { id: participant, roles: ['READER'] };
     const other: Subject = { id: reader, roles: ['READER'] };
     await expect(computeEffectiveAccess(db, subject, resolved!, { memo: createEffectiveAccessMemo(other) })).rejects.toThrow(/different subject or scope/);
@@ -412,13 +426,7 @@ describe('#8600 the per-call memo serves only the subject and scope it was built
   });
 
   it('a subject rebuilt with the same id and the same roles is the same subject; another role set is not', async () => {
-    const resolved = await resolveResource(db, R.sysInstalled, {
-      parseType: () => 'memory',
-      resolveMemoryRef: async () => ({ id: (await db.memory.findFirstOrThrow({ where: { urn: 'o8600.test:sys-installed' } })).id }),
-      resolveNodeRef: async () => { throw new Error('unused'); }, resolveAppRef: async () => { throw new Error('unused'); },
-      resolveAgentRef: async () => { throw new Error('unused'); }, resolveOrgRef: async () => { throw new Error('unused'); },
-      resolveUserRef: async () => { throw new Error('unused'); },
-    });
+    const resolved = await resolveSysInstalled();
     const memo = createEffectiveAccessMemo({ id: participant, roles: ['READER', 'CONTRIBUTOR'] });
     const plain = await computeEffectiveAccess(db, { id: participant, roles: ['READER', 'CONTRIBUTOR'] }, resolved!);
     // An equal Subject built afresh, its roles in another order: served by the memo, with the plain answer.
