@@ -2,8 +2,8 @@
  * #8600: `effectiveAccesses(user, resources)`, the list form of `effectiveAccess`. Each entry must be the single form's
  * answer for that resource, over every resource kind, memory class and caller shape below, with the single form's
  * refusals placed as follows (cor:acl:060:01, the list-form paragraph,
- * https://amalit.baragaun.com/app/u/hrn:node:hadronmemory.com:specs:cor:acl:060:01; ruled in QAEB, answer A,
- * https://amalit.baragaun.com/app/u/hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAEB):
+ * https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:specs:cor:acl:060:01; ruled in QAEB, answer A,
+ * https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAEB):
  *  - absent and unopenable: that entry is null, the same null for both;
  *  - a refusal about the caller (impersonation scope, caller gate): the whole call fails FORBIDDEN, one error whichever
  *    resource caused it;
