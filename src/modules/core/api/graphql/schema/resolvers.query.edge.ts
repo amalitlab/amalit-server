@@ -6,7 +6,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { edgeWithin, listableMemories } from './resolvers.nodeBatchEdges.js';
-import { type Context, getAccessibleMemoryIds, memoryAccessFilter, resolveOrgScope, type ContextBase } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, resolveOrgScope, type ContextBase } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export interface EdgeFilterInput {
@@ -23,14 +23,31 @@ export interface EdgeFilterInput {
  * (hadron-internal#152), so the two cannot drift.
  */
 export async function edgeMemoriesReadable(ctx: ContextBase, memories: { edge: string; source: string; target: string }): Promise<boolean> {
-  const access = await memoryAccessFilter(ctx);
-  if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-    if (!(access.memoryId.in as string[]).includes(memories.edge)) return false;
-  }
-  const touched = [memories.edge, memories.source, memories.target];
-  const listable = await listableMemories(null, ctx, touched);
-  return touched.every((memoryId) => listable.has(memoryId));
+  // The holder must be in the readable set, the one `edges` lists from (`getAccessibleMemoryIds`); the ends are asked per memory.
+  // The per-memory form is kept for them on purpose: it admits a PUBLIC knowledge memory named by a caller with no user, which the
+  // set form leaves out, so asking the set for the ends would narrow `edge` (hadron-internal#82).
+  if (!(await getAccessibleMemoryIds(ctx)).includes(memories.edge)) return false;
+  return edgeGate(await listableMemories(null, ctx, [memories.edge, memories.source, memories.target])).admits(memories);
 }
+
+/**
+ * The one edge gate (hadron-internal#82, #79), built from one set of readable memories: the edge is held in a memory of it and both
+ * its ends are in memories of it. `admits` is the rule as a predicate (`edge` asks it of its per-memory answers, in
+ * {@link edgeMemoriesReadable}); `where` is the same rule as a database filter (`edges` lists with it). One function makes both, so the
+ * ends the rule names cannot differ between the two surfaces. (`edgeWithin`, the SQL building block, is what `where` is made of.)
+ */
+export function edgeGate(readable: Iterable<string>): {
+  admits: (memories: { edge: string; source: string; target: string }) => boolean;
+  where: ReturnType<typeof edgeWithin>;
+} {
+  const ids = [...new Set(readable)];
+  const set = new Set(ids);
+  return {
+    admits: (memories) => set.has(memories.edge) && set.has(memories.source) && set.has(memories.target),
+    where: edgeWithin(ids, EDGE_END_FIELDS),
+  };
+}
+const EDGE_END_FIELDS = ['source', 'target'] as const;
 
 export const edgeQueries = {
   // Uniform single-edge read: ref = PK | hrn:edge:<memory-urn>::<loc>.
@@ -121,7 +138,7 @@ export const edgeQueries = {
       ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
       ...(f.includeDeleted ? {} : { deletedAt: null }),
       // The readable set is `listableMemories`' own gate (getAccessibleMemoryIds), asked once for the whole list. It is never narrowed.
-      AND: [edgeWithin(accessible, ['source', 'target'])],
+      AND: [edgeGate(accessible).where],
     };
 
     const take = clampListTake(limit);

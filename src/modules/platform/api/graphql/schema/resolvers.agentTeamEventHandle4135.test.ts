@@ -1,4 +1,4 @@
-import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 /** #4135 — stored task handles on the existing event audience, with a bounded page read. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
@@ -14,9 +14,10 @@ let app: { id: string };
 let member: { id: string };
 let outsider: { id: string };
 const ctx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ['READER'] });
-const run = (source: string, contextValue = ctx()) => graphql({ schema, source, contextValue,
+/** `settled: false` runs the Query resolvers as they are, for a caller that makes the read a checked read itself. */
+const run = (source: string, contextValue = ctx(), settled = true) => graphql({ schema, source, contextValue,
   fieldResolver: (parent, args, context, info) => {
-    const fields = (info.parentType.name === 'Query' ? settledTeamEventQueries(resolvers.Query, db) : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;
+    const fields = (info.parentType.name === 'Query' ? (settled ? settledTeamEventQueries(resolvers.Query, db) : resolvers.Query) : resolvers[info.parentType.name as keyof typeof resolvers]) as Record<string, Function> | undefined;
     const resolver = fields?.[info.fieldName];
     return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
   },
@@ -75,7 +76,11 @@ describe('AgentTeamEvent.taskHandle (#4135)', () => {
     const many = vi.spyOn(db.agentTask, 'findMany');
     const unique = vi.spyOn(db.agentTask, 'findUnique');
     const first = vi.spyOn(db.agentTask, 'findFirst');
-    const response = await run(query());
+    // #8569: the checked read may read again; the handles are loaded inside the read, so the counts are per read.
+    const response = await checkedTeamEventRead(db, async () => {
+      many.mockClear(); unique.mockClear(); first.mockClear();
+      return run(query(), ctx(), false);
+    });
     expect(response.errors).toBeUndefined();
     const rows = (response.data?.agentTeamEventsPage as any).events;
     expect(rows).toHaveLength(50);

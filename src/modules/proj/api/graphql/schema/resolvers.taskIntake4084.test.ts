@@ -24,7 +24,7 @@ import { TASK_EXTERNAL_IDS_MAX } from './resolvers.agentTask.js';
 import { PASSIVE_EVENT_TYPES } from '../../../../platform/lib/agentTasks/events.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
+import { checkedTeamEventRead, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -44,16 +44,14 @@ const create = (input: Record<string, unknown>, userId: string = owner.id, appRe
   M.createAgentTask({}, { input: { appRef, title: 'T', ...input } }, ctx(userId));
 const list = (args: Record<string, unknown>, userId: string = owner.id, appRef: string = app.id) =>
   Q.agentTasks(null, { appRef, ...args }, ctx(userId));
+useTeamEventHorizonTimeout(); // 60 s per test
 /**
- * Wait until every transaction that began before this call has ended (#6127: the shared helper, so the wait holds the
- * #6101 gate, keeps its 20 s budget and names the holder when it runs out; xmin is instance-wide).
+ * The settled read: every transaction that began before this call has ended, and the read was not made under a
+ * horizon lowered by another database's transaction ending meanwhile (#8569: the shared checked read, which keeps
+ * the 20 s budget and the holder report of #6127).
  */
-const settle = () => settleTeamEventHorizon(db);
-useTeamEventHorizonTimeout(); // 60 s per test, and the #6101 gate held for the file
-const changes = async (args: Record<string, unknown> = {}, userId: string = owner.id, appRef: string = app.id) => {
-  await settle();
-  return Q.agentTaskExternalIdChanges(null, { appRef, ...args }, ctx(userId));
-};
+const changes = (args: Record<string, unknown> = {}, userId: string = owner.id, appRef: string = app.id) =>
+  checkedTeamEventRead<any>(db, () => Q.agentTaskExternalIdChanges(null, { appRef, ...args }, ctx(userId)));
 /** The same read with no settle: what a poller sees while another transaction is still open. */
 const changesNow = (args: Record<string, unknown> = {}, userId: string = owner.id, appRef: string = app.id) =>
   Q.agentTaskExternalIdChanges(null, { appRef, ...args }, ctx(userId));
@@ -218,8 +216,10 @@ describe('#4084 (2): agentTaskExternalIdChanges — what changed on tasks with a
     const b = await create({ externalId: Y });
     const seen: string[] = [];
     let cursor: string | undefined;
-    const poll = async () => {
-      const page = await changesNow(cursor ? { after: cursor } : {});
+    // `checked`: once the other connection has committed, the read is the checked one (#8569); before, it is direct.
+    const poll = async (checked = false) => {
+      const args = cursor ? { after: cursor } : {};
+      const page = checked ? await checkedTeamEventRead<any>(db, () => changesNow(args)) : await changesNow(args);
       for (const ch of page.changes) seen.push(`${ch.kind}:${ch.externalId}`);
       if (page.changes.length) cursor = page.changes[page.changes.length - 1].cursor;
     };
@@ -239,8 +239,7 @@ describe('#4084 (2): agentTaskExternalIdChanges — what changed on tasks with a
     } finally {
       await pg.end();
     }
-    await settle();
-    await poll();
+    await poll(true);
     // Both changes reach the poller, each once: A's late commit is not behind the cursor it already holds.
     expect(seen.sort()).toEqual([`CANCELLED:${X}`, `CANCELLED:${Y}`]);
   });
@@ -284,12 +283,11 @@ describe('#4084 (2): agentTaskExternalIdChanges — what changed on tasks with a
   it('is in the SDL', async () => {
     const t = await create({ externalId: X });
     await M.cancelAgentTask({}, { taskRef: t.id }, ctx());
-    // Served once every older transaction has ended (xmin is cluster-wide: another worker's open transaction counts).
-    await settle();
-    const r = await gql(
+    // Served once every older transaction of this database has ended (#8569: the checked read).
+    const r = await checkedTeamEventRead<any>(db, () => gql(
       'query($a:ID!){agentTaskExternalIdChanges(appRef:$a,limit:5){changes{cursor at kind externalId task{id}} hasMore nextCursor}}',
       { a: app.id },
-    );
+    ));
     expect(r.errors).toBeUndefined();
     expect(r.data.agentTaskExternalIdChanges.changes.map((ch: any) => [ch.kind, ch.externalId, ch.task.id])).toEqual([['CANCELLED', X, t.id]]);
   });
