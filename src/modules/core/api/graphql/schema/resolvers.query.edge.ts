@@ -33,8 +33,10 @@ export async function edgeMemoriesReadable(ctx: ContextBase, memories: { edge: s
 /**
  * The one edge gate (hadron-internal#82, #79), built from one set of readable memories: the edge is held in a memory of it and both
  * its ends are in memories of it. `admits` is the rule as a predicate (`edge` asks it of its per-memory answers, in
- * {@link edgeMemoriesReadable}); `where` is the same rule as a database filter (`edges` lists with it). One function makes both, so the
- * ends the rule names cannot differ between the two surfaces. (`edgeWithin`, the SQL building block, is what `where` is made of.)
+ * {@link edgeMemoriesReadable}); `where` is the same rule as a database filter (`edges` lists with it). One function makes both, and
+ * the test `edgeGateParity82` pins them to the same edges. The positions are written twice: `where` takes its ends from
+ * `EDGE_END_FIELDS`, `admits` names source and target itself, so a new end is added in both. (`edgeWithin`, the SQL building block,
+ * is what `where` is made of.)
  */
 export function edgeGate(readable: Iterable<string>): {
   admits: (memories: { edge: string; source: string; target: string }) => boolean;
