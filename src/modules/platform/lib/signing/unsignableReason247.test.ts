@@ -4,7 +4,7 @@
  * `grantSigningCeremony3649.test.ts`, `grantSelectionSigning5001.test.ts` and `grantWorkerPersonHolder121.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { UNSIGNABLE_REASON, unsignableReasonOf } from './grantCeremony.js';
+import { ENDED_REASON, UNSIGNABLE_REASON, endedAnswer, unsignableReasonOf } from './grantCeremony.js';
 
 const row = (o: Partial<{ requested_by_worker_id: string | null; user_id: string | null; action: string }> = {}) =>
   ({ requested_by_worker_id: null, user_id: null, action: 'schedule.create', ...o });
@@ -31,12 +31,24 @@ describe('unsignableReasonOf', () => {
   });
 });
 
-describe('UNSIGNABLE_REASON', () => {
-  it('every sentence is one non-empty line, and only the two grants that stay pending name revokeGrant', () => {
-    for (const s of Object.values(UNSIGNABLE_REASON)) expect(s).toMatch(/^[^\n]+\.$/);
+describe('the sentences', () => {
+  it('every one is a single line, and only the two grants that stay pending name revokeGrant', () => {
+    for (const x of [...Object.values(UNSIGNABLE_REASON), ...Object.values(ENDED_REASON)]) expect(x).toMatch(/^[^\n]+\.$/);
     expect(UNSIGNABLE_REASON.WORKER_ASKED).toContain('revokeGrant');
     expect(UNSIGNABLE_REASON.UNREADABLE).toContain('revokeGrant');
-    expect(UNSIGNABLE_REASON.EXPIRED).not.toContain('revokeGrant');
-    expect(UNSIGNABLE_REASON.STALE).not.toContain('revokeGrant');
+    for (const x of Object.values(ENDED_REASON)) expect(x).not.toContain('revokeGrant');
+  });
+
+  it('an ended request answers with the sentence for its state, and an unknown state with none', () => {
+    for (const state of ['COMPLETED', 'DECLINED', 'EXPIRED', 'STALE', 'WITHDRAWN'] as const) {
+      expect(endedAnswer(state)).toEqual({ outcome: 'ended', state, unsignableReason: ENDED_REASON[state] });
+    }
+    expect(endedAnswer('NOPE')).toEqual({ outcome: 'ended', state: 'NOPE', unsignableReason: null });
+  });
+
+  it('no ended sentence promises a new request will work: each is conditional on the grant still being pending', () => {
+    for (const [state, x] of Object.entries(ENDED_REASON)) {
+      if (state !== 'COMPLETED') expect(x, state).toMatch(/if (the grant|it) is still pending/);
+    }
   });
 });

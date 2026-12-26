@@ -22,7 +22,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
-import { UNSIGNABLE_REASON } from '../lib/signing/grantCeremony.js';
+import { ENDED_REASON, UNSIGNABLE_REASON } from '../lib/signing/grantCeremony.js';
 import { createSigningRequestInTransaction } from '../../core/lib/signing/requests.js';
 import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
@@ -344,7 +344,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const p = await prove(req.id, member);
     expect(p.status).toBe(403);
-    expect(p.text).toBe(FORBIDDEN);
+    expect(p.text).toBe(FORBIDDEN); // hadron-internal#247: no view, so no reason either
+    expect(p.text).not.toContain('unsignableReason');
     expect(await unconsumedGrantSign(member.id)).toBe(0);
   });
 
@@ -1026,7 +1027,7 @@ describe('completion: the credential, App and context arms; the proof\'s grant c
     expect(await requestState(req.id)).toBe('open');
     const p = await prove(req.id, admin);
     expect(p.status).toBe(200);
-    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE' });
+    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE', unsignableReason: ENDED_REASON.STALE });
     expect(await unconsumedGrantSign(admin.id)).toBe(0);
   });
 });
