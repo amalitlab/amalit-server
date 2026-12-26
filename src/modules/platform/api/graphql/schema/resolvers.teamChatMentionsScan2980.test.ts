@@ -385,9 +385,8 @@ describe('#8803: the run tool\'s filtered read does not scan the whole range', (
     const { ctx: counted, rows } = countingCtx(ctx(liam.holder));
     const page = await teamChat.readChatPageWithoutAdvancing(counted, address, { sinceSeq: 0, mentionsRef: liam.id, limit: 1 });
     expect(page.items).toHaveLength(1);
-    // One batch (CHAT_FILTER_SCAN.batch, 200 rows) reaches the page and the match past it; 400 leaves room for a second batch, and a
-    // whole-range scan reads all ~3002 rows.
-    expect(rows()).toBeLessThanOrEqual(400);
+    // One batch reaches the page and the match past it; two leave room for a boundary, and a whole-range scan reads all ~3002 rows.
+    expect(rows()).toBeLessThanOrEqual(2 * teamChat.CHAT_FILTER_SCAN.batch);
   }, 30_000);
 
   it('hasMore reads the same as with an exact count: more matches than the page say so, none say not', async () => {

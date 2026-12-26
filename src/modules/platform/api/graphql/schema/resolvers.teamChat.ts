@@ -1996,6 +1996,8 @@ export async function resolveTeamChatReadTarget(ctx: Context, appRef: string): P
  * bounded scan's lower bound answers exactly as a count would (`total` is exact once the scan reached the end of the range,
  * and above `items.length` while more matches exist). A caller with no GraphQL selection cannot say this through
  * `selectsField` (no `info` counts as "selected"), so it says it here: a filtered read stops once its page is known (#2980).
+ * The run tool passes only `sinceSeq`, `mentionsRef` and `limit`, so the mentions filter is the one filtered read this reaches; the
+ * encrypted reply and team-tag filters share the branch but no argument of the tool selects them.
  */
 const RUN_TOOL_READ = Object.freeze({ countAll: false });
 
