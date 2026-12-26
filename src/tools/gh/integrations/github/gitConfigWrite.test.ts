@@ -8,12 +8,14 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { generateId } from '../../../../shared/lib/id.js';
 import { execGit } from './execGit.js';
-import { currentHostId, execGitConfigWrite, processStartTime } from './gitConfigWrite.js';
+import { currentHostId, execGitConfigWrite, processStartTime, runConfigWrite, type ConfigWriteHooks } from './gitConfigWrite.js';
 import { MirrorLockLostError, mirrorCheckoutLockKey, withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
-import { currentMirrorLockScope } from './mirrorLockScope.js';
+import { currentMirrorLockScope, registerLockScopeChild } from './mirrorLockScope.js';
 
 const hold = vi.hoisted(() => ({ root: '' }));
 vi.mock('../../../../shared/config.js', async (original) => ({
@@ -33,12 +35,6 @@ const lockPath = () => join(repo, '.git', 'config.lock');
 const recordPath = () => join(repo, '.git', RECORD);
 const inLock = <T,>(work: () => Promise<T>) => withMirrorCheckoutLock(generateId(), work);
 
-function deadPid(): number {
-  const child = spawn('true');
-  const pid = child.pid!;
-  execFileSync('sh', ['-c', `while kill -0 ${pid} 2>/dev/null && ! [ -z "$(ps -o stat= -p ${pid} | grep -v Z)" ]; do sleep 0.01; done`]);
-  return pid;
-}
 async function deadProcess(): Promise<number> {
   const child = spawn('true');
   await new Promise((resolve) => child.once('close', resolve));
@@ -60,8 +56,8 @@ function plantLock(ageMs = 0): void {
   const stamp = new Date(Date.now() - ageMs);
   utimesSync(lockPath(), stamp, stamp);
 }
-const write = (over: Partial<Parameters<typeof execGitConfigWrite>[1]> = {}) =>
-  execGitConfigWrite(['remote', 'set-url', 'origin', CHANGED], { cwd: repo, recover: true, ...over });
+const write = (over: Partial<Parameters<typeof execGitConfigWrite>[1]> = {}, hooks: ConfigWriteHooks = {}) =>
+  runConfigWrite(['remote', 'set-url', 'origin', CHANGED], { cwd: repo, recover: true, ...over }, hooks);
 const logged = () => vi.mocked(console.error).mock.calls.filter(([m]) => String(m).includes('config.lock recovery'));
 
 beforeEach(() => {
@@ -159,7 +155,7 @@ describe('abandoned config lock recovery', () => {
   it('unlinks nothing when the lock was replaced after it was judged', async () => {
     plantRecord({ serverPid: await deadProcess(), gitChildPid: await deadProcess() });
     plantLock();
-    await expect(inLock(() => write({
+    await expect(inLock(() => write({}, {
       // A hard link keeps the judged lock's inode allocated, so the replacement cannot reuse it.
       beforeUnlink: () => { linkSync(lockPath(), `${lockPath()}.judged`); unlinkSync(lockPath()); writeFileSync(lockPath(), 'new-owner-31'); },
     }))).rejects.toMatchObject({ code: 'GIT_COMMAND_FAILED' });
@@ -200,7 +196,7 @@ describe('recovery judgement and writer coverage', () => {
   it('refuses when the hold lost its lock between the failure and the judgement, leaving a dead writer\'s lock alone', async () => {
     plantRecord({ serverPid: await deadProcess(), gitChildPid: await deadProcess() });
     plantLock();
-    await expect(inLock(() => write({ beforeJudge: () => { currentMirrorLockScope()!.aborted = true; } })))
+    await expect(inLock(() => write({}, { beforeJudge: () => { currentMirrorLockScope()!.aborted = true; } })))
       .rejects.toBeDefined();
     expect(readFileSync(lockPath(), 'utf8')).toBe('abandoned-owner-31');
     expect(logged()[0][1]).toMatchObject({ outcome: 'refused_foreign' });
@@ -360,11 +356,98 @@ describe('a lost checkout-lock connection', () => {
     expect(existsSync(recordPath())).toBe(false);
   });
 
-  it('a held git group is stopped when the server exits: the exit handler is installed once a group leader runs', async () => {
-    const before = process.listeners('exit').length;
-    await inLock(() => execGit(['--version'], { cwd: repo }));
-    expect(process.listeners('exit').length).toBeGreaterThanOrEqual(before);
-    expect(process.listeners('exit').some((l) => String(l).includes('liveGroups'))).toBe(true);
+  it('a held git is stopped when the server process exits: a process that leaves while its git runs leaves no git behind', async () => {
+    // git runs in its own process group under a hold, so the signal that ends a server's group no longer reaches it: only the
+    // exit handler does. A real process that starts a blocked git under a lock scope and then exits is the whole scenario.
+    const fifo = join(root, 'exit.fifo');
+    execFileSync('mkfifo', [fifo]);
+    const dir = fileURLToPath(new URL('.', import.meta.url));
+    const script = join(root, 'leave-while-held.ts');
+    writeFileSync(script, [
+      `import { execGit } from ${JSON.stringify(join(dir, 'execGit.ts'))};`,
+      `import { newMirrorLockScope, runInMirrorLockScope } from ${JSON.stringify(join(dir, 'mirrorLockScope.ts'))};`,
+      `void runInMirrorLockScope(newMirrorLockScope(), () => execGit(['config', '--file', ${JSON.stringify(fifo)}, '--get', 'x.y'], {`,
+      `  cwd: ${JSON.stringify(repo)}, onSpawn: (pid) => { console.log(pid); setTimeout(() => process.exit(0), 100); },`,
+      `})).catch(() => {});`,
+    ].join('\n'));
+    const out = execFileSync(process.execPath, ['--import', 'tsx', script], { encoding: 'utf8', timeout: 60_000 });
+    const pid = Number(out.trim().split('\n').at(-1));
+    expect(pid).toBeGreaterThan(1);
+    try {
+      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 5_000 });
+    } finally {
+      try { process.kill(-pid, 'SIGKILL'); } catch { /* gone, as it should be */ }
+    }
+  });
+
+  it('a hold whose work swallows the fence kill and returns at once still settles MIRROR_LOCK_LOST, never with the work\'s result', async () => {
+    // The fence waits for every registered child to exit. A child the test controls stays "running" while the work, which saw the
+    // scope abort, has already returned its result: the hold must still not settle with it.
+    const stubborn = Object.assign(new EventEmitter(), { pid: undefined, exitCode: null, signalCode: null, kill: () => true }) as unknown as ChildProcess;
+    const memoryId = generateId();
+    let returned = false;
+    const outcome = withMirrorCheckoutLock(memoryId, async () => {
+      registerLockScopeChild(stubborn);
+      await new Promise<void>((resolve) => { const poll = (): void => { if (currentMirrorLockScope()!.aborted) resolve(); else setTimeout(poll, 5); }; poll(); });
+      returned = true;
+      return 'work-result';
+    });
+    outcome.catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+    await terminateHolder(memoryId);
+    await vi.waitFor(() => expect(returned).toBe(true));
+    stubborn.emit('exit');
+    await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+  });
+
+  describe('the streaming path (a local output consumer)', () => {
+    // A group leader has its own pid as its process group; read it from /proc while the child runs.
+    const groupOf = (pid: number): number => {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+    };
+
+    it('reports its pid to the spawn callback, and leads its own group under a hold but not outside one', async () => {
+      const held: Array<{ pid: number; group: number }> = [];
+      const free: Array<{ pid: number; group: number }> = [];
+      const note = (into: typeof held) => (pid: number) => { into.push({ pid, group: groupOf(pid) }); };
+      await inLock(() => execGit(['--version'], { cwd: repo, onStdout: () => {}, onSpawn: note(held) }));
+      await execGit(['--version'], { cwd: repo, onStdout: () => {}, onSpawn: note(free) });
+      expect(held).toHaveLength(1);
+      expect(held[0]!.group).toBe(held[0]!.pid);
+      expect(free).toHaveLength(1);
+      expect(free[0]!.group).not.toBe(free[0]!.pid);
+    });
+
+    it('is registered with the hold: a lost lock kills it, waits for it, and settles MIRROR_LOCK_LOST', async () => {
+      const memoryId = generateId();
+      let child = 0;
+      const outcome = withMirrorCheckoutLock(memoryId, async () => {
+        await execGit(blockingArgs(), { cwd: repo, onStdout: () => {}, onSpawn: (pid) => { child = pid; } });
+      });
+      outcome.catch(() => {});
+      await vi.waitFor(() => expect(child).toBeGreaterThan(0));
+      expect(alive(child)).toBe(true);
+      await terminateHolder(memoryId);
+      await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+      expect(alive(child)).toBe(false);
+    });
+
+    it('starts no further child once the hold is aborted', async () => {
+      const memoryId = generateId();
+      let attempt: unknown = null;
+      let started = false;
+      const outcome = withMirrorCheckoutLock(memoryId, async () => {
+        await execGit(blockingArgs(), { cwd: repo }).catch(() => undefined);
+        attempt = await execGit(['--version'], { onStdout: () => {}, onSpawn: () => { started = true; } }).catch((error) => error);
+      });
+      outcome.catch(() => {});
+      await new Promise((r) => setTimeout(r, 400));
+      await terminateHolder(memoryId);
+      await expect(outcome).rejects.toBeInstanceOf(MirrorLockLostError);
+      await vi.waitFor(() => expect(attempt).toBeInstanceOf(MirrorLockLostError));
+      expect(started).toBe(false);
+    });
   });
 
   it('a kept record refuses a config.lock that is not the one its writer left', async () => {
