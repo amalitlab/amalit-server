@@ -13,13 +13,13 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 type AccessMap = Map<string, string>;
 /** The scope's memo, in a holder so {@link forgetMemoizedMemoryAccess} can replace it for the rest of the scope. */
-type Memo = { maps: WeakMap<object, WeakMap<object, Promise<AccessMap>>> };
+type Memo = { maps: WeakMap<object, WeakMap<object, Promise<AccessMap>>>; reads: WeakMap<object, WeakMap<object, Map<string, Promise<boolean>>>> };
 
 const scope = new AsyncLocalStorage<Memo>();
 
 /** Run `fn` with a fresh memo: one MCP tool call. A nested call opens its own. */
 export function withMemoryAccessMemo<T>(fn: () => T): T {
-  return scope.run({ maps: new WeakMap() }, fn);
+  return scope.run({ maps: new WeakMap(), reads: new WeakMap() }, fn);
 }
 
 /**
@@ -29,7 +29,7 @@ export function withMemoryAccessMemo<T>(fn: () => T): T {
  */
 export function forgetMemoizedMemoryAccess(): void {
   const memo = scope.getStore();
-  if (memo) memo.maps = new WeakMap();
+  if (memo) { memo.maps = new WeakMap(); memo.reads = new WeakMap(); }
 }
 
 /**
@@ -46,5 +46,28 @@ export function memoizedMemoryAccess(db: object, caller: object, build: () => Pr
   const pending = build();
   byCaller.set(caller, pending);
   pending.catch(() => { if (byCaller!.get(caller) === pending) byCaller!.delete(caller); });
+  return pending;
+}
+
+/**
+ * hadron-internal#82 (item 3): the answer of the point read gate (`canReadMemory`) for one memory, asked once per scope, that is once per MCP
+ * tool call (the same boundary as the access map above). `key` carries everything that can change the answer besides the memory: the gate's
+ * options (`EXPLICIT_REF`, `withoutShare`). Keyed on the database client and the caller exactly as the map is, so a check made inside a
+ * transaction (another client: every write door's) never reads or fills it, and it is never kept on the connection's auth object, so a grant
+ * revoked between two tool calls is judged afresh by the second. Outside a scope nothing is memoized. A refusal to answer (a rejection) is
+ * not kept. {@link forgetMemoizedMemoryAccess} drops it with the maps.
+ */
+export function memoizedMemoryRead(db: object, caller: object, key: string, build: () => Promise<boolean>): Promise<boolean> {
+  const memo = scope.getStore();
+  if (!memo) return build();
+  let byCaller = memo.reads.get(db);
+  if (!byCaller) memo.reads.set(db, byCaller = new WeakMap());
+  let answers = byCaller.get(caller);
+  if (!answers) byCaller.set(caller, answers = new Map());
+  const known = answers.get(key);
+  if (known) return known;
+  const pending = build();
+  answers.set(key, pending);
+  pending.catch(() => { if (answers!.get(key) === pending) answers!.delete(key); });
   return pending;
 }
