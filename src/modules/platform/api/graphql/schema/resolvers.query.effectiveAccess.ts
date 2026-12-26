@@ -84,7 +84,7 @@ function resourceNotFound(): GraphQLError {
 /**
  * #8701 (#1734 acceptance 7; hrn:node:hadronmemory.com:specs:cor:acl:010:01 R2): a platform ADMIN or OWNER asking about
  * THEMSELVES on a memory a person owns that the role lets them act on (a knowledge or group memory, never a personal or
- * private one or a chat holding) is admitted to the audit, which then reports manage without read or write
+ * private one, an App or system memory, or a chat holding) is admitted to the audit, which then reports manage without read or write
  * (`PLATFORM_ROLE`). They cannot open the record (`memory(ref)` stays null), so without this the self-audit answered
  * `NOT_FOUND`. The same predicate the delete gate asks (`platformAdminActsOnUserOwnedMemory`), so the two cannot drift:
  * only as themselves (not under impersonation, as a run, or as an App key, which has no user) and judged on the STORED
@@ -92,12 +92,13 @@ function resourceNotFound(): GraphQLError {
  * (hrn:node:hadronmemory.com:hadron-server:findings:token-role-precheck-answers-before-live-role-gate). Only a memory: a
  * node is content, and its `NOT_FOUND` stays. A worker session's credential is not the admin acting as themselves.
  */
+/** #8701's scope (the gate): a person's knowledge or group memory. An App or system memory a person owns stays `NOT_FOUND`. */
+const SELF_AUDIT_ADMIN_CLASSES: ReadonlySet<string> = new Set(['knowledge', 'group']);
+
 function adminAuditsOwnManagedMemory(ctx: Context, subjectUser: AuditSubject, auditsSelf: boolean, resolved: ResolvedResource): boolean {
   if (!auditsSelf || resolved.kind !== 'memory' || ctx.workerCredential) return false;
-  return platformAdminActsOnUserOwnedMemory(
-    { userId: ctx.userId, impersonation: ctx.impersonation, clientId: ctx.clientId, roles: thresholdRoles(subjectUser.roles) ?? [] },
-    resolved.memory,
-  );
+  if (!SELF_AUDIT_ADMIN_CLASSES.has(resolved.memory.class)) return false;
+  return platformAdminActsOnUserOwnedMemory({ ...ctx, roles: thresholdRoles(subjectUser.roles) ?? [] }, resolved.memory);
 }
 
 /** The `FORBIDDEN` the audit's caller gates answer, one text for every one of them. */

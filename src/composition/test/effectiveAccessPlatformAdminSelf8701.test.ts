@@ -98,6 +98,13 @@ describe('the admin asks about themselves', () => {
     for (const ref of [mem('p'), mem('v'), mem('h')]) expect([ref, await refusal(audit(ref, asPat()))]).toEqual([ref, missing]);
   });
 
+  it('on an App or system memory a person owns: NOT_FOUND, outside this rule', async () => {
+    const app = await db.app.create({ data: { ownerUserId: lee.id, name: 'L', urn: 'lee8701:l' }, select: { id: true } });
+    await memory('app', 'appmem', { appId: app.id, visibility: null });
+    await memory('system', 'sysmem', { visibility: null });
+    for (const ref of [mem('appmem'), mem('sysmem')]) expect([ref, await refusal(audit(ref, asPat()))]).toEqual([ref, NOT_FOUND]);
+  });
+
   it('on a node of a memory they manage: NOT_FOUND, content stays closed', async () => {
     expect(await refusal(audit('hrn:node:lee8701:k:a', asPat()))).toEqual(NOT_FOUND);
     expect(await refusal(audit('hrn:node:lee8701:p:a', asPat()))).toEqual(NOT_FOUND);
