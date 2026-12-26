@@ -1,0 +1,155 @@
+/**
+ * #8701 (#1734 acceptance 7; hrn:node:hadronmemory.com:specs:cor:acl:010:01 R2): a platform ADMIN with no other claim,
+ * asking `effectiveAccess` about THEMSELVES on a memory a person owns. On a knowledge or group memory the answer is
+ * manage without read or write, carried by the PLATFORM_ROLE grant: the same answer the owner gets when auditing the
+ * admin (platformAdminUserOwned1734.test.ts). A personal or private memory of another person, a chat holding, and a
+ * node in a memory the admin manages stay NOT_FOUND, the same answer as a missing one
+ * (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:acl:010:02). Opening the record
+ * (`memory(ref)`) and every content read stay closed. Never under impersonation, as a run or as an App key, and never on
+ * a token role the stored user no longer holds.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { randomBytes } from 'node:crypto';
+import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
+import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+
+type Row = { id: string };
+let lee: Row, pat: Row, kim: Row, org: Row;
+let K: Row, G: Row, P: Row;
+
+const as = (u: Row, roles: string[] = ['READER'], over: Partial<Context> = {}): Context => ({ db, userId: u.id, roles, ...over }) as Context;
+const asPat = (over: Partial<Context> = {}) => as(pat, ['ADMIN'], over);
+const mem = (slug: string) => `hrn:mem:lee8701:${slug}`;
+const audit = (resource: string, c: Context, user = pat.id) => Q.effectiveAccess({}, { user, resource }, c);
+const auditMany = (resources: string[], c: Context, user = pat.id) => Q.effectiveAccesses({}, { user, resources }, c);
+
+/** The refusal's message and extensions; a pass fails the test, and so does a programming error. */
+async function refusal(call: Promise<unknown>): Promise<{ message: string; extensions: unknown }> {
+  try {
+    await call;
+  } catch (e) {
+    if (e instanceof GraphQLError) return { message: e.message, extensions: e.extensions };
+    throw e;
+  }
+  throw new Error('expected a refusal, but the call passed');
+}
+const NOT_FOUND = { message: 'Resource not found', extensions: { code: 'NOT_FOUND', subject: 'resource' } };
+const MANAGE_ONLY = { canRead: false, canWrite: false, canManage: true, canDelete: true };
+
+async function memory(cls: string, slug: string, over: Record<string, unknown> = {}): Promise<Row> {
+  const strict = cls === 'personal' || cls === 'private';
+  return db.memory.create({
+    data: {
+      name: slug, urn: `lee8701:${slug}`, class: cls as never, ownerUserId: lee.id, userId: strict ? lee.id : null,
+      visibility: cls === 'knowledge' ? 'ORGANIZATION' : cls === 'group' ? 'GROUP' : null, createdBy: lee.id, ...over,
+    } as never,
+    select: { id: true },
+  });
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  const user = (k: number, name: string, roles: string[]) =>
+    db.user.create({ data: { githubId: k * 1_000_000 + n, githubUsername: `${name}-${n}`, handle: `${name}8701`, roles: roles as never }, select: { id: true } });
+  lee = await user(91, 'lee', ['READER']);
+  pat = await user(92, 'pat', ['ADMIN']);
+  kim = await user(93, 'kim', ['READER']);
+  org = await db.organization.create({ data: { name: 'Org', urn: `org8701-${n}.example` }, select: { id: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: kim.id, role: 'ADMIN' } });
+  const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent', visibility: 'PUBLIC' }, as(kim));
+  K = await memory('knowledge', 'k');
+  G = await memory('group', 'g');
+  await db.memoryMember.create({ data: { memoryId: G.id, userId: lee.id, role: 'owner' } });
+  P = await memory('personal', 'p');
+  await memory('private', 'v');
+  await memory('knowledge', 'h', { userMemoryOfAgentId: agent.id });
+  for (const m of [K, P]) await db.node.create({ data: { memoryId: m.id, loc: 'a', name: 'A', content: 'secret', createdBy: lee.id } as never });
+});
+
+describe('the admin asks about themselves', () => {
+  it('on a knowledge or group memory a person owns: manage without read or write, from the platform role alone', async () => {
+    for (const ref of [mem('k'), mem('g')]) {
+      const seen = await audit(ref, asPat());
+      expect(seen).toMatchObject(MANAGE_ONLY);
+      expect(seen.grants.map((g: { source: string }) => g.source)).toEqual(['PLATFORM_ROLE']);
+    }
+  });
+
+  it('gets the same answer the owner gets when auditing the admin', async () => {
+    for (const ref of [mem('k'), mem('g')]) {
+      const own = await audit(ref, asPat());
+      const byOwner = await audit(ref, as(lee));
+      expect({ ...own, user: undefined }).toEqual({ ...byOwner, user: undefined });
+    }
+  });
+
+  it('on a personal or private memory of another person, and on a chat holding: NOT_FOUND, as for a missing one', async () => {
+    const missing = await refusal(audit(mem('nothing-here'), asPat()));
+    expect(missing).toEqual(NOT_FOUND);
+    for (const ref of [mem('p'), mem('v'), mem('h')]) expect([ref, await refusal(audit(ref, asPat()))]).toEqual([ref, missing]);
+  });
+
+  it('on a node of a memory they manage: NOT_FOUND, content stays closed', async () => {
+    expect(await refusal(audit('hrn:node:lee8701:k:a', asPat()))).toEqual(NOT_FOUND);
+    expect(await refusal(audit('hrn:node:lee8701:p:a', asPat()))).toEqual(NOT_FOUND);
+  });
+
+  it('the record and its content stay closed: memory(ref) and node(ref) answer null', async () => {
+    expect(await Q.memory({}, { ref: mem('k') }, asPat())).toBeNull();
+    expect(await Q.node({}, { ref: 'lee8701:k:a' }, asPat())).toBeNull();
+  });
+
+  it('the list form answers each entry as the single form does', async () => {
+    const answers = await auditMany([mem('k'), mem('p'), mem('g'), mem('v'), mem('h'), mem('nothing-here')], asPat());
+    expect(answers).toHaveLength(6);
+    expect(answers[0]).toMatchObject(MANAGE_ONLY);
+    expect(answers[2]).toMatchObject(MANAGE_ONLY);
+    expect([answers[1], answers[3], answers[4], answers[5]]).toEqual([null, null, null, null]);
+  });
+});
+
+describe('only as themselves, on the role they hold now', () => {
+  it('not under impersonation', async () => {
+    const imp = asPat({ impersonation: { orgId: org.id, actorUserId: kim.id, sessionId: 's' } as never });
+    expect((await refusal(audit(mem('k'), imp))).extensions).toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('not as a run', async () => {
+    expect(await refusal(audit(mem('k'), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)))).toEqual(NOT_FOUND);
+  });
+
+  it('not as an App key', async () => {
+    const app = await db.app.create({ data: { ownerUserId: lee.id, name: 'L', urn: 'lee8701:l' }, select: { id: true } });
+    const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+    const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) }, select: { id: true } });
+    const asKey = { db, appId: app.id, appKeyId: key.id, roles: [] } as unknown as Context;
+    expect(await refusal(audit(mem('k'), asKey))).toEqual(NOT_FOUND);
+  });
+
+  it('not on a token that still says ADMIN after the stored role was taken away', async () => {
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
+    expect(await refusal(audit(mem('k'), asPat()))).toEqual(NOT_FOUND);
+  });
+
+  it('a reader asking about themselves still gets NOT_FOUND', async () => {
+    expect(await refusal(audit(mem('k'), as(kim), kim.id))).toEqual(NOT_FOUND);
+  });
+
+  it('not through a worker session credential that does not reach the memory', async () => {
+    expect(await refusal(audit(mem('k'), asPat({ workerCredential: { id: generateId() } } as never)))).toEqual(NOT_FOUND);
+  });
+
+  it('about themselves only: asking about the owner, another person or another platform admin stays NOT_FOUND', async () => {
+    const ann = await db.user.create({ data: { githubId: 94_000_000 + Math.floor(Math.random() * 1_000_000), githubUsername: `ann-${generateId()}`, handle: 'ann8701', roles: ['ADMIN'] as never }, select: { id: true } });
+    for (const subject of [lee.id, kim.id, ann.id]) expect([subject, await refusal(audit(mem('k'), asPat(), subject))]).toEqual([subject, NOT_FOUND]);
+  });
+});
