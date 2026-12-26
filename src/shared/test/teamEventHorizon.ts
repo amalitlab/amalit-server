@@ -28,9 +28,13 @@ const POLL_MS = 50;
 /**
  * #5165: on a timeout, name the holders (test output only, never a product log line). Rows come from
  * pg_stat_activity for the whole instance: since #8569 only those of this database (or unknown) can hold the horizon,
- * and `datname` says which is which.
+ * and `datname` says which is which. #8837: `may_hold_horizon` says it per row, by the horizon's own rule: a transaction with an
+ * id whose database is this one or not known. A session of another database, or one with a snapshot and no id (an
+ * autovacuum), cannot. It does not compare the id with the awaited one: a newer id does not block this wait. Those rows come
+ * first, after the blockers (#6697). A holder nobody lists (a transaction that ended since, a prepared one) is not in this list.
  */
-async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
+export async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>, options: { limit?: number } = {}): Promise<string> {
+  const limit = options.limit ?? 10;
   try {
     // #6697: a waiter's blocker may hold no xid or snapshot of its own, so the backends that block a listed one are
     // listed too. `application_name` is `t<run pid> w<slot> <test file>` (perWorkerDb); `blocked_by` is
@@ -43,13 +47,15 @@ async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Prom
              to_char(now() - a.xact_start, 'HH24:MI:SS.MS') AS xact_age,
              a.backend_start, a.xact_start, a.state_change,
              pg_blocking_pids(a.pid) AS blocked_by,
+             (a.backend_xid IS NOT NULL AND coalesce(a.datname = current_database(), true)) AS may_hold_horizon,
              left(regexp_replace(a.query, '\s+', ' ', 'g'), 200) AS query
         FROM pg_stat_activity a
        WHERE a.pid <> pg_backend_pid()
          AND ((a.xact_start IS NOT NULL AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL))
               OR a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w))
        ORDER BY (a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w)) DESC,
-                a.xact_start ASC NULLS LAST LIMIT 10`;
+                (a.backend_xid IS NOT NULL AND coalesce(a.datname = current_database(), true)) DESC,
+                a.xact_start ASC NULLS LAST LIMIT ${limit}`;
     return rows.length ? JSON.stringify(rows) : 'none visible in pg_stat_activity';
   } catch (error) {
     return `holder lookup failed: ${error instanceof Error ? error.message : String(error)}`;
