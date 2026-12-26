@@ -6,7 +6,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { expectNodeTotalsExact } from '../../../core/test/nodeTotals.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -49,9 +49,9 @@ it('a worklog record and a post that resumes the same lapsed session, crossed, b
   const work = await db.node.findFirstOrThrow({ where: { nodeType: 'record', objectType: { not: null } } });
   expect(work.memoryId).toBe(message.memoryId);
   await lapse();
-  let reached!: () => void;
+  let reached!: (holderPid: number) => void;
   let release!: () => void;
-  const atInsert = new Promise<void>((r) => { reached = r; });
+  const atInsert = new Promise<number>((r) => { reached = r; });
   const released = new Promise<void>((r) => { release = r; });
   // Stops the post right before its message insert: it has written the Session row and not yet a node.
   const pausing = new Proxy(db, { get(t, p) {
@@ -61,7 +61,7 @@ it('a worklog record and a post that resumes the same lapsed session, crossed, b
       const inner = Reflect.get(x, q) as any;
       if (q !== 'node') return typeof inner === 'function' ? inner.bind(x) : inner;
       return new Proxy(inner, { get: (n, m) => m !== 'create' ? (n as any)[m].bind(n) : async (args: unknown) => {
-        reached();
+        reached(await backendPid(tx));
         await released;
         return (n as any).create(args);
       } });
@@ -72,9 +72,9 @@ it('a worklog record and a post that resumes the same lapsed session, crossed, b
   await db.$executeRaw`ALTER TABLE nodes DISABLE TRIGGER worker_reference_fence_1162`;
   try {
     const posted = post('resumes', pausing).then(() => 'posted', (e: unknown) => e);
-    await atInsert;
+    const holderPid = await atInsert;
     const recorded = record(2).then(() => 'recorded', (e: unknown) => e);
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     expect([await posted, await recorded]).toEqual(['posted', 'recorded']);
   } finally {

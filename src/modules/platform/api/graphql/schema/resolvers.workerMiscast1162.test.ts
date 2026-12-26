@@ -1,7 +1,7 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -337,18 +337,19 @@ describe('#1162 never-referenced repair', () => {
     const done = new Promise<void>((resolve) => { release = resolve; });
     // Stage the winning delete transaction at the same two locks the resolver
     // takes; actual PostgreSQL triggers and the waiting publisher remain live.
+    let holderPid!: number;
     const deletion = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       await tx.$executeRaw`INSERT INTO worker_reference_fences(subject_id) VALUES (${worker.id})
         ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
-      locked(); await done;
+      holderPid = await backendPid(tx); locked(); await done;
       await tx.worker.delete({ where: { id: worker.id } });
     }, { timeout: 20_000 });
     await ready;
     const publication = db.node.create({ data: {
       id: generateId(), memoryId: otherMemoryId, loc: 'late-publication', name: 'Late work', createdByWorkerId: worker.id,
     } }).then(() => null, (error: unknown) => error);
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await deletion;
     expect(await publication).toMatchObject({ extensions: { code: 'WORKER_REFERENCE_NOT_FOUND', workerRef: worker.id, writer: 'nodes' } });
     expect(await db.node.count({ where: { memoryId: otherMemoryId, loc: 'late-publication' } })).toBe(0);
