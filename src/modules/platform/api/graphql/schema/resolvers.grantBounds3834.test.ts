@@ -9,7 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { dropTestActions, insertGrant, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantTermsBytes, grantTermsHash } from '../../../lib/grants/terms.js';
+import { grantTermsBytes, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../../lib/grants/terms.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -92,6 +92,6 @@ describe('#3834 grant write bounds over real GraphQL', () => {
     const terms = { appId: w.appId, holder: { kind: 'worker' as const, id: w.workerId }, action: 'schedule.create', values, startsAt: null, expiresAt: null, maxUses: null, reason };
     expect(grantTermsBytes(terms).toString('utf8')).toContain(`reason ${JSON.stringify(reason)}\n`);
     const r = await post('mutation($id:ID!){requestGrantSignature(grantRef:$id){id termsHash}}', { id });
-    expect(r.errors).toBeUndefined(); expect(r.data.requestGrantSignature.termsHash).toBe(grantTermsHash(terms));
+    expect(r.errors).toBeUndefined(); expect(r.data.requestGrantSignature.termsHash).toBe(grantTermsHash(terms, GRANT_TERMS_V1_AMALIT));
   });
 });
