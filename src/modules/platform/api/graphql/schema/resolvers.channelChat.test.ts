@@ -20,7 +20,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -430,16 +430,17 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const gate = new Promise<void>((r) => { unblock = r; });
       let locked!: () => void;
       const lockedNow = new Promise<void>((r) => { locked = r; });
+      let holderPid!: number;
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        locked();
+        holderPid = await backendPid(tx); locked();
         await gate;
         // Raw SQL, so the test's own write does not bump `updatedAt` (Prisma's @updatedAt).
         await tx.$executeRaw`UPDATE sessions SET expires_at = now() WHERE id = ${session.id}`;
       }, { timeout: 20_000 });
       await lockedNow;
       const attempt = post(session.id, 'racing my own deadline').catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1); // the resume is parked on the Worker lock, pre-check already passed
+      await waitForLockWaitersBlockedBy(db, holderPid); // the resume is parked on the Worker lock, pre-check already passed
       unblock();
       await blocker;
       expect(await attempt).toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
@@ -453,15 +454,16 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const gate = new Promise<void>((r) => { unblock = r; });
       let locked!: () => void;
       const lockedNow = new Promise<void>((r) => { locked = r; });
+      let holderPid!: number;
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        locked();
+        holderPid = await backendPid(tx); locked();
         await gate;
         await tx.worker.update({ where: { id: workerA.id }, data: { heldByUserId: null, heldAt: null } });
       }, { timeout: 20_000 });
       await lockedNow;
       const attempt = post(session.id, 'released under me').catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       unblock();
       await blocker;
       expect(await attempt).toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
