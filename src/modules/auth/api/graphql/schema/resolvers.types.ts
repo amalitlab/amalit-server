@@ -22,13 +22,18 @@ import { areOrganizationMembershipsWithheld, isKeyOrUserlessCaller } from '../..
 
 /**
  * #8815: where a field sits in the response, as the server's own names: the parent type of each field on the way down, then the
- * field itself (`Query > App > Organization.members`). A response key is an alias the client chose, of any length, so none is
- * logged; list indices are left out, so one door logs one path however many rows it returns.
+ * field itself (`Query > App > Organization.members`). The last frame is this field's own, so its type is the field's parent
+ * type, and the field's name follows it after a dot. A response key is an alias the client chose, of any length, so none is
+ * logged; list indices are left out, so one door logs one path however many rows it returns. A field frame graphql-js left
+ * without a type name logs `?` in its place, so a gap shows rather than shortening the path.
  */
 function doorPath(info: GraphQLResolveInfo): string {
-  const types: string[] = [];
-  for (let p: GraphQLResolveInfo['path'] | undefined = info.path; p; p = p.prev) if (typeof p.key === 'string' && p.typename) types.unshift(p.typename);
-  return `${types.join(' > ')}.${info.fieldName}`;
+  const parentTypes: string[] = [];
+  for (let frame: GraphQLResolveInfo['path'] | undefined = info.path; frame; frame = frame.prev) {
+    if (typeof frame.key === 'number') continue;
+    parentTypes.unshift(frame.typename ?? '?');
+  }
+  return `${parentTypes.join(' > ')}.${info.fieldName}`;
 }
 
 export const authTypeResolvers = {

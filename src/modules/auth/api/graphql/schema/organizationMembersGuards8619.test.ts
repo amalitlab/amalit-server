@@ -12,7 +12,7 @@
  * #8815 pins the log line itself: its exact keys, values that carry no member data, and a path of server type names, not the
  * client's response keys (aliases).
  */
-import type { GraphQLResolveInfo } from 'graphql';
+import { buildSchema, graphql, type GraphQLResolveInfo } from 'graphql';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { redirectLogOutput } from '../../../../../shared/lib/log/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
@@ -30,12 +30,17 @@ const noDb = new Proxy({}, {
     throw new Error(`unexpected database read: ${String(p)}`);
   },
 });
-const person = { userId: 'u8619', roles: ['READER'], db: noDb } as unknown as AuthRequest;
-const row = () => ({ id: 'org8619', name: 'Org 8619', urn: 'org-8619' });
+// Distinct sentinels (#8815): none of the name, urn or caller id is a substring of the id or of another, so a leak of any one is
+// found by its own text.
+const person = { userId: 'caller-sentinel-qz', roles: ['READER'], db: noDb } as unknown as AuthRequest;
+const row = () => ({ id: 'org8619', name: 'Name Sentinel Kv', urn: 'urn-sentinel-wx' });
 
 describe('#8815 item 4: the no-database context', () => {
   it('throws on a model read, and lets an await, a thenable check and a printer through', async () => {
     expect(() => (noDb as { orgMember: unknown }).orgMember).toThrow('unexpected database read: orgMember');
+    for (const route of ['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$transaction', 'organization']) {
+      expect(() => (noDb as Record<string, unknown>)[route], route).toThrow(`unexpected database read: ${route}`);
+    }
     expect(await Promise.resolve(noDb)).toBe(noDb);
     expect(String(Object.prototype.toString.call(noDb))).toBe('[object Object]');
     expect((noDb as { [Symbol.iterator]?: unknown })[Symbol.iterator]).toBeUndefined();
@@ -104,6 +109,32 @@ describe('#8619 F4 Organization.members on a row with no roster', () => {
     expect(() => authTypeResolvers.Organization.members(row(), {}, person, aliased)).toThrow();
     const [line] = logged.filter((l) => l.event === 'organization.members_without_roster');
     expect(line.path).toBe('Query > App > Organization.members');
+  });
+
+  /**
+   * #8815 (LOCAL F1 at 6311210a): the same through graphql-js itself, with aliases on every field and a list on the way, so the
+   * type names come from a real resolve path, not a hand-built one.
+   */
+  it('a real aliased query through graphql-js logs the type names', async () => {
+    const schema = buildSchema('type Query { app: App } type App { organizations: [Organization] } type Organization { members: [Int] }');
+    const rootValue = { app: { organizations: [row()] } };
+    const fieldResolver = (source: Record<string, unknown>, args: unknown, ctx: AuthRequest, info: GraphQLResolveInfo) =>
+      info.parentType.name === 'Organization' ? authTypeResolvers.Organization.members(source, args, ctx, info) : source[info.fieldName];
+    const result = await graphql({ schema, source: '{ aliasA: app { aliasB: organizations { aliasC: members } } }', rootValue, contextValue: person, fieldResolver });
+    expect(result.errors?.map((e) => e.message)).toEqual(['Organization.members: this door returned an organization without its roster (#8588).']);
+    const [line] = logged.filter((l) => l.event === 'organization.members_without_roster');
+    expect(line.path).toBe('Query > App > Organization.members');
+  });
+
+  /** #8815 (BLIND F3 at 6311210a): a field frame with no type name shows as `?`, so the path keeps its length. */
+  it('a field frame with no type name logs a placeholder, not a shorter path', () => {
+    const gap = {
+      path: { prev: { prev: { prev: undefined, key: 'app', typename: 'Query' }, key: 'organization', typename: undefined }, key: 'members', typename: 'Organization' },
+      fieldName: 'members',
+    } as unknown as GraphQLResolveInfo;
+    expect(() => authTypeResolvers.Organization.members(row(), {}, person, gap)).toThrow();
+    const [line] = logged.filter((l) => l.event === 'organization.members_without_roster');
+    expect(line.path).toBe('Query > ? > Organization.members');
   });
 
   it('a row that has its roster, or is closed, or a key caller, neither throws nor logs', async () => {
