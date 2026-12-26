@@ -4,8 +4,11 @@
 // the CI that runs these files.
 import { readFileSync } from 'node:fs';
 
-/** True when the text of /proc/<pid>/stat names the Z or the X state (the command name sits in parentheses and may hold anything). */
-export const deadStat = (stat) => /^\d+ \(.*\) [ZX] /.test(stat);
+/**
+ * True when the text of /proc/<pid>/stat names the Z or the X state. The command name sits in parentheses and may hold anything,
+ * so the state is the field after the LAST ')' on the line (proc(5)), never the first ") Z " the text happens to contain.
+ */
+export const deadStat = (stat) => /^\d+ \(/.test(stat) && /^ [ZX] /.test(stat.slice(stat.lastIndexOf(')') + 1));
 
 export const isAlive = (pid) => {
   try { process.kill(pid, 0); } catch { return false; }
