@@ -180,7 +180,12 @@ describe('#7169 — the mention keys stay exact', () => {
     expect(await table()).toEqual(['b:immediate', 'b:mention', 't:all', 't:sealed-w0'].map((k) => `${plain.id} ${twin.seq} ${twin.id} ${k}`));
   });
 
-  it.skipIf(!caps.superuser)('only a chat message fires the triggers: a write of any other node leaves the table alone and never calls the write function', async () => {
+  /**
+   * The other writes of a node, in one transaction that is rolled back: a `record` with the channel, the seq and the
+   * envelope of a message (insert, update, soft-delete, restore, delete), then a real chat message as the control. Calls
+   * `check` after the others and after the control; the counter of the function's calls is `calls()`.
+   */
+  const otherWrites = async (check: (stage: 'others' | 'control', calls: () => Promise<number>, client: Client) => Promise<void>, track: boolean) => {
     const defs = await db.$queryRaw<{ tgname: string }[]>`
       SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.nodes'::regclass AND tgname LIKE 'chat_message_mention_keys_%' ORDER BY tgname`;
     expect(defs.map((d) => d.tgname)).toEqual(['chat_message_mention_keys_delete', 'chat_message_mention_keys_insert', 'chat_message_mention_keys_update']);
@@ -196,24 +201,32 @@ describe('#7169 — the mention keys stay exact', () => {
       [id, channel.memoryId, `chats:team:other:${id}`, type, channel.id, seq]);
     try {
       await client.query('BEGIN');
-      await client.query("SET LOCAL track_functions = 'pl'");
+      // Only the count of calls needs track_functions, which only a superuser may set (PGC_SUSET).
+      if (track) await client.query("SET LOCAL track_functions = 'pl'");
       // Not a chat message, though it has the channel, the seq and the envelope of one.
       const other = generateId();
       await insert(other, 'record', 1);
       await client.query(`UPDATE nodes SET data = '{"mentions":["w1"]}', seq = 2, deleted_at = now() WHERE id = $1`, [other]);
       await client.query(`UPDATE nodes SET deleted_at = NULL, message_channel_id = NULL WHERE id = $1`, [other]);
       await client.query(`DELETE FROM nodes WHERE id = $1`, [other]);
-      expect(await calls()).toBe(0);
-      expect((await client.query('SELECT count(*)::int AS n FROM chat_message_mention_keys')).rows[0]!.n).toBe(0);
-      // The control: a chat message's write does call it and does leave keys, so the zeros above are not a counter or a
-      // table that cannot move.
+      await check('others', calls, client);
+      // The control: a chat message's write does leave keys, so the zeros above are not a table that cannot move.
       await insert(generateId(), 'chat-message', 3);
-      expect(await calls()).toBe(1);
-      expect((await client.query('SELECT count(*)::int AS n FROM chat_message_mention_keys')).rows[0]!.n).toBe(4);
+      await check('control', calls, client);
     } finally {
       await client.query('ROLLBACK');
       await client.end();
     }
+  };
+  const keyCount = async (client: Client) => (await client.query('SELECT count(*)::int AS n FROM chat_message_mention_keys')).rows[0]!.n;
+
+  // #8238 item 8.F3: the table assertions need no superuser, so they run under the merge train's role too.
+  it('only a chat message fires the triggers: a write of any other node leaves the table alone', async () => {
+    await otherWrites(async (stage, _calls, client) => { expect(await keyCount(client)).toBe(stage === 'others' ? 0 : 4); }, false);
+  });
+
+  it.skipIf(!caps.superuser)('only a chat message fires the triggers: a write of any other node never calls the write function', async () => {
+    await otherWrites(async (stage, calls) => { expect(await calls()).toBe(stage === 'others' ? 0 : 1); }, true);
   });
 
   it('a key over 512 bytes is judged in bytes, not characters: 300 two-byte characters are keyed by md5, in the search as in the table', async () => {

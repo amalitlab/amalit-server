@@ -318,6 +318,7 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     ['createdb through execFileSync', "execFileSync('createdb', [name]);"],
     ['a split string', "await q('CREATE ' + 'DATABASE hand_named');"],
     ['a split template', "await q(`CREATE ` + `DATABASE ${hand}`);"],
+    ['a name joined with +', "const n = 'hand';\nawait q('CREATE DATABASE ' + n);"],
     // item 7 F1: the first argument of the harness create is any expression.
     ['a call as the first argument', "const n = 'hand';\nawait createDatabaseFromTemplate(pool.admin(), n, template);"],
     ['a cast as the first argument', "await createDatabaseFromTemplate(admin as Client, `x_${id}`, template);"],
@@ -344,6 +345,9 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
       "export async function createDatabaseFromTemplate(admin: Client, name: string, template: string) { await admin.query('x'); }",
       "const a = scratchDbName('a');\nit('1', async () => { const n = scratchDbName('b'); await q(`CREATE DATABASE ${n}`); });\nit('2', async () => { const n = scratchDbName('c'); await q(`CREATE DATABASE ${n}`); });",
       "const n = scratchDbName('a');\nfunction f() { return q(`CREATE DATABASE ${quoteDbIdent(n)}`); }",
+      // A name joined to the statement with `+` is the same create as one in a template.
+      "const n = scratchDbName('a');\nawait q('CREATE DATABASE ' + n);",
+      "const n = scratchDbName('a');\nawait q(('CREATE ' + 'DATABASE ') + quoteDbIdent(n));",
       "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nconst name = scratchDbName('a');\nawait mk(pool.admin(), name, template);",
     ]) expect(unnamedCreates(text), text).toEqual([]);
   });
@@ -445,7 +449,46 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(14);
+    expect(ROLE_SKIPS).toHaveLength(15);
+  });
+
+  // #8238 item 9: a file in the list skips under the train's role, so it must run unskipped somewhere. The lane is hosted
+  // CI's test-shard job (every file of the suite, split in shards, as a superuser). A file the config leaves out, or one
+  // that is not a test file, would skip under the train and run nowhere.
+  const excludes = (() => {
+    const config = readFileSync(join(ROOT, 'vitest.config.ts'), 'utf8');
+    const list = /\bexclude:\s*\[([^\]]*)\]/.exec(config)?.[1] ?? '';
+    return [...list.replace(/\/\/[^\n]*/g, '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  })();
+  const globToRegExp = (g: string) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\/|\*\*|\*/g, (m) => (m === '**/' ? '(?:.*/)?' : m === '**' ? '.*' : '[^/]*'))}$`);
+  const collectedByVitest = (file: string, globs: readonly string[]) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) && !globs.some((g) => globToRegExp(g).test(file));
+
+  it('the config\'s exclude list is read, and the check sees an excluded or non-test file', () => {
+    expect(excludes.length).toBeGreaterThan(4);
+    expect(excludes).toContain('scripts/e2e/**');
+    for (const bad of ['scripts/e2e/x.test.ts', 'a/b/node_modules/c.test.ts', 'src/x.dbops.test.ts', 'scripts/db/helper.ts', 'scripts/passkey-spike/a.test.ts']) {
+      expect(collectedByVitest(bad, excludes), bad).toBe(false);
+    }
+    expect(collectedByVitest('scripts/db/serve-role-smoke.test.ts', excludes)).toBe(true);
+  });
+
+  it.each(ROLE_SKIPS.map((r) => r.file))('%s is collected by vitest, so hosted CI runs it', (file) => {
+    expect(collectedByVitest(file, excludes)).toBe(true);
+  });
+
+  it('hosted CI\'s test-shard lane runs every file as a superuser, slow tests included', () => {
+    const workflow = readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8');
+    const from = workflow.indexOf('\n  test-shard:');
+    expect(from).toBeGreaterThan(0);
+    const after = workflow.slice(from + 15);
+    const shard = workflow.slice(from, from + 15 + (after.search(/\n {2}[a-z][a-z-]*:\n/) >= 0 ? after.search(/\n {2}[a-z][a-z-]*:\n/) : after.length));
+    // The job runs the suite split in shards (`pnpm test --shard=i/N`), with the slow tests on, against a service cluster whose
+    // only role is the image's default superuser, and runs on a queue entry as well as on a pull request.
+    expect(shard).toMatch(/AMALIT_TEST_SLOW: '1'/);
+    expect(shard).toMatch(/pnpm test --shard=/);
+    expect(shard).toMatch(/DATABASE_URL: postgresql:\/\/postgres:postgres@localhost:5432\/hadron_test/);
+    expect(shard).not.toMatch(/POSTGRES_USER:/);
+    expect(workflow).toMatch(/\n {2}merge_group:/);
   });
 
   it('the files that ask are exactly the listed ones', () => {
@@ -469,6 +512,13 @@ describe('#8028: a guard knows the train\'s test databases as test databases', (
       'hadron_train_test_s0123456789abcdef', 'hadron_train_test_xprobe_0a1b2c3d']) expect(isTestDatabaseName(name), name).toBe(true);
     for (const name of ['hadron', 'hadron_dev', 'hadron_train', 'hadron_train_empty', 'hadron_testing', 'hadron_train_tests',
       'xhadron_test', 'postgres', '']) expect(isTestDatabaseName(name), name).toBe(false);
+  });
+
+  // #8238 item 8.F1: the tail after `<base>_` is a plain name too, so a guard that puts the name in a statement never
+  // meets a quote, a space, a semicolon, a newline or an upper-case letter in it.
+  it.each(['hadron_test_x"; DROP DATABASE y; --', 'hadron_test_a b', 'hadron_test_a;b', 'hadron_test_\nx', 'hadron_test_Upper',
+    'hadron_train_test_a-b', 'hadron_test_a.b', "hadron_test_'x"])('a tail that is not a plain name is not a test database: %j', (name) => {
+    expect(isTestDatabaseName(name)).toBe(false);
   });
 
   it('no source spells its own test-database name pattern', () => {
