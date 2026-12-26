@@ -600,11 +600,23 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
   }
   /** Literals that name neither the caller's credential, a spread of the caller's context, nor a stated `null`. */
   const dropsTheCredential = (text: string) => callLiterals(text).filter(({ literal }) => !literal.includes('...') && !/\bworkerCredential\b/.test(literal)).map((c) => c.literal);
-  /** Literals that state `workerCredential: null` with no reason: no comment inside the literal and no comment block directly above the call. */
+  /**
+   * Literals that state `workerCredential: null` with no reason: no comment inside the literal and no comment block directly above the call.
+   *
+   * The scan proves that a reason is PRESENT, not what it says: any comment inside the literal or directly above the
+   * call satisfies it, one that does not name the credential (`// eslint-disable-next-line`) and a `//` inside a string
+   * in the literal included. A reviewer reads the reason. A call nested on a line of its own in an argument list
+   * (`expect(\n  await managesApp({ workerCredential: null ...`) has no comment block directly above it, so a reason
+   * written above the enclosing statement is refused, not accepted: the scan fails closed there, and that is kept
+   * (reading the enclosing statement would accept an unrelated comment); put the reason inside the literal.
+   */
   const unexplainedNull = (text: string) =>
     callLiterals(text)
       .filter(({ literal, above }) => /\bworkerCredential:\s*null\b/.test(literal) && !/\/\/|\/\*/.test(literal) && above === '')
       .map((c) => c.literal);
+  /** The `judgesAnother` entries whose file no longer has an unexplained null: an allowance nothing needs (it would excuse a new one unseen). */
+  const staleAllowances = (judgesAnother: Record<string, string>, read: (file: string) => string) =>
+    Object.keys(judgesAnother).filter((file) => unexplainedNull(read(file)).length === 0);
 
   it('the scan\'s own rules: a null with no reason is refused, a stated reason or a spread is accepted, a dropped field is found', () => {
     const bare = 'await managesApp({ workerCredential: null, db, userId, roles }, app);';
@@ -615,6 +627,12 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect(unexplainedNull(`// unrelated\nconst x = 1;\n${bare}`)).toHaveLength(1); // a comment that is not directly above does not count
     expect(dropsTheCredential('await managesApp({ db, userId }, app);')).toHaveLength(1);
     expect(dropsTheCredential('await managesApp({ ...ctx, userId }, app);')).toEqual([]);
+    // Fail closed on a nested call: a reason above the enclosing statement is not directly above the call, so it is refused.
+    expect(unexplainedNull(`// The issuer is judged here.\nexpect(\n  await managesApp({ workerCredential: null, db }, app),\n).toBe(true);`)).toHaveLength(1);
+    expect(unexplainedNull('expect(\n  await managesApp({ workerCredential: null, // the issuer\n db }, app),\n).toBe(true);')).toEqual([]);
+    // An allowance for a file that no longer has an unexplained null is found; one that still needs it is not.
+    const files: Record<string, string> = { 'a.ts': 'await managesApp({ workerCredential: ctx.workerCredential, db }, app);', 'b.ts': bare };
+    expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'b.ts': 'the issuer is judged here' }, (f) => files[f])).toEqual(['a.ts']);
   });
 
   it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person and says so', () => {
@@ -642,6 +660,7 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect(Object.keys(found).sort()).toEqual([]);
     expect(unexplained).toEqual({});
     for (const [file, reason] of Object.entries(judgesAnother)) expect(reason.trim().length, file).toBeGreaterThan(10);
+    expect(staleAllowances(judgesAnother, (file) => readFileSync(file, 'utf8')), 'a judgesAnother entry whose file has no unexplained null any more: remove it').toEqual([]);
   });
 
   it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
