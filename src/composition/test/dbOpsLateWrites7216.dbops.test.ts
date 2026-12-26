@@ -45,19 +45,18 @@ async function stepOf(request: string, caller: Caller, step: string) {
 }
 
 /**
- * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits once the write
- * under test waits behind it and at least HOLD_MS have passed. `released` settles then. (Wrapped in an object: an async
+ * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits HOLD_MS after the write
+ * under test is first seen waiting behind it. `released` settles then. (Wrapped in an object: an async
  * function that returned the promise itself would be awaited through, and the lock would be gone before the ask began.)
  *
  * #8792: whether the write waited is DECIDED by a poll behind this backend's pid, with a deadline that fails loudly, not by one
  * look after a fixed sleep: on a loaded runner the ask can reach its lock later than HOLD_MS after the hold began, and a single
- * look then saw nobody. HOLD_MS is only the floor of the hold (the point of the pin: slower than any settle wait), never the
+ * look then saw nobody. HOLD_MS is only how long the write then keeps waiting (the point of the pin: slower than any settle wait), never the
  * deciding factor. A hold that blocks nobody within the deadline still fails.
  */
 async function hold(lockSql: string, params: unknown[] = []): Promise<{ released: Promise<void> }> {
   const pg = new Client({ connectionString: process.env.DATABASE_URL });
   let pid: number;
-  const heldAt = Date.now();
   try {
     await pg.connect();
     await pg.query('BEGIN');
@@ -76,8 +75,9 @@ async function hold(lockSql: string, params: unknown[] = []): Promise<{ released
       } catch (err) {
         throw new Error(`the hold blocked nobody: the write under test never waited on the lock (${(err as Error).message})`);
       }
-      const floor = HOLD_MS - (Date.now() - heldAt);
-      if (floor > 0) await new Promise((r) => setTimeout(r, floor));
+      // The floor runs from the moment the write was first SEEN waiting, so a write that queues late still waits longer than any
+      // settle wait (the pin's meaning), however long the runner took to get it there.
+      await new Promise((r) => setTimeout(r, HOLD_MS));
       await pg.query('COMMIT');
     } finally {
       await pg.end().catch(() => undefined);

@@ -995,12 +995,16 @@ function revoker(work: (tx: any) => Promise<void>) {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   let ready!: (pid: number) => void;
-  const holding = new Promise<number>((r) => { ready = r; });
+  let failed!: (e: unknown) => void;
+  const holding = new Promise<number>((r, j) => { ready = r; failed = j; });
   const done = db.$transaction(async (tx) => {
-    await work(tx);
-    ready(await backendPid(tx));
+    try {
+      await work(tx);
+      ready(await backendPid(tx));
+    } catch (e) { failed(e); throw e; } // a revoker that never holds fails its test at the cause, not at a timeout
     await gate;
   }, { timeout: 30_000 });
+  done.catch(() => undefined); // a test that stopped at `holding` must not leave this as an unhandled rejection
   return { holding, release, done };
 }
 
