@@ -89,14 +89,19 @@ describe('edgeGate: its predicate and its database filter are one rule', () => {
   });
 });
 
-describe('a caller with no user', () => {
-  it('is refused an edge held in a PUBLIC knowledge memory by `edge`, as `edges` lists it for no one (the holder must be in the readable set)', async () => {
-    const pub = await db.memory.create({ data: { id: generateId(), name: 'pub', urn: 'eg82:pub', class: 'knowledge', visibility: 'PUBLIC', ownerUserId: other, vectorIndexEnabled: false } as never });
-    const a = await node(pub.id, 'pa');
-    const b = await node(pub.id, 'pb');
-    const e = await edge('pub-edge', pub.id, a, b);
-    const anon = { db, roles: [] } as unknown as Context;
-    expect(await Q.edge({}, { ref: e.id }, anon)).toBeNull();
-    expect((await Q.edges({}, { filter: {} }, anon)).items.map((x: any) => x.id)).not.toContain(e.id);
+describe('an App key (a caller with no user)', () => {
+  it('is refused, by `edge` and by `edges`, an edge HELD in a PUBLIC knowledge memory between two nodes it may read: the holder must be in the readable set', async () => {
+    // The per-memory form admits a PUBLIC knowledge memory to a pure App key (readsPublicKnowledgeWithoutUser), the readable set does not,
+    // so only the holder's own set check keeps a public holder out. Both ends are public too: the ends alone would admit them.
+    const org = await db.organization.create({ data: { id: generateId(), name: 'eg82', urn: 'eg82org' } });
+    const app = await db.app.create({ data: { id: generateId(), name: 'eg82app', urn: 'eg82org:app', organizationId: org.id } });
+    const pub = (slug: string) => db.memory.create({ data: { id: generateId(), name: slug, urn: `eg82org:${slug}`, class: 'knowledge', visibility: 'PUBLIC', organizationId: org.id, vectorIndexEnabled: false } as never });
+    const [home, holder] = [await pub('home'), await pub('holder')];
+    const a = await node(home.id, 'pa');
+    const b = await node(home.id, 'pb');
+    const e = await edge('pub-held', holder.id, a, b);
+    const key = { db, appId: app.id, roles: [], clientId: `app:${app.id}` } as unknown as Context;
+    expect(await Q.edge({}, { ref: e.id }, key)).toBeNull();
+    expect((await Q.edges({}, { filter: {} }, key)).items.map((x: any) => x.id)).not.toContain(e.id);
   });
 });
