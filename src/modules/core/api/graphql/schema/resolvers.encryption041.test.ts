@@ -17,7 +17,7 @@ import { decryptNodeFields, decryptNodeFieldsWithKey, encryptNodeFieldsWithKey }
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { stageRequestMemoryKeys } from '../../../lib/memoryUnlock.js';
 import { requestKeyStorage } from '../../../lib/requestKeys.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
@@ -163,7 +163,7 @@ describe('encryptMemory — locked conversion (#1346)', () => {
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
       pending = encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ownerCtx());
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, await backendPid(tx));
       await tx.memory.update({ where: { id: memoryId }, data: {
         organizationId: destination.id, userId: null, class: 'knowledge',
       } });

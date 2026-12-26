@@ -694,18 +694,19 @@ describe('S3 graph snapshot concurrency', () => {
   it('waits for a graph writer and stamps the committed nearest team rather than its stale input', async () => {
     vi.stubEnv('TEAM_TAGS_ENABLED','true');
     const { writeReportsTo } = await import('../../../lib/workerReportsTo.js');
-    const { waitForLockWaiters } = await import('../../../../../shared/test/lockWait.js');
+    const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
     let unlock!: () => void;
     let ready!: () => void;
     const held = new Promise<void>(resolve => {ready=resolve;});
     const gate = new Promise<void>(resolve => {unlock=resolve;});
+    let holderPid!: number;
     const writer = db.$transaction(async tx => {
       await writeReportsTo(tx,{appId:app.id,workerId:liam.id,to:rook.id,actor:{userId:manager.id,workerId:null,agentId:null},setBy:'app-manager'});
-      ready(); await gate;
+      holderPid = await backendPid(tx); ready(); await gate;
     },{timeout:20000});
     await held;
     const posting = workerSays(liam,'snapshot after reparent');
-    try { await waitForLockWaiters(db,1,3000); } finally {unlock();}
+    try { await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000); } finally {unlock();}
     await writer;
     const message = await posting;
     expect(message.teamTags).toEqual([{headId:rook.id,label:'@team.rook'}]);
@@ -719,19 +720,20 @@ describe('S3 graph snapshot concurrency', () => {
 it('S3 refuses atomically if App uninstall wins before the early graph bracket', async () => {
   vi.stubEnv('TEAM_TAGS_ENABLED','true');
   const { lockAuthorityAnchors } = await import('../../../../auth/lib/auth/authorityAnchors.js');
-  const { waitForLockWaiters } = await import('../../../../../shared/test/lockWait.js');
+  const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
   let release!: () => void;
   let ready!: () => void;
   const held = new Promise<void>(resolve=>{ready=resolve;});
   const gate = new Promise<void>(resolve=>{release=resolve;});
+  let holderPid!: number;
   const writer = db.$transaction(async tx=>{
     await lockAuthorityAnchors(tx,[{kind:'app',id:app.id}],'exclusive');
     await tx.app.update({where:{id:app.id},data:{uninstalledAt:new Date()}});
-    ready(); await gate;
+    holderPid = await backendPid(tx); ready(); await gate;
   },{timeout:20000});
   await held;
   const outcome = humanSays(manager.id,'must not append').then(value=>({value,error:null}),error=>({value:null,error}));
-  try {await waitForLockWaiters(db,1,3000);} finally {release();}
+  try {await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000);} finally {release();}
   await writer;
   expect((await outcome).error).toMatchObject({extensions:{code:'APP_UNINSTALLED'}});
   expect(await db.node.count({where:{messageChannelId:channel.id,nodeType:'chat-message'}})).toBe(0);

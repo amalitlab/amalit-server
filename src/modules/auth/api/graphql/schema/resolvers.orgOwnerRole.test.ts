@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role, or changes or removes an owner; an
@@ -106,9 +106,10 @@ describe('the owner role is given, changed and removed by an owner or a platform
       let held!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const locked = new Promise<void>((resolve) => { held = resolve; });
+      let holderPid!: number;
       const demoter = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
-        held();
+        holderPid = await backendPid(tx); held();
         await gate;
         await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: owner2Id }, data: { role: 'ADMIN' } });
       }, { timeout: 20_000 });
@@ -117,7 +118,7 @@ describe('the owner role is given, changed and removed by an owner or a platform
       let outcome: Promise<{ code?: string }> | undefined;
       try {
         outcome = refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: readerId, role: 'OWNER' }, ctx(owner2Id)));
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
         release();
         await demoter;
         expect((await outcome).code).toBe('FORBIDDEN');

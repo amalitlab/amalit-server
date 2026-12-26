@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgMember } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { appManagerUserIds, managesApp, managesAppBatch, ownerRolesOfApp } from './appManagement.js';
@@ -180,16 +180,17 @@ describe('a removal racing a manage call', () => {
     const hold = new Promise<void>((r) => { release = r; });
     let checked!: () => void;
     const checkedP = new Promise<void>((r) => { checked = r; });
+    let holderPid!: number;
     const check = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${appId} AND user_id = ${member} FOR SHARE`;
       const ok = await managesApp({ db: tx as never, userId: member, roles: ['READER'], workerCredential: null }, await appRow(appId));
-      checked();
+      holderPid = await backendPid(tx); checked();
       await hold;
       return ok;
     });
     await checkedP;
     const removal = remove(member);
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     expect(await check).toBe(true); // decided under the held row, before the removal could commit
     await expect(removal).resolves.toBe(true);
