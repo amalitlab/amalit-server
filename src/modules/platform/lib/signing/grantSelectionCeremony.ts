@@ -107,7 +107,7 @@ export interface SelectionCeremonyItemView {
   startsAt: string | null;
   expiresAt: string | null;
   maxUses: number | null;
-  /** hadron-internal#247: why this item cannot be signed (one sentence, naming `revokeGrant` or a new request), or null while it is OFFERED. */
+  /** hadron-internal#247: why this item cannot be signed (one sentence: a worker-asked or unreadable item names `revokeGrant`, an ENDED one asks for a new request), or null while it is OFFERED. */
   unsignableReason: string | null;
 }
 

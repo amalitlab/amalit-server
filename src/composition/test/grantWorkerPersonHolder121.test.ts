@@ -192,7 +192,7 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     await unsigned(grant.id);
   }, 30_000);
 
-  it('signing (#247): a grant Mia can sign carries no reason, on the one-grant page and on a selection page', async () => {
+  it('signing (#247): a grant that can be signed carries no reason, on the one-grant page and on a selection page', async () => {
     const grant = await byManager(input('USER', max.id));
     const { proved } = await proveOne(grant.id);
     expect(proved.canSign).toBe(true);
