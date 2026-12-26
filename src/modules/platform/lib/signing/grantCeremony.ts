@@ -177,10 +177,13 @@ export const ENDED_REASON: Record<EndedState, string> = {
 export const endedAnswer = (state: string) => ({ outcome: 'ended' as const, state, unsignableReason: ENDED_REASON[state as EndedState] ?? null });
 
 
-/** The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. */
-export async function unsignableReasonOf(tx: Prisma.TransactionClient, g: GrantRow, summary: string | null): Promise<string | null> {
+/**
+ * The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. `holderOutsideApp` is the
+ * answer of {@link personHolderOutsideApp} (hadron-internal#248), read by the caller, which has the transaction.
+ */
+export function unsignableReasonOf(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>, summary: string | null, holderOutsideApp = false): string | null {
   if (workerAskedForPerson(g)) return UNSIGNABLE_REASON.WORKER_ASKED;
-  if (await personHolderOutsideApp(tx, g)) return UNSIGNABLE_REASON.HOLDER_NOT_IN_APP;
+  if (holderOutsideApp) return UNSIGNABLE_REASON.HOLDER_NOT_IN_APP;
   return summary === null ? UNSIGNABLE_REASON.UNREADABLE : null;
 }
 
@@ -456,7 +459,7 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
       expiresAt: g.expires_at?.toISOString() ?? null,
       maxUses: g.max_uses,
       requestExpiresAt: row.expiresAt.toISOString(),
-      unsignableReason: await unsignableReasonOf(tx, g, summary),
+      unsignableReason: unsignableReasonOf(g, summary, await personHolderOutsideApp(tx, g)),
     };
     // As node signing: the signing ceremony is bound to a FRESH server-chosen browser nonce (no fixation), and a newer proof
     // in this browser retires this person's earlier GRANT_SIGN ceremony. Only GRANT_SIGN rows of THIS prover: a node proof
