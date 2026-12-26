@@ -55,9 +55,10 @@ const SELF = 'src/shared/test/scratchDatabases8028.test.ts';
  * is the runtime backstop for those: a database outside the base cannot be connected to.
  * Returns the offending sites as `line: text`.
  */
-// The pre-filter of the inventory: a file that can hold a create. The gap between the two words has no bound, since a split
-// string may be indented or broken over lines as far as the author likes (#8238 BLIND, adc9f998).
-const CAN_CREATE = /create[\s'"`+]*database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i;
+// The pre-filter of the inventory: a file that can hold a create. It names no gap between the two words, since a comment, a
+// parenthesis or a line break may sit between them (`'CREATE ' /* x */ + 'DATABASE'`): a file with both words is parsed
+// (#8238 BLIND and LOCAL, adc9f998 and 580b6f60).
+const CAN_CREATE = { test: (t: string) => /create/i.test(t) && /database/i.test(t) || /\bcreatedb\b/.test(t) || /\bcreateDatabaseFromTemplate\b/.test(t) };
 
 function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
   const lines = text.split('\n');
@@ -353,6 +354,10 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     expect(CAN_CREATE.test(deep)).toBe(true);
     expect(unnamedCreates(deep)).not.toEqual([]);
     expect(CAN_CREATE.test('const a = 1; // nothing here')).toBe(false);
+    for (const text of ["await c.query('CREATE ' /* x */ + 'DATABASE ' + n);", "await c.query(('CREATE ') + ('DATABASE ') + n);"]) {
+      expect(CAN_CREATE.test(text), text).toBe(true);
+      expect(unnamedCreates(text), text).not.toEqual([]);
+    }
   });
 
   it('refuses a file that does not parse, rather than reading half of it', () => {
@@ -461,7 +466,7 @@ describe('#8028: databases a test creates are named under the base', () => {
 
   it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', { timeout: 120_000 }, () => {
     const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
-    // Parsing every source costs about 16 s (measured: 5167 files), so only a file that can hold a create is parsed (about 0.5 s;
+    // Parsing every source costs about 16 s (measured: 5167 files), so only a file that can hold a create is parsed (about 11 s;
     // the test has its own 120 s timeout against a loaded host): one that spells it (a split
     // string too, `'CREATE ' + 'DATABASE'`), or names createdb or the harness create.
     const creating = files.filter((f) => CAN_CREATE.test(readFileSync(join(ROOT, f), 'utf8')));
