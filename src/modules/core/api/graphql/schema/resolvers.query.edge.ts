@@ -6,7 +6,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { edgeWithin, listableMemories } from './resolvers.nodeBatchEdges.js';
-import { type Context, getAccessibleMemoryIds, memoryAccessFilter, resolveOrgScope, type ContextBase } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, resolveOrgScope, type ContextBase } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 
 export interface EdgeFilterInput {
@@ -23,14 +23,20 @@ export interface EdgeFilterInput {
  * (hadron-internal#152), so the two cannot drift.
  */
 export async function edgeMemoriesReadable(ctx: ContextBase, memories: { edge: string; source: string; target: string }): Promise<boolean> {
-  const access = await memoryAccessFilter(ctx);
-  if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-    if (!(access.memoryId.in as string[]).includes(memories.edge)) return false;
-  }
-  const touched = [memories.edge, memories.source, memories.target];
-  const listable = await listableMemories(null, ctx, touched);
-  return touched.every((memoryId) => listable.has(memoryId));
+  // The holder must be in the readable set, the one `edges` lists from (`getAccessibleMemoryIds`); the ends are asked per memory.
+  // The per-memory form is kept for them on purpose: it admits a PUBLIC knowledge memory named by a caller with no user, which the
+  // set form leaves out, so asking the set for the ends would narrow `edge` (hadron-internal#82).
+  if (!(await getAccessibleMemoryIds(ctx)).includes(memories.edge)) return false;
+  return edgeReadableWithin(await listableMemories(null, ctx, [memories.edge, memories.source, memories.target]), memories);
 }
+
+/**
+ * The one edge-gate predicate, over whichever set of readable memories the surface holds: the edge is held in a memory of it and
+ * both its ends are in memories of it. `edge` asks it of its per-memory answers (`edgeMemoriesReadable`) and `edges` states the same
+ * rule in SQL over the readable set (`edgeWithin`), so the two surfaces cannot drift (hadron-internal#82, #79).
+ */
+export const edgeReadableWithin = (readable: ReadonlySet<string>, memories: { edge: string; source: string; target: string }): boolean =>
+  readable.has(memories.edge) && readable.has(memories.source) && readable.has(memories.target);
 
 export const edgeQueries = {
   // Uniform single-edge read: ref = PK | hrn:edge:<memory-urn>::<loc>.

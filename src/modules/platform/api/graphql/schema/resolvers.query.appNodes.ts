@@ -158,7 +158,7 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
  * on purpose (#6563): the caller reads an attached memory in their own right, so the node-edge listing needs no widening
  * for it, and a scope source gives no access (cor:dmo:060:22).
  */
-const ADMITTING_SOURCES: ReadonlySet<string> = new Set<AppMemorySourceKind>(['AGENT_SYSTEM', 'AGENT_LINK', 'TEAM_SPACE', 'APP_MEMORY']);
+export const ADMITTING_SOURCES: ReadonlySet<string> = new Set<AppMemorySourceKind>(['AGENT_SYSTEM', 'AGENT_LINK', 'TEAM_SPACE', 'APP_MEMORY']);
 
 /** Everything a returned `appNodes` / `appNodesPage` row carries. */
 const APP_NODES_INCLUDE = {
