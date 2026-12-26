@@ -225,4 +225,10 @@ describe('a term is a literal', () => {
     expect(await handles('ul-nobody', anon)).toEqual([]);
     expect(await handles('nobody', anon)).toEqual([]);
   });
+
+  it('twenty-five users whose whole name is the term do not take the page from a stranger', async () => {
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `aa-whole-${i}`, name: 'Quill' })));
+    await mk({ handle: 'ul-quill-visible', githubUsername: 'quill' });
+    expect(await handles('quill')).toEqual(['ul-quill-visible']);
+  });
 });
