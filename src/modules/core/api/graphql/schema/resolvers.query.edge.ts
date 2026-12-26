@@ -27,16 +27,27 @@ export async function edgeMemoriesReadable(ctx: ContextBase, memories: { edge: s
   // The per-memory form is kept for them on purpose: it admits a PUBLIC knowledge memory named by a caller with no user, which the
   // set form leaves out, so asking the set for the ends would narrow `edge` (hadron-internal#82).
   if (!(await getAccessibleMemoryIds(ctx)).includes(memories.edge)) return false;
-  return edgeReadableWithin(await listableMemories(null, ctx, [memories.edge, memories.source, memories.target]), memories);
+  return edgeGate(await listableMemories(null, ctx, [memories.edge, memories.source, memories.target])).admits(memories);
 }
 
 /**
- * The one edge-gate predicate, over whichever set of readable memories the surface holds: the edge is held in a memory of it and
- * both its ends are in memories of it. `edge` asks it of its per-memory answers (`edgeMemoriesReadable`) and `edges` states the same
- * rule in SQL over the readable set (`edgeWithin`), so the two surfaces cannot drift (hadron-internal#82, #79).
+ * The one edge gate (hadron-internal#82, #79), built from one set of readable memories: the edge is held in a memory of it and both
+ * its ends are in memories of it. `admits` is the rule as a predicate (`edge` asks it of its per-memory answers, in
+ * {@link edgeMemoriesReadable}); `where` is the same rule as a database filter (`edges` lists with it). One function makes both, so the
+ * ends the rule names cannot differ between the two surfaces. (`edgeWithin`, the SQL building block, is what `where` is made of.)
  */
-export const edgeReadableWithin = (readable: ReadonlySet<string>, memories: { edge: string; source: string; target: string }): boolean =>
-  readable.has(memories.edge) && readable.has(memories.source) && readable.has(memories.target);
+export function edgeGate(readable: Iterable<string>): {
+  admits: (memories: { edge: string; source: string; target: string }) => boolean;
+  where: ReturnType<typeof edgeWithin>;
+} {
+  const ids = [...new Set(readable)];
+  const set = new Set(ids);
+  return {
+    admits: (memories) => set.has(memories.edge) && set.has(memories.source) && set.has(memories.target),
+    where: edgeWithin(ids, EDGE_END_FIELDS),
+  };
+}
+const EDGE_END_FIELDS = ['source', 'target'] as const;
 
 export const edgeQueries = {
   // Uniform single-edge read: ref = PK | hrn:edge:<memory-urn>::<loc>.
@@ -127,7 +138,7 @@ export const edgeQueries = {
       ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
       ...(f.includeDeleted ? {} : { deletedAt: null }),
       // The readable set is `listableMemories`' own gate (getAccessibleMemoryIds), asked once for the whole list. It is never narrowed.
-      AND: [edgeWithin(accessible, ['source', 'target'])],
+      AND: [edgeGate(accessible).where],
     };
 
     const take = clampListTake(limit);

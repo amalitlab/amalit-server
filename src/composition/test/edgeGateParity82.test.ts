@@ -9,14 +9,14 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { edgeReadableWithin } from '../../modules/core/api/graphql/schema/resolvers.query.edge.js';
+import { edgeGate } from '../../modules/core/api/graphql/schema/resolvers.query.edge.js';
 
 const Q = resolvers.Query as any;
 let reader: string, other: string, near: string, mine: string, theirs: string;
 let nodeMine: string, nodeMine2: string, nodeTheirs: string;
 const ctx = (): Context => ({ db, userId: reader, roles: ['READER'] }) as Context;
 const memory = (slug: string, userId: string) =>
-  db.memory.create({ data: { id: generateId(), name: slug, urn: `eg82:${slug}`, class: 'private', userId, ownerUserId: userId, vectorIndexEnabled: false } as never }).then((m) => m.id);
+  db.memory.create({ data: { id: generateId(), name: slug, urn: `eg82:${slug}`, class: 'personal', userId, ownerUserId: userId, vectorIndexEnabled: false } as never }).then((m) => m.id);
 const node = (memoryId: string, loc: string) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc } }).then((n) => n.id);
 const edge = (name: string, memoryId: string, sourceId: string, targetId: string) =>
   db.edge.create({ data: { id: generateId(), loc: `e:${name}`, name, memoryId, sourceId, targetId } as never });
@@ -62,19 +62,41 @@ describe('edge and edges drop an edge with a memory outside the readable set, in
   it('the same edges are returned by both once the memory is readable (a share), so the drop was the gate and nothing else', async () => {
     await edge('far-target', mine, nodeMine, nodeTheirs);
     await edge('held-away', theirs, nodeMine, nodeMine2);
-    await db.memory.update({ where: { id: theirs }, data: { class: 'personal' } });
     await db.memoryShare.create({ data: { memoryId: theirs, granteeId: reader, grantorId: other, role: 'reader' } });
     expect(await surfaces('far-target')).toEqual([true, true]);
     expect(await surfaces('held-away')).toEqual([true, true]);
   });
 });
 
-describe('edgeReadableWithin: the predicate both surfaces state', () => {
-  it('needs the holder and both ends in the set', () => {
-    const set = new Set(['a', 'b', 'c']);
-    expect(edgeReadableWithin(set, { edge: 'a', source: 'b', target: 'c' })).toBe(true);
-    for (const missing of ['edge', 'source', 'target'] as const) {
-      expect(edgeReadableWithin(set, { edge: 'a', source: 'b', target: 'c', [missing]: 'x' })).toBe(false);
+describe('edgeGate: its predicate and its database filter are one rule', () => {
+  it('for every subset of the three memories as the readable set, `admits` and `where` pick the same edges', async () => {
+    const third = await memory('third', reader);
+    const nodeThird = await node(third, 'third');
+    const placements: Array<[string, string, string, string]> = [
+      ['e1', mine, nodeMine, nodeMine2], ['e2', mine, nodeMine, nodeThird], ['e3', near, nodeThird, nodeMine2], ['e4', third, nodeMine2, nodeThird],
+    ];
+    for (const [name, holder, from, to] of placements) await edge(name, holder, from, to);
+    const rows = await db.edge.findMany({ include: { source: { select: { memoryId: true } }, target: { select: { memoryId: true } } } });
+    const all = [mine, near, third];
+    for (let mask = 0; mask < 8; mask++) {
+      const readable = all.filter((_m, i) => mask & (1 << i));
+      const gate = edgeGate(readable);
+      const viaWhere = new Set((await db.edge.findMany({ where: { AND: [gate.where] }, select: { id: true } })).map((e) => e.id));
+      for (const r of rows) {
+        expect(viaWhere.has(r.id), `${r.name} with readable ${readable.length ? mask : 'none'}`).toBe(gate.admits({ edge: r.memoryId, source: r.source.memoryId, target: r.target.memoryId }));
+      }
     }
+  });
+});
+
+describe('a caller with no user', () => {
+  it('is refused an edge held in a PUBLIC knowledge memory by `edge`, as `edges` lists it for no one (the holder must be in the readable set)', async () => {
+    const pub = await db.memory.create({ data: { id: generateId(), name: 'pub', urn: 'eg82:pub', class: 'knowledge', visibility: 'PUBLIC', ownerUserId: other, vectorIndexEnabled: false } as never });
+    const a = await node(pub.id, 'pa');
+    const b = await node(pub.id, 'pb');
+    const e = await edge('pub-edge', pub.id, a, b);
+    const anon = { db, roles: [] } as unknown as Context;
+    expect(await Q.edge({}, { ref: e.id }, anon)).toBeNull();
+    expect((await Q.edges({}, { filter: {} }, anon)).items.map((x: any) => x.id)).not.toContain(e.id);
   });
 });
