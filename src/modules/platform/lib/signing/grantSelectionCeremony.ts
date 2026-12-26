@@ -47,7 +47,7 @@ import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
 import {
-  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, ENDED_REASON, endedAnswer, unsignableReasonOf, workerAskedForPerson,
+  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, ENDED_REASON, endedAnswer, unsignableReasonOf, workerAskedForPerson, grantNotSignable, personHolderOutsideApp,
   personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
@@ -185,10 +185,11 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
     for (const { item, g } of issuable) {
       const itemState = effectiveRequestState(item, now);
       const ended = itemState !== 'open' ? (itemState === 'expired' ? 'EXPIRED' : 'STALE') : grantEnded(g, item, now);
-      // hadron-internal#121: a grant no one may sign is shown without a sentence, never offered.
-      const summary = ended || workerAskedForPerson(g) ? null : await summaryFor(ctx, tx, g, appUrn);
+      // hadron-internal#121, #248: a grant no one may sign is shown without a sentence, never offered.
+      const outside = ended ? false : await personHolderOutsideApp(tx, g);
+      const summary = ended || workerAskedForPerson(g) || outside ? null : await summaryFor(ctx, tx, g, appUrn);
       const holder = holderOf(g);
-      const reason = ended ? ENDED_REASON[ended] : unsignableReasonOf(g, summary);
+      const reason = ended ? ENDED_REASON[ended] : unsignableReasonOf(g, summary, outside);
       const status = ended ? 'ENDED' as const : reason !== null ? 'UNREADABLE' as const : 'OFFERED' as const;
       if (status === 'OFFERED') offered.push(item);
       items.push({
@@ -402,7 +403,7 @@ export async function completeGrantSelectionSigning(db: PrismaClient, a: {
       // #8417: the issuer rows held were named from the grant as first read; one whose named inputs changed since is not covered by them.
       else if (!sameIssuerInputs(pre.get(item.grantId)!, g)) outcome = 'STALE';
       else if (!(await mayIssue(txCtx, g.action, g.app_id, g.id))) outcome = 'SIGNER_NOT_ELIGIBLE';
-      else if (workerAskedForPerson(g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121
+      else if (await grantNotSignable(tx, g)) outcome = 'SIGNER_NOT_ELIGIBLE'; // hadron-internal#121, #248
       else {
         try {
           if (g.action === 'secret.reveal') {
