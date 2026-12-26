@@ -186,3 +186,34 @@ describe('hadron-internal#205: the list marker and indented-line patterns match 
   }, 120_000);
 });
 
+describe('hadron-internal#205: a long run of fence marks, then a carriage return and text, or a backtick', () => {
+  // Not blanks, the same stall: two more patterns read a line that begins with a run of fence marks with a greedy `.*` or `[^`]*` that can take the
+  // marks too, so a carriage return (which `.` does not match) or a backtick that failed the match after the run split it in every way. The server
+  // stores such a body in a tenth of a second (importNode), and the pass took time quadratic in the run: about 80 s at 300,000 marks.
+  it.each([
+    ['backticks, a carriage return and text, then a fence line', '`'.repeat(131_072), '\ry\n  ```'],
+    ['tildes, a carriage return and text, then a fence line', '~'.repeat(131_072), '\ry\n  ~~~'],
+    ['backticks, a line separator and text, then a fence line', '`'.repeat(131_072), '\u2028y\n  ```'],
+    ['backticks, a carriage return and text, then an item fence', '`'.repeat(131_072), '\ry\n- a\n  ```'],
+    ['four spaces, tildes, a backtick, then an item fence', `    ${'~'.repeat(131_072)}`, '`\n- a\n  ```'],
+    ['four spaces, tildes, a backtick and text, then an item fence', `    ${'~'.repeat(131_072)}`, '`y\n- a\n  ```'],
+  ])('%s: 131,072 marks take under two seconds', (_name, run, tail) => {
+    expect(msOf(`${run}${tail}`)).toBeLessThan(BOUND_MS);
+  }, 120_000);
+
+  it.each([
+    ['````\ry\n  ```', '````\ry\n  ```\n````'],
+    ['~~~~\ry\n  ~~~', '~~~~\ry\n  ~~~\n~~~~'],
+    ['````\u2028y\n  ```', '````\u2028y\n  ```\n````'],
+    ['```\ry\n- a\n  ```', '```\ry\n- a\n  ```'],
+    ['    ~~~~`\n- a\n  ```', '    ~~~~`\n- a\n  ```'],
+    ['    ~~~~`y\n- a\n  ```', '    ~~~~`y\n- a\n  ```'],
+    ['```` js\n- a\n  ```', '```` js\n- a\n  ```\n````'],
+    ['~~~~~\n- a\n  ```', '~~~~~\n- a\n  ```\n~~~~~'],
+    ['    ~~~`\n- a\n  ```', '    ~~~`\n- a\n  ```'],
+    ['    ``` x\n- a\n  ```', '    ``` x\n- a\n  ```'],
+  ])('%j gives %j', (body, written) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(written);
+  });
+});
+
