@@ -1,8 +1,8 @@
 /**
  * #6697: a horizon refusal names who held it. Each test backend carries an `application_name` with the run pid, the
  * worker slot and the test file; the holder list adds when each backend started and last changed state and which
- * backends block it; the message names the failing run's own database, session and run id. The horizon is
- * instance-wide, so these tests use only transactions they open themselves and assert only what those guarantee.
+ * backends block it; the message names the failing run's own database, session and run id. The horizon was
+ * instance-wide then (this database's since #8569); these tests use only transactions they open themselves and assert only what those guarantee.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';

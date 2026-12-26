@@ -16,12 +16,12 @@ import { endedAlarmEpisodeInstants, effectiveWindows, loadStallInputs, STALL_EVE
 import { pendingTaskWakes } from './taskWakes.js';
 import { loadTeamRoster } from './roster.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { useTeamEventHorizonGate } from '../../../../shared/test/teamEventHorizon.js';
+import { thisDatabaseEventHorizon } from '../../../../shared/integrations/db/eventHorizon.js';
+import { checkedTeamEventRead } from '../../../../shared/test/teamEventHorizon.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-// #6127: the feed helper below waits on the horizon by hand, so the file holds the #6101 gate (no long transaction
-// anywhere on the instance while it runs).
-useTeamEventHorizonGate();
+// #6127: the feed helper below waits on the horizon by hand. It held the #6101 gate; #8569 retired the gate, since
+// another database's long transaction no longer holds this database's horizon.
 
 const MIN = 60_000;
 const now = new Date();
@@ -342,10 +342,10 @@ describe('#4202 the roster and the external-id change feed', () => {
   // out with nothing to say why. The bound is now inside the tests' own timeout and a miss throws.
   const FEED_TIMEOUT_MS = 30_000;
   const feed = async (wait: { attempts: number; intervalMs: number } = { attempts: 400, intervalMs: 50 }, snapshotDone: (x: string) => Promise<boolean> = async (x) => {
-    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`SELECT pg_snapshot_xmin(pg_current_snapshot()) > ${x}::xid8 AS done`;
+    const [{ done }] = await db.$queryRaw<{ done: boolean }[]>`SELECT ${thisDatabaseEventHorizon()} > ${x}::xid8 AS done`;
     return done;
   }) => {
-    // xmin is cluster-wide: wait until every transaction that began before this call has ended (as the #4084 tests do).
+    // #8569: wait until every transaction of this database (or not proven elsewhere) that began before this call has ended.
     const [{ x }] = await db.$queryRaw<{ x: string }[]>`SELECT pg_current_xact_id()::text AS x`;
     let reached = false;
     for (let i = 0; i < wait.attempts && !reached; i++) {
@@ -354,7 +354,9 @@ describe('#4202 the roster and the external-id change feed', () => {
     }
     if (!reached) throw new Error(`the change feed's visibility condition was never reached (xmin did not pass ${x} within ${wait.attempts} x ${wait.intervalMs} ms): a transaction elsewhere on the cluster is still open, so this pin cannot examine the planted event`);
     const ctx = { db, userId: A.user.id, roles: ['READER'] } as Context;
-    return (resolvers as any).Query.agentTaskExternalIdChanges(null, { appRef: A.app.id }, ctx);
+    // #8569 (E001 BLIND P2): the read is the checked read, so a horizon lowered by another database's transaction ending
+    // during it cannot make a negative pin pass without examining the planted event.
+    return checkedTeamEventRead(db, () => (resolvers as any).Query.agentTaskExternalIdChanges(null, { appRef: A.app.id }, ctx));
   };
 
   it('#4315 item 7: when the visibility condition is never reached the helper throws its descriptive error, never a silent pass', async () => {
