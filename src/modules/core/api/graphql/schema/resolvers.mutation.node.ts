@@ -3519,7 +3519,8 @@ export const nodeMutations = {
 
       // Spec 049 S4: a node under a Channel's address is SKIPPED, never
       // rewritten — the bulk surface reports rather than failing the batch.
-      // One Channel-table read per memory, not per node (Copilot on PR #1165).
+      // One Channel-table read per memory, not per node (Copilot on PR #1165). Stays on protectedLocsIn, not
+      // protectedLocsCovering (#8826): a `memoryRefs` selection with no prefix is every node of the memory.
       const protectedByMemory = new Map<string, ProtectedLoc[]>();
       const isProtectedLoc = async (memoryId: string, loc: string) => {
         let locs = protectedByMemory.get(memoryId);
@@ -3791,6 +3792,7 @@ export const nodeMutations = {
         const channelMemoryIds = [...new Set([...nodeById.values()].map((row) => row.memoryId))].sort();
         await lockMemoryStructures(tx, channelMemoryIds);
         const newlyProtected = new Set<string>();
+        // protectedLocsIn, not protectedLocsCovering (#8826): the rows can be every node of a memory, as above.
         const currentProtected = new Map<string, ProtectedLoc[]>();
         for (const row of scannedNodes) {
           let locs = currentProtected.get(row.memoryId);
