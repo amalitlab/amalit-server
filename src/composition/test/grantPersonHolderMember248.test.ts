@@ -202,7 +202,7 @@ describe('hadron-internal#248: a person holder of a secret.reveal grant takes pa
     expect(JSON.parse(((await readAs(max, clientId!)) as { value: string }).value)).toBe('CANARY');
   }, 30_000);
 
-  describe('signing: a pending grant whose person holder no longer takes part in the App', () => {
+  describe('signing: a pending grant whose person holder does not take part in the App', () => {
     it.each([
       ['organization membership ended', async () => { const g = await byManager(input('USER', max.id)); await leaveOrg(max); return g; }],
       ['App membership row removed', async () => { const g = await byManager(input('USER', kai.id)); await leaveApp(kai); return g; }],
