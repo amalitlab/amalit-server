@@ -84,6 +84,12 @@
       "kind": "unique-index",
       "why": "#5607: the read fold's day-row key, UNIQUE (memory_id, node_loc, node_id, day) NULLS NOT DISTINCT; Prisma cannot model NULLS NOT DISTINCT, so the diff wants to DROP it; the fold's ON CONFLICT needs it.",
       "line": "DROP INDEX \"usage_node_read_days_key\";"
+    },
+    {
+      "name": "channels_memory_loc_prefix_idx",
+      "kind": "opclass-index",
+      "why": "#8826: (memory_id, loc text_pattern_ops) btree that serves protectedLocsCovering's `loc LIKE '<loc>:%'` arm under any collation. Prisma cannot express the operator class, so the diff wants to DROP it; raw SQL in post-push.sql and migration 20261226120000 (prod never runs post-push.sql), so it must survive.",
+      "line": "DROP INDEX \"channels_memory_loc_prefix_idx\";"
     }
   ],
   "post-push-owned": [
@@ -2375,6 +2381,12 @@
     },
     {
       "name": "assets_uploaded_by_staged_idx",
+      "kind": "index",
+      "file": "post-push.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "channels_memory_loc_prefix_idx",
       "kind": "index",
       "file": "post-push.sql",
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
