@@ -1,8 +1,8 @@
 /**
  * #8600: the cost of the Task Nodes page's access answers. The page asks one `effectiveAccess(user, resource) { canRead }`
- * per system memory it lists (32 in the measured case, about 113 statements each for a platform admin in 10 Apps, #7093).
- * The list form must answer the same 32 for at most a quarter of 32 x 113 statements, and the statements it adds per extra
- * resource must stay a small constant (the per-caller and per-subject lookups are made once per call, not per resource).
+ * per system memory it lists (32 in #7093's case, a platform admin in 10 Apps). The list form must answer the same 32 for
+ * at most a quarter of what the 32 single calls cost, measured here in the same run, and each extra resource may add only
+ * that resource's own reads: the per-caller and per-subject lookups are made once per call, not once per resource.
  *
  * The counter is #5397's (resolvers.appUserMemoryClassesCost5267.test.ts): every statement between two awaited barrier
  * statements, without the pool's bare `SELECT 1` ping, so a late query event never lands in the next window.
@@ -15,11 +15,43 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const server = new ApolloServer({ typeDefs, resolvers });
-/** The statements one more system memory may add to a list call (measured: see the PR); a single call costs about 113. */
-const PER_RESOURCE_MAX = 12;
+/**
+ * The reads one more system memory of an App already seen adds to a list call: its own rows, nothing about the caller or
+ * the subject. (The first resource of each App also reads that App's attribution, its row and the subject's membership,
+ * memoized for the rest of the call; the per-resource window below starts after every App has been seen.)
+ */
+const SYSTEM_MEMORY_READS = [
+  'the memory by URN (resolving the ref)',
+  'the memory row, for the caller\'s open check',
+  'the memory row, for the audit',
+  'the workers pointing at it (the open check\'s reach)',
+  'the system memory row, for admission',
+  'the system memory row, for the grant fold',
+  'its Agent, for admission',
+  'its Agent, for the grant fold',
+  'its organization, for admission',
+  'its organization, for the grant fold',
+] as const;
+/**
+ * The reads one more organization-visible knowledge memory adds for an ordinary org member. The subject's membership in the
+ * memory's organization is read per resource (twice), not memoized per call: it is the same for every memory of one org.
+ */
+const KNOWLEDGE_MEMORY_READS = [
+  'the memory by URN (resolving the ref)',
+  'the memory row, for the caller\'s open check',
+  'the memory row, for the audit',
+  'the workers pointing at it (the open check\'s reach)',
+  'the subject\'s membership in its organization',
+  'the subject\'s membership in its organization, again',
+  'its organization',
+  'the subject\'s organizations\' subscriptions to it',
+  'the subject\'s principal grants on it',
+] as const;
 const COST_TEST_TIMEOUT_MS = 120_000;
 let admin: string;
+let member: string;
 const memUrns: string[] = [];
+const knowUrns: string[] = [];
 let logged: import('../../../../../generated/prisma/index.js').PrismaClient;
 const events: string[] = [];
 let seq = 0;
@@ -53,14 +85,22 @@ beforeAll(async () => {
     await db.appAgent.create({ data: { appId: apps[i % 10]!, agentId: ag.id } });
     memUrns.push(`hrn:mem:${m.urn}`);
   }
+  // An ordinary org member's page of 32 organization-visible knowledge memories: no system-memory fold at all.
+  member = (await db.user.create({ data: { handle: 'mem8600', roles: ['READER'] } })).id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'READER' } });
+  for (let i = 0; i < 32; i++) {
+    const m = await db.memory.create({ data: { name: `k${i}`, urn: `o8600.test:k${i}`, organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION' } });
+    knowUrns.push(`hrn:mem:${m.urn}`);
+  }
   const { PrismaClient } = await import('../../../../../generated/prisma/index.js');
   logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
   (logged as any).$on('query', (e: { query: string }) => { events.push(e.query.trim()); });
 });
 afterAll(async () => { await logged?.$disconnect(); });
 
-const ctx = () => ({ db: logged, userId: admin, roles: ['ADMIN'], workerCredential: null } as unknown as Context);
-async function op(query: string, variables: Record<string, unknown>): Promise<{ statements: number; data: unknown }> {
+const adminCtx = () => ({ db: logged, userId: admin, roles: ['ADMIN'], workerCredential: null } as unknown as Context);
+const memberCtx = () => ({ db: logged, userId: member, roles: ['READER'], workerCredential: null } as unknown as Context);
+async function op(query: string, variables: Record<string, unknown>, ctx: () => Context = adminCtx): Promise<{ statements: number; data: unknown }> {
   let data: unknown;
   const statements = (await counted(async () => {
     const res = await server.executeOperation({ query, variables }, { contextValue: ctx() });
@@ -70,32 +110,50 @@ async function op(query: string, variables: Record<string, unknown>): Promise<{ 
   })).length;
   return { statements, data };
 }
-const singleOp = (r: string) => op('query($u: ID!, $r: ID!) { effectiveAccess(user: $u, resource: $r) { canRead } }', { u: admin, r });
-const listOp = (rs: string[]) => op('query($u: ID!, $r: [ID!]!) { effectiveAccesses(user: $u, resources: $r) { canRead } }', { u: admin, r: rs });
+const singleOp = (r: string, u = admin, c = adminCtx) => op('query($u: ID!, $r: ID!) { effectiveAccess(user: $u, resource: $r) { canRead } }', { u, r }, c);
+const listOp = (rs: string[], u = admin, c = adminCtx) => op('query($u: ID!, $r: [ID!]!) { effectiveAccesses(user: $u, resources: $r) { canRead } }', { u, r: rs }, c);
 
+/** The single calls' total and answers, then the one list call's: the same answers, for at most `1 / divisor` of the total. */
+async function expectShare(refs: string[], u: string, c: () => Context, divisor: number): Promise<void> {
+  let before = 0;
+  const answers: unknown[] = [];
+  for (const r of refs) {
+    const one = await singleOp(r, u, c);
+    before += one.statements;
+    answers.push((one.data as { effectiveAccess: unknown }).effectiveAccess);
+  }
+  const after = await listOp(refs, u, c);
+  console.log(`#8600 statements for ${refs.length} resources: ${before} as single calls, ${after.statements} as one list call`);
+  expect((after.data as { effectiveAccesses: unknown[] }).effectiveAccesses).toEqual(answers);
+  expect(after.statements * divisor).toBeLessThanOrEqual(before);
+}
+
+/** What the list call adds per resource between its first 16 and all 32 (every App already seen in the first 16). */
+async function perExtraResource(refs: string[], u: string, c: () => Context): Promise<number> {
+  const half = await listOp(refs.slice(0, 16), u, c);
+  const whole = await listOp(refs, u, c);
+  const per = (whole.statements - half.statements) / 16;
+  console.log(`#8600 list call: ${half.statements} statements for 16, ${whole.statements} for 32 (${per} per extra resource)`);
+  return per;
+}
+
+// Each test runs dozens of operations of up to about 200 statements: far past the 5 s default on a shared runner. A test that
+// times out keeps running, and its statements would land in the next test's counted windows, so the timeout is wide.
 describe('#8600 the list form\'s statement count', () => {
-  it('32 system memories cost at most a quarter of 32 single calls and at most 904 statements (32 x 113 / 4), with the same answers', async () => {
-    let before = 0;
-    const answers: unknown[] = [];
-    for (const r of memUrns) {
-      const one = await singleOp(r);
-      before += one.statements;
-      answers.push((one.data as { effectiveAccess: unknown }).effectiveAccess);
-    }
-    const after = await listOp(memUrns);
-    console.log(`#8600 statements for 32 system memories: ${before} as 32 single calls, ${after.statements} as one list call`);
-    expect((after.data as { effectiveAccesses: unknown[] }).effectiveAccesses).toEqual(answers);
-    expect(after.statements).toBeLessThanOrEqual(904);
-    expect(after.statements * 4).toBeLessThanOrEqual(before);
-    // 33 operations of about 200 statements: far past the 5 s default on a shared runner. A timed-out test keeps running, and
-    // its statements would land in the next test's counted windows (CI at 152ec731: 21.25 per resource), so the bound is wide.
+  it('32 system memories, a platform admin in 10 Apps: the same answers for at most a quarter of 32 single calls', async () => {
+    await expectShare(memUrns, admin, adminCtx, 4);
   }, COST_TEST_TIMEOUT_MS);
 
-  it('the statements grow by a small constant per resource, not by a single call\'s cost', async () => {
-    const half = await listOp(memUrns.slice(0, 16));
-    const whole = await listOp(memUrns);
-    const perResource = (whole.statements - half.statements) / 16;
-    console.log(`#8600 list call: ${half.statements} statements for 16, ${whole.statements} for 32 (${perResource} per extra resource)`);
-    expect(perResource).toBeLessThanOrEqual(PER_RESOURCE_MAX);
+  it('a system memory adds only its own reads, none about the caller or the subject', async () => {
+    expect(await perExtraResource(memUrns, admin, adminCtx)).toBeLessThanOrEqual(SYSTEM_MEMORY_READS.length);
+  }, COST_TEST_TIMEOUT_MS);
+
+  // A knowledge memory's single call is small (no system-memory fold), so the list shares only the subject and caller reads.
+  it('32 knowledge memories, an ordinary org member: the same answers, never more than the 32 single calls', async () => {
+    await expectShare(knowUrns, member, memberCtx, 1);
+  }, COST_TEST_TIMEOUT_MS);
+
+  it('a knowledge memory adds at most the reads listed for it', async () => {
+    expect(await perExtraResource(knowUrns, member, memberCtx)).toBeLessThanOrEqual(KNOWLEDGE_MEMORY_READS.length);
   }, COST_TEST_TIMEOUT_MS);
 });

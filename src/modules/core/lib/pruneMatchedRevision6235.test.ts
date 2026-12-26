@@ -46,7 +46,7 @@ const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ whe
 async function readIncluding(body: string): Promise<string> {
   const loc = `inc:${generateId()}`;
   await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: body } });
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, as());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, as());
   return nodeResolvers.content(n, {}, as(), {});
 }
 

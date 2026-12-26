@@ -76,6 +76,13 @@ async function whileHeld(memoryId: string, call: () => Promise<unknown>, table: 
   }
 }
 
+/**
+ * A promise that settles only if `p` rejects, with p's own error; it never settles when `p` finishes. Race a wait against it so
+ * that a transaction failing before the wait completes names its own error, instead of the test ending in its timeout; a
+ * transaction that finishes normally afterwards fails nothing.
+ */
+const rejectsWith = (p: Promise<unknown>): Promise<never> => new Promise<never>((_, reject) => { p.catch(reject); });
+
 beforeEach(async () => {
   await cleanDb(db);
   const user = async (name: string) => (await db.user.create({ data: { id: generateId(), name, handle: `${name}-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
@@ -128,35 +135,43 @@ describe.each(['addMemoryToAgent', 'updateAgentMemoryRole'] as const)('#219 %s, 
 
 describe.each(['addMemoryToAgent', 'updateAgentMemoryRole'] as const)('#219 %s, the gate in the transaction', (door) => {
   // The second case has an unrelated backend waiting on another row first: it must not stand in for the door.
+  // It holds up to five connections at once: the holder transaction, the other holder, the blocked stranger, the door's own
+  // transaction and the membership delete (a plain `db` call inside the holder). The pool must allow five (Prisma's default is
+  // two per CPU plus one, so a one-CPU host needs `DB_POOL_CONNECTION_LIMIT=5` or more); with fewer, the fifth call queues for
+  // a connection and the case looks like a hang until its timeout.
   it.each([false, true])('still decides when the right ends after the first pass (an unrelated waiter present: %s)', async (unrelated) => {
     const other = await db.organization.findFirstOrThrow({ where: { urn: 'other219.example' } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: admin, role: 'READER' } });
     let releaseOther!: () => void;
     let otherDone: Promise<unknown> = Promise.resolve();
     let strangerDone: Promise<unknown> = Promise.resolve();
-    if (unrelated) {
-      const gate = new Promise<void>((r) => { releaseOther = r; });
-      let held!: (pid: number) => void;
-      const heldP = new Promise<number>((r) => { held = r; });
-      otherDone = db.$transaction(async (tx) => {
-        const pid = await backendPid(tx);
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`;
-        held(pid);
-        await gate;
-      }, { timeout: 30_000 });
-      const otherPid = await heldP;
-      strangerDone = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`; }, { timeout: 30_000 });
-      // The stranger is a lock waiter before the door starts, or this case would be the plain one.
-      await waitForLockWaitersBlockedBy(db, otherPid);
-    }
     let pending!: ReturnType<typeof ask>;
     try {
+      if (unrelated) {
+        const gate = new Promise<void>((r) => { releaseOther = r; });
+        let held!: (pid: number) => void;
+        const heldP = new Promise<number>((r) => { held = r; });
+        otherDone = db.$transaction(async (tx) => {
+          const pid = await backendPid(tx);
+          await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`;
+          held(pid);
+          await gate;
+        }, { timeout: 30_000 });
+        // Raced against the holder's own promise: a holder that fails before it signals reports its error, not a timeout.
+        const otherPid = await Promise.race([heldP, rejectsWith(otherDone)]);
+        strangerDone = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`; }, { timeout: 30_000 });
+        // The stranger is a lock waiter before the door starts, or this case would be the plain one. A stranger that rejects
+        // first reports its own error here.
+        await Promise.race([waitForLockWaitersBlockedBy(db, otherPid), rejectsWith(strangerDone)]);
+      }
       await db.$transaction(async (tx) => {
         const holderPid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memories.live} FOR UPDATE`;
         pending = ask(door, memories.live);
         // Wait until THE DOOR is queued behind this holder, so its first pass is over.
         await waitForLockWaitersBlockedBy(db, holderPid);
+        // Exactly one waiter: the door, on its one backend, with nothing else queued behind this holder. The stranger waits behind
+        // the other holder, not this one, and a door that took a second backend or queued a second statement here would fail this.
         expect((await lockWaitersBehind(db, holderPid)).size).toBe(1);
         await db.orgMember.deleteMany({ where: { organizationId: other.id, userId: admin } });
       }, { timeout: 30_000 });

@@ -57,5 +57,6 @@ export const ROLE_SKIPS: readonly { file: string; skips: string; needs: 'createR
   { file: 'scripts/merge-train8238-parameters.test.ts', skips: 'the whole describe', needs: 'superuser', why: 'GRANT ... ON PARAMETER needs a superuser (or the grant option): a CREATEROLE role cannot grant on a parameter' },
   { file: 'src/modules/core/test/migrations/edgeMarkPlan6795.test.ts', skips: 'the #6853 describe (two tests) that reads plans through auto_explain', needs: 'superuser', why: 'LOAD \'auto_explain\' needs a superuser unless the library is in $libdir/plugins' },
   { file: 'src/modules/team/lib/tickers/mentionKeys7169.test.ts', skips: 'the test that only a chat message fires the triggers', needs: 'superuser', why: 'SET LOCAL track_functions, to count the write function\'s calls, is a superuser-only setting, and the train\'s check refuses any parameter grant but session_replication_role' },
+  { file: 'src/modules/proj/api/graphql/schema/resolvers.teamEventHorizonPerDatabase8569.test.ts', skips: 'works under a role with the serve grants only', needs: 'createRole', why: 'creates a role with the serve grant on agent_team_events' },
   { file: 'src/modules/proj/lib/agentTasks/eventKeyRebase4111.test.ts', skips: 'the T5 mutant row DISABLE TRIGGER ALL', needs: 'superuser', why: 'DISABLE TRIGGER ALL takes the foreign keys\' system triggers' },
 ];

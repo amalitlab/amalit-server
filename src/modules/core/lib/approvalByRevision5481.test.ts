@@ -33,7 +33,7 @@ const stateOf = async (nodeId: string, revNo: number) => (await revisionApproval
 const newest = async (nodeId: string) => (await newestApprovedRevisionOf(db, nodeId)).found;
 const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).revSeq;
 const read = async (loc: string): Promise<string> => {
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId: memory.id } as never, as());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memory.id }, as());
   return (await (resolvers as never as { Node: { content: (...a: unknown[]) => Promise<string> } }).Node.content(n, {}, as(), {}));
 };
 

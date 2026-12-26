@@ -24,7 +24,7 @@ import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { Client } from 'pg';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
@@ -189,7 +189,7 @@ describe('POST /oauth/token — client collected mid-redemption (#155)', () => {
       await gc.query('SELECT client_id FROM oauth_clients WHERE client_id = $1 FOR UPDATE', [TEST_CLIENT_ID]);
       const pending = Promise.all([redeem(seed), redeem(seed)]);
       // Both redeemers are queued behind the held client row (n = 2), not assumed from a delay.
-      await waitForLockWaiters(db, 2);
+      await waitForLockWaitersBlockedBy(db, await backendPid(gc), 2);
       // Nothing may have been minted while the client row is held.
       expect(await db.userApiKey.count()).toBe(0);
       await gc.query(

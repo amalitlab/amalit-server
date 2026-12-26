@@ -24,6 +24,7 @@ const READS_NO_WHOLE_URN: Record<string, string> = {
   composeInstalledAgentUrn: 'composer', formatUrn: 'composer',
   parseFor: 'takes a stored row', validateAtomShape: 'one short part', validateUserSlug: 'one short part', validateOrgSlug: 'one short part',
   validateUserHandle: 'one short part', validateUrnType: 'a type name', isValidSlug: 'one short part', deriveSlugFromName: 'a name, not a URN',
+  normalizeStoredUrnForLookup: 'takes a stored row: emission reads its row\'s stored memory urn (#8793)',
 };
 
 const fns = Object.entries(door as unknown as Record<string, unknown>).filter(

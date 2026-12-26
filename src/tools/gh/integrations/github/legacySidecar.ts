@@ -1,7 +1,3 @@
-import { confinedCheckoutPath } from '../localFs/confinedCheckoutPath.js';
-import { lstatSync, rmdirSync, unlinkSync } from 'fs';
-import { basename, join } from 'path';
-
 /**
  * The legacy edge sidecar of a node is `<parent>/.<lastSegment>/edges.yaml` (#3264).
  *
@@ -17,6 +13,10 @@ import { basename, join } from 'path';
  * cannot mask a node's inline edges. The legacy `.node/node.yaml` loader does not read edges
  * through the sidecar path and is not affected.
  */
+
+import { confinedCheckoutPath } from '../localFs/confinedCheckoutPath.js';
+import { lstatSync, rmdirSync, unlinkSync } from 'fs';
+import { basename, join } from 'path';
 const RESERVED_SIDECAR_NAMES = new Set(['.git', '.node', '.hadron', '.github']);
 
 /**

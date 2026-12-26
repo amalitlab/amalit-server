@@ -152,18 +152,42 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
     expect(await through(door, as(platformAdmin))).toBeNull();
   });
 
-  it('an organization nobody selects the roster of reads no roster', async () => {
+  /**
+   * #8619 F1: every roster read the request makes, by its shape, not by a word in its arguments. A roster read is any
+   * `orgMember.findMany` (the gate's own read of the caller is a `findFirst`) or an `organization` read that selects or includes
+   * `members` (the batched loader's). Counting only the second would pass a door that read the roster eagerly through orgMember.
+   */
+  async function rosterReads(query: string) {
     const reads: string[] = [];
     const counting = new Proxy(db, {
       get: (t, p, r) => {
         const v = Reflect.get(t, p, r);
         if (p !== 'organization' && p !== 'orgMember') return v;
-        return new Proxy(v as object, { get: (m, q, mr) => { const f = Reflect.get(m, q, mr); return typeof f === 'function' ? (...a: unknown[]) => { reads.push(`${String(p)}.${String(q)}:${JSON.stringify(a[0] ?? {}).includes('members') ? 'members' : 'row'}`); return f.apply(m, a); } : f; } });
+        return new Proxy(v as object, {
+          get: (m, q, mr) => {
+            const f = Reflect.get(m, q, mr);
+            if (typeof f !== 'function') return f;
+            return (...a: unknown[]) => {
+              const arg = (a[0] ?? {}) as { select?: { members?: unknown }; include?: { members?: unknown } };
+              const roster = p === 'orgMember' ? q === 'findMany' : !!(arg.select?.members ?? arg.include?.members);
+              if (roster) reads.push(`${String(p)}.${String(q)}`);
+              return f.apply(m, a);
+            };
+          },
+        });
       },
     });
-    const { errors } = await ask(as(owner, { db: counting as typeof db }), `query($r: ID!) { app(ref: $r) { organization { id name } } }`, { r: app });
+    const { errors } = await ask(as(owner, { db: counting as typeof db }), query, { r: app });
     expect(errors).toEqual([]);
-    expect(reads.filter((r) => r.endsWith(':members'))).toEqual([]);
+    return reads;
+  }
+
+  it('an organization nobody selects the roster of reads no roster', async () => {
+    expect(await rosterReads(`query($r: ID!) { app(ref: $r) { organization { id name } } }`)).toEqual([]);
+  });
+
+  it('the control: the same door with the roster selected reads it exactly once', async () => {
+    expect(await rosterReads(`query($r: ID!) { app(ref: $r) { organization { id ${ROSTER} } } }`)).toEqual(['organization.findMany']);
   });
 });
 
@@ -178,6 +202,14 @@ describe('#8588 ImpersonationSession.organization', () => {
     const asAdmin = await ask(as(admin), READ, { r: id });
     expect(asAdmin.errors).toEqual([]);
     expect(asAdmin.data.impersonationSession.organization).toEqual({ id: org, members: roster('all') });
+  });
+
+  it('a READER who started the session reads the roster with only their own role (#8619 F3)', async () => {
+    // A READER reaches the session only through the self branch of canAdministerSession: they started it.
+    const id = await session(reader, owner);
+    const asReader = await ask(as(reader), READ, { r: id });
+    expect(asReader.errors).toEqual([]);
+    expect(asReader.data.impersonationSession.organization).toEqual({ id: org, members: roster(reader) });
   });
 
   it('a former member who started the session never gets a roster row: the closed projection lists none', async () => {

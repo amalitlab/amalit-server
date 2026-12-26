@@ -169,7 +169,7 @@ export async function getMemoryAccess(
   if (auth.userId) {
     // hadron-internal#249 (cor:acl:100:03): a scoped session reads inside its one shared organization, as GraphQL's
     // access list does: the organization, group and managed-definition arms are held to it; PUBLIC stays public.
-    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, undefined, auth.impersonation?.orgId)) {
+    for (const memoryId of await getOrgReadableMemoryIds(db, auth.userId, { restrictToOrgId: auth.impersonation?.orgId })) {
       // Don't downgrade a READ_WRITE already granted via the App path.
       if (!access.has(memoryId)) access.set(memoryId, 'READ_ONLY');
     }
