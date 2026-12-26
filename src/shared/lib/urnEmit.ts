@@ -27,9 +27,10 @@ import {
   composeEventCodeUrnV2,
   composeUrnV2,
   formatCanonicalUrn,
-  normalizeUrnForLookup,
+  normalizeStoredUrnForLookup,
   type CanonicalUrnType,
 } from './urn.js';
+import { UrnTextBudgetError } from './urnTextBudget.js';
 import { urnPrefix } from './urnScheme.js';
 
 /** v1/`CanonicalUrnType` type word → its v2 spelling (only `memory` renames). */
@@ -45,10 +46,11 @@ const V2_TYPE_WORD: Record<string, string> = {
  * Decompose a stored bare urn into its flat v2 atoms: strip a leading `@`
  * (the retired spec-047 owner sigil — v2 roots carry no sigil), collapse any
  * canonical `::` to single `:`, and split. `@holger:notes` → `['holger','notes']`.
+ * The urn is a stored row's, so reading it charges nothing to the request's URN-text budget (#8793).
  */
 function bareAtoms(bareUrn: string): [root: string, ...segments: string[]] {
   const stripped = bareUrn.startsWith('@') ? bareUrn.slice(1) : bareUrn;
-  const [root, ...segments] = normalizeUrnForLookup(stripped).split(':');
+  const [root, ...segments] = normalizeStoredUrnForLookup(stripped).split(':');
   if (!root) throw new Error(`urnEmit: empty root in "${bareUrn}"`);
   return [root, ...segments];
 }
@@ -264,6 +266,9 @@ function safeEmit(type: 'node' | 'edge', memBareUrn: string, loc: string): SafeU
     const urn = type === 'node' ? emitNodeUrnV2(memBareUrn, loc) : emitEdgeUrnV2(memBareUrn, loc);
     return { urn, fellBack: false };
   } catch (err) {
+    // #8793: the request's URN-text budget refusing is not a defect of this row. It refuses the request, as it does
+    // everywhere else; reading it as a row to repair logged a "needs repair" line for every later row.
+    if (err instanceof UrnTextBudgetError) throw err;
     // Known-shape root node on a sound memory: fall back silently, it is not a
     // defect. Everything else — including an empty EDGE loc, and a root node
     // whose memory urn is itself un-emittable — still warns.
@@ -367,7 +372,7 @@ export function nodeUrnRoundTrips(memBareUrn: string, loc: string): boolean {
   const locCandidate = parts.slice(2).join(':');
   let stored: string;
   try {
-    stored = normalizeUrnForLookup(memBareUrn);
+    stored = normalizeStoredUrnForLookup(memBareUrn);
   } catch {
     return false;
   }
