@@ -296,7 +296,7 @@ export const memoryQueries = {
       // #8700 (QAES = a, cor:acl:060:01): a platform admin by the stored role alone opens a person's knowledge or group
       // memory as its METADATA record, a marked copy every other field answers nothing on (`metadataOnlyRecord.ts`).
       // Anyone else, and any other memory, gets the same null as a missing one.
-      if (await platformAdminOpensMemoryMetadata(ctx, memory)) return asMetadataOnlyRecord(memory);
+      if (await platformAdminOpensMemoryMetadata(ctx, memory)) return asMetadataOnlyRecord('Memory', memory);
       return null;
     },
 

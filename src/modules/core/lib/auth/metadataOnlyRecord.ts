@@ -3,7 +3,7 @@
  *
  * A platform ADMIN / OWNER with no other claim opens a person's knowledge or group memory, or a person's App, as its
  * metadata: name, class, owner, and what they may do with it (Vera's FIT, issuecomment-8087709450). `memory(ref)` and
- * `app(ref)` hand such a caller a fresh copy of the row, marked here, and {@link guardMetadataOnlyFields} makes every
+ * `app(ref)` hand such a caller a new object holding only the row's metadata columns, marked here, and {@link guardMetadataOnlyFields} makes every
  * field of `Memory` and `App` outside {@link METADATA_FIELDS} answer nothing on a marked object.
  *
  * Why a guard on every field, not a check in a few: a nested field resolver does not re-check the parent's gate (the
@@ -16,16 +16,44 @@
  * and a FORBIDDEN field error where it is a non-null scalar (no invented value: the error nulls the record, which the
  * caller already knows exists). An unmarked object is untouched: every other caller gets the field's own resolver.
  */
-import { GraphQLError, Kind, parse, type TypeNode } from 'graphql';
+import { defaultFieldResolver, GraphQLError, Kind, parse, type TypeNode } from 'graphql';
 
 /** The objects handed out as metadata records. A WeakSet: membership dies with the object, never with a request. */
 const metadataOnly = new WeakSet<object>();
 
-/** A fresh shallow copy of `row`, marked as a metadata record. Never mark a row another path also returns. */
-export function asMetadataOnlyRecord<T extends object>(row: T): T {
-  const copy = { ...row };
-  metadataOnly.add(copy);
-  return copy;
+/**
+ * The columns a metadata record carries (#8799 BLIND P2-1): its metadata fields' own columns, and the identity, ownership and
+ * lifecycle columns the gates of its capability fields read (`canDelete`, `viewerManages`, ...). No content (`description`,
+ * `data`, `schema`, `tags`, `policy`, `properties`, a source, a key, a config) and no relation: a caller that reads the object
+ * past the guard, or a copy that loses the mark, finds nothing of the content on it (pinned in
+ * platformAdminMetadataRecord8700.test.ts).
+ */
+export const METADATA_COLUMNS: Readonly<Record<'Memory' | 'App', readonly string[]>> = {
+  Memory: [
+    'id', 'urn', 'legacyUrn', 'name', 'class', 'visibility', 'organizationId', 'ownerUserId', 'userId', 'appId',
+    'userMemoryOfAgentId', 'sharedMemoryOfAgentId', 'installOfAgentId', 'isInstallMemory', 'appUserMemory',
+    'createdAt', 'createdBy', 'updatedAt', 'deletedAt',
+  ],
+  App: [
+    'id', 'urn', 'legacyUrn', 'name', 'appType', 'organizationId', 'ownerUserId',
+    'createdAt', 'createdBy', 'updatedAt', 'deletedAt', 'uninstalledAt',
+  ],
+};
+
+/** A new object holding only `kind`'s {@link METADATA_COLUMNS} of `row`, marked as a metadata record. */
+export function asMetadataOnlyRecord<T extends object>(kind: 'Memory' | 'App', row: T): T {
+  const copy: Record<string, unknown> = {};
+  for (const column of METADATA_COLUMNS[kind]) if (column in row) copy[column] = (row as Record<string, unknown>)[column];
+  return markedForGuardPins(copy) as T;
+}
+
+/**
+ * Marks `object` itself, whatever it holds. Only {@link asMetadataOnlyRecord} and the guard's pins use it: the pins hand the
+ * guard a marked object with every column filled, so the guard is proved on its own, apart from the projection.
+ */
+export function markedForGuardPins<T extends object>(object: T): T {
+  metadataOnly.add(object);
+  return object;
 }
 
 /** Was this object handed out as a metadata record? */
@@ -105,7 +133,8 @@ export function guardMetadataOnlyFields<R extends ResolverMap>(resolvers: R, typ
       const answer = withheld(type, typeName, field);
       const resolve: FieldResolver = typeof original === 'function'
         ? (parent, args, ctx, info) => (isMetadataOnlyRecord(parent) ? answer() : (original as FieldResolver)(parent, args, ctx, info))
-        : (parent) => (isMetadataOnlyRecord(parent) ? answer() : parent?.[field]);
+        // GraphQL's own default (it calls a function-valued property, as an object a resolver returns may hold one).
+        : (parent, args, ctx, info) => (isMetadataOnlyRecord(parent) ? answer() : defaultFieldResolver(parent, args, ctx, info ?? { fieldName: field }));
       guarded[field] = Object.assign(resolve, { [GUARDED]: true as const, [ORIGINAL]: original });
     }
     out[typeName] = guarded;

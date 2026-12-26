@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { asMetadataOnlyRecord } from '../../modules/core/lib/auth/metadataOnlyRecord.js';
+import { isMetadataOnlyRecord, markedForGuardPins, METADATA_COLUMNS } from '../../modules/core/lib/auth/metadataOnlyRecord.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
@@ -208,6 +208,81 @@ describe('#8700 stays null, the same answer as a missing reference (cor:acl:010:
   });
 });
 
+describe('#8799 BLIND P2-1: the record holds only the metadata columns, so a copy that loses the mark holds no content', () => {
+  const CONTENT = ['description', 'data', 'schema', 'tags', 'policy', 'properties', 'config', 'source', 'organization', 'members', 'keys'];
+
+  it.each([['memory', () => Q.memory({}, { ref: K.id }, asPat()), 'Memory'], ['App', () => Q.app({}, { ref: app.id }, asPat()), 'App']] as const)(
+    'the %s record', async (_what, read, kind) => {
+      const record = await read();
+      expect(isMetadataOnlyRecord(record)).toBe(true);
+      expect(Object.keys(record).every((k) => METADATA_COLUMNS[kind].includes(k)), Object.keys(record).join(',')).toBe(true);
+      for (const c of CONTENT) expect(record, c).not.toHaveProperty(c);
+      const copy = { ...record };
+      expect(isMetadataOnlyRecord(copy)).toBe(false);
+      for (const c of CONTENT) expect(copy, c).not.toHaveProperty(c);
+    },
+  );
+});
+
+describe('#8799 BLIND P2-5: a run, a worker credential and an App key open nothing on any door', () => {
+  const callers = (): Array<[string, Context]> => [
+    ['a run', asPat({ clientId: 'run:01a2b0000000000000000000000000aa' } as never)],
+    ['a worker credential', asPat({ workerCredential: { workerId: 'w', appId: app.id } } as never)],
+    ['an App key', asPat({ appId: app.id, appKeyId: 'k' } as never)],
+  ];
+
+  it('memory(ref) and app(ref), by id and URN', async () => {
+    for (const [who, c] of callers()) {
+      for (const ref of [K.id, 'hrn:mem:lee8700:k']) expect(await ask(`{ memory(ref: "${ref}") { id } }`, c), `${who} ${ref}`).toEqual({ data: { memory: null } });
+      for (const ref of [app.id, 'hrn:app:lee8700:l']) expect(await ask(`{ app(ref: "${ref}") { id } }`, c), `${who} ${ref}`).toEqual({ data: { app: null } });
+    }
+  });
+
+  it('resolveUrn', async () => {
+    for (const [who, c] of callers()) {
+      expect(await Q.resolveUrn({}, { urn: 'hrn:mem:lee8700:k' }, c), who).toBeNull();
+      expect(await Q.resolveUrn({}, { urn: 'hrn:app:lee8700:l' }, c), who).toBeNull();
+    }
+  });
+
+  it('the predicates refuse them before reading the stored role', async () => {
+    const { storedRolesOfDirectAdmin } = await import('../../modules/core/lib/auth/platformAdminMetadata.js');
+    const noRead = { user: { findUnique: () => { throw new Error('read the stored role'); } } };
+    for (const [who, c] of callers()) expect(await storedRolesOfDirectAdmin({ ...c, db: noRead } as never), who).toEqual([]);
+  });
+});
+
+describe('#8799 BLIND P3-3: the stored role alone decides, whatever the token says', () => {
+  it('a token older than the promotion opens the record; one older than the demotion does not', async () => {
+    expect(isMetadataOnlyRecord(await Q.memory({}, { ref: K.id }, as(pat, ['READER'])))).toBe(true);
+    expect(isMetadataOnlyRecord(await Q.app({}, { ref: app.id }, as(pat, ['READER'])))).toBe(true);
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
+    expect(await Q.memory({}, { ref: K.id }, asPat())).toBeNull();
+  });
+});
+
+describe('#8799 BLIND P2-4: an ambiguous URN never resolves to the metadata record (ruling 0221)', () => {
+  const LEGACY = 'amb8799:two';
+  const read = (c: Context) => ask(`{ memory(ref: "${LEGACY}") { id } }`, c);
+
+  it('a person\'s memory beside the admin\'s own: the ambiguity refusal, as before #8700', async () => {
+    const own = await db.memory.create({ data: { name: 'own', urn: `pat8700:own`, class: 'knowledge', ownerUserId: pat.id, visibility: 'ORGANIZATION', createdBy: pat.id } as never, select: { id: true } });
+    for (const id of [K.id, own.id]) await db.memory.update({ where: { id }, data: { legacyUrn: LEGACY } });
+    const out = await read(asPat());
+    expect(out.data?.memory ?? null).toBeNull();
+    expect(JSON.stringify(out.errors)).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+  });
+
+  it('two people\'s memories: the ambiguity refusal to the admin (who may open them), the missing answer to anyone else', async () => {
+    const other = await memory('knowledge', 'k2');
+    for (const id of [K.id, other.id]) await db.memory.update({ where: { id }, data: { legacyUrn: LEGACY } });
+    const out = await read(asPat());
+    expect(out.data?.memory ?? null).toBeNull();
+    expect(JSON.stringify(out.errors)).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+    expect(await read(as(kim))).toEqual({ data: { memory: null } });
+  });
+});
+
 describe('#8700 parity: effectiveAccess, effectiveAccesses and resolveUrn agree with memory(ref)/app(ref)', () => {
   const MANAGE_ONLY = { canRead: false, canWrite: false, canManage: true };
 
@@ -216,6 +291,22 @@ describe('#8700 parity: effectiveAccess, effectiveAccesses and resolveUrn agree 
     expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:app:lee8700:l' }, asPat())).toMatchObject(MANAGE_ONLY);
     const many = await Q.effectiveAccesses({}, { user: pat.id, resources: ['hrn:mem:lee8700:g', 'hrn:app:lee8700:l'] }, asPat());
     expect(many.map((r: any) => r.access ?? r)).toEqual([expect.objectContaining(MANAGE_ONLY), expect.objectContaining(MANAGE_ONLY)]);
+    // #8799 BLIND P3-2: carried by the platform role, nothing else.
+    for (const resource of ['hrn:mem:lee8700:k', 'hrn:app:lee8700:l']) {
+      const seen = await Q.effectiveAccess({}, { user: pat.id, resource }, asPat());
+      expect(seen.grants.map((g: { source: string }) => g.source), resource).toEqual(['PLATFORM_ROLE']);
+    }
+  });
+
+  it('about another person, the metadata opening does not count: the memory stays NOT_FOUND, the App answers as before #8700', async () => {
+    const code = async (resource: string) => {
+      try { await Q.effectiveAccess({}, { user: kim.id, resource }, asPat()); return 'answered'; }
+      catch (e: any) { return e?.extensions?.code ?? String(e); }
+    };
+    expect(await code('hrn:mem:lee8700:k')).toBe('NOT_FOUND');
+    // An App is not concealed in the audit: the audit gate answers it, the same with this change's file swapped for main's
+    // (checked at b7b0bd94's merge base): the metadata opening is never asked about another person.
+    expect(await code('hrn:app:lee8700:l')).toBe('answered');
   });
 
   it('resolveUrn names the memory and the App, and not a personal memory', async () => {
@@ -235,7 +326,7 @@ describe('#8700 parity: effectiveAccess, effectiveAccesses and resolveUrn agree 
 describe('#8700 the guard answers before any field\'s own resolver, whatever the row holds (#552)', async () => {
   /** A context that fails the test if a guarded field's own resolver touches it: the guard must answer first. */
   const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`a guarded field read ctx.${String(key)}`); } });
-  const marked = (row: Record<string, unknown>) => asMetadataOnlyRecord(row);
+  const marked = (row: Record<string, unknown>) => markedForGuardPins(row);
   for (const [type, allowed] of [['Memory', MEMORY_METADATA], ['App', APP_METADATA]] as const) {
     const fields = (await fieldsOf(type)).filter((f) => !allowed.includes(f.name));
     it.each(fields.map((f) => [f.name, f] as const))(`${type}.%s`, async (name, f) => {
@@ -266,7 +357,7 @@ describe('#8700 the memory-only deployment serves the same guard (the core modul
     expect(guarded.length).toBeGreaterThan(30);
     const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`a guarded field read ctx.${String(key)}`); } });
     for (const f of guarded) {
-      const row = asMetadataOnlyRecord({ id: 'x', [f]: 'LEAK' });
+      const row = markedForGuardPins({ id: 'x', [f]: 'LEAK' });
       let answer: unknown;
       try { answer = await coreMap.Memory[f](row, {}, untouchable, {}); } catch (e: any) { answer = e?.extensions?.code; }
       expect([null, 'FORBIDDEN'], f).toContainEqual(Array.isArray(answer) && answer.length === 0 ? null : answer);

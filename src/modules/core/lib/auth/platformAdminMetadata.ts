@@ -11,6 +11,7 @@
  * or system memory, or a chat holding.
  */
 import { thresholdRoles } from '../../../auth/lib/auth/billingRole.js';
+import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { platformAdminActsOnUserOwnedMemory } from './platformAdminMemoryActs.js';
 
 /** The memory classes a role-only admin opens as metadata (#8701's audit scope, the gate's "knowledge/group"). */
@@ -28,12 +29,14 @@ export interface MetadataCaller {
 }
 
 /**
- * The caller's stored platform roles, if they act as themselves and their token names a platform role at all; else none.
- * The token's roles only decide whether to ask: the answer is always the stored one.
+ * The caller's stored platform roles, if they act as themselves; else none. Refused before any read: impersonation, a run
+ * (#8799 BLIND P2-5), an App or App key, a worker credential. The token's roles are not asked at all: a token older than a
+ * promotion or a demotion answers as the stored role does
+ * (hrn:node:hadronmemory.com:hadron-server:findings:token-role-precheck-answers-before-live-role-gate; #8701 read the
+ * stored role alone too).
  */
 export async function storedRolesOfDirectAdmin(ctx: MetadataCaller): Promise<string[]> {
-  if (!ctx.userId || ctx.impersonation || ctx.appId || ctx.appKeyId || ctx.workerCredential) return [];
-  if (!ctx.roles?.some((r) => r === 'ADMIN' || r === 'OWNER')) return [];
+  if (!ctx.userId || ctx.impersonation || isRunPrincipal(ctx) || ctx.appId || ctx.appKeyId || ctx.workerCredential) return [];
   const user = await ctx.db.user.findUnique({ where: { id: ctx.userId }, select: { roles: true } });
   return thresholdRoles(user?.roles) ?? [];
 }

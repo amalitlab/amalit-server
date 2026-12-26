@@ -321,7 +321,7 @@ export const appQueries = {
         // #8700 (QAES = a, cor:acl:060:01): a platform admin by the stored role alone opens a person's App as its METADATA
         // record: a marked copy every other field answers nothing on (`metadataOnlyRecord.ts`), and never an admission
         // (#5965), which would open the fields that trust one. Anyone else gets the same null as a missing App.
-        if (await platformAdminOpensAppMetadata(ctx, app)) return asMetadataOnlyRecord(app);
+        if (await platformAdminOpensAppMetadata(ctx, app)) return asMetadataOnlyRecord('App', app);
         return null;
       }
       // #5965: the member-only decision is taken from the statement that admitted the App, and carried on the object this read

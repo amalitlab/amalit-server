@@ -206,7 +206,9 @@ async function admitAudit(
   const concealed = memoryShaped || resolved.kind === 'agent';
   // #8701, #8700: a resource the caller opens only as its METADATA record (a role-only admin on a person's knowledge or group
   // memory or App) is opened for auditing THEMSELVES alone: what they may do is part of that record, another person's grants
-  // on it are not. About anyone else it stays the NOT_FOUND of a resource they cannot open.
+  // on it are not. About anyone else the metadata opening does not count: a concealed resource (memory-shaped, an agent)
+  // stays the NOT_FOUND of one they cannot open, and an App, which is not concealed here, goes on to the audit gate below
+  // exactly as before #8700 (#8799 BLIND P3-1; both pinned in platformAdminMetadataRecord8700.test.ts).
   if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved, recordBatch, auditsSelf))) return 'NOT_FOUND';
   // Who may CALL this — the same visibility bar as the underlying grant
   // tables. A non-privileged caller gets FORBIDDEN, never a silent empty
