@@ -40,15 +40,6 @@ async function answers(run: (shape: (call: (c: Context) => Promise<unknown>) => 
 }
 const allForbidden = () => Object.fromEntries(Object.keys(shapes).map((n) => [n, FORBIDDEN]));
 
-let http: Server;
-let base: string;
-beforeAll(async () => {
-  http = httpServer(await createServerOnCleanDb());
-  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-});
-afterAll(async () => { await closeServerIfStarted(http); });
-
 let user: { id: string };
 let workerSessionId: string;
 /** Every non-person shape, each a way to run `call` with the user's own id in the context. */
@@ -110,7 +101,10 @@ describe('revokeUserApiKey is person-only', () => {
   });
 
   it('every worker-bound shape and a run is refused FORBIDDEN before the key is looked up: an unknown id answers FORBIDDEN, not NOT_FOUND', async () => {
-    expect(await answers((shape) => shape((c) => outcome(revoke(generateId(), c))))).toEqual(allForbidden());
+    const unknown = generateId();
+    expect(await answers((shape) => shape((c) => outcome(revoke(unknown, c))))).toEqual(allForbidden());
+    // The control: the person, asking about the same unknown id, gets NOT_FOUND, so the FORBIDDEN above is the person-only gate and not a missing-key answer.
+    expect(await outcome(revoke(unknown, userCtx(user.id)))).toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('the person may revoke the very key the request presents, and the keys it minted', async () => {
@@ -132,18 +126,31 @@ describe('revokeUserApiKey is person-only', () => {
 });
 
 describe('over HTTP: the person\'s own key naming a worker session in X-Hadron-Session', () => {
+  let http: Server;
+  let base: string;
+  beforeAll(async () => {
+    http = httpServer(await createServerOnCleanDb());
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+  });
+  afterAll(async () => { await closeServerIfStarted(http); });
+
   async function keyFor(userId: string): Promise<{ raw: string; id: string }> {
     const raw = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
     const row = await db.userApiKey.create({ data: { userId, oauthScopes: [], keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4) } });
     return { raw, id: row.id };
   }
-  async function post(raw: string, session: string | null, query: string, variables: Record<string, unknown> = {}): Promise<any> {
+  type GraphqlBody = {
+    data?: { createUserApiKey: { rawKey: string; userApiKey: { id: string } }; revokeUserApiKey: { id: string; revokedAt: string | null } };
+    errors?: Array<{ message?: string; extensions?: { code?: string } }>;
+  };
+  async function post(raw: string, session: string | null, query: string, variables: Record<string, unknown> = {}): Promise<GraphqlBody> {
     const res = await fetch(`${base}/graphql`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${raw}`, ...(session ? { 'X-Hadron-Session': session } : {}) },
       body: JSON.stringify({ query, variables }),
     });
-    return res.json();
+    return (await res.json()) as GraphqlBody;
   }
   const MINT = 'mutation($l:String){createUserApiKey(label:$l){rawKey userApiKey{id}}}';
   const REVOKE = 'mutation($id:ID!){revokeUserApiKey(id:$id){id revokedAt}}';
@@ -158,8 +165,8 @@ describe('over HTTP: the person\'s own key naming a worker session in X-Hadron-S
 
     const plain = await post(own.raw, null, MINT, { l: 'http' });
     expect(plain.errors, JSON.stringify(plain.errors)).toBeUndefined();
-    const pulled = await post(own.raw, null, REVOKE, { id: plain.data.createUserApiKey.userApiKey.id });
+    const pulled = await post(own.raw, null, REVOKE, { id: plain.data!.createUserApiKey.userApiKey.id });
     expect(pulled.errors, JSON.stringify(pulled.errors)).toBeUndefined();
-    expect(pulled.data.revokeUserApiKey.revokedAt).not.toBeNull();
+    expect(pulled.data!.revokeUserApiKey.revokedAt).not.toBeNull();
   });
 });

@@ -305,7 +305,10 @@ export interface ResumeDriver {
   force: boolean;
   /**
    * #8673: the driver the caller was shown (`ResumeSessionInput.expectedDrivenFrom`), compared trimmed. Null or omitted
-   * means none was named, and nothing is compared.
+   * means none was named, and nothing is compared. Judged on the resume of an OPEN session only; a rotation (the claimed
+   * session ended) starts a new one through startSession and never reaches this gate. When no driver is recorded the
+   * refusal names none (`drivenFrom` null) and tells the caller to leave this out: deliberate, since there is nothing to
+   * name, and the retry then drops the compare.
    */
   expectedDrivenFrom?: string | null;
 }

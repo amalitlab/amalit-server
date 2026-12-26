@@ -80,7 +80,8 @@ export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionCli
  * UPDATE). The merge rewrites an org row whose audit columns name the source (FOR NO KEY UPDATE), and moves or deletes
  * both accounts' membership rows and rewrites any of the three users' rows naming the source in its audit columns (FOR
  * UPDATE); the rest are only read (FOR SHARE). The strengths mirror what `mergeUsers` writes (its AUDIT_USER_COLUMNS rewrite and
- * its org_members move and delete) by this prose only: a new write there needs the matching strength here.
+ * its org_members move and delete). The audit columns of both tables are pinned by resolvers.mergeSupportRace8395.test.ts;
+ * any other new write there needs the matching strength here.
  *
  * #8420, the choices kept (each is deliberate, not an oversight):
  * - Item 1: the filter takes every org with a row for all three users, revoked rows and deleted orgs included, and does

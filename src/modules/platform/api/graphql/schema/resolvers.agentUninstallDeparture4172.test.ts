@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../../lib/grants/live.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -327,8 +327,7 @@ describe('expiry while the door waits on the grant row', () => {
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(); await releaseP;
     }, { timeout: 20_000 });
     await lockedP;
@@ -349,14 +348,15 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerGrantId} FOR UPDATE`; locked(); await releaseP;
     }, { timeout: 20_000 });
     await lockedP;
     const door = uninstall(w.appId, w.agentId);
-    await waitForLockWaitersBlockedBy(db as any, holderPid);
-    return { door, pid: holderPid, done: async () => { release(); await blocker; return door; } };
+    const done = async () => { release(); await blocker; return door; };
+    // A barrier that fails (a timeout, a database fault) must not leave the blocker holding its row: the afterEach hook would then time out.
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); } catch (e) { release(); await blocker.catch(() => undefined); await door.catch(() => undefined); throw e; }
+    return { door, blockerPid: holderPid, done };
   }
   const agentGrantsHere = () => db.$queryRaw<Array<{ id: string; departed: boolean }>>(Prisma.sql`
     SELECT id, holder_departed_at IS NOT NULL AS departed FROM grants WHERE app_id = ${w.appId} AND agent_id = ${w.agentId} ORDER BY id`);
@@ -364,7 +364,7 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('ISSUE: a manager\'s new grant for the agent is refused, or ended, when the uninstall commits first; never left live', async () => {
     await install(w.appId, w.agentId);
     const g0 = await held(w.agentId, w.appId);
-    const { done, pid: holderPid } = await uninstallHeldAtGrantLocks(g0);
+    const { done, blockerPid: holderPid } = await uninstallHeldAtGrantLocks(g0);
     const issue = M.createGrant({}, { input: { appRef: w.appId, action: 'test.s1a.act', values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'race' } }, ctx())
       .then(() => 'issued', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
     await waitForLockWaitersBlockedBy(db as any, holderPid, 2); // the issue waits behind the door (the App lock), not beside it
@@ -381,8 +381,7 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const use = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      holderPid = await backendPid(tx);
       const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;
     }, { timeout: 20_000 });
@@ -399,7 +398,7 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('USE after the uninstall: a use waiting behind the in-flight uninstall is refused once it commits', async () => {
     await install(w.appId, w.agentId);
     const g = await held(w.agentId, w.appId, { max_uses: 3 });
-    const { done, pid: holderPid } = await uninstallHeldAtGrantLocks(g);
+    const { done, blockerPid: holderPid } = await uninstallHeldAtGrantLocks(g);
     const use = db.$transaction(async (tx) => { const live = await readGrantForUpdate(tx, g); return live?.live ? chargeGrantUse(tx, g, w.appId) : false; }, { timeout: 20_000 });
     await waitForLockWaitersBlockedBy(db as any, holderPid, 2);
     await done();

@@ -305,21 +305,28 @@ export function registerNodeReadTools(
         const literal = !!hit && !!literalLoc;
         if (!hit && literalLoc) hit = await admitted(loc);
         if (!hit) {
-          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch.
-          let target: { id: string; memoryId: string; loc: string } | null = null;
-          try {
-            const { id } = await resolveNodeRefForAuth(rawUrn, auth);
-            target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
-          } catch (e) {
-            if (!(e instanceof NodeNotFoundError)) throw e;
+          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch. #256: the candidates and their
+          // judgement are the whole-read path's below (cor:urn:030:02): the literal old address, then (a `#data` ref) its parent,
+          // each judged as it resolves, so one this caller may not read is a miss and the next is tried (cor:api:140:03).
+          const movedRefs = literalLoc && fragment ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))] : [rawUrn];
+          for (const movedRef of movedRefs) {
+            let target: { id: string; memoryId: string; loc: string } | null = null;
+            try {
+              const { id } = await resolveNodeRefForAuth(movedRef, auth);
+              target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
+            } catch (e) {
+              if (!(e instanceof NodeNotFoundError)) throw e;
+            }
+            if (!target) continue;
+            const matchedMovedLiteral = movedRef === rawUrn && !!literalLoc;
+            if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
+              return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral });
+            }
+            const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+            if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) continue;
+            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: targetBranch });
           }
-          if (!target) return missing();
-          if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
-            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment });
-          }
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, branch: targetBranch });
+          return missing();
         }
         return serveNodeReadProjection(hit, { rawUrn, contentScope, raw, fragment, matchedLiteral: literal, branch });
       }

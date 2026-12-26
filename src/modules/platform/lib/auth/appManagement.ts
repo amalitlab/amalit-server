@@ -205,12 +205,20 @@ function planManagesApp(caller: ManagerIdentity, app: ManagedApp, act: AppManage
   if (!caller.userId || caller.impersonation) return false;
   // Branch on the ownership CLASS first (findings:org-xor-owner-null-comparison-bypass).
   if (app.ownerUserId !== null && caller.userId === app.ownerUserId) return true;
+  if (platformRoleManagesApp(caller, app, act)) return true;
+  return { orgId: app.ownerUserId === null ? app.organizationId : null };
+}
+
+/**
+ * The platform-role arm of {@link planManagesApp}, one function so `App.viewerManageSources` (#8697, {@link appManageSourcesBatch})
+ * asks the very test the gate does: on an ORGANIZATION's App every act but {@link PLATFORM_ADMIN_NOT_ON_ORG_APP}, on a USER-owned
+ * one only {@link platformAdminManagesPersonalApp}'s table. The caller's identity (a user, no impersonation) is the fold's to check first.
+ */
+function platformRoleManagesApp(caller: ManagerIdentity, app: ManagedApp, act: AppManagerAct | undefined): boolean {
   if (app.ownerUserId === null && app.organizationId !== null) {
-    if (holdsPlatformRole(caller) && !(act !== undefined && PLATFORM_ADMIN_NOT_ON_ORG_APP.has(act))) return true;
-    return { orgId: app.organizationId };
+    return holdsPlatformRole(caller) && !(act !== undefined && PLATFORM_ADMIN_NOT_ON_ORG_APP.has(act));
   }
-  if (platformAdminManagesPersonalApp(caller, app, act)) return true;
-  return { orgId: null };
+  return platformAdminManagesPersonalApp(caller, app, act);
 }
 
 /**
@@ -300,6 +308,63 @@ export async function managesAppBatch(ctx: AppManagerCaller, apps: readonly Mana
     result.set(app.id, (orgId !== null && adminOrgs.has(orgId)) || ownedApps.has(app.id));
   }
   return result;
+}
+
+/**
+ * #8697: one reason the caller manages an App: the claims {@link managesApp} counts, each named once. `owner` is the App's
+ * user-owner, `platform-role` a platform ADMIN / OWNER (`role` is the one held), `org-role` a live ADMIN / OWNER of the App's
+ * organization (`organizationId`, the role held), `app-member` an owner-role AppMember of a live owner. They are the caller's OWN
+ * claims: nothing here names another member.
+ */
+export type AppManageSource =
+  | { kind: 'owner'; role: 'owner' }
+  | { kind: 'platform-role'; role: 'ADMIN' | 'OWNER' }
+  | { kind: 'org-role'; role: string; organizationId: string }
+  | { kind: 'app-member'; role: 'owner' };
+
+/**
+ * #8697 (`App.viewerManageSources`): WHY the caller manages each of `apps`, for the act `manage` that `App.viewerManages` asks.
+ * Never a second gate: {@link managesAppBatch} decides first (the identity fold, the worker credential's bound, every arm), and a
+ * source is named only for an App it admits, so an App the fold refuses has `[]`. Each arm is then read with the gate's own
+ * pieces ({@link platformRoleManagesApp}, {@link LIVE_ORG_MEMBERSHIP}, {@link ownerRoleOfPerson}). An App the fold
+ * admits and no arm names (a right revoked between the two reads, or a drift between them) answers `[]` and is logged.
+ * Strongest first: owner, platform role, org role, owner-role membership. Read-only; two membership queries for all of `apps`.
+ */
+export async function appManageSourcesBatch(ctx: AppManagerCaller, apps: readonly ManagedApp[]): Promise<Map<string, AppManageSource[]>> {
+  const out = new Map<string, AppManageSource[]>(apps.map((app) => [app.id, []]));
+  const verdict = await managesAppBatch(ctx, apps, 'manage');
+  const managed = apps.filter((app) => verdict.get(app.id) === true);
+  if (managed.length === 0) return out;
+  const userId = ctx.userId!; // a manager has a user (planManagesApp)
+  const orgIds = [...new Set(managed.flatMap((app) => (app.ownerUserId === null && app.organizationId !== null ? [app.organizationId] : [])))];
+  const [admins, owners] = await Promise.all([
+    orgIds.length === 0
+      ? Promise.resolve([] as Array<{ organizationId: string; role: string }>)
+      : ctx.db.orgMember.findMany({
+          where: { organizationId: { in: orgIds }, userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
+          select: { organizationId: true, role: true },
+        }),
+    ctx.db.appMember.findMany({
+      where: { appId: { in: managed.map((app) => app.id) }, ...ownerRoleOfPerson(userId) },
+      select: { appId: true },
+    }),
+  ]);
+  const adminRole = new Map(admins.map((a) => [a.organizationId, a.role]));
+  const ownerOf = new Set(owners.map((o) => o.appId));
+  for (const app of managed) {
+    const sources = out.get(app.id)!;
+    if (app.ownerUserId !== null && app.ownerUserId === userId) sources.push({ kind: 'owner', role: 'owner' });
+    if (platformRoleManagesApp(ctx, app, 'manage')) sources.push({ kind: 'platform-role', role: ctx.roles?.includes('OWNER') ? 'OWNER' : 'ADMIN' });
+    const orgRole = app.ownerUserId === null && app.organizationId !== null ? adminRole.get(app.organizationId) : undefined;
+    if (orgRole !== undefined) sources.push({ kind: 'org-role', role: orgRole, organizationId: app.organizationId! });
+    if (ownerOf.has(app.id)) sources.push({ kind: 'app-member', role: 'owner' });
+    // The fold decided and the arms were read again, two statements with no shared snapshot: a right revoked between them leaves
+    // no source to name. That is a read-time fact that stopped being true, so it degrades to [] (as the fold's next read will) and
+    // is logged, never thrown: a throw would fail every App of the same-tick batch through a non-null field (#8716 review).
+    // A drift of the RULES (an arm the fold has and this lacks) is what the all-callers sweep in the #8697 test catches.
+    if (sources.length === 0) console.warn(`appManageSourcesBatch: ${app.id} admitted by managesAppBatch and no source names why (a right revoked between the two reads, or the arms have drifted)`);
+  }
+  return out;
 }
 
 /**

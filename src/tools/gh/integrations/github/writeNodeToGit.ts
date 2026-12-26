@@ -210,7 +210,7 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
  * leave the repository without its front page until the next full push.
  */
 export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
-  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn), localPath) !== leftNodeId) return;
   if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
 }
 

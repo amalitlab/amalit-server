@@ -5,7 +5,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, waitForLockWaitersOfType, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { portalPersonFields } from '../../../../auth/test/portalPerson.js';
 
@@ -206,7 +206,7 @@ describe('transferMemoryOwnership', () => {
     await transfer({ memoryRef: memory.id, orgRef: org.id, targetClass: 'knowledge' });
     let pending: ReturnType<typeof transfer> | undefined;
     await db.$transaction(async (tx) => {
-      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${receiver.id} FOR UPDATE`;
       pending = resolvers.Mutation.transferMemoryOwnership(null, {
         memoryRef: memory.id, userRef: receiver.id, targetClass: 'private',
@@ -388,7 +388,7 @@ describe('transferMemoryOwnership', () => {
     let pendingTransfer: ReturnType<typeof transfer> | undefined;
     let pendingCreate: ReturnType<typeof resolvers.Mutation.createChannel> | undefined;
     await db.$transaction(async (tx) => {
-      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
       pendingTransfer = resolvers.Mutation.transferMemoryOwnership(null, {
         memoryRef: memory.id, orgRef: nextOrg.id,
@@ -537,7 +537,7 @@ describe('transferMemoryOwnership', () => {
     const nextOrg = await db.organization.create({ data: { id: generateId(), name: 'Waiting Group', urn: 'waiting-group-owner' } });
     let pending: ReturnType<typeof resolvers.Mutation.addMemoryMember> | undefined;
     await db.$transaction(async (tx) => {
-      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const holderPid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
       pending = resolvers.Mutation.addMemoryMember(null, {
         memoryRef: memory.id, userRef: outsider.id, role: 'reader',

@@ -19,7 +19,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { isOrgAdminFor } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
-import { loadViewerManages } from '../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
+import { loadViewerManages, loadViewerManageSources } from '../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { assertCredentialSwitchSafe, CredentialSwitchUnsafe } from '../credentialSwitchGuard.js';
 import type { Request } from 'express';
@@ -452,6 +452,17 @@ describe('#8224 item 5: App.viewerManages carries the credential into the manage
     // The credential is bound to the organization that owns its own App: reading `workerCredential` off the context, not
     // `null`, is what keeps the bound (a mutant that passes `null` here answers true).
     expect(await loadViewerManages(asCredential(c) as never, away)).toBe(false);
+  });
+});
+
+describe('#8697: App.viewerManageSources carries the credential into the manager fold', () => {
+  it('names the holder\'s claim on a sibling organization\'s App as themself and nothing for a credential of another organization\'s App', async () => {
+    const home = await app({ organizationId: await org('own') }, 'home');
+    const awayOrg = await org('away');
+    const away = (await db.app.create({ data: { organizationId: awayOrg, name: 'away', urn: `away-${s}.test:app` } })).id;
+    const c = await credentialOf(home);
+    expect((await loadViewerManageSources(person() as never, away)).map((g) => g.source)).toEqual(['ORG_ROLE']);
+    expect(await loadViewerManageSources(asCredential(c) as never, away)).toEqual([]);
   });
 });
 

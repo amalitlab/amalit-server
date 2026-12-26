@@ -15,7 +15,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../lib/grants/live.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -203,7 +203,7 @@ describe('expiry while the door waits on the grant row', () => {
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
       locked();
@@ -226,7 +226,7 @@ describe('#4210 interleaves: a move racing an org leave that is in flight', () =
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerId} FOR UPDATE`;
       locked();
@@ -244,7 +244,7 @@ describe('#4210 interleaves: a move racing an org leave that is in flight', () =
     const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     let holderPid = 0;
     const use = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      const pid = await backendPid(tx);
       holderPid = pid;
       const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;

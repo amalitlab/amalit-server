@@ -272,7 +272,7 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
       return result;
     }) as any);
     await expect(M.createMemory({}, { orgRef: org.id, name: 'Anything', slug: 'taken-memory' }, ctx(admin.id)))
-      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
+      .rejects.toMatchObject({ extensions: { code: 'MEMORY_NAME_UNAVAILABLE' } }); // hadron-internal#71
     expect(injected).toBe(true);
     expect(await db.memory.count({ where: { urn: { startsWith: `${org.urn}:taken-memory-` } } })).toBe(0);
   });
