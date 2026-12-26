@@ -39,7 +39,6 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { canLoadFlowNode } from '../../../lib/runner/loadFlowNode.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
-import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -615,7 +614,7 @@ async function launchedRunCanLoad(
     throw e;
   }
   const principal = runAuthContext({ id: 'preflight', appId: app.id, userId, organizationId: orgIdOf(app.owner) ?? null });
-  return canLoadFlowNode(ctx.db as PrismaClient, input.entryNodeUrn, app.owner, principal);
+  return canLoadFlowNode(ctx.db, input.entryNodeUrn, app.owner, principal);
 }
 
 /**

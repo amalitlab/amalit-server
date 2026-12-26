@@ -13,11 +13,12 @@
 
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { type OwnerRef, ownedBy } from '../../../auth/lib/owner.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../shared/lib/urn.js';
 
-async function findFlowMemory(db: PrismaClient, memoryUrn: string, tenant: OwnerRef) {
+async function findFlowMemory(db: DbClient, memoryUrn: string, tenant: OwnerRef) {
   const normalized = normalizeUrnForLookup(memoryUrn);
   return db.memory.findFirst({
     where: {
@@ -59,7 +60,7 @@ export async function loadFlowNode(db: PrismaClient, nodeUrn: string, tenant: Ow
 }
 
 /** Would {@link loadFlowNode} load this node? The same lookups, answered as yes or no; a database fault propagates. */
-export async function canLoadFlowNode(db: PrismaClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
+export async function canLoadFlowNode(db: DbClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
   const { memoryUrn, loc } = splitNodeUrn(nodeUrn);
   const memory = await findFlowMemory(db, memoryUrn, tenant);
   if (!memory || memory.isEncrypted || !(await canReadMemory(db, principal, memory.id))) return false;
