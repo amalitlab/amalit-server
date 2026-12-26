@@ -1,4 +1,5 @@
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
+import { platformAdminOpensMemoryMetadata } from '../../../lib/auth/platformAdminMetadata.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
@@ -662,7 +663,8 @@ export const nodeQueries = {
             },
           });
           if (!memory || memory.deletedAt) return null;
-          if (!(await canReadMemoryRecord(ctx, memory))) return null;
+          // #8700: a memory a role-only admin opens as its metadata record resolves, as `memory(ref)` returns it.
+          if (!(await canReadMemoryRecord(ctx, memory)) && !(await platformAdminOpensMemoryMetadata(ctx, memory))) return null;
           return { kind: 'memory', id };
         }
         case 'node': {

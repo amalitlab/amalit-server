@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { asMetadataOnlyRecord } from '../../modules/core/lib/auth/metadataOnlyRecord.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
@@ -116,7 +117,7 @@ describe('#8700 a role-only admin opens a person\'s memory as its metadata recor
       const out = await ask(`{ memory(ref: "${ref}") { ${MEMORY_METADATA.map((f) => (f === 'organization' ? 'organization { id }' : f)).join(' ')} } }`, asPat());
       expect(out.errors, ref).toBeUndefined();
       expect(out.data.memory, ref).toMatchObject({
-        id: row().id, name: slug, class: _cls.toUpperCase(), ownerUserId: lee.id, organizationId: null, organization: null,
+        id: row().id, name: slug, class: _cls, ownerUserId: lee.id, organizationId: null, organization: null,
         canDelete: true, canWrite: false, canSeeShares: false,
       });
     }
@@ -228,5 +229,47 @@ describe('#8700 parity: effectiveAccess, effectiveAccesses and resolveUrn agree 
     expect(mems.items.map((m: Row) => m.id)).not.toEqual(expect.arrayContaining([K.id]));
     const apps = await Q.apps({}, {}, asPat());
     expect(apps.items.map((a: Row) => a.id)).not.toContain(app.id);
+  });
+});
+
+describe('#8700 the guard answers before any field\'s own resolver, whatever the row holds (#552)', async () => {
+  /** A context that fails the test if a guarded field's own resolver touches it: the guard must answer first. */
+  const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`a guarded field read ctx.${String(key)}`); } });
+  const marked = (row: Record<string, unknown>) => asMetadataOnlyRecord(row);
+  for (const [type, allowed] of [['Memory', MEMORY_METADATA], ['App', APP_METADATA]] as const) {
+    const fields = (await fieldsOf(type)).filter((f) => !allowed.includes(f.name));
+    it.each(fields.map((f) => [f.name, f] as const))(`${type}.%s`, async (name, f) => {
+      const resolve = (resolvers as any)[type][name];
+      expect(typeof resolve, `${type}.${name} has no guarded resolver`).toBe('function');
+      // Every column filled, so a default resolver that ran would return a value.
+      const row = marked({ id: 'x', [name]: 'LEAK', keys: [{ id: 'k' }], subscriptions: [{ id: 's' }] });
+      const shape = shapeOf(f.type);
+      if (shape === 'refused') {
+        let code: unknown;
+        try { await resolve(row, {}, untouchable, {}); } catch (e: any) { code = e?.extensions?.code; }
+        expect(code).toBe('FORBIDDEN');
+      } else {
+        expect(await resolve(row, {}, untouchable, {})).toEqual(shape === 'empty' ? [] : null);
+      }
+    });
+  }
+});
+
+describe('#8700 the memory-only deployment serves the same guard (the core module\'s own resolvers)', () => {
+  it('every Memory field outside the metadata list is guarded in the core module\'s map', async () => {
+    const { coreModule } = await import('../../modules/core/module.js');
+    const { typeDefs: coreDefs, resolvers: coreMap } = coreModule.graphql as unknown as { typeDefs: string; resolvers: any };
+    const { parse, Kind } = await import('graphql');
+    const declared = parse(coreDefs).definitions.flatMap((d: any) =>
+      (d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION) && d.name.value === 'Memory' ? d.fields.map((f: any) => f.name.value) : []);
+    const guarded = declared.filter((f: string) => !MEMORY_METADATA.includes(f));
+    expect(guarded.length).toBeGreaterThan(30);
+    const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`a guarded field read ctx.${String(key)}`); } });
+    for (const f of guarded) {
+      const row = asMetadataOnlyRecord({ id: 'x', [f]: 'LEAK' });
+      let answer: unknown;
+      try { answer = await coreMap.Memory[f](row, {}, untouchable, {}); } catch (e: any) { answer = e?.extensions?.code; }
+      expect([null, 'FORBIDDEN'], f).toContainEqual(Array.isArray(answer) && answer.length === 0 ? null : answer);
+    }
   });
 });

@@ -273,7 +273,9 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
   });
   it('the column guards are the ones the App type serves (a hand-written resolver cannot silently replace one)', async () => {
     const { MEMBER_WITHHELD_APP_COLUMNS, memberWithheldAppColumns } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
-    for (const f of MEMBER_WITHHELD_APP_COLUMNS) expect(App[f], f).toBe(memberWithheldAppColumns[f]);
+    // #8700: under the metadata-record guard, which wraps every App field outside a metadata record's list.
+    const { unguardedResolver } = await import('../../../../core/lib/auth/metadataOnlyRecord.js');
+    for (const f of MEMBER_WITHHELD_APP_COLUMNS) expect(unguardedResolver(App[f]), f).toBe(memberWithheldAppColumns[f]);
   });
 });
 

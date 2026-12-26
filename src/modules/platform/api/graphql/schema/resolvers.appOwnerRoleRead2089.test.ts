@@ -15,6 +15,7 @@
  * (prefetched) and lazy paths alike. The true owner keeps real values,
  * including known-empty `[]` / `0` / `false`.
  */
+import { isMetadataOnlyRecord } from '../../../../core/lib/auth/metadataOnlyRecord.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -112,15 +113,19 @@ describe('#2089 parent admission — Query.app', () => {
   it('keeps the owner admitted and refuses everyone who is not a member (a plain member is admitted since #5636)', async () => {
     expect((await eager(as(owner.id)))?.id).toBe(app.id);
     expect((await eager(as(cook.id)))?.id).toBe(app.id); // #5636: R1, a plain member reads the App (projection pinned in appMemberRead5636)
-    for (const who of [stranger, admin]) {
-      // hadron-internal#110: an App the caller may not read answers as missing (null), not with an authorization error.
-      await expect(eager(as(who.id, who === admin ? { roles: ['ADMIN'] } : {}))).resolves.toBeNull();
-    }
+    // hadron-internal#110: an App the caller may not read answers as missing (null), not with an authorization error.
+    await expect(eager(as(stranger.id))).resolves.toBeNull();
+    // #8700 (QAES = a): a platform admin by the role alone gets the App's METADATA record, never the App
+    // (platformAdminMetadataRecord8700.test.ts pins what it answers).
+    expect(isMetadataOnlyRecord(await eager(as(admin.id, { roles: ['ADMIN'] })))).toBe(true);
   });
 
   it('admits a platform admin ONLY through a real owner-role membership, never the admin bypass (#1734 stays out)', async () => {
-    expect((await eager(as(adminBoss.id, { roles: ['ADMIN'] })))?.id).toBe(app.id);
-    await expect(eager(as(admin.id, { roles: ['ADMIN'] }))).resolves.toBeNull();
+    const boss = await eager(as(adminBoss.id, { roles: ['ADMIN'] }));
+    expect(boss?.id).toBe(app.id);
+    expect(isMetadataOnlyRecord(boss)).toBe(false);
+    // #8700: the role alone opens only the metadata record.
+    expect(isMetadataOnlyRecord(await eager(as(admin.id, { roles: ['ADMIN'] })))).toBe(true);
   });
 
   it('refuses impersonation, including as the owner-role member', async () => {

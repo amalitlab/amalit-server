@@ -10,6 +10,7 @@
  * acceptance and loads this file when a URN of the kind is resolved, so registering them loads none of the resolver
  * graph below.
  */
+import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
 import { GraphQLError } from 'graphql';
 import type { UrnKind } from '../../../../core/needs.js';
 import {
@@ -174,7 +175,8 @@ export const appKind: UrnKind = {
     // global-admin bypass, the App's owner-user, and the
     // revoked-membership (deletedAt) rule.
     // #2089: plus a current owner-role member of a user-owned App.
-    if (!(await canReadApp(ctx, app))) return null;
+    // #8700: an App a role-only admin opens as its metadata record resolves, as `app(ref)` returns it.
+    if (!(await canReadApp(ctx, app)) && !(await platformAdminOpensAppMetadata(ctx, app))) return null;
     return { kind: 'app', id, organizationId: app.organizationId };
   },
 };

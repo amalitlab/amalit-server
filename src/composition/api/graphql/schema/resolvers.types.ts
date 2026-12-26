@@ -1,4 +1,6 @@
 import { moduleManifests } from '../../../modules.js';
+import { isMetadataOnlyRecord } from '../../../../modules/core/lib/auth/metadataOnlyRecord.js';
+import { platformAdminOpensAppMetadata } from '../../../../modules/platform/lib/auth/platformAdminAppMetadata.js';
 import { narrowAppsToCredentialReach } from '../../../../modules/core/lib/auth/credentialReach.js';
 import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
@@ -1116,6 +1118,8 @@ export const typeResolvers = {
       if (a.ownerUserId === null || a.deletedAt) return null;
       const own = ownIdIfCaller(ctx, a);
       if (own) return own;
+      // #8700: the owner is part of a metadata record, admitted when `app(ref)` marked it (the read gate refuses it).
+      if (isMetadataOnlyRecord(a)) return a.ownerUserId ?? null;
       const app = await loadReadableNestedApp(ctx, a.id);
       if (app) return app.ownerUserId ?? null;
       // The App's own key reads its App even where app(ref:) would not (as myApp, #5688): the id of its own App only
@@ -1131,7 +1135,11 @@ export const typeResolvers = {
       try {
         const app = await ctx.db.app.findUnique({ where: { id: a.id } });
         // myApp exposes the current live App to its App principal even when app(ref:) does not.
-        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a)) return null;
+        // #8700: a metadata record's App was admitted by `app(ref)`'s predicate on this same live row; its verdict is the delete
+        // gate's own below.
+        const opened = isMetadataOnlyRecord(a) ? !!app && (await platformAdminOpensAppMetadata(ctx, app))
+          : !!app && ((await canReadApp(ctx, app)) || (ctx.appId === app.id && !app.deletedAt)) && !(await appMemberOnlyView(ctx, a));
+        if (!app || !opened) return null;
         if (isReadOnlyImpersonation(ctx)) return false;
         try {
           await requireAppDeleteAccess(ctx, app);

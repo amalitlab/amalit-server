@@ -18,7 +18,8 @@ import { thresholdRoles } from '../../../../auth/lib/auth/billingRole.js';
 import { agentQueries } from './resolvers.query.agent.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.org.js';
-import { platformAdminActsOnUserOwnedMemory } from '../../../../core/lib/auth/platformAdminMemoryActs.js';
+import { platformAdminOpensMemoryMetadata } from '../../../../core/lib/auth/platformAdminMetadata.js';
+import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
 
 /**
  * May this caller OPEN the resolved resource? (`cor:acl:060:01`, amended
@@ -36,11 +37,18 @@ import { platformAdminActsOnUserOwnedMemory } from '../../../../core/lib/auth/pl
  * Deliberately NOT the audit's own `canRead`: that reports grants, and a
  * resource can be openable without one (a PUBLIC agent, for instance).
  */
-async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, recordBatch?: MemoryRecordReadBatch): Promise<boolean> {
+async function callerCanOpenResource(
+  ctx: Context, resolved: ResolvedResource, recordBatch?: MemoryRecordReadBatch, asMetadata = false,
+): Promise<boolean> {
   // hadron-internal#191: a worker session's credential opens nothing of another owner than its own App's.
   if (ctx.workerCredential && !(await credentialReachesAuditedResource(ctx.db, ctx.workerCredential.id, resolved))) return false;
   // #8600: a list shares the record gate's per-caller snapshot across its memories (`recordBatch`); a point read passes none.
-  if (resolved.kind === 'memory') return canOpenMemoryRecordById(ctx, resolved.memory.id, recordBatch);
+  // #8700: or, where `asMetadata`, as its metadata record (a role-only admin on a person's knowledge or group memory), as
+  // `memory(ref)` opens it.
+  if (resolved.kind === 'memory') {
+    return (await canOpenMemoryRecordById(ctx, resolved.memory.id, recordBatch))
+      || (asMetadata && (await platformAdminOpensMemoryMetadata(ctx, resolved.memory)));
+  }
   if (resolved.kind === 'node') return isMemoryReadableCached(ctx, resolved.memory.id);
   const findOne = async (): Promise<unknown> => {
     switch (resolved.kind) {
@@ -64,8 +72,9 @@ async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, r
   try {
     return (await findOne()) != null;
   } catch (error) {
-    if (isAuthorizationDenial(error)) return false;
-    throw error;
+    if (!isAuthorizationDenial(error)) throw error;
+    // #8700: an App a role-only admin opens as its metadata record, as `app(ref)` returns it.
+    return asMetadata && resolved.kind === 'app' && (await platformAdminOpensAppMetadata(ctx, resolved.app));
   }
 }
 
@@ -79,31 +88,6 @@ async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, r
  */
 function resourceNotFound(): GraphQLError {
   return new GraphQLError('Resource not found', { extensions: { code: 'NOT_FOUND', subject: 'resource' } });
-}
-
-/**
- * #8701's scope (the gate): a person's knowledge or group memory. An App or system memory a person owns stays `NOT_FOUND`.
- * Personal and private memories and chat holdings are refused twice: by this set and again by the predicate.
- */
-const SELF_AUDIT_ADMIN_CLASSES: ReadonlySet<string> = new Set(['knowledge', 'group']);
-
-/**
- * #8701 (#1734 acceptance 7; hrn:node:hadronmemory.com:specs:cor:acl:010:01 R2): is this a platform ADMIN or OWNER asking
- * about THEMSELVES on a person's knowledge or group memory, by the platform role alone? Such a caller cannot open the
- * record (`memory(ref)` stays null), so without this the self-audit answered `NOT_FOUND`; admitted, the audit reports
- * manage without read or write (`PLATFORM_ROLE`). Never a personal or private memory, an App or system memory, a chat
- * holding, or a node (content).
- *
- * The role rule is the delete gate's own predicate (`platformAdminActsOnUserOwnedMemory`), so the two agree on WHO acts;
- * this audit narrows it further to {@link SELF_AUDIT_ADMIN_CLASSES}. Only the person themselves: not under impersonation,
- * as a run, through an App or App key, or through a worker session's credential. The role is the STORED one, never the
- * token's, so a demoted admin with a live token still gets `NOT_FOUND`
- * (hrn:node:hadronmemory.com:hadron-server:findings:token-role-precheck-answers-before-live-role-gate).
- */
-function platformAdminAuditsOwnRoleManagedMemory(ctx: Context, self: AuditSubject | null, resolved: ResolvedResource): boolean {
-  if (!self || resolved.kind !== 'memory' || !SELF_AUDIT_ADMIN_CLASSES.has(resolved.memory.class)) return false;
-  if (ctx.workerCredential || ctx.appId || ctx.appKeyId) return false;
-  return platformAdminActsOnUserOwnedMemory({ ...ctx, roles: thresholdRoles(self.roles) ?? [] }, resolved.memory);
 }
 
 /** The `FORBIDDEN` the audit's caller gates answer, one text for every one of them. */
@@ -220,8 +204,10 @@ async function admitAudit(
   // Agent the caller can't open used to answer FORBIDDEN (callerCanAudit)
   // where an absent one answers NOT_FOUND, an existence oracle.
   const concealed = memoryShaped || resolved.kind === 'agent';
-  const roleManagedSelfAudit = platformAdminAuditsOwnRoleManagedMemory(ctx, auditsSelf ? subjectUser : null, resolved);
-  if ((concealed || auditsSelf) && !roleManagedSelfAudit && !(await callerCanOpenResource(ctx, resolved, recordBatch))) return 'NOT_FOUND';
+  // #8701, #8700: a resource the caller opens only as its METADATA record (a role-only admin on a person's knowledge or group
+  // memory or App) is opened for auditing THEMSELVES alone: what they may do is part of that record, another person's grants
+  // on it are not. About anyone else it stays the NOT_FOUND of a resource they cannot open.
+  if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved, recordBatch, auditsSelf))) return 'NOT_FOUND';
   // Who may CALL this — the same visibility bar as the underlying grant
   // tables. A non-privileged caller gets FORBIDDEN, never a silent empty
   // result, so the audit command can't probe access it isn't allowed to.
