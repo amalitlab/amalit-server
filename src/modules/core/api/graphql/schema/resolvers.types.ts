@@ -8,6 +8,8 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { guardMetadataOnlyFields, isMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
+import { coreTypeDefs } from './typeDefs.js';
 import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
 import { attachOrganizationMembers } from '../../../../auth/lib/auth/userOrganizationMemberships.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
@@ -775,13 +777,16 @@ export const coreTypeResolvers = {
       if (m.ownerUserId === null || m.deletedAt) return null;
       const own = ownIdIfCaller(ctx, m);
       if (own) return own;
+      // #8700: the owner is part of a metadata record, admitted when `memory(ref)` marked it (the record gate refuses it).
+      if (isMetadataOnlyRecord(m)) return m.ownerUserId ?? null;
       const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
       return memory?.ownerUserId ?? null;
     },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
-        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../../../generated/prisma/index.js').Memory | null;
+        // #8700: a metadata record's delete verdict is the delete gate's own, on the row `memory(ref)` admitted and marked.
+        const memory = (isMetadataOnlyRecord(m) ? m : await loadReadableMemoryRecord(ctx, m.id)) as import('../../../../../generated/prisma/index.js').Memory | null;
         if (!memory) return null;
         if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
         try { await requireMemoryDeleteAccess(ctx, memory); }
@@ -1019,3 +1024,10 @@ export const coreTypeResolvers = {
     },
   },
 };
+
+/**
+ * #8700: core's `Memory` fields outside a metadata record's list, guarded once, here (`metadataOnlyRecord.ts`). Core's endpoint
+ * and `/graphql` both serve these functions (#7871: one resolver for a field at both endpoints), and the composition guards
+ * only the fields it adds. In place, so the literal above stays the one the cross-parent manifest reads.
+ */
+Object.assign(coreTypeResolvers, guardMetadataOnlyFields(coreTypeResolvers, coreTypeDefs));

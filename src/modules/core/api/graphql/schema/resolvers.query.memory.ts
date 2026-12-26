@@ -1,4 +1,6 @@
 // memoryQueries — extracted from resolvers.ts Query (split step 3).
+import { asMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
+import { platformAdminOpensMemoryMetadata } from '../../../lib/auth/platformAdminMetadata.js';
 import { GraphQLError } from 'graphql';
 import { graphViewDisabled } from '../../../lib/graphView.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -267,7 +269,9 @@ export const memoryQueries = {
           // the same null as a missing one.
           ({ id: resolvedId } = await resolveReadableMemoryRef(ctx.db, ref, async (id) => {
             const claimant = await ctx.db.memory.findUnique({ where: { id }, include: MEMORY_INCLUDE });
-            return !!claimant && !claimant.deletedAt && (await canReadMemoryRecord(ctx, claimant));
+            // #8700: a claimant a role-only admin opens as its metadata record counts, as by id below.
+            return !!claimant && !claimant.deletedAt
+              && ((await canReadMemoryRecord(ctx, claimant)) || (await platformAdminOpensMemoryMetadata(ctx, claimant)));
           }));
         } catch (e) {
           if (!(e instanceof MemoryNotFoundError)) throw e;
@@ -288,8 +292,12 @@ export const memoryQueries = {
       // URNs are guessable, so an error only on the existing branch is a
       // cross-tenant name oracle. Malformed refs and DB faults still propagate
       // normally; only the shared record gate's ordinary denial is concealed.
-      if (!(await canReadMemoryRecord(ctx, memory))) return null;
-      return memory;
+      if (await canReadMemoryRecord(ctx, memory)) return memory;
+      // #8700 (QAES = a, cor:acl:060:01): a platform admin by the stored role alone opens a person's knowledge or group
+      // memory as its METADATA record, a marked copy every other field answers nothing on (`metadataOnlyRecord.ts`).
+      // Anyone else, and any other memory, gets the same null as a missing one.
+      if (await platformAdminOpensMemoryMetadata(ctx, memory)) return asMetadataOnlyRecord('Memory', memory);
+      return null;
     },
 
     // #473 — the uniform paginated memory list. Replaces myMemories (the

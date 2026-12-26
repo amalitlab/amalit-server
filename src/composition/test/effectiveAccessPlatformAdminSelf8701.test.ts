@@ -5,7 +5,7 @@
  * admin (platformAdminUserOwned1734.test.ts). A personal or private memory of another person, a chat holding, and a
  * node in a memory the admin manages stay NOT_FOUND, the same answer as a missing one
  * (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:acl:010:02). Opening the record
- * (`memory(ref)`) and every content read stay closed. Never under impersonation, as a run or as an App key, and never on
+ * (`memory(ref)`, opened only as its metadata record since #8700) and every content read stay closed. Never under impersonation, as a run or as an App key, and never on
  * a token role the stored user no longer holds.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.j
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { isMetadataOnlyRecord } from '../../modules/core/lib/auth/metadataOnlyRecord.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -117,8 +118,9 @@ describe('the admin asks about themselves', () => {
     expect(await refusal(audit('hrn:node:lee8701:p:a', asPat()))).toEqual(NOT_FOUND);
   });
 
-  it('the record and its content stay closed: memory(ref) and node(ref) answer null', async () => {
-    expect(await Q.memory({}, { ref: mem('k') }, asPat())).toBeNull();
+  it('the content stays closed: memory(ref) opens only the metadata record (#8700, QAES = a), node(ref) answers null', async () => {
+    // Before #8700 memory(ref) answered null here; QAES = a opens the metadata record (platformAdminMetadataRecord8700.test.ts).
+    expect(isMetadataOnlyRecord(await Q.memory({}, { ref: mem('k') }, asPat()))).toBe(true);
     expect(await Q.node({}, { ref: 'lee8701:k:a' }, asPat())).toBeNull();
   });
 

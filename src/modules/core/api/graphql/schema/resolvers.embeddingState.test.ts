@@ -129,9 +129,11 @@ describe('Memory.vectorIndexEncryptedAckAt — Date → ISO string (#205 scalar)
     expect(dateTimeScalar.serialize(null)).toBeNull();
   });
 
-  it('has NO per-field resolver — the scalar owns the coercion', () => {
+  it('has NO per-field resolver — the scalar owns the coercion', async () => {
+    // #8700: the metadata-record guard wraps every Memory field; under it the field has no resolver of its own.
+    const { unguardedResolver } = await import('../../../lib/auth/metadataOnlyRecord.js');
     expect(
-      (resolvers.Memory as Record<string, unknown>).vectorIndexEncryptedAckAt,
+      unguardedResolver((resolvers.Memory as Record<string, unknown>).vectorIndexEncryptedAckAt),
     ).toBeUndefined();
   });
 });
