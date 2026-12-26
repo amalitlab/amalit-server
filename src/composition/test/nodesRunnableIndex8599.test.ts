@@ -6,14 +6,14 @@
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import { requestReadCachesPlugin } from '../../../composition/api/graphql/requestReadCachesPlugin.js';
+import { Prisma, PrismaClient } from '../../generated/prisma/index.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 
 const INDEX = 'nodes_runnable_memory_loc_idx';
 
