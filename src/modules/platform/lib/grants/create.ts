@@ -46,6 +46,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
+import { personTakesPartInApp } from './personHolder.js';
 import { isModelReadableKind } from '../secrets.js';
 import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION, isActText } from './actText.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
@@ -344,7 +345,9 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     // itself or its role agent, and gets the one holder refusal here, before the person row is read.
     if (me) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
     const people = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${holder.id} AND deleted_at IS NULL FOR SHARE`;
-    if (people.length === 0) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
+    // hadron-internal#248: the person takes part in this App (the predicate issueSecretReadClient uses). A person who does not, a missing
+    // one and a deleted one are the one refusal with the one text, so this door tells a manager nothing about who exists.
+    if (people.length === 0 || !(await personTakesPartInApp(tx, holder.id, appId))) throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   } else {
     throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   }
