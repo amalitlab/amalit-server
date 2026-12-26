@@ -20,6 +20,7 @@ import { runContext } from '../../jobs/appRunDeps.js';
 import { loadFlowNode } from './loadFlowNode.js';
 import { requireOwnerRefOf } from '../../../auth/lib/owner.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
+import { ownAppMemoryIds } from '../appOwnMemory.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const ON = 'PERSONAL_APP_RUNS_ENABLED';
@@ -150,6 +151,29 @@ describe('#8810 a no-user run on a person\'s App', () => {
       await expect(mintAppRun(db, {
         owner: { userId: b.user.id }, appId: a.app.id, agentId: a.agent.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn, publish: false,
       } as never)).rejects.toThrow(/not found/i);
+    });
+
+    it('a run row owned by someone else (direct insert, not via mintAppRun) is judged on the row\'s owner: loadFlowNode finds nothing (F3)', async () => {
+      // mintAppRun is the only source creator of run rows (appRuns.ts createRun; teamReadRun.ts is a test helper), and it forces the
+      // App's own owner. A row inserted with another owner is still no way in: the loader's tenant filter is the row's owner.
+      const { a, b } = await setup();
+      const row = await db.appRun.create({ data: { appId: a.app.id, agentId: a.agent.id, ownerUserId: b.user.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn } as never });
+      await expect(loadFlowNode(db, a.entryUrn, requireOwnerRefOf(row), runContext(db, row))).rejects.toThrow(/Flow memory not found/);
+    });
+
+    it('the guard\'s organizationId half is unreachable: the database refuses an App with both an owner user and an organization (security P3)', async () => {
+      const org = await db.organization.create({ data: { name: 'Org8810x', urn: 'org8810x' } as never });
+      const owner = await db.user.create({ data: { handle: 'o8810x' } });
+      await expect(db.app.create({ data: { name: 'both', urn: 'org8810x:app', organizationId: org.id, ownerUserId: owner.id } as never })).rejects.toThrow(/chk_app_owner_xor/);
+    });
+
+    it('an organization App\'s no-user run: the gate reads its own memory as before, and takes no own-App set (F4)', async () => {
+      const org = await db.organization.create({ data: { name: 'Org8810c', urn: 'org8810c' } as never });
+      const plain = await db.app.create({ data: { name: 'orgapp3', urn: 'org8810c:app3', organizationId: org.id } });
+      const plainMem = await db.memory.create({ data: { name: 'g', urn: 'org8810c:flow3', class: 'app', appId: plain.id, organizationId: org.id } });
+      const ctx2 = { db, workerCredential: null, appId: plain.id, userId: undefined, organizationId: org.id, clientId: 'run:r8810d', roles: [] } as never;
+      expect(await ownAppMemoryIds(db, ctx2)).toEqual(new Set());
+      expect(await canReadMemory(db, ctx2, plainMem.id)).toBe(true); // unchanged: read below the own-App arm
     });
 
     it('an organization App\'s no-user run still loads its own entry node (F6 control)', async () => {
