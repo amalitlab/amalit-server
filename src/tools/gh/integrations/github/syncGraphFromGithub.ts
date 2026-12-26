@@ -2016,7 +2016,7 @@ const syncGraphFromGithubAsSystem = async (
       data: { syncStatus: 'ERROR', syncError: failureText,
         lastSyncReport: failedSyncReport(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError ? 'BAD_USER_INPUT' : 'SYNC_FAILED') },
     }).catch(() => {});
-    if (!reportCheckoutFailure(error, { phase: 'tree', failureClass: 'TREE_WRITE' }, `Failed to sync memory "${graph.name}": checkout IO failed`)) console.error(`Failed to sync memory "${graph.name}":`, error);
+    if (!reportCheckoutFailure(error, { phase: 'sync', failureClass: 'SYNC_FAILED' }, `Failed to sync memory "${graph.name}": checkout IO failed`)) console.error(`Failed to sync memory "${graph.name}":`, error);
     return {
       error: failureText,
       ...(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError

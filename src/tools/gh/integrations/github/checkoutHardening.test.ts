@@ -1,5 +1,6 @@
 /** Checkout reads, classification and diagnostics: what a failure is, where it is reported, and which checks exist once. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { inspect } from 'node:util';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -69,7 +70,7 @@ describe('an unmanaged metadata file that cannot be read', () => {
     expect(frontmatter).toEqual({ name: 'a', urn: 'u', author: 'someone' });
   });
 
-  asOwner('the node id reader raises it too, so a removal is not reported done on a file it could not read', () => {
+  asOwner('the node id reader raises an unreadable file too, instead of answering null', () => {
     const root = tmp(); const file = join(root, 'a.md');
     writeFileSync(file, `---\nid: ${'a'.repeat(32)}\n---\nbody`);
     chmodSync(file, 0o000);
@@ -107,8 +108,18 @@ describe('the unsafe-path test is one function', () => {
     const files: string[] = [];
     const walk = (dir: string) => { for (const name of readdirSync(dir)) { const p = join(dir, name); if (statSync(p).isDirectory()) walk(p); else if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name)) files.push(p); } };
     walk(src);
-    const holders = files.filter(f => /code\s*(===|!==)\s*'(UNSAFE_PATH|ELOOP)'|\[\s*'UNSAFE_PATH'\s*,\s*'ELOOP'\s*\]/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f));
-    expect(holders.sort()).toEqual(['tools/gh/integrations/localFs/confinedCheckoutPath.ts']);
+    // Any quoting or comparison shape: a file that names either code at all is listed, and only these three may.
+    const holders = files.filter(f => /['"`](UNSAFE_PATH|ELOOP)['"`]/.test(readFileSync(f, 'utf8'))).map(f => relative(src, f));
+    expect(holders.sort()).toEqual([
+      'tools/gh/integrations/github/checkoutFailureText.ts', // the finite errno set (a code list, not a refusal test)
+      'tools/gh/integrations/github/mirrorFailureMetadata.ts', // the allowed diagnostic codes
+      'tools/gh/integrations/localFs/confinedCheckoutPath.ts', // the error's code, the helper, the no-follow open
+    ]);
+    // ...and the helper is the refusal test where the graph loader handles the refusal.
+    expect(readFileSync(join(src, 'tools/gh/integrations/localFs/loadGraphFromFs.ts'), 'utf8')).toContain('isUnsafeCheckoutPathError');
+  });
+  it('reads the code as the inline checks did, an inherited one included', () => {
+    expect((confined as unknown as { isUnsafeCheckoutPathError: (e: unknown) => boolean }).isUnsafeCheckoutPathError(Object.create({ code: 'ELOOP' }))).toBe(true);
   });
 });
 
@@ -144,11 +155,14 @@ describe('the diagnostic of a replaced failure text', () => {
   const where = { phase: 'push', failureClass: 'PUSH_FAILED' } as const;
   it('a native errno of another origin is reported once with the caller\'s phase and class, never its text', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const error = Object.assign(new Error('spawn git ENOENT /srv/private'), { code: 'ENOENT', syscall: 'spawn git', path: 'git' });
+    // The secret is in the message and in an enumerable field, and the leak check inspects the whole call (an Error
+    // argument serialises as {} under JSON.stringify, so only inspect would show it).
+    const error = Object.assign(new Error('spawn git ENOENT /srv/private'), { code: 'ENOENT', syscall: 'spawn git', path: 'git', cwd: '/srv/private' });
     expect(reportCheckoutFailure(error, where)).toBe(true);
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][1]).toMatchObject({ phase: 'push', class: 'PUSH_FAILED', providerCode: 'ENOENT' });
-    expect(JSON.stringify(log.mock.calls)).not.toContain('/srv/private');
+    expect(log.mock.calls[0].some(arg => arg instanceof Error)).toBe(false);
+    expect(inspect(log.mock.calls, { depth: 6 })).not.toContain('/srv/private');
   });
   it('a failure whose own text reaches the caller is not reported here', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -169,14 +183,14 @@ describe('one diagnostic per failure', () => {
     expect(result.error).toBe('Git checkout operation failed');
     expect(calls).toHaveLength(1);
     expect(calls[0][1]).toMatchObject({ phase: 'tree', class: 'TREE_WRITE', providerCode: 'EACCES' });
-    expect(JSON.stringify(calls)).not.toContain('/private/path');
+    expect(inspect(calls, { depth: 6 })).not.toContain('/private/path');
   });
   it('a database socket failure under the push lock is reported once, as a lock failure, and its text hides the socket path', async () => {
     const { result, calls } = await failWithLock(Object.assign(new Error('connect ENOENT /var/run/postgresql/.s.PGSQL.5432'), { code: 'ENOENT', syscall: 'connect', address: '/var/run/postgresql/.s.PGSQL.5432' }));
     expect(calls).toHaveLength(1);
     expect(calls[0][1]).toMatchObject({ phase: 'lock', class: 'LOCK_FAILED' });
     expect(result.error).not.toContain('/var/run');
-    expect(JSON.stringify(calls)).not.toContain('/var/run');
+    expect(inspect(calls, { depth: 6 })).not.toContain('/var/run');
   });
   it('an ordinary lock failure is still reported once', async () => {
     const { calls } = await failWithLock(new Error('synthetic'));

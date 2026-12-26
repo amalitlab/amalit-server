@@ -1,7 +1,7 @@
 /** A directory copy walks each entry's path a bounded number of times, however deep the tree is. */
 import { afterEach, expect, it, vi } from 'vitest';
 import * as io from 'node:fs';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyCheckoutPath, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
@@ -36,7 +36,7 @@ it('stays within a fixed number of lstat calls per entry and component', () => {
   const base = root.split('/').filter(Boolean).length;
   const calls = lstatCalls(root, depth);
   const entries = depth * 2;
-  expect(calls / (entries * (base + depth))).toBeLessThan(8);
+  expect(calls / (entries * (base + depth))).toBeLessThan(6);
 });
 
 it('copies every file and directory', () => {
@@ -98,4 +98,12 @@ it('refuses to list a directory through an ancestor that was swapped for a link 
   expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst')))).toThrow('Checkout path refused');
   expect(swapped).toBe(true);
   expect(existsSync(join(root, 'dst', 'd0', 'd1'))).toBe(false); // nothing of the outside tree was mirrored
+});
+
+it('still refuses a destination directory swapped for a link to one outside after the up-front check', () => {
+  const root = tmp(); const top = chain(root, 3);
+  const dst = join(root, 'dst'); mkdirSync(join(dst, 'd0'), { recursive: true });
+  const outsideDir = join(root, 'outsideDir'); mkdirSync(outsideDir);
+  expect(() => copyWithLateChange(root, top, top, () => { rmSync(join(dst, 'd0'), { recursive: true }); symlinkSync(outsideDir, join(dst, 'd0')); })).toThrow('Checkout path refused');
+  expect(readdirSync(outsideDir)).toEqual([]); // nothing was written through the link
 });

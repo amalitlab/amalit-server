@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { inspect } from 'node:util';
 import * as checkoutIO from 'node:fs';
 import * as cloneIO from 'fs';
 vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()) }));
@@ -342,6 +343,52 @@ it.each(['EACCES','ENOSPC','EROFS'])('bulk filesystem %s never includes an absol
  expect(result.error).not.toContain(env.root);expect(result.error).not.toContain(code);
 });
 
+it('a bulk push that fails on a checkout filesystem error in its write reports it once, as checkout I/O',async()=>{
+ await parent(); const real=checkoutIO.openSync;let injected=false;
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.spyOn(checkoutIO,'openSync').mockImplementation((...args:Parameters<typeof checkoutIO.openSync>)=>{
+  if(String(args[0])===join(checkout(),'a.md')){injected=true;throw Object.assign(new Error('EACCES open '+String(args[0])),{code:'EACCES',syscall:'open'});}
+  return real(...args);
+ });
+ const result=await pushMemoryToGit(memoryId);
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain(env.root);
+});
+
+it('a commit that fails on a checkout filesystem error reports it once, as checkout I/O',async()=>{
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ const impl=vi.mocked(gitCommands.execGit).getMockImplementation()!;let injected=false;
+ vi.mocked(gitCommands.execGit).mockImplementation(async(args,opts)=>{
+  if(args[0]==='commit'){injected=true;throw Object.assign(new Error('EACCES write /srv/private'),{code:'EACCES',syscall:'write'});}
+  return impl(args,opts);
+ });
+ let result;
+ try{result=await pushMemoryToGit(memoryId);}finally{vi.mocked(gitCommands.execGit).mockImplementation(impl);}
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/srv/private');
+});
+
+it('a branch setup that fails on an errno of another origin is reported once with the setup phase, and its text is fixed',async()=>{
+ await parent();
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('spawn git ENOENT /srv/private'),{code:'ENOENT',syscall:'spawn git',path:'git'}));
+ const result=await pushMemoryToGit(memoryId);
+ expect(result.error).toBe('Git operation failed');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'branch',class:'BRANCH_SETUP'});
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/srv/private');
+});
+
 it.each([false,true])('interrupted-clone recovery preserves the selected boundary (link=%s)',async linked=>{
  const victim=sentinel();mkdirSync(checkout(),{recursive:true});writeFileSync(join(checkout(),'kept.md'),'LOCAL-PRECIOUS');
  if(linked)symlinkSync(victim,join(checkout(),'link'));
@@ -509,16 +556,19 @@ it('a sync that fails on a checkout filesystem error reports it once, as checkou
  const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"')||String(call[0]).includes('Failed to sync'));
  expect(reports).toHaveLength(1);
  expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE',providerCode:'EACCES'});
+ expect(reports[0][0]).toContain('Failed to sync memory "'+(await memory()).name+'"'); // the line names the memory it concerns
 });
 
-it('a database socket failure under sync logs bounded fields, never the socket path', async () => {
+it('a socket failure raised inside a sync logs bounded fields as a sync failure, never the socket path', async () => {
  await parent();
  const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('connect ENOENT /var/run/postgresql/.s.PGSQL.5432'),{code:'ENOENT',syscall:'connect',address:'/var/run/postgresql/.s.PGSQL.5432'}));
  const result=await syncGraphFromGithub(await memory());
  expect(result.error).toBe('Git operation failed');
- expect(JSON.stringify(diagnostics.mock.calls)).not.toContain('/var/run');
- expect(diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'))).toHaveLength(1);
+ expect(inspect(diagnostics.mock.calls,{depth:6})).not.toContain('/var/run');
+ const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'));
+ expect(reports).toHaveLength(1);
+ expect(reports[0][1]).toMatchObject({phase:'sync',class:'SYNC_FAILED',providerCode:'ENOENT'}); // the whole sync, not a tree write
 });
 
 it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{

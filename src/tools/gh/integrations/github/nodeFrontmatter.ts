@@ -107,7 +107,7 @@ export function orphanedLegacyPaths(
  * let the next repo-wins sync act on the absence. A null answer is deliberately
  * NOT treated as a match: an id-less file was written by a human or another
  * tool, and is not the mirror's to delete either. A file that cannot be read is an I/O error and is raised: the caller
- * must not treat it as "not ours" and report the removal done.
+ * acts on the answer only for a file it could read.
  */
 export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
   const existing = readMetadataFile(mdPath, checkoutRoot);
