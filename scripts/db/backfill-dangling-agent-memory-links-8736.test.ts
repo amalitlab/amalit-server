@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
 import { generateId } from '../../src/shared/lib/id.js';
+import { removeDanglingAgentLinks } from '../../src/modules/platform/lib/agentMemoryLinkCascade.js';
 import { main } from './backfill-dangling-agent-memory-links-8736.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -53,5 +54,20 @@ describe('#8736 backfill', () => {
   it('a usage error or a missing URL writes nothing and exits 2', async () => {
     expect((await run(['--wat'])).code).toBe(2);
     expect(await main([], { env: {}, log: () => {} })).toBe(2);
+  });
+
+  it('an explicit --dry-run writes nothing', async () => {
+    await link(await mem(liveOrg, 'tomb', new Date()));
+    expect((await run(['--dry-run'])).lines).toEqual([`${TAG} dry_run dangling=1 live=1 soft_deleted=0`]);
+    expect(await db.agentMemoryItem.count()).toBe(1);
+  });
+
+  it('removes in several batches, reports the running total after each, and keeps what is live', async () => {
+    const keep = await link(await mem(liveOrg, 'fine'));
+    for (let i = 0; i < 5; i++) await link(await mem(liveOrg, `tomb${i}`, new Date()));
+    const totals: number[] = [];
+    expect(await removeDanglingAgentLinks(db, 2, (n) => totals.push(n))).toBe(5);
+    expect(totals).toEqual([2, 4, 5]);
+    expect((await db.agentMemoryItem.findMany()).map((r) => r.id)).toEqual([keep]);
   });
 });

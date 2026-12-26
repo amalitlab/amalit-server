@@ -38,12 +38,18 @@ export async function countDanglingAgentLinks(db: Pick<PrismaClient, 'agentMemor
   return { total, live };
 }
 
-/** The backfill's write: removes the dangling links in batches of `batchSize`; returns how many it removed. */
-export async function removeDanglingAgentLinks(db: Pick<PrismaClient, 'agentMemoryItem'>, batchSize = 500): Promise<number> {
+/**
+ * The backfill's write: removes the dangling links in batches of `batchSize`; returns how many it removed. `onBatch` is told the
+ * running total after each batch, so a caller whose later batch fails can still say how far it got.
+ */
+export async function removeDanglingAgentLinks(
+  db: Pick<PrismaClient, 'agentMemoryItem'>, batchSize = 500, onBatch?: (removedSoFar: number) => void,
+): Promise<number> {
   let removed = 0;
   for (;;) {
     const rows = await db.agentMemoryItem.findMany({ where: DANGLING_AGENT_LINK, select: { id: true }, take: batchSize, orderBy: { id: 'asc' } });
     if (rows.length === 0) return removed;
     removed += (await db.agentMemoryItem.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } })).count;
+    onBatch?.(removed);
   }
 }

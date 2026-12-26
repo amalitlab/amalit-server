@@ -48,7 +48,7 @@ export async function main(argv: readonly string[], io: BackfillIo): Promise<num
     const { total, live } = await countDanglingAgentLinks(db);
     io.log(`${TAG} ${apply ? 'before' : 'dry_run'} dangling=${total} live=${live} soft_deleted=${total - live}`);
     if (!apply) return 0;
-    removed = await removeDanglingAgentLinks(db, BATCH_SIZE);
+    removed = await removeDanglingAgentLinks(db, BATCH_SIZE, (n) => { removed = n; });
     io.log(`${TAG} applied removed=${removed}`);
     return 0;
   } catch (error) {
