@@ -126,7 +126,7 @@ export async function mayIssue(ctx: ContextBase, action: string, appId: string, 
 /**
  * hadron-internal#121 (cor:acl:140:05; QGW): a worker session asks for a grant for itself or its role agent only, so a secret.reveal
  * grant a worker asked for a person is never signed, whenever the row was made. Asked at every signing door (the one-grant proof
- * and completion, the selection proof and completion); a manager clears such a row with revokeGrant. A grant a person who manages
+ * and completion, the selection proof and completion); a manager clears such a row with revokeGrant. See {@link grantNotSignable}: a new action a person may hold joins its guard. A grant a person who manages
  * the App asked for is not touched.
  */
 export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>): boolean {
@@ -142,7 +142,14 @@ export async function personHolderOutsideApp(tx: Prisma.TransactionClient, g: Gr
   return g.action === 'secret.reveal' && g.user_id !== null && !(await personTakesPartInApp(tx, g.user_id, g.app_id));
 }
 
-/** A grant no one may sign: a worker session asked for it for a person (#121), or its person holder does not take part in the App (#248). A manager clears it with revokeGrant. */
+/**
+ * A grant no one may sign: a worker session asked for it for a person (#121), or its person holder does not take part in the App (#248).
+ * A manager clears it with revokeGrant.
+ *
+ * Coupling (#8848): this is the one guard the four signing doors share (the one-grant proof and completion, the selection proof and
+ * completion), and it refuses by what the grant IS (`secret.reveal`, held by a person). A future action that may be held by a person
+ * must be added to {@link workerAskedForPerson} / {@link personHolderOutsideApp} here, or it is signable at every door without the check.
+ */
 export async function grantNotSignable(tx: Prisma.TransactionClient, g: GrantRow): Promise<boolean> {
   return workerAskedForPerson(g) || (await personHolderOutsideApp(tx, g));
 }
@@ -154,7 +161,7 @@ export async function grantNotSignable(tx: Prisma.TransactionClient, g: GrantRow
  */
 export const UNSIGNABLE_REASON = {
   WORKER_ASKED: 'A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
-  HOLDER_NOT_IN_APP: 'The person this grant is held by no longer takes part in the App, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
+  HOLDER_NOT_IN_APP: 'The person this grant is held by does not take part in the App, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
   UNREADABLE: 'You cannot sign this grant: you cannot read everything it refers to, or its text cannot be written from its values; someone who can may sign it, or someone who manages the App can clear it with revokeGrant.',
 } as const;
 
