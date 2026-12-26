@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -38,25 +39,40 @@ async function ask(door: Door, memoryRef: string, userId = admin, agentRef = age
   return e ? { code: e.extensions?.code, message: e.message } : { code: 'OK', message: '' };
 }
 
-/** `call` while another transaction holds the row; 'WAITED' if it queues behind it. */
+/**
+ * `call` while another transaction holds the row: 'WAITED' if the call queues behind that holder, else what it answers.
+ * There is no time window: the call is raced against a poll for a backend waiting behind THIS holder (not any waiter in
+ * the database), so a slow host cannot turn an answer that does not wait into 'WAITED'. A call that never answers and
+ * never queues ends with the test's own timeout.
+ */
 async function whileHeld(memoryId: string, call: () => Promise<unknown>, table: 'memories' | 'apps' = 'memories'): Promise<unknown> {
-  let release!: () => void, locked!: () => void;
+  let release!: () => void, locked!: (pid: number) => void;
   const hold = new Promise<void>((r) => { release = r; });
-  const ready = new Promise<void>((r) => { locked = r; });
+  const ready = new Promise<number>((r) => { locked = r; });
   const holder = db.$transaction(async (tx) => {
+    const pid = await backendPid(tx);
     if (table === 'apps') await tx.$queryRaw`SELECT id FROM apps WHERE id = ${memoryId} FOR UPDATE`;
     else await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-    locked();
+    locked(pid);
     await hold;
   }, { timeout: 30_000 });
-  await ready;
+  const holderPid = await ready;
   const pending = call();
+  let answered = false;
+  const queued = (async () => {
+    while (!answered) {
+      if ((await lockWaitersBehind(db, holderPid)).size > 0) return 'WAITED';
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return undefined;
+  })();
   try {
-    return await Promise.race([pending, new Promise((r) => setTimeout(() => r('WAITED'), 2000))]);
+    return await Promise.race([pending, queued]);
   } finally {
+    answered = true;
     release();
-    await holder;
-    await pending;
+    // Settle all three: a rejected call, or a failed poll, must not leave the others running past the test.
+    await Promise.allSettled([holder, pending, queued]);
   }
 }
 
@@ -111,19 +127,44 @@ describe.each(['addMemoryToAgent', 'updateAgentMemoryRole'] as const)('#219 %s, 
 });
 
 describe.each(['addMemoryToAgent', 'updateAgentMemoryRole'] as const)('#219 %s, the gate in the transaction', (door) => {
-  it('still decides when the right ends after the first pass', async () => {
+  // The second case has an unrelated backend waiting on another row first: it must not stand in for the door.
+  it.each([false, true])('still decides when the right ends after the first pass (an unrelated waiter present: %s)', async (unrelated) => {
     const other = await db.organization.findFirstOrThrow({ where: { urn: 'other219.example' } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: admin, role: 'READER' } });
+    let releaseOther!: () => void;
+    let otherDone: Promise<unknown> = Promise.resolve();
+    let strangerDone: Promise<unknown> = Promise.resolve();
+    if (unrelated) {
+      const gate = new Promise<void>((r) => { releaseOther = r; });
+      let held!: (pid: number) => void;
+      const heldP = new Promise<number>((r) => { held = r; });
+      otherDone = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`;
+        held(pid);
+        await gate;
+      }, { timeout: 30_000 });
+      const otherPid = await heldP;
+      strangerDone = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mine} FOR UPDATE`; }, { timeout: 30_000 });
+      // The stranger is a lock waiter before the door starts, or this case would be the plain one.
+      await waitForLockWaitersBlockedBy(db, otherPid);
+    }
     let pending!: ReturnType<typeof ask>;
-    await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memories.live} FOR UPDATE`;
-      pending = ask(door, memories.live);
-      // Wait until the door is queued on the held row, so its first pass is over.
-      await expect.poll(async () => Number((await db.$queryRaw<{ n: bigint }[]>`
-        SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)[0]!.n), { timeout: 5000 }).toBeGreaterThan(0);
-      await db.orgMember.deleteMany({ where: { organizationId: other.id, userId: admin } });
-    }, { timeout: 30_000 });
-    expect(await pending).toEqual(MISSING);
+    try {
+      await db.$transaction(async (tx) => {
+        const holderPid = await backendPid(tx);
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memories.live} FOR UPDATE`;
+        pending = ask(door, memories.live);
+        // Wait until THE DOOR is queued behind this holder, so its first pass is over.
+        await waitForLockWaitersBlockedBy(db, holderPid);
+        expect((await lockWaitersBehind(db, holderPid)).size).toBe(1);
+        await db.orgMember.deleteMany({ where: { organizationId: other.id, userId: admin } });
+      }, { timeout: 30_000 });
+      expect(await pending).toEqual(MISSING);
+    } finally {
+      releaseOther?.();
+      await Promise.allSettled([otherDone, strangerDone]);
+    }
   });
 });
 
@@ -136,9 +177,16 @@ describe('#219 what a caller with the right still does', () => {
     expect(await ask('removeMemoryFromAgent', mine)).toEqual({ code: 'NOT_FOUND', message: 'No grant exists for this agent and memory.' });
   });
 
+  it('an existing link does not name a deleted memory', async () => {
+    await db.agentMemoryItem.create({ data: { agentId, memoryId: memories.deleted, role: 'read' } });
+    expect(await ask('removeMemoryFromAgent', memories.deleted)).toEqual(MISSING);
+    expect(await db.agentMemoryItem.count({ where: { agentId } })).toBe(1);
+  });
+
   it('an existing link does not name a memory in a deleted organization', async () => {
     await db.agentMemoryItem.create({ data: { agentId, memoryId: memories.orgDeleted, role: 'read' } });
     expect(await ask('removeMemoryFromAgent', memories.orgDeleted)).toEqual(MISSING);
+    expect(await db.agentMemoryItem.count({ where: { agentId } })).toBe(1);
   });
 
   it.each([{ deletedAt: null }, { deletedAt: new Date() }])('an existing link to a memory the caller can no longer open is still removable (%o)', async (link) => {

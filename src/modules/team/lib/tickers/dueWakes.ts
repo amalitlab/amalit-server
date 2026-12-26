@@ -507,6 +507,41 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
 // #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
 export { lockWakeBudget };
 
+/** One wake reservation to write: the worker's wake, its identity key, and the keys the reservation absorbed (#2069). */
+export type WakeReservationRow = { workerId: string; key: string; wake: WorkerWake; absorbed?: string[] };
+
+/**
+ * #7187: writes every reservation of one poll in ONE statement (cor:agt:080:12 one wake per worker, cor:agt:080:15 the daily
+ * budget's reservations). It was one `INSERT … ON CONFLICT` per woken worker, the only per-worker term left in the wake poll's
+ * statement count. Same rows, same values and same transaction as before; the caller's `lock_timeout` (#6472) still bounds it.
+ * Nothing is sent for an empty list.
+ *
+ * Rows go in `worker_id` order, so two overlapping writers take the row locks in one order. A `worker_id` listed twice refuses
+ * loudly: Postgres would refuse it anyway ("cannot affect row a second time"), and a silent de-duplication would drop a wake.
+ */
+export async function upsertWakeReservations(
+  tx: Prisma.TransactionClient,
+  appId: string,
+  reservedAt: string,
+  reserve: readonly WakeReservationRow[],
+): Promise<void> {
+  if (reserve.length === 0) return;
+  const seen = new Set<string>();
+  for (const r of reserve) {
+    if (seen.has(r.workerId)) throw new Error(`upsertWakeReservations: worker ${r.workerId} is listed twice for one poll`);
+    seen.add(r.workerId);
+  }
+  const rows = reserve.map((r) => ({ worker_id: r.workerId, wake_key: r.key, wake: r.wake, absorbed: r.absorbed ?? [] }));
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO app_wake_reservations (worker_id, app_id, reserved_at, wake_key, wake, absorbed_keys)
+    SELECT r.v->>'worker_id', ${appId}, ${reservedAt}::timestamp, r.v->>'wake_key', r.v->'wake',
+           ARRAY(SELECT jsonb_array_elements_text(r.v->'absorbed'))
+    FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS r(v)
+    ORDER BY r.v->>'worker_id'
+    ON CONFLICT (worker_id) DO UPDATE SET reserved_at = EXCLUDED.reserved_at, app_id = EXCLUDED.app_id,
+      wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
+}
+
 export async function computeDueWakes(args: {
   ctx: Context;
   app: AppLike;
@@ -992,7 +1027,7 @@ export async function computeDueWakes(args: {
       const live = new Map(rows.map((r) => [r.worker_id, r]));
       await loadTickers(tx, rows.map((r) => r.wake));
       let consumed = used + live.size;
-      const reserve: Array<{ workerId: string; key: string; wake: WorkerWake; absorbed?: string[] }> = [];
+      const reserve: WakeReservationRow[] = [];
       const refreshTicks = new Set<string>();
       wakes.length = 0;
       withheld = 0;
@@ -1109,15 +1144,7 @@ export async function computeDueWakes(args: {
         const a = annotations.get(r.workerId);
         if (a) r.wake = a.stored;
       }
-      const nowNaive = toNaiveUtc(now);
-      for (const { workerId, key, wake, absorbed } of reserve) {
-        await tx.$executeRaw(Prisma.sql`
-          INSERT INTO app_wake_reservations (worker_id, app_id, reserved_at, wake_key, wake, absorbed_keys)
-          VALUES (${workerId}, ${app.id}, ${nowNaive}::timestamp, ${key}, ${JSON.stringify(wake)}::jsonb,
-                  ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(absorbed ?? [])}::jsonb)))
-          ON CONFLICT (worker_id) DO UPDATE SET reserved_at = EXCLUDED.reserved_at, app_id = EXCLUDED.app_id,
-            wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
-      }
+      await upsertWakeReservations(tx, app.id, toNaiveUtc(now), reserve);
     }, { timeout: bounds.timeoutMs });
   }
   return {
