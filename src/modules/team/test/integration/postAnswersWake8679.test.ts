@@ -161,6 +161,14 @@ describe('#8679 the record: channel_read_states.last_responded_at', () => {
     expect(await rows()).toEqual([]);
   });
 
+  it('stampChannelResponse refuses the team channel of another App and writes no row', async () => {
+    const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+    const foreign = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:foreign`, name: 'foreign', class: 'app', appId: otherApp.id, sharedMemoryOfAgentId: agent.id } });
+    const foreignTeam = (await ensureChannelWithRoot(db, { memoryId: foreign.id, loc: 'chats:team', name: 'team', createdBy: user.id, asDefaultOfAppId: otherApp.id })).channel;
+    expect(await stampChannelResponse(db, worker.id, foreignTeam.id)).toBe(false);
+    expect(await rows()).toEqual([]);
+  });
+
   it('is written for a worker that has no ticker', async () => {
     expect(await db.ticker.count({ where: { appId: app.id } })).toBe(0);
     expect(await stampChannelResponse(db, worker.id, team.id)).toBe(true);

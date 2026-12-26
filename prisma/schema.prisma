@@ -7489,6 +7489,12 @@ model ChannelReadState {
   /// inbox read or a mark-read, an empty one included). Stamped only by `stampChannelCheck`; a read by a
   /// person (asMe), by another worker or of another channel never moves it. NULL = never checked.
   lastCheckedAt      DateTime? @map("last_checked_at")
+  /// #8679 (cor:agt:100:03) — when the worker last POSTED to this channel through its own live session. Written only by
+  /// `stampChannelResponse`, which the post path calls only for a post made through the worker's own session, so a
+  /// person's post as the worker (asMe), a platform post and a read never move it. Read by the dark-worker alarm beside
+  /// `last_checked_at` to tell whether a delivered wake was answered. It is a response, not a check: the check time,
+  /// the read cursor and the mention watermark are untouched by it. NULL = never posted (or posted before this column).
+  lastRespondedAt    DateTime? @map("last_responded_at")
   /// #2181 — the Channel incarnation the stored cursor was last RAISED under. Written by `advanceReadState` in the
   /// same statement that creates the row or raises `lastSeenSeq` (an equal or lower mark changes neither). NULL =
   /// legacy or never advanced under a known incarnation; it is never backfilled and never relabelled, so a stale cursor
