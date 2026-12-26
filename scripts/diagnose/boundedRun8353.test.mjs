@@ -115,6 +115,34 @@ test('a runner stopped from outside with TERM is reported as killed, and its gro
   expect(() => boundedSpawnSync('bash', ['-c', 'kill -TERM $PPID; sleep 30'], { timeout: 20_000 })).toThrow(/killed from outside \(SIGTERM\)/);
 });
 
+// #8789 / #8782: a TERM that reaches the runner right after it spawns the command must still take the group down. The runner
+// used to install its TERM/INT/HUP handlers after `spawn`, so a signal in between took the default action: the runner died and
+// nothing killed the group. The preload holds the runner for 500 ms right after `spawn` returns (the window, made wide), and
+// the command signals its runner at once; the background child must be gone, the same as when the signal comes later.
+test('a TERM that reaches the runner right after it spawns the command still takes the group down', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bounded8789-'));
+  try {
+    const preload = join(dir, 'hold-after-spawn.cjs');
+    writeFileSync(preload, [
+      "const cp = require('node:child_process');",
+      'const spawn = cp.spawn;',
+      'cp.spawn = (...args) => {',
+      '  const child = spawn(...args);',
+      '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);',
+      '  return child;',
+      '};',
+    ].join('\n'));
+    const env = { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require ${preload}`.trim() };
+    const r = boundedSpawnSync('bash', ['-c', `sleep 60 & echo $! > '${dir}/bg.pid'; kill -TERM $PPID; sleep 30`], { timeout: 20_000, allowTimeout: true, env });
+    expect(r).toMatchObject({ timedOut: true, reason: 'killed:SIGTERM' });
+    const pid = Number(readFileSync(join(dir, 'bg.pid'), 'utf8'));
+    for (let i = 0; i < 40 && isAlive(pid); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    const alive = isAlive(pid);
+    if (alive) process.kill(pid, 'SIGKILL'); // a failing pin leaves no 60 s sleeper
+    expect(alive, `background child ${pid} outlived a TERM that came right after spawn`).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a runner killed from outside with KILL is reported as killed (its group is not taken down: a header limit)', () => {
   // $PPID is the runner. The sleep outlives it for a moment and ends on its own.
   const r = boundedSpawnSync('bash', ['-c', 'kill -KILL $PPID; sleep 2'], { timeout: 20_000, allowTimeout: true });
