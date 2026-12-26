@@ -1,7 +1,7 @@
 /**
- * hadron-internal#71: createMemory with a supplied slug, cloneMemory, extractParentNodeToMemory and (QACZ = A) the
- * updateMemory rename answer an address that a memory already holds with one refusal, MEMORY_NAME_UNAVAILABLE, the same for every holder: the caller's own
- * memory, one they can read, one they cannot, and another person's deleted personal or private memory. The message and
+ * hadron-internal#71: createMemory with a supplied slug, cloneMemory, extractParentNodeToMemory and the updateMemory
+ * rename answer an address that a memory already holds with one refusal, MEMORY_NAME_UNAVAILABLE, the same for every
+ * holder: the caller's own memory, one they can read, one they cannot, and another person's deleted personal or private memory. The message and
  * extensions name no URN, slug, holder or class, nor the slug the caller sent (hrn:node:hadronmemory.com:specs:cor:api:140:03).
  *
  * The full refusal (name, message, extensions) is compared per holder kind and per door, so a door that answers one
@@ -63,24 +63,27 @@ function holder(slug: string, data: Record<string, unknown>) {
   });
 }
 
-/** A source memory of the caller's with one parent node and a child, for clone and extract. */
-async function source() {
-  const src = await M.createMemory({}, { orgRef: orgId, name: `src ${generateId().slice(-6)}`, vectorIndexEnabled: false }, as(adminId));
+/** A source memory of `userId`'s org with one parent node and a child, for clone and extract. */
+async function source(org = orgId, userId = adminId) {
+  const src = await M.createMemory({}, { orgRef: org, name: `src ${generateId().slice(-6)}`, vectorIndexEnabled: false }, as(userId));
   const parent = await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'sec', name: 'Sec', content: 'x' } });
   await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'sec:child', name: 'Child', content: 'y' } });
+  // A node outside the subtree: a move that would empty its source is refused before the address is read.
+  await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'keep', name: 'Keep', content: 'z' } });
   return { src, parent };
 }
+type Source = Awaited<ReturnType<typeof source>>;
+
+const target = (slug: string) => `hrn:mem:${ORG}:${slug}`;
+const create = (slug: string, userId = adminId) => M.createMemory({}, { orgRef: orgId, name: 'Anything', slug, vectorIndexEnabled: false }, as(userId));
+const clone = ({ src }: Source, slug: string, userId = adminId) => M.cloneMemory({}, { ref: src.id, targetUrn: target(slug) }, as(userId));
+const extract = ({ parent }: Source, slug: string, userId = adminId, move = false) =>
+  M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: target(slug), move }, as(userId));
 
 const DOORS = {
-  createMemory: async (slug: string) => M.createMemory({}, { orgRef: orgId, name: 'Anything', slug, vectorIndexEnabled: false }, as(adminId)),
-  cloneMemory: async (slug: string) => {
-    const { src } = await source();
-    return M.cloneMemory({}, { ref: src.id, targetUrn: `hrn:mem:${ORG}:${slug}` }, as(adminId));
-  },
-  extractParentNodeToMemory: async (slug: string) => {
-    const { parent } = await source();
-    return M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${ORG}:${slug}` }, as(adminId));
-  },
+  createMemory: async (slug: string) => create(slug),
+  cloneMemory: async (slug: string) => clone(await source(), slug),
+  extractParentNodeToMemory: async (slug: string) => extract(await source(), slug),
   updateMemory: async (slug: string) => M.updateMemory({}, { ref: (await mover()).id, urn: slug }, as(adminId)),
 } as const;
 
@@ -108,20 +111,20 @@ describe('hadron-internal#71: one refusal for a memory address that is held', ()
       it(`${door}, ${kind}: MEMORY_NAME_UNAVAILABLE, the full error`, async () => {
         const slug = `held-${generateId().slice(-6).toLowerCase()}`;
         const held = await hold(slug);
+        await mover(); // a bystander: a door that removed an unrelated memory would lose it
         const before = await db.memory.findMany({ select: { id: true, urn: true } });
         const r = await refusal(attempt(slug));
         expect(r).toEqual(EXPECTED);
         expect(JSON.stringify(r)).not.toContain(slug);
         expect(JSON.stringify(r)).not.toContain(ORG);
-        // The holder is untouched: same row, same deletion state, same owner and class.
-        expect(await db.memory.findUnique({ where: { urn: `${ORG}:${slug}` } })).toEqual(await db.memory.findUnique({ where: { id: held.id } }));
-        expect(await db.memory.findUniqueOrThrow({ where: { id: held.id }, select: { deletedAt: true, userId: true, class: true } }))
-          .toEqual({ deletedAt: held.deletedAt, userId: held.userId, class: held.class });
-        // Nothing else was written: the only new rows are the ones the door's own setup made (clone and extract create their
-        // source, rename its mover), each at a URN other than the held one, and the rename left its mover's URN as it was.
-        const added = (await db.memory.findMany({ select: { id: true, urn: true } })).filter((m) => !before.some((b) => b.id === m.id));
+        // The holder is untouched: every column of the row it was created as.
+        expect(await db.memory.findUniqueOrThrow({ where: { id: held.id } })).toEqual(held);
+        // Nothing else was written or removed: every earlier row is still there, and the only new rows are the ones the door's
+        // own setup made (clone and extract create their source, rename its mover), and the rename left its mover's URN as it was.
+        const after = await db.memory.findMany({ select: { id: true, urn: true } });
+        expect(after.map((m) => m.id)).toEqual(expect.arrayContaining(before.map((m) => m.id)));
+        const added = after.filter((m) => !before.some((b) => b.id === m.id));
         expect(added).toHaveLength(SETUP_ROWS[door as keyof typeof DOORS]);
-        for (const m of added) expect(m.urn).not.toBe(`${ORG}:${slug}`);
         if (door === 'updateMemory') expect(added[0]!.urn).toMatch(new RegExp(`^${ORG}:mover-`));
       });
     }
@@ -142,6 +145,36 @@ describe('hadron-internal#71: one refusal for a memory address that is held', ()
   });
 });
 
+describe('hadron-internal#71: a caller who may not create in the org learns nothing about an address', () => {
+  // Built as, not ruled (cor:api:260:01 states no order): each door authorizes before it looks the address up.
+  const CALLERS = { 'a READER of the org': 'READER', 'no member of the org': null } as const;
+  const ATTEMPTS: Record<string, (src: Source, slug: string, userId: string) => Promise<unknown>> = {
+    createMemory: (_src, slug, userId) => create(slug, userId),
+    cloneMemory: clone,
+    extractParentNodeToMemory: extract,
+  };
+  for (const [who, role] of Object.entries(CALLERS)) {
+    for (const [door, attempt] of Object.entries(ATTEMPTS)) {
+      it(`${door}, ${who}: a held and a free slug get the same answer, and nothing is written`, async () => {
+        // The caller administers another org, so their own source passes every check on the source side.
+        const userId = (await db.user.create({ data: { id: generateId(), handle: 'dora71' } })).id;
+        const own = (await db.organization.create({ data: { id: generateId(), name: 'own-71', urn: 'own-71' } })).id;
+        await db.orgMember.create({ data: { organizationId: own, userId, role: 'ADMIN' } });
+        if (role) await db.orgMember.create({ data: { organizationId: orgId, userId, role } });
+        const src = await source(own, userId);
+        await HOLDERS['another member\'s private memory']('held');
+        const counts = async () => [await db.memory.count(), await db.node.count()];
+        const before = await counts();
+        const held = await refusal(attempt(src, 'held', userId));
+        const free = await refusal(attempt(src, 'free', userId));
+        expect(held).toEqual(free);
+        expect((held.extensions as { code?: string } | undefined)?.code).toBe('FORBIDDEN');
+        expect(await counts()).toEqual(before);
+      });
+    }
+  }
+});
+
 describe('hadron-internal#71: a holder that commits after the door\'s pre-check', () => {
   /** Lets the door's pre-check read of `urn` see nothing, then commits the winner, so the insert meets it. */
   function raceAfterRead(urn: string) {
@@ -158,19 +191,31 @@ describe('hadron-internal#71: a holder that commits after the door\'s pre-check'
     return { reached: () => fired };
   }
 
-  for (const door of ['createMemory', 'cloneMemory', 'extractParentNodeToMemory'] as const) {
-    it(`${door}: the same refusal, and no second row`, async () => {
-      const slug = `late-${door.toLowerCase()}`;
+  const LATE: Record<string, (src: Source, slug: string) => Promise<unknown>> = {
+    createMemory: (_src, slug) => create(slug),
+    cloneMemory: (src, slug) => clone(src, slug),
+    extractParentNodeToMemory: (src, slug) => extract(src, slug),
+    'extractParentNodeToMemory with move': (src, slug) => extract(src, slug, adminId, true),
+  };
+  for (const [door, attempt] of Object.entries(LATE)) {
+    it(`${door}: the same refusal, and nothing written but the holder`, async () => {
+      const slug = `late-${door.replaceAll(' ', '-').toLowerCase()}`;
+      const src = await source(); // before the counts, so they see only what the attempt does
+      const subtree = () => db.node.findMany({ where: { memoryId: src.src.id }, orderBy: { loc: 'asc' } });
+      const before = { memories: await db.memory.count(), nodes: await db.node.count(), subtree: await subtree() };
       const probe = raceAfterRead(`${ORG}:${slug}`);
-      const r = await refusal(DOORS[door](slug));
+      const r = await refusal(attempt(src, slug));
       expect(probe.reached()).toBe(true);
       expect(r).toEqual(EXPECTED);
       expect(await db.memory.count({ where: { urn: `${ORG}:${slug}` } })).toBe(1);
+      expect(await db.memory.count()).toBe(before.memories + 1); // the holder that committed during the race
+      expect(await db.node.count()).toBe(before.nodes);
+      expect(await subtree()).toEqual(before.subtree);
     });
   }
 });
 
-describe('hadron-internal#71 (QACZ = A): a rename onto an address committed after the locked read', () => {
+describe('hadron-internal#71: a rename onto an address committed after the locked read', () => {
   it('updateMemory: the unique violation on the rename write answers the same refusal, and the memory keeps its URN', async () => {
     const m = await mover();
     const target = `${ORG}:late-rename`;
