@@ -166,6 +166,9 @@ describe('quotaCounters + setQuotaLimit (#510)', () => {
       adminCtx(),
     );
     expect(row.limit).toBe(0);
+    // The entry exists: the door refuses one that neither the caller nor the run can read (hadron-internal#223).
+    const memory = await db.memory.create({ data: { name: 'mem', urn: 'adm-org::mem', organizationId: org.id, class: 'knowledge' } });
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'tasks:brief', name: 'brief', nodeType: 'task', isRunnable: true, content: 'ok' } });
     await expect(
       resolvers.Mutation.triggerAppRun(
         {},

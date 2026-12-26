@@ -13,9 +13,22 @@
 
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { type OwnerRef, ownedBy } from '../../../auth/lib/owner.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../shared/lib/urn.js';
+
+async function findFlowMemory(db: DbClient, memoryUrn: string, tenant: OwnerRef) {
+  const normalized = normalizeUrnForLookup(memoryUrn);
+  return db.memory.findFirst({
+    where: {
+      OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }],
+      ...ownedBy(tenant),
+      deletedAt: null,
+    },
+    select: { id: true, urn: true, isEncrypted: true },
+  });
+}
 
 export async function resolveFlowMemory(
   db: PrismaClient,
@@ -24,15 +37,7 @@ export async function resolveFlowMemory(
   tenant: OwnerRef,
   forUrn: string,
 ) {
-  const normalized = normalizeUrnForLookup(memoryUrn);
-  const memory = await db.memory.findFirst({
-    where: {
-      OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }],
-      ...ownedBy(tenant),
-      deletedAt: null,
-    },
-    select: { id: true, urn: true, isEncrypted: true },
-  });
+  const memory = await findFlowMemory(db, memoryUrn, tenant);
   if (!memory) throw new Error(`Flow memory not found for "${forUrn}".`);
   if (memory.isEncrypted) {
     throw new Error(
@@ -52,4 +57,13 @@ export async function loadFlowNode(db: PrismaClient, nodeUrn: string, tenant: Ow
   });
   if (!node || node.deletedAt) throw new Error(`Flow node not found: "${nodeUrn}".`);
   return { memory, loc, node };
+}
+
+/** Would {@link loadFlowNode} load this node? The same lookups, answered as yes or no; a database fault propagates. */
+export async function canLoadFlowNode(db: DbClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
+  const { memoryUrn, loc } = splitNodeUrn(nodeUrn);
+  const memory = await findFlowMemory(db, memoryUrn, tenant);
+  if (!memory || memory.isEncrypted || !(await canReadMemory(db, principal, memory.id))) return false;
+  const node = await db.node.findUnique({ where: { loc_memoryId: { loc, memoryId: memory.id } }, select: { deletedAt: true } });
+  return !!node && !node.deletedAt;
 }

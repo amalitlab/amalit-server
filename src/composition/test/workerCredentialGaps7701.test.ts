@@ -61,8 +61,10 @@ async function app(owner: { organizationId: string } | { ownerUserId: string }, 
   const agent = await db.agent.create({ data: { ...owner, name: `${name} agent`, urn: `hrn:agent:${name}-${s}` } });
   await db.appAgent.create({ data: { appId: row.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'You run.');
+  // An organization's task memory is PUBLIC, so every caller reads it: one who cannot is answered as for a missing node
+  // before the launch door is reported (hadron-internal#223), and the organization pins are about the door's own refusal.
   const memory = 'organizationId' in owner
-    ? await db.memory.create({ data: { name: `${name} tasks`, urn: `${name}-${s}.test:tasks`, organizationId: owner.organizationId, class: 'knowledge' } })
+    ? await db.memory.create({ data: { name: `${name} tasks`, urn: `${name}-${s}.test:tasks`, organizationId: owner.organizationId, class: 'knowledge', visibility: 'PUBLIC' } })
     : await db.memory.create({ data: { name: `${name} tasks`, urn: `${name}-${s}.test:tasks`, class: 'app', appId: row.id, ownerUserId: owner.ownerUserId } });
   if (!('organizationId' in owner)) await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
   const task = await db.node.create({ data: { memoryId: memory.id, loc: 'tasks:run', name: 'Run', isRunnable: true, nodeType: 'task', content: 'Process {{importedNodeUrn}}' } });
@@ -84,6 +86,12 @@ async function credentialOf(target: App, via: Context = person()): Promise<Crede
 }
 
 const runTask = (target: App, ctx: Context) => M.runTask({}, { nodeRef: target.taskId, appRef: target.id }, ctx);
+/** `triggerAppRun` on the same task: it reports the launch door before it judges the entry (hadron-internal#223). */
+const trigger = async (target: App, ctx: Context) => {
+  const node = await db.node.findUniqueOrThrow({ where: { id: target.taskId }, select: { loc: true, memory: { select: { urn: true } } } });
+  return M.triggerAppRun({}, { input: { appRef: target.id, entryNodeUrn: `hrn:node:${node.memory.urn}:${node.loc}` } }, ctx);
+};
+const MISSING = 'NODE_NOT_FOUND: nothing found for the given ref.';
 const importNode = async (target: App, ctx: Context, memoryRef: string) =>
   M.importNode({}, { input: { memoryRef, loc: `clips:c${generateId().slice(-6)}`, content: '# Imported', contentType: 'text/markdown', taskRef: target.taskId, appRef: target.id } }, ctx);
 const codeOf = (p: Promise<unknown>): Promise<string> => p.then(() => 'OK', (e: { extensions?: { code?: string }; message?: string }) => e.extensions?.code ?? e.message ?? String(e));
@@ -135,11 +143,16 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
     for (const target of [home, sibling, theirs, orgApp]) expect(await codeOf(runTask(target, person())), target.id).toBe('OK');
     const before = await db.appRun.count();
     expect(await codeOf(runTask(sibling, asCredential(c)))).toBe('OK');
-    for (const target of [theirs, orgApp]) expect(await codeOf(runTask(target, asCredential(c))), target.id).toBe('FORBIDDEN');
+    // triggerAppRun reports the launch door first, so it shows the credential's bound on every App it does not reach.
+    for (const target of [theirs, orgApp]) expect(await codeOf(trigger(target, asCredential(c))), target.id).toBe('FORBIDDEN');
+    // runTask answers a task the caller cannot read, on an App they get no run from, as a missing node (hadron-internal#223).
+    expect(await codeOf(runTask(theirs, asCredential(c)))).toBe('NOT_FOUND');
+    expect(await codeOf(runTask(orgApp, asCredential(c)))).toBe('FORBIDDEN'); // PUBLIC: the door's own refusal
     expect(await db.appRun.count()).toBe(before + 1);
     // And the other way round: an organization's credential does not reach the holder's own person App.
     const fromOrg = await credentialOf(orgApp);
-    expect(await codeOf(runTask(home, asCredential(fromOrg)))).toBe('FORBIDDEN');
+    expect(await codeOf(trigger(home, asCredential(fromOrg)))).toBe('FORBIDDEN');
+    expect(await codeOf(runTask(home, asCredential(fromOrg)))).toBe('NOT_FOUND');
   });
 
   it('person: importNode into another person\'s App writes no node and starts no run', async () => {
@@ -148,7 +161,7 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
     const c = await credentialOf(home);
     const homeMemory = (await db.memory.findFirstOrThrow({ where: { appId: home.id } })).id;
     const [nodes, runs] = [await db.node.count({ where: { memoryId: homeMemory } }), await db.appRun.count()];
-    expect(await codeOf(importNode(theirs, asCredential(c), homeMemory))).toBe('FORBIDDEN');
+    expect(await codeOf(importNode(theirs, asCredential(c), homeMemory))).toBe(MISSING);
     expect([await db.node.count({ where: { memoryId: homeMemory } }), await db.appRun.count()]).toEqual([nodes, runs]);
     expect(await codeOf(importNode(theirs, person(), homeMemory))).toBe('OK'); // the holder may
   });
