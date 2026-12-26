@@ -55,6 +55,10 @@ const SELF = 'src/shared/test/scratchDatabases8028.test.ts';
  * is the runtime backstop for those: a database outside the base cannot be connected to.
  * Returns the offending sites as `line: text`.
  */
+// The pre-filter of the inventory: a file that can hold a create. The gap between the two words has no bound, since a split
+// string may be indented or broken over lines as far as the author likes (#8238 BLIND, adc9f998).
+const CAN_CREATE = /create[\s'"`+]*database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i;
+
 function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
   const lines = text.split('\n');
   if (kind === 'sh') {
@@ -344,6 +348,13 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     expect(unnamedCreates(text)).not.toEqual([]);
   });
 
+  it('the inventory pre-filter keeps a split create however deep it is indented', () => {
+    const deep = `await c.query('CREATE ' +\n${' '.repeat(80)}'DATABASE x');`;
+    expect(CAN_CREATE.test(deep)).toBe(true);
+    expect(unnamedCreates(deep)).not.toEqual([]);
+    expect(CAN_CREATE.test('const a = 1; // nothing here')).toBe(false);
+  });
+
   it('refuses a file that does not parse, rather than reading half of it', () => {
     expect(unnamedCreates("const a = ;\nawait q(`CREATE DATABASE ${n}`")).toEqual([expect.stringMatching(/does not parse/)]);
   });
@@ -453,7 +464,6 @@ describe('#8028: databases a test creates are named under the base', () => {
     // Parsing every source costs about 16 s (measured: 5167 files), so only a file that can hold a create is parsed (about 0.5 s;
     // the test has its own 120 s timeout against a loaded host): one that spells it (a split
     // string too, `'CREATE ' + 'DATABASE'`), or names createdb or the harness create.
-    const CAN_CREATE = /create[\s'"`+]{0,16}database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i;
     const creating = files.filter((f) => CAN_CREATE.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(creating.length).toBeGreaterThan(15);
     const unnamed = creating.filter((f) => !(f in OWN_NAMES))
