@@ -15,7 +15,12 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
 
-/** The GraphQL Int bound both tools hold `offset` to (`MAX_NODES_OFFSET` in core's findNodesPaging.ts). */
+/**
+ * The GraphQL Int bound both tools hold `offset` to (`MAX_NODES_OFFSET` in core's findNodesPaging.ts). Redeclared here on
+ * purpose, not imported: the test pins the number itself, so a change to the source constant shows up as a failure.
+ * The off-by-one at the bound (`>` vs `>=`) is pinned by the #7217 cases in src/composition/mcp/findNodesHasMore7217.test.ts,
+ * which this file relies on rather than repeats.
+ */
 const MAX_NODES_OFFSET = 2147483647;
 
 beforeEach(async () => { await cleanDb(db); });
@@ -66,6 +71,9 @@ describe('#8635 item 1: the listing reads the role its inherited-boot-prompt re-
     await db.node.create({ data: { memoryId: base.mem, loc: 'tasks:keep', name: 'BaseKeep' } });
     const flipped = await db.node.create({ data: { memoryId: base.mem, loc: 'tasks:flip', name: 'BaseFlip' } });
 
+    // The seam: nodeReadTools reaches these through core's memoryInheritance.ts, whose `memoryInheritance` need the
+    // composition provides as this same `agentBaseInheritance` object (src/composition/hooks.ts), so spying on its methods
+    // intercepts the handler's calls. If it did not, the flipped node would be listed and the case would fail.
     // A concurrent writer: the node becomes a boot prompt after the scope snapshot (so the listing reads it as one),
     // and is ordinary again before the re-check runs (so only the role on the row as read can drop it).
     const scope = agentBaseInheritance.effectiveScope;
