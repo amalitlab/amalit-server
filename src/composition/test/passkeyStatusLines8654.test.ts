@@ -1,6 +1,6 @@
 /**
  * amalit-server#8654 (N1, N2, F3 from the #8640 deltas): the add-a-passkey page's two status lines. The page script runs
- * against the served HTML in a linkedom document, as in ceremonyClientPages3700.test.ts. Nothing here changes what the
+ * against the served HTML in a linkedom document, as in src/modules/auth/api/ceremonyClientPages3700.test.ts. Nothing here changes what the
  * page sends: the pins read the requests and assert they are the same as before.
  */
 import { createServer as httpServer, type Server } from 'node:http';
@@ -8,9 +8,9 @@ import type { AddressInfo } from 'node:net';
 import { runInNewContext } from 'node:vm';
 import { parseHTML } from 'linkedom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createServer } from '../../../composition/server.js';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
+import { createServer } from '../server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
 
 let server: Server | undefined;
 let base: string;
