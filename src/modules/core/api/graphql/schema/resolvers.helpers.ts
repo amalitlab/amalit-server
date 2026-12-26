@@ -2292,9 +2292,17 @@ export const MEMORY_INCLUDE = {
   subscriptions: { where: { deletedAt: null }, include: { memory: true, organization: true }, orderBy: { createdAt: 'asc' as const } },
 };
 
+/** #8736: a linked memory that is live: not deleted, and not owned by a soft-deleted organization (cor:api:140:03). */
+export const AGENT_LINK_MEMORY_LIVE: Prisma.MemoryWhereInput = {
+  deletedAt: null,
+  OR: [{ organizationId: null }, { organization: { deletedAt: null } }],
+};
+
 export const AGENT_INCLUDE = {
   memoryItems: {
-    where: { deletedAt: null, memory: { deletedAt: null } },
+    // #8736: a memory of a soft-deleted organization is left out too, in this filter and not on a loaded row: a nested include
+    // costs the list a statement of its own, and #6293 holds the organizations list to its budget. A relation filter is a join.
+    where: { deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
     include: { memory: true },
     // #6666: a total order; the rows had none.
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],

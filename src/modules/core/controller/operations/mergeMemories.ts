@@ -1,3 +1,4 @@
+import { coreNeeds } from '../../needs.js';
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
 import { assertSpecPlacement, assertSpecsMayEnter, isSpecArrival, specPlacementError, specRefusalFor } from '../../lib/specPlacement.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
@@ -1094,6 +1095,8 @@ async function runMerge(
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.
       await softDeleteMemoryAssets(tx, sourceMemoryId, deletedAt);
+      // #8736: the Agents' links to the deleted source go with it, as in deleteMemory.
+      await coreNeeds.use('afterMemorySoftDeleted')(tx, { memoryId: sourceMemoryId });
     });
   }
 

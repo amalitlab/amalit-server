@@ -365,6 +365,7 @@
  * | `memoryEncryptionHeldBack` | Either door ends with rows a module above held back: `encryptMemory` after all its passes and its history passes (after the bare history refusal, which wins); the promotion right after `memoryEncryptedOnPromotion` answered | none at `encryptMemory`; at the promotion it runs inside the promotion's transaction | at the promotion, the promotion's locks | `platform` (the content-free `ENCRYPTION_INCOMPLETE` of #3575) |
  * | `beforeMemoryVisibilityChange` | `updateMemory` names a visibility: after the class guards of the visibility, before the `maxRevCount` guard and before the transaction | the request's client | nothing | `platform` (a PUBLIC Agent of the memory's own tenant that refers to it) |
  * | `memoryVisibilityChanged` | `updateMemory` named a visibility: in its transaction, right after `core` wrote the memory row | the update's transaction | the memory row `FOR UPDATE` | `platform` (the same check again, then the Agent references the new visibility no longer justifies) |
+ * | `afterMemorySoftDeleted` (#8736) | `deleteMemory` wrote the tombstone: in its transaction, right after, only when this call wrote it | the delete's transaction | the memory row `FOR UPDATE` | `platform` (hard-deletes the Agents' links to the memory) |
  *
  * **Why these are slots of their own and not members of `beforeMemoryReconfigured`.** That slot's filler "takes no
  * lock of its own and writes nothing", runs before the write and is asked once, in the flip transaction of a first
@@ -1723,6 +1724,12 @@ export interface CoreNeeds {
   beforeMemoryVisibilityChange: (db: PrismaClient, change: MemoryVisibilityChange) => Promise<void>;
   /** In the update's transaction, after the row is written: may refuse, then soft-deletes the module's references. */
   memoryVisibilityChanged: (tx: Prisma.TransactionClient, change: MemoryVisibilityChange & { actor: string | null }) => Promise<void>;
+  /**
+   * #8736: in `deleteMemory`'s transaction, after the tombstone is written (only when this call wrote it), under the
+   * memory row's `FOR UPDATE`: the module above removes the links it keeps to the memory (for `platform`: the Agents'
+   * `agent_memory_items` rows, hard-deleted). Writes its own module's rows only; takes no lock of its own.
+   */
+  afterMemorySoftDeleted: (tx: Prisma.TransactionClient, deletion: { memoryId: string }) => Promise<void>;
   // A required record that takes locks and writes: see "Who is acting on an `app` row" above.
   /** Who acts on an `app` row's App for an act of `core`'s, its locks, and the record of an instructed act. Answers at once. */
   appRowActs: () => AppRowActs;
@@ -1775,6 +1782,7 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryEncryptionHeldBack: { required: true },
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
+  afterMemorySoftDeleted: { required: true },
   appRowActs: { required: true },
   memoryGitFields: { required: true },
   clientErrorMappings: { required: true },
