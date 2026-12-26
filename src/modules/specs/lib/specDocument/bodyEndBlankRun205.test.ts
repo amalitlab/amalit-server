@@ -130,3 +130,28 @@ describe('hadron-internal#205: the fence-opener pattern matches what it matched,
   }, 120_000);
 });
 
+describe('hadron-internal#205: a list marker or an indented line, a long run of blanks, then a carriage return and text', () => {
+  // Two more patterns of the pass read such a line with a run of blanks beside a `.*` (or beside a second run), so a carriage return, which `.` does not
+  // match, failed the match after the run and it was split in every way: the list marker line twice over, the indented line (outside a fence, before one
+  // that stays open) by three nested choices.
+  it('a list marker, 131,072 blanks, a carriage return and text, then a fence line take under two seconds', () => {
+    expect(msOf(`1.${' '.repeat(131_072)}\ry\n~~~`)).toBeLessThan(BOUND_MS);
+  }, 120_000);
+
+  it('an indented line, 4,096 blanks, a carriage return and text, then an item fence take under two seconds', () => {
+    expect(msOf(`    ${' '.repeat(4_096)}\ry\n- a\n  \`\`\``)).toBeLessThan(BOUND_MS);
+  }, 120_000);
+
+  it.each([
+    ['1.   \ry\n~~~', '1.   \ry\n~~~\n~~~'],
+    ['- \t \ry\n- a\n  ```', '- \t \ry\n- a\n  ```'],
+    ['    \t  \ry\n- a\n  ```', '    \t  \ry\n- a\n  ```'],
+    ['    code  y\n- a\n  ```', '    code  y\n- a\n  ```'],
+    ['\tcode\n- a\n  ```', '\tcode\n- a\n  ```'],
+    ['1) x\n~~~', '1) x\n~~~\n~~~'],
+    ['    a\r\n- a\r\n  ```\r\n', '    a\r\n- a\r\n  ```\r\n'],
+  ])('%j gives %j', (body, written) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(written);
+  });
+});
+
