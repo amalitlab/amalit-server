@@ -232,7 +232,7 @@ export interface GrantCeremonyView {
   expiresAt: string | null;
   maxUses: number | null;
   requestExpiresAt: string;
-  /** hadron-internal#247: why this viewer cannot sign it (one sentence, naming `revokeGrant`), or null when they can; `canSign` is exactly `unsignableReason === null`. Only ever on a view the issuer gate admitted. */
+  /** hadron-internal#247: why this viewer cannot sign it (one sentence; a worker-asked or unreadable grant names `revokeGrant`), or null when they can; `canSign` is exactly `unsignableReason === null`. Only ever on a view the issuer gate admitted. */
   unsignableReason: string | null;
 }
 

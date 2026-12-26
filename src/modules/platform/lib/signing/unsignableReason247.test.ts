@@ -52,3 +52,17 @@ describe('the sentences', () => {
     }
   });
 });
+
+describe('the wording is pinned, word for word (a change of sentence is a change of this file)', () => {
+  it('WORKER_ASKED', () => { expect(UNSIGNABLE_REASON.WORKER_ASKED).toBe('A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.'); });
+  it('UNREADABLE', () => { expect(UNSIGNABLE_REASON.UNREADABLE).toBe('You cannot sign this grant: you cannot read everything it refers to, or its text cannot be written from its values; someone who can may sign it, or someone who manages the App can clear it with revokeGrant.'); });
+  it('COMPLETED', () => { expect(ENDED_REASON.COMPLETED).toBe('This grant was already signed through this request, so there is nothing more to sign.'); });
+  it('DECLINED', () => { expect(ENDED_REASON.DECLINED).toBe('This request was declined, so it can no longer be signed; if the grant is still pending, a new signature request can be asked.'); });
+  it('EXPIRED', () => { expect(ENDED_REASON.EXPIRED).toBe('This request or the grant itself has expired, so it can no longer be signed through it; if the grant is still pending, a new signature request can be asked.'); });
+  it('STALE', () => { expect(ENDED_REASON.STALE).toBe('The grant changed, ended or was revoked after this was requested, so it can no longer be signed through this request; if it is still pending, a new signature request can be asked.'); });
+  it('WITHDRAWN', () => { expect(ENDED_REASON.WITHDRAWN).toBe('The person who asked withdrew this request, so it can no longer be signed; if the grant is still pending, a new signature request can be asked.'); });
+
+  it('none names a node, an id or a URN', () => {
+    for (const x of [...Object.values(UNSIGNABLE_REASON), ...Object.values(ENDED_REASON)]) expect(x).not.toMatch(/hrn:|urn:|[0-9a-f]{16,}/i);
+  });
+});
