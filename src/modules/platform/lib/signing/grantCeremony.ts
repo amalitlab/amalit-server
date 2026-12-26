@@ -140,9 +140,13 @@ export function workerAskedForPerson(g: Pick<GrantRow, 'requested_by_worker_id' 
 export const UNSIGNABLE_REASON = {
   WORKER_ASKED: 'A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.',
   UNREADABLE: 'You cannot read everything this grant refers to, or its text cannot be written from its values, so it cannot be signed; someone who manages the App can clear it with revokeGrant.',
-  EXPIRED: 'This grant or its signing request has expired, so it can no longer be signed; ask for a new signature request, or clear the grant with revokeGrant.',
-  STALE: 'This grant changed or ended after the signature was requested, so it can no longer be signed; ask for a new signature request, or clear the grant with revokeGrant.',
-} as const;
+  // An ended item needs a new request, not a revoke: the grant has already ended or moved on.
+  EXPIRED: 'This grant or its signing request has expired, so it can no longer be signed; ask for a new signature request.',
+  STALE: 'This grant changed or ended after the signature was requested, so it can no longer be signed; ask for a new signature request.',
+} as const satisfies Record<string, string>;
+
+/** The ways a request or grant can have ended; each has its sentence, so a new one fails to compile until it has one. */
+export type EndedState = Extract<keyof typeof UNSIGNABLE_REASON, 'EXPIRED' | 'STALE'>;
 
 /** The reason a grant that is still open for signing cannot be signed by this viewer, or null when it can. */
 export function unsignableReasonOf(g: Pick<GrantRow, 'requested_by_worker_id' | 'user_id' | 'action'>, summary: string | null): string | null {
@@ -184,7 +188,7 @@ function termsHashOf(g: GrantRow, payloadVersion: string): string | null {
  * ONE clock read (`now`, taken after the completion's last lock), never on a clock sampled earlier: a lock wait that crosses
  * the deadline must read EXPIRED here, not reach the activation guard and fail as a raw refusal (Anne P2, #3805).
  */
-export function grantEnded(g: GrantRow, req: RequestPins, now: Date): 'STALE' | 'EXPIRED' | null {
+export function grantEnded(g: GrantRow, req: RequestPins, now: Date): EndedState | null {
   if (g.activated_at || g.revoked_at || g.holder_departed_at || g.secret_deleted_at) return 'STALE';
   // A grant past its expiry can never be signed (ruling 0255 item 16).
   if (g.expires_at !== null && g.expires_at.getTime() <= now.getTime()) return 'EXPIRED';
@@ -216,7 +220,7 @@ export interface GrantCeremonyView {
   expiresAt: string | null;
   maxUses: number | null;
   requestExpiresAt: string;
-  /** hadron-internal#247: why this viewer cannot sign it (one sentence, naming `revokeGrant`), or null when they can. Only ever on a view the issuer gate admitted. */
+  /** hadron-internal#247: why this viewer cannot sign it (one sentence, naming `revokeGrant`), or null when they can; `canSign` is exactly `unsignableReason === null`. Only ever on a view the issuer gate admitted. */
   unsignableReason: string | null;
 }
 
@@ -433,7 +437,8 @@ export async function proveForGrantSigning(db: PrismaClient, a: {
     await tx.$executeRaw`UPDATE passkey_ceremonies SET consumed_at = (clock_timestamp() AT TIME ZONE 'UTC')
       WHERE purpose = 'GRANT_SIGN' AND user_id = ${cred.owner_id}
         AND browser_nonce_hash IN (${a.browserNonceHash}, ${sha256Hex(sessionNonce)}) AND consumed_at IS NULL`;
-    if (summary === null || workerAskedForPerson(g)) return { outcome: 'open' as const, view, canSign: false };
+    // One judgement: the reason and `canSign` can not drift apart.
+    if (view.unsignableReason !== null) return { outcome: 'open' as const, view, canSign: false };
     let challenge: Buffer;
     try { challenge = grantSigningChallenge(row); } catch { return { outcome: 'ended' as const, state: 'STALE' }; }
     await tx.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind)

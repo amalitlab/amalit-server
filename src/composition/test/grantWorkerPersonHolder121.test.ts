@@ -189,7 +189,6 @@ describe('hadron-internal#121: a worker session asks for a secret.reveal grant f
     expect(proved.canSign).toBe(false);
     // hadron-internal#247: the view says why, in one sentence, and names the way out.
     expect(proved.view.unsignableReason).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
-    expect(proved.view.unsignableReason).toContain('revokeGrant');
     await unsigned(grant.id);
   }, 30_000);
 

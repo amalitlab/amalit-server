@@ -188,13 +188,14 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
       // hadron-internal#121: a grant no one may sign is shown without a sentence, never offered.
       const summary = ended || workerAskedForPerson(g) ? null : await summaryFor(ctx, tx, g, appUrn);
       const holder = holderOf(g);
-      const status = ended ? 'ENDED' as const : summary === null ? 'UNREADABLE' as const : 'OFFERED' as const;
+      const reason = ended ? UNSIGNABLE_REASON[ended] : unsignableReasonOf(g, summary);
+      const status = ended ? 'ENDED' as const : reason !== null ? 'UNREADABLE' as const : 'OFFERED' as const;
       if (status === 'OFFERED') offered.push(item);
       items.push({
         grantId: g.id, status, endedState: ended, summary, requesterReason: g.reason, reasonAuthor: await reasonAuthorOf(tx, g),
         holder: { kind: holder.kind, name: await holderName(tx, holder) },
         startsAt: g.starts_at?.toISOString() ?? null, expiresAt: g.expires_at?.toISOString() ?? null, maxUses: g.max_uses,
-        unsignableReason: ended ? UNSIGNABLE_REASON[ended] : unsignableReasonOf(g, summary),
+        unsignableReason: reason,
       });
     }
     const view: SelectionCeremonyView = { app: { urn: appUrn }, requester: await requesterOf(tx, sel), requestExpiresAt: sel.expiresAt.toISOString(), items };
