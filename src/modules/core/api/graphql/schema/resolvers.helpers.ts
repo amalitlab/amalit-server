@@ -1832,13 +1832,11 @@ async function accessibleMemoryIdsWithin(
     // 035-visibility-enum-cleanup rationale for `class IN (knowledge, group)`
     // (app/system reached via AppMember/the agent surface, not this node
     // query) now lives in that helper's header.
-    const orgPublicIds = await getOrgReadableMemoryIds(
-      ctx.db,
-      ctx.userId,
-      only,
-      ctx.impersonation?.orgId,
-      ctx.membershipReadsCache,
-    );
+    const orgPublicIds = await getOrgReadableMemoryIds(ctx.db, ctx.userId, {
+      onlyMemoryId: only,
+      restrictToOrgId: ctx.impersonation?.orgId,
+      memo: ctx.membershipReadsCache,
+    });
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
     // scope admits ONLY the org/public/subscription set computed above.

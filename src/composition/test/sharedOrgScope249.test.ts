@@ -16,6 +16,8 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
+import { getOrgReadableMemoryIds } from '../../modules/core/lib/auth/orgReadableMemory.js';
+import { getAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -356,3 +358,28 @@ describe('#8669 a scoped session folds the team space only of the shared organiz
   });
 });
 
+describe('#8669 getOrgReadableMemoryIds: the id narrowing and the organization bound are two named options, each doing its own job', () => {
+  it('a point read held to A answers A\'s memory and refuses B\'s; without the bound B\'s is read; a list narrows the same way', async () => {
+    const read = (memoryId: string | string[], restrictToOrgId?: string) =>
+      getOrgReadableMemoryIds(db, personId, { onlyMemoryId: memoryId, ...(restrictToOrgId ? { restrictToOrgId } : {}) });
+    expect({
+      knowAinA: await read(mem.knowA.id, orgA.id),
+      knowBinA: await read(mem.knowB.id, orgA.id),
+      publicBinA: await read(mem.publicB.id, orgA.id),
+      knowBunbound: await read(mem.knowB.id),
+      listInA: (await read([mem.knowA.id, mem.knowB.id, mem.groupB.id], orgA.id)).sort(),
+    }).toEqual({
+      knowAinA: [mem.knowA.id], knowBinA: [], publicBinA: [mem.publicB.id], knowBunbound: [mem.knowB.id], listInA: [mem.knowA.id],
+    });
+  });
+
+  it('both callers pass them in their places: the MCP map and the GraphQL point read, scoped to A, keep A\'s memory and drop B\'s', async () => {
+    const access = await getMemoryAccess(db, scoped());
+    expect({
+      mcpKnowA: access.has(mem.knowA.id), mcpKnowB: access.has(mem.knowB.id),
+      gqlKnowA: await getAccessibleMemoryIds(gql(scoped()), mem.knowA.id),
+      gqlKnowB: await getAccessibleMemoryIds(gql(scoped()), mem.knowB.id),
+      gqlKnowBunscoped: await getAccessibleMemoryIds(gql(own()), mem.knowB.id),
+    }).toEqual({ mcpKnowA: true, mcpKnowB: false, gqlKnowA: [mem.knowA.id], gqlKnowB: [], gqlKnowBunscoped: [mem.knowB.id] });
+  });
+});
