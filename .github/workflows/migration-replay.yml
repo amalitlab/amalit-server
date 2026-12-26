@@ -17,6 +17,7 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'scripts/db/growth-approval.sh'
       - 'src/shared/test/catalogSnapshot.ts'
       - 'src/shared/test/schemaTemplate.ts'
@@ -29,6 +30,7 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'scripts/db/growth-approval.sh'
       - 'src/shared/test/catalogSnapshot.ts'
       - 'src/shared/test/schemaTemplate.ts'

@@ -18,6 +18,7 @@ on:
       - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
   merge_group:
@@ -29,6 +30,7 @@ on:
       - 'prisma/post-push-manifest.json'
       - '.github/workflows/migration-smoke-test.yml'
       - '.github/scripts/migration-baseline.sh'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'prisma/runtime-role.sql'
       - 'scripts/db/**'
 

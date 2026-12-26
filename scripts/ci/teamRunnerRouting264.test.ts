@@ -149,6 +149,17 @@ describe('hadron-internal#264: runner choice by repository visibility', () => {
     }
   });
 
+  it('a path-filtered workflow that runs the Postgres step lists the script, so a change to it runs the workflow', () => {
+    for (const f of readdirSync(DIR).filter((x) => x.endsWith('.yml'))) {
+      const text = readFileSync(join(DIR, f), 'utf8');
+      if (!text.includes('scripts/ci/local-postgres.sh ')) continue;
+      const doc = parse(text) as { on: Record<string, { paths?: string[] } | null> };
+      for (const [trigger, cfg] of Object.entries(doc.on)) {
+        if (cfg?.paths) expect(cfg.paths, `${f} ${trigger}`).toContain('scripts/ci/local-postgres.sh');
+      }
+    }
+  });
+
   it('what the choice writes names only the runner label: no private repository, owner or host', () => {
     // (test.yml's comments already cite a private run by id, #5591 and later; that is history, not routing.)
     for (const { key, job } of jobs) {
