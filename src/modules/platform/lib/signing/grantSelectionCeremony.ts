@@ -47,7 +47,7 @@ import {
   GRANT_SELECTION_CAP, grantSelectionPayloadBytes, sortedSelectionItems, type GrantSelectionItem,
 } from './grantSelectionPayload.js';
 import {
-  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, workerAskedForPerson,
+  GRANT_SIGN_PROOF_TTL_SECONDS, GRANT_SIGN_TTL_SECONDS, ensureSecretReadClient, grantEnded, holderName, holderOf, loadCredential, mayIssue, ENDED_REASON, endedAnswer, unsignableReasonOf, workerAskedForPerson,
   personContext, readGrant, reasonAuthorOf, requesterOf, type ReasonAuthor, sha256, sha256Hex, summaryFor, type CredentialRow, type GrantRow,
 } from './grantCeremony.js';
 
@@ -107,6 +107,8 @@ export interface SelectionCeremonyItemView {
   startsAt: string | null;
   expiresAt: string | null;
   maxUses: number | null;
+  /** hadron-internal#247: why this item cannot be signed (one sentence: a worker-asked or unreadable item names `revokeGrant`, an ENDED one asks for a new request), or null while it is OFFERED. */
+  unsignableReason: string | null;
 }
 
 export interface SelectionCeremonyView {
@@ -118,7 +120,7 @@ export interface SelectionCeremonyView {
 
 export type GrantSelectionProofResult =
   | { outcome: 'open'; view: SelectionCeremonyView; canSign: boolean; offered: string[]; /** For the route's cookie; never in the body. */ sessionNonce?: string }
-  | { outcome: 'ended'; state: string };
+  | { outcome: 'ended'; state: string; unsignableReason: string | null };
 
 /** #4546: the selection's own anonymous refusal time. The proof spend has ALREADY committed; this never changes the bare refusal. */
 async function recordSelectionRefusalObservation(db: PrismaClient, o: { selectionId: string; attemptedAt: Date }): Promise<void> {
@@ -173,7 +175,7 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
     const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT hadron_signing_now() AS now`;
     if (issuable.length === 0) return { outcome: 'refused', observation: { selectionId: sel.id, attemptedAt: now } };
     const state = effectiveRequestState(sel, now);
-    if (state !== 'open') return { outcome: 'ended' as const, state: state.toUpperCase() };
+    if (state !== 'open') return endedAnswer(state.toUpperCase());
 
     const app = await tx.app.findUnique({ where: { id: sel.appId }, select: { urn: true } });
     if (!app) throw new CeremonyRefused();
@@ -186,12 +188,14 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
       // hadron-internal#121: a grant no one may sign is shown without a sentence, never offered.
       const summary = ended || workerAskedForPerson(g) ? null : await summaryFor(ctx, tx, g, appUrn);
       const holder = holderOf(g);
-      const status = ended ? 'ENDED' as const : summary === null ? 'UNREADABLE' as const : 'OFFERED' as const;
+      const reason = ended ? ENDED_REASON[ended] : unsignableReasonOf(g, summary);
+      const status = ended ? 'ENDED' as const : reason !== null ? 'UNREADABLE' as const : 'OFFERED' as const;
       if (status === 'OFFERED') offered.push(item);
       items.push({
         grantId: g.id, status, endedState: ended, summary, requesterReason: g.reason, reasonAuthor: await reasonAuthorOf(tx, g),
         holder: { kind: holder.kind, name: await holderName(tx, holder) },
         startsAt: g.starts_at?.toISOString() ?? null, expiresAt: g.expires_at?.toISOString() ?? null, maxUses: g.max_uses,
+        unsignableReason: reason,
       });
     }
     const view: SelectionCeremonyView = { app: { urn: appUrn }, requester: await requesterOf(tx, sel), requestExpiresAt: sel.expiresAt.toISOString(), items };
@@ -203,7 +207,7 @@ export async function proveForGrantSelectionSigning(db: PrismaClient, a: {
         AND browser_nonce_hash IN (${a.browserNonceHash}, ${sha256Hex(sessionNonce)}) AND consumed_at IS NULL`;
     if (offered.length === 0) return { outcome: 'open' as const, view, canSign: false, offered: [] };
     let challenge: Buffer;
-    try { challenge = selectionSigningChallenge(sel.id, sel.payloadVersion, offered); } catch { return { outcome: 'ended' as const, state: 'STALE' }; }
+    try { challenge = selectionSigningChallenge(sel.id, sel.payloadVersion, offered); } catch { return endedAnswer('STALE'); }
     await tx.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind)
       VALUES (${randomBytes(32).toString('base64url')}, 'GRANT_SELECTION_SIGN', ${sha256Hex(sessionNonce)}, ${sha256Hex(challenge)},
               (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(secs => ${GRANT_SIGN_TTL_SECONDS}), ${cred.owner_id}, 'sign')`;
