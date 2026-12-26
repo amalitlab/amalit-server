@@ -84,6 +84,13 @@ describe('the admin asks about themselves', () => {
     }
   });
 
+  it('a platform OWNER gets the same answer', async () => {
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['OWNER'] as never } });
+    const seen = await audit(mem('k'), as(pat, ['OWNER']));
+    expect(seen).toMatchObject(MANAGE_ONLY);
+    expect(seen.grants).toEqual([expect.objectContaining({ source: 'PLATFORM_ROLE', role: 'OWNER' })]);
+  });
+
   it('gets the same answer the owner gets when auditing the admin', async () => {
     for (const ref of [mem('k'), mem('g')]) {
       const own = await audit(ref, asPat());
@@ -134,12 +141,16 @@ describe('only as themselves, on the role they hold now', () => {
     expect(await refusal(audit(mem('k'), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)))).toEqual(NOT_FOUND);
   });
 
-  it('not as an App key', async () => {
+  it('not through an App or an App key, alone or carrying the admin as its user', async () => {
     const app = await db.app.create({ data: { ownerUserId: lee.id, name: 'L', urn: 'lee8701:l' }, select: { id: true } });
     const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) }, select: { id: true } });
-    const asKey = { db, appId: app.id, appKeyId: key.id, roles: [] } as unknown as Context;
-    expect(await refusal(audit(mem('k'), asKey))).toEqual(NOT_FOUND);
+    const keyAlone = { db, appId: app.id, appKeyId: key.id, roles: [] } as unknown as Context;
+    expect(await refusal(audit(mem('k'), keyAlone))).toEqual(NOT_FOUND);
+    // The same self-audit as the plain admin call that answers manage above, but through the App: it must not.
+    for (const over of [{ appId: app.id, appKeyId: key.id }, { appId: app.id }]) {
+      expect([over, await refusal(audit(mem('k'), asPat(over as never)))]).toEqual([over, NOT_FOUND]);
+    }
   });
 
   it('not on a token that still says ADMIN after the stored role was taken away', async () => {
