@@ -3,6 +3,10 @@
  * are switched off since #3082, so no principal reaches their `channelMessages` / `teamChatMessages` calls, and those calls
  * keep the exact count: the tools print "N message(s) total" and the monitor compares `total` with `items.length`.
  *
+ * `off()` (src/shared/mcp/disabledTools.ts) only records the name and registers nothing with the SDK, so the built server's
+ * registered tools (what `tools/list` serves) lack these two. The run tool's own read, the one live caller, is pinned by the '#8803'
+ * describe of resolvers.teamChatMentionsScan2980.test.ts.
+ *
  * This pin is why that is safe to leave. If one of these tools is switched back on, this test fails: pass `countAll: false`
  * at its call (its read is then bounded, #2980) in the same change, and reword the "N message(s) total" text, which would
  * be a lower bound there.
