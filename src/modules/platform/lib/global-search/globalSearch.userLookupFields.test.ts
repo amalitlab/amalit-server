@@ -231,4 +231,31 @@ describe('a term is a literal', () => {
     await mk({ handle: 'ul-quill-visible', githubUsername: 'quill' });
     expect(await handles('quill')).toEqual(['ul-quill-visible']);
   });
+
+  it('an exact match plus more than twenty substring matches answers at most twenty users', async () => {
+    await Promise.all(Array.from({ length: 30 }, (_, i) => mk({ handle: `caps-${String(i).padStart(2, '0')}-x` })));
+    await mk({ handle: 'caps' });
+    const found = await handlesInOrder('caps');
+    expect(found.length).toBe(20);
+    expect(found[0]).toBe('caps');
+  });
+
+  it('an exact GitHub username is not cut off by twenty-five longer ones that sort before it', async () => {
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `aa-gh-${i}`, githubUsername: `zed-${i}-long` })));
+    await mk({ handle: 'zz-gh-exact', githubUsername: 'zed' });
+    expect((await handlesInOrder('zed'))[0]).toBe('zz-gh-exact');
+  });
+
+  it('a whole email is not cut off by twenty-five handles that hold it and sort before it', async () => {
+    const addr = 'hit@ul-exact.test';
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `aa-${addr}-${i}` })));
+    await mk({ handle: 'zz-mail-exact', email: addr });
+    expect((await handlesInOrder(addr))[0]).toBe('zz-mail-exact');
+  });
+
+  it('an id is not cut off by twenty-five handles that hold it and sort before it', async () => {
+    const target = await mk({ handle: 'zz-pk-exact' });
+    await Promise.all(Array.from({ length: 25 }, (_, i) => mk({ handle: `aa-${target.id}-${i}` })));
+    expect((await handlesInOrder(target.id))[0]).toBe('zz-pk-exact');
+  });
 });
