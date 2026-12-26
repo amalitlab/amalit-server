@@ -10,9 +10,24 @@ test('Z (zombie) and X (dead) read as dead; R, S, D, T and I read as alive', () 
   for (const s of ['R', 'S', 'D', 'T', 'I']) expect(deadStat(stat(s)), `state ${s}`).toBe(false);
 });
 
-test('a command name with blanks or parentheses does not hide the state', () => {
+test('a command name with blanks or balanced parentheses does not hide the state', () => {
   expect(deadStat(stat('Z', 'my cmd (x)'))).toBe(true);
   expect(deadStat(stat('S', 'my cmd (x)'))).toBe(false);
+});
+
+// proc(5): the command name is everything up to the LAST ')' on the line, so a name that itself holds ") Z " or ") X " (or an
+// unbalanced parenthesis) must not be read as the state. The state is the field after the last ')'.
+test('a live process whose command name holds ") Z " or ") X " is alive; a dead one with such a name is dead', () => {
+  expect(deadStat('4242 (a) Z (b) S 1 4242 4242 0 -1 4194304 100 0')).toBe(false);
+  expect(deadStat('4242 (a) X (b) R 1 4242 4242 0 -1 4194304 100 0')).toBe(false);
+  expect(deadStat(stat('S', 'a) Z (b'))).toBe(false);
+  expect(deadStat(stat('S', 'a) X (b'))).toBe(false);
+  expect(deadStat(stat('Z', 'a) S (b'))).toBe(true);
+  expect(deadStat(stat('X', 'a) R ('))).toBe(true);
+});
+
+test('text that is not a /proc stat line reads as alive (never dead by accident)', () => {
+  for (const s of ['', 'garbage', '4242 sleep Z 1', '4242 (sleep Z 1']) expect(deadStat(s), JSON.stringify(s)).toBe(false);
 });
 
 test('isAlive: this process is alive, a pid that does not exist is not', () => {
