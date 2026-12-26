@@ -56,6 +56,7 @@ import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
+import { belowWindow, listingWindow } from '../lib/listingWindow.js';
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -1257,9 +1258,28 @@ export function registerNodeReadTools(
       // data and the vectors (the bulk of a row) that it never shows.
       // `role` is read for retainEffective below: it drops an inherited row whose version as read is a boot prompt (#8635 item 1).
       const listedColumns = { id: true, memoryId: true, loc: true, name: true, nodeType: true, role: true, isLink: true, isRunnable: true } as const;
-      const listedNodeRows = () => db.node.findMany({ where, orderBy: { loc: 'asc' }, select: listedColumns });
+
+      // #8635 slice B (cor:api:120:04): the read is bounded by the depth window. Rows within the window come back as rows,
+      // through this `where` (the access gate) plus a loc-depth predicate; everything deeper comes back as one aggregate
+      // row per window ancestor (belowWindow below), which is all the synthesize-parent walk and the child counts read of
+      // it. A memory read through its bases (an inheritance scope wider than itself) keeps the full read: every inherited
+      // row is re-checked by retainEffective after the read, and an aggregate has no rows to re-check (#8635, the gate's
+      // ruling on the inherited arm).
+      const window = !(inheritance && inheritance.memoryIds.length > 1)
+        ? listingWindow(prefix, maxDepth, branchPrefixes && !prefix ? branchPrefixes : null)
+        : null;
+      const windowWhere = window ? { ...where, AND: [...((where.AND as unknown[] | undefined) ?? []), window.where] } : where;
+      const listedNodeRows = () => db.node.findMany({ where: windowWhere, orderBy: { loc: 'asc' }, select: listedColumns });
       let allNodes: Array<Awaited<ReturnType<typeof listedNodeRows>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
         await listedNodeRows();
+      const below = window
+        ? await belowWindow(db, window, {
+          memoryIds: memoryId ? [memoryId] : memoryIds,
+          prefix,
+          branch: branchPrefixes && memoryId ? { memoryId, prefixes: branchPrefixes } : null,
+          isRunnable: isRunnable ?? null,
+        })
+        : [];
       // The exclusion list was a snapshot: re-check what was read (P2-1).
       if (inheritance && inheritance.inheritedFrom.size > 0) allNodes = await retainEffective(db, allNodes, inheritance);
       if (inheritance && memoryId && inheritance.inheritedFrom.size > 0) {
@@ -1279,9 +1299,10 @@ export function registerNodeReadTools(
         const readableMemoryIds = await filterReadableMemoryIds(
           db,
           auth,
-          allNodes.map((node) => node.memoryId),
+          [...allNodes.map((node) => node.memoryId), ...below.map((b) => b.memoryId)],
         );
         allNodes = allNodes.filter((node) => readableMemoryIds.has(node.memoryId));
+        below.splice(0, below.length, ...below.filter((b) => readableMemoryIds.has(b.memoryId)));
       }
 
       // Deduplicate by (memoryId, loc): prefer canonical (isLink=false)
@@ -1350,25 +1371,12 @@ export function registerNodeReadTools(
       }
       const visibleByKey = new Map<string, TreeRow>();
 
-      for (const n of nodes) {
-        const d = depthRelative(n.loc);
-        if (d <= 0) continue;
-        const k = dedupKey(n.memoryId, n.loc);
-        // Only nodes within the depth window become visible rows; deeper
-        // nodes still feed the synthesize-parent walk so their in-window
-        // ancestors materialize (#185 F4 — a depth-2 orphan must surface
-        // its missing depth-1 parent at maxDepth=1).
-        if (d <= maxDepth) {
-          visibleByKey.set(k, { loc: n.loc, depth: d, node: n, memoryId: n.memoryId });
-        }
-
-        // Walk up the parent chain WITHIN this memory and add missing
-        // intermediates as synthesized rows for ancestors that fall in
-        // the depth window. Before #185 F4 this loop early-exited any
-        // node deeper than maxDepth, so implicit parents at depth=1
-        // with only depth=2+ children rendered as gaps — agents read
-        // those gaps as "data lost."
-        let cur = n.loc;
+      // Walk up the parent chain WITHIN this memory, from the node at `loc`, and add missing intermediates as synthesized
+      // rows for ancestors that fall in the depth window. Before #185 F4 this loop early-exited any node deeper than
+      // maxDepth, so implicit parents at depth=1 with only depth=2+ children rendered as gaps — agents read those gaps as
+      // "data lost."
+      const walkUp = (rowMemoryId: string, loc: string) => {
+        let cur = loc;
         while (true) {
           const idx = cur.lastIndexOf(':');
           if (idx === -1) break;
@@ -1379,12 +1387,28 @@ export function registerNodeReadTools(
           // #5412: never above a branch root (the caller cannot see whether such an ancestor exists).
           if (branchPrefixes && !branchAdmitsLoc(branchPrefixes, cur)) break;
           if (pd > maxDepth) continue; // ancestor out of window; keep walking up
-          const pk = dedupKey(n.memoryId, cur);
+          const pk = dedupKey(rowMemoryId, cur);
           if (visibleByKey.has(pk)) break;
           const real = realByKey.get(pk) ?? null;
-          visibleByKey.set(pk, { loc: cur, depth: pd, node: real, memoryId: n.memoryId });
+          visibleByKey.set(pk, { loc: cur, depth: pd, node: real, memoryId: rowMemoryId });
         }
+      };
+
+      for (const n of nodes) {
+        const d = depthRelative(n.loc);
+        if (d <= 0) continue;
+        // Only nodes within the depth window become visible rows; deeper
+        // nodes still feed the synthesize-parent walk so their in-window
+        // ancestors materialize (#185 F4 — a depth-2 orphan must surface
+        // its missing depth-1 parent at maxDepth=1).
+        if (d <= maxDepth) {
+          visibleByKey.set(dedupKey(n.memoryId, n.loc), { loc: n.loc, depth: d, node: n, memoryId: n.memoryId });
+        }
+        walkUp(n.memoryId, n.loc);
       }
+      // #8635 slice B: the rows below the window, as read: each aggregate row stands for the nodes under one window
+      // ancestor, so the walk starts at that ancestor (the parent of `<ancestor>:`), as it would from any one of them.
+      for (const b of below) walkUp(b.memoryId, `${b.ancestorLoc}:`);
 
       if (visibleByKey.size === 0) {
         return textResult(`No child nodes found under "${prefix || memoryUrn}".`);
@@ -1416,7 +1440,8 @@ export function registerNodeReadTools(
 
       // #8602 (cor:api:120:04): the bound sits on the COUNTED entry set, the rows above after the depth window, the runnable
       // filter and the synthesized parents, in tree order. It is never a raw row cut: a `take` on the query would part a node
-      // from its children, and the synthesize-parent walk and the child counts read rows deeper than the window.
+      // from its children, and the synthesize-parent walk and the child counts read what lies deeper than the window (the
+      // aggregate rows of #8635 slice B).
       const total = sortedRows.length;
       const pageRows = sortedRows.slice(paging.offset, paging.offset + paging.limit);
       if (pageRows.length === 0) {
@@ -1432,6 +1457,12 @@ export function registerNodeReadTools(
         if (idx === -1) continue;
         const k = dedupKey(c.memoryId, c.loc.substring(0, idx));
         childCounts.set(k, (childCounts.get(k) ?? 0) + 1);
+      }
+      // #8635 slice B: a window ancestor's children one level below the window are counted by the database.
+      for (const b of below) {
+        if (b.directChildren === 0) continue;
+        const k = dedupKey(b.memoryId, b.ancestorLoc);
+        childCounts.set(k, (childCounts.get(k) ?? 0) + b.directChildren);
       }
 
       const memoryUrnOf = memoizedMemoryUrnLookup();

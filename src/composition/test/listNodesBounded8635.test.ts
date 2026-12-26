@@ -71,7 +71,7 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
    * every world of one depth); under each chain's last node, `fanout` children, each the head of a chain `deep` levels long
    * (everything below the window).
    */
-  async function world(depth: number, fanout: number, deep: number) {
+  async function world(depth: number, fanout: number, deep: number, elsewhere = 0) {
     const { user, org, srv } = await reader('bound8635.example');
     await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
     const memory = await db.memory.create({ data: { urn: 'bound8635.example:kb', name: 'kb', class: 'private', organizationId: org.id, userId: user.id } });
@@ -86,6 +86,8 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
         for (let d = 1; d < deep; d++) { loc = `${loc}:d${d}`; rows.push(loc); }
       }
     }
+    // Outside the listed parent: nothing of it may be read, however deep (the prefix bounds the aggregate too).
+    for (let e = 0; e < elsewhere; e++) rows.push(`topx:e${e}`, `topx:e${e}:a:b:c:d`, `top-x:e${e}:a:b:c:d`);
     await seed(memory.id, rows);
     return { srv, memoryUrn: `hrn:mem:${memory.urn}` };
   }
@@ -94,7 +96,7 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
     const small = await world(depth, 2, 1);
     const a = await measured(small.srv, { memoryUrn: small.memoryUrn, parentRel: 'top', depth });
     await cleanDb(db);
-    const large = await world(depth, 16, 4);
+    const large = await world(depth, 16, 4, 24);
     const b = await measured(large.srv, { memoryUrn: large.memoryUrn, parentRel: 'top', depth });
     expect(b.ops).toBe(a.ops);
     expect(b.rows).toBe(a.rows);
@@ -212,6 +214,49 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     await activeGrant({ memory: m.id, branch: 'team:notes' });
     const text = await createTestableMcpServer(keyAuth()).callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
     same(_label, text.replaceAll(m.urn, 'MEM'));
+  });
+
+  it('branch: a listing never shows or counts anything outside the branch, at any depth', async () => {
+    await seedBranchRig('br8635b');
+    const m = await alicesMemory();
+    await seed(m.id, ['team', 'team:notes', 'team:notes:a', 'team:hidden', 'team:hidden:deep:x', 'team:notesx:deep:y', 'teamx:deep:z']);
+    await activeGrant({ memory: m.id, branch: 'team:notes' });
+    const srv = createTestableMcpServer(keyAuth());
+    for (const args of [{ depth: 1 }, { depth: 2 }, { depth: 3 }, { parentRel: 'team', depth: 1 }, { parentRel: 'team', depth: 3 }]) {
+      const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
+      for (const outside of ['hidden', 'notesx', 'teamx']) expect(text).not.toContain(outside);
+      expect(text).not.toMatch(/team — |team \[/); // the branch root's parent is never a row
+    }
+    // Under a parent above the branch root, rows outside the branch are not read either, not even into the aggregate.
+    const before = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    await seed(m.id, Array.from({ length: 12 }, (_, i) => `team:hidden${i}:deep:x`));
+    const after = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    expect(after.text).toBe(before.text);
+    expect(after.rows).toBe(before.rows);
+  });
+
+  it('an unpinned parent: what lies below the window in a memory the caller cannot read never surfaces (#676)', async () => {
+    const admin = await db.user.create({ data: { name: 'admin', roles: ['ADMIN'] } });
+    const owner = await db.user.create({ data: { name: 'owner' } });
+    const org = await db.organization.create({ data: { name: 'xapp', urn: 'xapp8635.example' } });
+    const appA = await db.app.create({ data: { organizationId: org.id, name: 'App A', urn: `${org.urn}:app-a` } });
+    const appB = await db.app.create({ data: { organizationId: org.id, name: 'App B', urn: `${org.urn}:app-b` } });
+    const agent = await db.agent.create({ data: { organizationId: org.id, name: 'Agent', urn: `${org.urn}:agent` } });
+    const other = await db.memory.create({ data: {
+      class: 'personal', name: 'App B personal', urn: `${org.urn}:app-b-personal`, ownerUserId: owner.id, userId: admin.id,
+      appId: appB.id, userMemoryOfAgentId: agent.id,
+    } });
+    await seed(other.id, ['crossapp', 'crossapp:hiddenseg:deep:x', 'crossapp:shown:hiddenkid:deep']);
+    const own = await db.memory.create({ data: { class: 'knowledge', name: 'own', urn: `${org.urn}:own`, organizationId: org.id } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+    await seed(own.id, ['crossapp', 'crossapp:shown', 'crossapp:shown:deep:y']);
+    const srv = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'], appId: appA.id });
+    for (const depth of [1, 2]) {
+      const text = await srv.callToolText('amalit_list_nodes', { parentRel: 'crossapp', depth });
+      expect(text).toContain('crossapp:shown');
+      expect(text).not.toContain('hidden');
+      expect(text).not.toContain('(2 children)'); // own crossapp:shown has one child; the other memory's is not counted
+    }
   });
 
   it.each([
