@@ -14,5 +14,7 @@ log up to 0.142.0). Name the file after the PR; the number of the PR is known wh
   brought in on `main`'s first-parent history), for docs and findings to read from.
 - **A note is never deleted or renamed.** CI fails the PR (`server-version-claim`). A revert adds a new note, so the number
   moves up and never back. A note may be edited, for a correction.
+- **A PR adds only its own note**, `<its PR number>.md`: CI fails a PR that adds a note named for another number, or two notes. A merge
+  group is not held to this (it carries several PRs); the other rules hold for it.
 - **No other file belongs here** except this README. A stray file fails the server at start and the check in CI.
 - Deploy proof is still SHA ancestry (`serverInfo.commit`), never the version.

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HADRON_SERVER_VERSION } from './deploymentInfo.js';
+import { VERSION_IN_TEXT } from '../../../scripts/check-server-version-claim.mjs';
 import { LAST_HAND_SET_MINOR, listVersionNotes, loadServerVersion, serverVersionForNoteCount, versionNotesCandidates } from './versionNotes.js';
 
 /** #8581: the server version is derived from the note files, readable from src/ and from dist/, and never a stale fallback. */
@@ -32,7 +33,7 @@ describe('the derived number', () => {
   it('no real note states a version above 0.142.0 (its own number is unknown before the merge)', () => {
     for (const n of listVersionNotes(join(here, 'version-notes'))) {
       const text = readFileSync(join(here, 'version-notes', n), 'utf8');
-      for (const m of text.matchAll(/\b0\.(\d+)\.0\b/g)) expect(Number(m[1]), `${n} names ${m[0]}`).toBeLessThanOrEqual(142);
+      for (const m of text.matchAll(VERSION_IN_TEXT)) expect(Number(m[1]), `${n} names ${m[0]}`).toBeLessThanOrEqual(142);
     }
   });
 });
