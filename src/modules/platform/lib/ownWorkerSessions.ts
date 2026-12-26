@@ -372,6 +372,15 @@ export async function resumeOwnSessionFromHostInTx(
   if (!app || app.deleted_at || app.uninstalled_at) return refused('NOT_OWNER');
   await tx.$queryRaw`SELECT id FROM workers WHERE id = ${pre.workerId} FOR UPDATE`;
   const now = new Date();
+  // #8740: the database clock, read at most once in this transaction. The guard judges liveness on it, so the touch below
+  // writes it: an app clock behind the database would otherwise stamp an older `updatedAt` than the guard's own reading of
+  // "now", and the next cross-host resume would read the session as idle sooner and admit it without `force`. This write only:
+  // every other `updatedAt` (Prisma's `@updatedAt`) keeps the app clock.
+  let dbClock: Date | null = null;
+  const databaseNow = async (): Promise<Date> => {
+    if (!dbClock) [{ now: dbClock }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+    return dbClock!;
+  };
   const db = tx as unknown as Context['db'];
   const decision = await resumeDecision(ctx, db, sessionId, now);
   if (decision.verdict !== 'OK') return refused(decision.reason);
@@ -393,7 +402,7 @@ export async function resumeOwnSessionFromHostInTx(
     const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
     const changed = expectedHost !== null && drivenFrom !== expectedHost && (drivenFrom === null || drivenFrom !== callerHost);
     if (changed || (takeover && !driver.force)) {
-      const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+      const dbNow = await databaseNow();
       const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
       if (changed || isSessionLive(stored, lastEventAt, dbNow)) {
         return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt), changed } };
@@ -411,7 +420,7 @@ export async function resumeOwnSessionFromHostInTx(
       ...(ctx.userId ? { userId: ctx.userId } : { userId: null, appId: ctx.appId }),
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
-    data: { updatedAt: now, ...(hostWrite ?? {}) },
+    data: { updatedAt: await databaseNow(), ...(hostWrite ?? {}) },
   });
   // A guarded write that matched nothing means the session ended or expired between the decision and the write.
   return touched.count === 1 ? { reason: null, drivenElsewhere: null } : refused('ENDED');
