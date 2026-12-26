@@ -429,3 +429,25 @@ describe('#8600 the per-call memo serves only the subject and scope it was built
     }
   });
 });
+
+// #8709: the subject's memberships are read once for one call and dropped with it.
+describe('#8709 the subject\'s memberships within one call, and no longer', () => {
+  const asAdmin = () => ctx({ userId: platformAdmin, roles: ['ADMIN'] });
+  type Audit = { grants: { source: string; role: string }[] };
+  const orgRoles = (o: Outcome) => (o as { ok: Audit[] }).ok.map((a) => a.grants.filter((g) => g.source === 'ORG_ROLE').map((g) => g.role));
+
+  it('each memory is judged by the subject\'s role in its own organization', async () => {
+    await db.orgMember.create({ data: { organizationId: otherOrgId, userId: reader, role: 'ADMIN' } });
+    const got = await expectSameAnswer(reader, [R.knowledge, R.otherPublic, R.orgIn, R.orgOut], asAdmin());
+    expect(orgRoles(got)).toEqual([['READER'], ['ADMIN'], ['READER'], ['ADMIN']]);
+  });
+
+  it('a membership revoked between two calls grants nothing on the second, in either form', async () => {
+    const refs = [R.knowledge, R.agentIn, R.orgIn];
+    const before = await list(reader, refs, asAdmin());
+    expect(orgRoles(before)[0]).toEqual(['READER']);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: reader }, data: { deletedAt: new Date() } });
+    const after = await expectSameAnswer(reader, refs, asAdmin());
+    expect(orgRoles(after)).toEqual([[], [], []]);
+  });
+});
