@@ -6,7 +6,7 @@
  * A field of one of these types that points to a module above auth (Organization.memories, User.appMemberships)
  * is not here: the composition adds it to the whole schema, and auth's own endpoint does not have it.
  */
-import { responsePathAsArray, type GraphQLResolveInfo } from 'graphql';
+import type { GraphQLResolveInfo } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { PAGE_ARGS_DEFAULT, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { log } from '../../../../../shared/lib/log/index.js';
@@ -19,6 +19,17 @@ import { sharedOrganizations } from './sharedOrganizations.js';
 import { isClosedOrganization } from '../../../lib/auth/closedOrganization.js';
 import { loadUserOrganizationMemberships } from '../../../lib/auth/userOrganizationMemberships.js';
 import { areOrganizationMembershipsWithheld, isKeyOrUserlessCaller } from '../../../lib/auth/userOrganizationMembershipsGate.js';
+
+/**
+ * #8815: where a field sits in the response, as the server's own names: the parent type of each field on the way down, then the
+ * field itself (`Query > App > Organization.members`). A response key is an alias the client chose, of any length, so none is
+ * logged; list indices are left out, so one door logs one path however many rows it returns.
+ */
+function doorPath(info: GraphQLResolveInfo): string {
+  const types: string[] = [];
+  for (let p: GraphQLResolveInfo['path'] | undefined = info.path; p; p = p.prev) if (typeof p.key === 'string' && p.typename) types.unshift(p.typename);
+  return `${types.join(' > ')}.${info.fieldName}`;
+}
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -122,14 +133,15 @@ export const authTypeResolvers = {
     // with these arguments. An organization closed to this caller (cor:acl:110:02 S3) lists nothing. This field never reads a
     // roster of its own: a row that arrives with neither is a door that skipped its gate, and fails loudly rather than reading a
     // roster nobody checked. #8619: the server log names the organization and the field path, so the door can be found; the
-    // client's error does not, and neither carries member data.
+    // client's error does not, and neither carries member data. #8815: the path is server type names (`doorPath`), never the
+    // response keys, which are aliases the client chose.
     members: (o: { id?: string; members?: unknown }, args: unknown, ctx: AuthRequest, info: GraphQLResolveInfo) => {
       if (isKeyOrUserlessCaller(ctx)) return [];
       if (isClosedOrganization(o)) return [];
       if (typeof o.members === 'function') return o.members(args, ctx, info);
       if (Array.isArray(o.members)) return o.members;
       log.error(
-        { event: 'organization.members_without_roster', organizationId: o.id ?? null, path: responsePathAsArray(info.path).join('.') },
+        { event: 'organization.members_without_roster', organizationId: o.id ?? null, path: doorPath(info) },
         'a door returned an organization without its roster',
       );
       throw new Error('Organization.members: this door returned an organization without its roster (#8588).');
