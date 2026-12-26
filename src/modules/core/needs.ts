@@ -1581,8 +1581,6 @@ export interface InheritedEdge<E extends keyof InheritedEdgeEnds = 'named'> {
 /** What every ask of `inheritedEdges` names, whatever it reads of the other ends. */
 interface InheritedEdgesAskBase {
   nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
-  /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
-  concealFrom?: { nodeMemoryId: string };
   /** #6898: throws the caller's own error once more than `maxResults` edges are admitted; the walk's own error when left out. */
   onLimit?: () => never;
 }
