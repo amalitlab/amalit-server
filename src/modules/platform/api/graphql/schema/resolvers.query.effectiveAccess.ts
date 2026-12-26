@@ -7,6 +7,7 @@ import { type Context, type MemoryRecordReadBatch, canOpenMemoryRecordById, isMe
 import { GraphQLError } from 'graphql';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { callerCanAudit, computeEffectiveAccess, createEffectiveAccessMemo, credentialReachesAuditedResource, resolveResource as resolveAccessResource, type EffectiveAccessMemo, type ResolvedResource, type Subject } from '../../../lib/auth/effectiveAccess.js';
+import { platformAdminActsOnUserOwnedMemory } from '../../../../core/lib/auth/platformAdminMemoryActs.js';
 import { parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -35,11 +36,21 @@ import { orgQueries } from '../../../../auth/api/graphql/schema/resolvers.query.
  * Deliberately NOT the audit's own `canRead`: that reports grants, and a
  * resource can be openable without one (a PUBLIC agent, for instance).
  */
-async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, recordBatch?: MemoryRecordReadBatch): Promise<boolean> {
+async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource, auditsSelf: boolean, recordBatch?: MemoryRecordReadBatch): Promise<boolean> {
   // hadron-internal#191: a worker session's credential opens nothing of another owner than its own App's.
   if (ctx.workerCredential && !(await credentialReachesAuditedResource(ctx.db, ctx.workerCredential.id, resolved))) return false;
   // #8600: a list shares the record gate's per-caller snapshot across its memories (`recordBatch`); a point read passes none.
-  if (resolved.kind === 'memory') return canOpenMemoryRecordById(ctx, resolved.memory.id, recordBatch);
+  if (resolved.kind === 'memory') {
+    if (await canOpenMemoryRecordById(ctx, resolved.memory.id, recordBatch)) return true;
+    // #8701 (cor:acl:010:01 R2): a platform ADMIN / OWNER with no other claim, asking about THEMSELVES, resolves a user-owned
+    // knowledge or group memory: the answer reports manage without read or write (the PLATFORM_ROLE grant the audit computes),
+    // so the role's own right is not hidden from the one who holds it. Only the audit resolves it: the record gate above is
+    // unchanged (`memory(ref:)` stays null), and so are the shapes the delete gate excludes, asked here by the same predicate
+    // (a personal or private memory, a per-user holding, an impersonation, a run), plus an App key. The credential check at the
+    // top of this function has already refused a worker session's credential.
+    const { class: cls } = resolved.memory;
+    return auditsSelf && !ctx.appKeyId && (cls === 'knowledge' || cls === 'group') && platformAdminActsOnUserOwnedMemory(ctx, resolved.memory);
+  }
   if (resolved.kind === 'node') return isMemoryReadableCached(ctx, resolved.memory.id);
   const findOne = async (): Promise<unknown> => {
     switch (resolved.kind) {
@@ -194,7 +205,7 @@ async function admitAudit(
   // Agent the caller can't open used to answer FORBIDDEN (callerCanAudit)
   // where an absent one answers NOT_FOUND, an existence oracle.
   const concealed = memoryShaped || resolved.kind === 'agent';
-  if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved, recordBatch))) return 'NOT_FOUND';
+  if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved, auditsSelf, recordBatch))) return 'NOT_FOUND';
   // Who may CALL this — the same visibility bar as the underlying grant
   // tables. A non-privileged caller gets FORBIDDEN, never a silent empty
   // result, so the audit command can't probe access it isn't allowed to.
