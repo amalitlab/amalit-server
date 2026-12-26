@@ -4619,9 +4619,9 @@ model AgentOrgGrant {
 ///
 /// Behaviour:
 /// - An imported Agent counts as installed wherever its parent is installed, optional imports (`required = false`)
-///   as well as required ones (ruling 0068, entity spec cor:dmo:050:06). `required` does not decide that. The
-///   organization's own grant of the imported Agent is still checked when it is cast, so an optional import adds
-///   no reach.
+///   as well as required ones (ruling 0068, entity spec
+///   hrn:node:hadronmemory.com:specs:cor:dmo:050:06). `required` does not decide that. The organization's own
+///   grant of the imported Agent is still checked when it is cast, so an optional import adds no reach.
 /// - `required` governs the install cascade: when the parent is installed into an org App, each required import
 ///   is also installed as its own sibling App, and each optional one only when the installer lists it
 ///   (`installOptional`). A personal App cannot take the cascade yet.
