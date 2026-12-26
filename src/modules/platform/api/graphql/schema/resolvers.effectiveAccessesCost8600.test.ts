@@ -33,16 +33,14 @@ const SYSTEM_MEMORY_READS = [
   'its organization, for the grant fold',
 ] as const;
 /**
- * The reads one more organization-visible knowledge memory adds for an ordinary org member. The subject's membership in the
- * memory's organization is read per resource (twice), not memoized per call: it is the same for every memory of one org.
+ * The reads one more organization-visible knowledge memory adds for an ordinary org member. The subject's memberships are
+ * not among them (#8709): a call reads them once, whatever it lists.
  */
 const KNOWLEDGE_MEMORY_READS = [
   'the memory by URN (resolving the ref)',
   'the memory row, for the caller\'s open check',
   'the memory row, for the audit',
   'the workers pointing at it (the open check\'s reach)',
-  'the subject\'s membership in its organization',
-  'the subject\'s membership in its organization, again',
   'its organization',
   'the subject\'s organizations\' subscriptions to it',
   'the subject\'s principal grants on it',
@@ -54,6 +52,7 @@ const memUrns: string[] = [];
 const knowUrns: string[] = [];
 let logged: import('../../../../../generated/prisma/index.js').PrismaClient;
 const events: string[] = [];
+const bound: { query: string; params: string }[] = [];
 let seq = 0;
 /** #5397's barrier: a unique statement, awaited until its own query event has arrived. */
 async function barrier(): Promise<number> {
@@ -94,7 +93,7 @@ beforeAll(async () => {
   }
   const { PrismaClient } = await import('../../../../../generated/prisma/index.js');
   logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
-  (logged as any).$on('query', (e: { query: string }) => { events.push(e.query.trim()); });
+  (logged as any).$on('query', (e: { query: string; params: string }) => { events.push(e.query.trim()); bound.push(e); });
 });
 afterAll(async () => { await logged?.$disconnect(); });
 
@@ -155,5 +154,18 @@ describe('#8600 the list form\'s statement count', () => {
 
   it('a knowledge memory adds at most the reads listed for it', async () => {
     expect(await perExtraResource(knowUrns, member, memberCtx)).toBeLessThanOrEqual(KNOWLEDGE_MEMORY_READS.length);
+  }, COST_TEST_TIMEOUT_MS);
+
+  // #8709: a cross-subject audit, so the caller gate's reads (the caller's memberships) and the audit's (the subject's) are
+  // told apart by whose user id each statement binds.
+  it('one call reads the audited subject\'s memberships once: the single form, and a list of 32', async () => {
+    const reads = async (fn: () => Promise<unknown>) => {
+      bound.length = 0;
+      await fn();
+      await barrier();
+      return bound.filter((e) => /FROM "public"\."org_members"/.test(e.query) && e.params.includes(member)).length;
+    };
+    expect(await reads(() => singleOp(knowUrns[0]!, member, adminCtx))).toBe(1);
+    expect(await reads(() => listOp(knowUrns, member, adminCtx))).toBe(1);
   }, COST_TEST_TIMEOUT_MS);
 });
