@@ -7,7 +7,7 @@ export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '.
 import { listAppInstallations, resolveAppInstallation, resolveUnfilteredAppInstallation, lockAppInstallation } from '../../../lib/appInstallations.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, spendAdmittedGrant, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, admitAppManagement, lockInstructedActRows } from './resolvers.instruction.js';
 import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../lib/agentTasks/events.js';
@@ -1341,7 +1341,8 @@ export const workerMutations = {
       async (txCtx) => { admission = await admitWorkerStaffAct(txCtx, app, instruction, initial); },
       async (tx, txCtx) => {
         await lockStaffingAct(tx, app, admission, ctx.sessionId, [worker.id]);
-        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true);
+        // #6549 / QKD A: admitted, not yet spent: a use is spent only when THIS call retires the worker (below).
+        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
         const retiredAt = new Date();
         const retired = await tx.worker.updateMany({
           where: { id: worker.id, retiredAt: null },
@@ -1351,6 +1352,7 @@ export const workerMutations = {
         // keep their value; the roster flags them (`reportsToRetired`) rather
         // than the platform silently clearing a structure someone set.
         if (retired.count > 0) {
+          await spendAdmittedGrant(tx, admission, app.id, ctx.sessionId, forbidden);
           // #3690 / ruling 0259 ("Retire ends grants too"): the grants this worker HOLDS end with it, in this transaction, after the
           // worker row lock (lockStaffingAct, step 5): the grant row lock is the last one taken. Only when THIS call retired it.
           await endHeldGrants(tx, 'worker', worker.id, 'WORKER_RETIRED');
