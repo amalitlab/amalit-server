@@ -155,7 +155,8 @@ describe('#8569 the reads', () => {
         if (!past) await new Promise((res) => setTimeout(res, 20));
       }
       throw undo;
-    })).rejects.toBe(undo);
+      // Up to 100 statements and 20 ms pauses can outlast Prisma's 5 s default under load (E001 BLIND N3).
+    }, { timeout: 30_000 })).rejects.toBe(undo);
     expect(past).toBe(true);
   });
 });
@@ -186,9 +187,26 @@ describe('#8569 the checked read (Victor\'s contract, item 3)', () => {
 
 describe('#8569 the checked read runs out as the settle does', () => {
   it('re-reads past its budget fail with their own error, never a silent last read (E001 BLIND P3)', async () => {
-    const other = await hold(maintenanceUrl());
-    await expect(checkedTeamEventRead(db, async () => { await other.end(); }, { budgetMs: 1 }))
+    // A stub client (as teamEventHorizon5165 does): the settle's wait passes at once and a recorded xid always ends during
+    // the read. On the real host the first wait can itself run out with a 1 ms budget and throw the settle's error
+    // instead (E001 BLIND N1 at f615a6de: 15 in 2,000 first polls), so the pin would test the host, not the contract.
+    const asked: string[] = [];
+    const stub = {
+      $queryRaw: (async (strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        asked.push(sql);
+        if (/ AS x\b/.test(sql)) return [{ x: '1000' }];
+        if (/ AS done\b/.test(sql)) return [{ done: true }];
+        if (/ AS open\b/.test(sql)) return [{ open: ['999'] }];
+        if (/ AS ended\b/.test(sql)) return [{ ended: ['999'] }];
+        return [{ database: 'stub' }];
+      }) as unknown as typeof db.$queryRaw,
+    };
+    let reads = 0;
+    await expect(checkedTeamEventRead(stub, async () => { reads += 1; }, { budgetMs: 1 }))
       .rejects.toThrow(/kept ending during the read/);
+    expect(reads).toBeGreaterThanOrEqual(1);
+    expect(asked.filter((q) => / AS done\b/.test(q)).length).toBe(reads); // each read waited first, and each wait passed
   });
 });
 
@@ -206,7 +224,8 @@ describe('#8569 the horizon stays an index bound (E001 BLIND P2 at f51837b5)', (
          ORDER BY tx_id, created_at, id LIMIT 50`;
       return JSON.stringify(rows[0]['QUERY PLAN']);
     });
-    expect(plan, plan).toMatch(/"Index Cond":"[^"]*tx_id >= \(InitPlan/);
+    // Postgres 17 names the InitPlan's output `(InitPlan 1).col1`, Postgres 16 `$0` (E001 BLIND N4); a bare CASE is a Filter.
+    expect(plan, plan).toMatch(/"Index Cond":"[^"]*tx_id >= (?:\(InitPlan|\$\d)/);
   });
 });
 
