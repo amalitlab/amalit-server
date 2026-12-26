@@ -326,7 +326,7 @@ export type AppManageSource =
  * #8697 (`App.viewerManageSources`): WHY the caller manages each of `apps`, for the act `manage` that `App.viewerManages` asks.
  * Never a second gate: {@link managesAppBatch} decides first (the identity fold, the worker credential's bound, every arm), and a
  * source is named only for an App it admits, so an App the fold refuses has `[]`. Each arm is then read with the gate's own
- * pieces ({@link platformRoleManagesApp}, {@link LIVE_ORG_MEMBERSHIP}, {@link OWNER_MEMBER_OF_LIVE_APP_OWNER}). An App the fold
+ * pieces ({@link platformRoleManagesApp}, {@link LIVE_ORG_MEMBERSHIP}, {@link ownerRoleOfPerson}). An App the fold
  * admits and no arm names is a drift between the two and throws, rather than answering a manager with an empty list.
  * Strongest first: owner, platform role, org role, owner-role membership. Read-only; two membership queries for all of `apps`.
  */
@@ -345,7 +345,7 @@ export async function appManageSourcesBatch(ctx: AppManagerCaller, apps: readonl
           select: { organizationId: true, role: true },
         }),
     ctx.db.appMember.findMany({
-      where: { appId: { in: managed.map((app) => app.id) }, userId, ...OWNER_MEMBER_OF_LIVE_APP_OWNER },
+      where: { appId: { in: managed.map((app) => app.id) }, ...ownerRoleOfPerson(userId) },
       select: { appId: true },
     }),
   ]);
