@@ -2477,7 +2477,7 @@ function trimBlankEnd(line: string): string {
 }
 
 /**
- * hadron-internal#205 — `line` without the blanks a final carriage return closes, read once from the end: what
+ * hadron-internal#205 — `line` without a final carriage return (if there is one) and the spaces and tabs before it, read once from the end: what
  * `line.replace(/[ \t]*\r?$/, '')` gives (spaces and tabs, then an optional CR at the very end; a CR with blanks after it is left in place).
  */
 function trimEndCrAndBlanks(line: string): string {
@@ -3191,8 +3191,12 @@ function escapeHashInterruptedListFence(text: string): string {
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
 
-/** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string. */
-const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \t]*)\r?$/;
+/** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string.
+ * hadron-internal#205 — the blanks after the info string follow a character of it (`(?:…{1,40}[ \t]*)?`), not a second `[ \t]*` beside the first: the same
+ * lines match, but a long run of blanks that a carriage return then fails is no longer split between the two in every way. */
+const HASH_FENCE_OPENER = /^( {2,3})(`{3,}|~{3,})([ \t]*(?:[A-Za-z0-9_+.-]{1,40}[ \t]*)?)\r?$/;
+/** Test seam for the pattern above, compared with the one it replaced (bodyEndBlankRun205.test.ts). */
+export const hashFenceOpenerForTests = HASH_FENCE_OPENER;
 /**
  * #6580 — a line of prose after the opener: it starts with a letter and holds none of the characters that start or change a block or an inline.
  * Deliberately narrow and fail-open: ASCII letters only, at most 200 characters, and no blank line; anything else leaves the body as authored (the

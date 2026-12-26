@@ -4,7 +4,7 @@
  * for the list-item case) and bounds the whole call by the clock, with a margin of several times what the call takes.
  */
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd, trimBlankEndForTests, trimEndCrAndBlanksForTests, trimSpacesTabsEndForTests } from './unterminatedHtml.js';
+import { neutraliseBodyEnd, trimBlankEndForTests, trimEndCrAndBlanksForTests, trimSpacesTabsEndForTests, hashFenceOpenerForTests } from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
 const msOf = (body: string): number => {
@@ -105,3 +105,28 @@ describe('hadron-internal#205: a fence line, a run of blanks, then a carriage re
     expect(neutraliseBodyEnd(body, quiet)).toBe(written);
   });
 });
+
+describe('hadron-internal#205: the fence-opener pattern matches what it matched, with the same groups', () => {
+  // The pattern before the change, as it was written.
+  const before = /^( {2,3})(`{3,}|~{3,})([ \t]*[A-Za-z0-9_+.-]{0,40}[ \t]*)\r?$/;
+  it('on every opener of three or four marks, two or three spaces, and a tail of up to six characters from the alphabet that decides it', () => {
+    const alphabet = [' ', '\t', 'a', '.', '\r', '`', '\n'];
+    let seen = 0;
+    const walk = (tail: string, left: number): void => {
+      for (const head of ['  ```', '   ~~~~', '  ````']) {
+        const s = head + tail;
+        expect(hashFenceOpenerForTests.exec(s)).toEqual(before.exec(s));
+        seen += 1;
+      }
+      if (left === 0) return;
+      for (const c of alphabet) walk(tail + c, left - 1);
+    };
+    walk('', 6);
+    expect(seen).toBe(3 * ((7 ** 7 - 1) / 6));
+    // An info string of 40 characters matches and one of 41 does not, with the blanks around it, in both.
+    for (const s of [`  \`\`\` ${'a'.repeat(40)} `, `  \`\`\` ${'a'.repeat(41)} `, `  \`\`\`${'a'.repeat(40)}\t\r`, `  \`\`\`${' '.repeat(50)}${'a'.repeat(40)}${' '.repeat(50)}`]) {
+      expect(hashFenceOpenerForTests.exec(s)).toEqual(before.exec(s));
+    }
+  }, 120_000);
+});
+
