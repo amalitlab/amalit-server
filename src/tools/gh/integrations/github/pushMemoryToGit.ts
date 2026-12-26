@@ -29,7 +29,7 @@ import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { checkoutFailureText } from './checkoutFailureText.js';
+import { checkoutFailureText, reportCheckoutFailure } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 import { SERVICE_NAME } from '../../../../shared/lib/serviceName.js';
 
@@ -70,7 +70,7 @@ export async function pushMemoryToGit(
       console.error('[pushMemoryToGit] Checkout path refused', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
       return { nodeCount: 0, error: 'Git checkout path refused' };
     }
-    console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
+    if (!reportCheckoutFailure(err, { phase: 'lock', failureClass: 'LOCK_FAILED' })) console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
     return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
 }
@@ -192,6 +192,7 @@ async function pushMemoryToGitUnderLock(
       }
       await prepareWriteBranch(localPath, branch, memory.readBranch ?? undefined);
     } catch (err) {
+      reportCheckoutFailure(err, { phase: 'branch', failureClass: 'BRANCH_SETUP' });
       return { nodeCount: 0, error: checkoutFailureText(err, `Git setup failed: ${(err as Error).message}`) };
     }
 
@@ -387,6 +388,7 @@ async function pushMemoryToGitUnderLock(
 
       return { nodeCount: nodes.length };
     } catch (err) {
+      reportCheckoutFailure(err, { phase: 'push', failureClass: 'PUSH_FAILED' });
       return { nodeCount: 0, error: checkoutFailureText(err, `Commit/push failed: ${(err as Error).message}`) };
     }
   } finally {

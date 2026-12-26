@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterAll, afterEach, expect, it as vitestIt } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,19 +14,30 @@ import {
   writeCheckoutFile,
   checkoutPathExists,
   UnsafeCheckoutPathError,
-  enterTrustedCheckoutTestAnchor,
   withConfiguredCheckoutAnchor,
 } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 import { removeNodeFile } from './writeNodeToGit.js';
 import { copyCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 const roots: string[] = [];
+// Every test runs inside its own scoped run of the configured anchor: no anchor outlives a test, so the tests hold in any order.
+const anchorRoot = mkdtempSync(join(tmpdir(), 'checkout-anchor-'));
+afterAll(() => rmSync(anchorRoot, { recursive: true, force: true }));
+const scoped =
+  <A extends unknown[], R>(body: (...args: A) => R) =>
+  (...args: A): R =>
+    withConfiguredCheckoutAnchor(anchorRoot, () => body(...args));
+const it = Object.assign((name: string, body: () => void | Promise<void>, timeout?: number) => vitestIt(name, scoped(body), timeout), {
+  each:
+    <T>(cases: readonly T[]) =>
+    (name: string, body: (arg: T) => void | Promise<void>, timeout?: number) =>
+      vitestIt.each(cases)(name, scoped(body), timeout),
+});
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'checkout-fixture-'));
-  enterTrustedCheckoutTestAnchor(root);
+  const root = mkdtempSync(join(anchorRoot, 'checkout-fixture-'));
   roots.push(root);
   const seed = join(root, 'seed');
   mkdirSync(seed);
