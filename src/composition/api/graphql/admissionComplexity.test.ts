@@ -119,6 +119,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.mySecretReadClients", // #3998: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.myUserApiKeysPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.nodeEdgeRemovals",
+  "Query.nodeEdgeRemovalsPage", // #8609: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.nodeRevisions",
   "Query.nodeRevisionsPage",
   "Query.nodeUsage",

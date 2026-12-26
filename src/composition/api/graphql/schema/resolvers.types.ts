@@ -11,6 +11,7 @@ import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDel
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { ownerRoleOfPerson } from '../../../../modules/platform/lib/auth/appManagement.js';
 import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
@@ -423,7 +424,7 @@ export async function filterReadableAppRows<T extends {
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
-  const memberRoleOf = new Map<string, string>(
+  const memberOf = new Set<string>(
     memberIds.length === 0
       ? []
       : (await ctx.db.appMember.findMany({
@@ -434,21 +435,21 @@ export async function filterReadableAppRows<T extends {
             // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
             app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, liveOrgAppWhere()] },
           },
-          select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
-        })).map((m) => [m.appId, m.role] as [string, string]),
+          select: { appId: true },
+        })).map((m) => m.appId),
   );
   const readable = apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
-      return app.ownerUserId === ctx.userId || memberRoleOf.has(app.id);
+      return app.ownerUserId === ctx.userId || memberOf.has(app.id);
     }
     if (app.organizationId === null) return false;
     // #5965: record the arm that admitted this row (one list resolution's own object), so its fields decide without a statement.
-    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false }); return true; }
-    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false }); return true; }
-    if (ctx.impersonation || !ctx.userId || !memberRoleOf.has(app.id)) return false; // #5761
-    recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
+    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform' }); return true; }
+    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization' }); return true; }
+    if (ctx.impersonation || !ctx.userId || !memberOf.has(app.id)) return false; // #5761
+    recordAppAdmission(ctx, app, { via: 'member' });
     return true;
   });
   // hadron-internal#202: the list form of `canReadApp` narrows as it does, for a caller the credential rule narrows.
@@ -553,7 +554,8 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  * user-owned App only for its owning user or a CURRENT owner-role member, decided in ONE point query for the whole list
  * (live App and current role in the same statement, never a cached role). #5761: an organization's App passes unchanged for
  * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
- * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
+ * otherwise (an outside member, admitted by the row filter) not at all: the same one query asks for an owner role that counts, and
+ * on an organization's App only a live member's does (hadron-internal#125). Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
  * So this filter alone passes an App key (no user) for an organization's App. `App.agentInstallation` still answers an App key
  * null, and the gate that does it is the App read gate in {@link loadReadableNestedApp} (`requireAppRead`, which a caller with
@@ -561,7 +563,7 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
-  // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
+  // withheld the install fact: no owner role counts for them there (hadron-internal#125).
   const platformAdmin = isPlatformAdmin(ctx);
   // #5965: the row filter recorded how it admitted each organization's App, so the audience is read from that record and the
   // caller's organizations are read again only for a row with no record (a caller that did not go through the row filter).
@@ -580,14 +582,15 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
   };
   const asker = ctx.userId && !ctx.impersonation ? ctx.userId : null;
   // hadron-internal#106: a user-owned App's owner role is read by the same statement as the point query
-  // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup.
+  // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup,
+  // where the role counts for a live member of that organization only (hadron-internal#125).
   const userOwnedIds = asker ? apps.filter((a) => a.ownerUserId !== null && a.ownerUserId !== asker).map((a) => a.id) : [];
   const outsideOrgIds = asker ? apps.filter(outsideOrgApp).map((a) => a.id) : [];
   const [userOwnedOwnerRole, orgOwnerRole] = await Promise.all([
     asker ? userOwnedAppOwnerMemberIds(ctx.db, asker, userOwnedIds) : Promise.resolve(new Set<string>()),
     outsideOrgIds.length > 0
       ? ctx.db.appMember.findMany({
-          where: { userId: asker!, appId: { in: outsideOrgIds }, role: APP_OWNER_MEMBER_ROLE, app: { deletedAt: null } },
+          where: { appId: { in: outsideOrgIds }, ...ownerRoleOfPerson(asker!), app: { deletedAt: null } },
           select: { appId: true },
         }).then((rows) => new Set(rows.map((m) => m.appId)))
       : Promise.resolve(new Set<string>()),
@@ -1922,7 +1925,7 @@ export const typeResolvers = {
         // (never every user's personal Apps, never a plain member's: the install
         // fact is withheld from them, cor:dmo:050:02); the row checks decide.
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
-        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App manages it in the organization or not.
+        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App who is a live member of it (hadron-internal#125).
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null;
         // hadron-internal#106 (cor:dmo:050:12, "its owner"): the owning user's right comes from owning the App, not from a member
         // row, so the prefilter keys on `ownerUserId` too (the row check already admits it). Never under impersonation.

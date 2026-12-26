@@ -40,9 +40,19 @@ describe('mergeUsers retry timing', () => {
     expect(mergeConsentAlreadyApplied).not.toHaveBeenCalled();
   });
 
-  it.each([['P2034', undefined], ['P2010', '40001']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
+  // 40P01 (#8420 item 4): a deadlock loser is re-run like a serialization abort; its re-run judges everything again.
+  it.each([['P2034', undefined], ['P2010', '40001'], ['P2010', '40P01']])('keeps four total attempts for %s/%s, with no final sleep', async (code, state) => {
     const delays = recordDelays();
     const error = abort(code, state);
+    const txn = vi.fn().mockRejectedValue(error);
+    await expect(mergeUsers(asDb(txn), args)).rejects.toBe(error);
+    expect(txn).toHaveBeenCalledTimes(4);
+    expect(delays).toEqual([5, 10, 20]);
+  });
+
+  it('retries a deadlock a typed query raised (PrismaClientUnknownRequestError, #5798) the same way', async () => {
+    const delays = recordDelays();
+    const error = new Prisma.PrismaClientUnknownRequestError('Error in connector: PostgresError { code: "40P01", message: "deadlock detected" }', { clientVersion: 'test' });
     const txn = vi.fn().mockRejectedValue(error);
     await expect(mergeUsers(asDb(txn), args)).rejects.toBe(error);
     expect(txn).toHaveBeenCalledTimes(4);

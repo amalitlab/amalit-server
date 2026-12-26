@@ -303,16 +303,23 @@ export interface ResumeDriver {
   host: string | null | undefined;
   /** The informed takeover (#940's contract): the caller was shown who drives the session and proceeds anyway. */
   force: boolean;
+  /**
+   * #8673: the driver the caller was shown (`ResumeSessionInput.expectedDrivenFrom`), compared trimmed. Null or omitted
+   * means none was named, and nothing is compared.
+   */
+  expectedDrivenFrom?: string | null;
 }
 
 /**
- * The session is LIVE and was last driven from another host (#8433). `drivenFrom` is the compared value
- * (`lastDrivenFromHost`, else `host`), and `lastSeenAt` the session's own derived activity: both are about the caller's
- * OWN session, which this gate admits only after ownership, so nothing here is about anyone else's.
+ * The session is LIVE and was last driven from another host (#8433), or its driver is not the one the caller named
+ * (#8673, `changed`). `drivenFrom` is the compared value (`lastDrivenFromHost`, else `host`; null when neither records
+ * one), and `lastSeenAt` the session's own derived activity: both are about the caller's OWN session, which this gate
+ * admits only after ownership, so nothing here is about anyone else's.
  */
 export interface DrivenElsewhere {
-  drivenFrom: string;
+  drivenFrom: string | null;
   lastSeenAt: Date;
+  changed: boolean;
 }
 
 /** What a resume answered: it resumed (both null), was refused for a named condition, or was held out as driven elsewhere. */
@@ -328,6 +335,10 @@ export interface ResumeOutcome {
  * - If the caller sent a host and the session records another one (`lastDrivenFromHost`, falling back to `host`), and
  *   the session is LIVE (the one derived predicate WORKER_TAKEN and every post gate use, {@link isSessionLive}, judged
  *   at the DATABASE clock, not the app's), the resume is held out (`drivenElsewhere`) unless `force`. Nothing is written.
+ * - #8673: if the caller named the driver it was shown and the recorded one differs, the resume is held out the same way,
+ *   with or without `force`, live or idle, and whether or not the caller sent a host of its own. No recorded driver
+ *   differs from every name (fails closed). The one exception: the recorded driver is the caller's own host, so nobody is
+ *   displaced (a repeated takeover whose answer was lost).
  * - Otherwise it passes and records the caller's host in `lastDrivenFromHost`; a takeover also touches `updatedBy`.
  *   `Session.host` and `transcriptPath` are never overwritten: the session carries the machine it ran on and where its
  *   transcript lives (cor:dmo:070:05).
@@ -369,7 +380,8 @@ export async function resumeOwnSessionFromHostInTx(
   // holder anything), under the Worker lock, before any write.
   const callerHost = driver?.host?.trim() || null;
   let hostWrite: { lastDrivenFromHost: string; updatedBy?: string } | null = null;
-  if (driver && callerHost) {
+  const expectedHost = driver?.expectedDrivenFrom?.trim() ?? null;
+  if (driver && (callerHost || expectedHost !== null)) {
     const stored = await tx.session.findUniqueOrThrow({
       where: { id: sessionId },
       select: {
@@ -378,15 +390,16 @@ export async function resumeOwnSessionFromHostInTx(
       },
     });
     const drivenFrom = (stored.lastDrivenFromHost ?? stored.host)?.trim() || null;
-    const takeover = drivenFrom !== null && drivenFrom !== callerHost;
-    if (takeover && !driver.force) {
+    const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
+    const changed = expectedHost !== null && drivenFrom !== expectedHost && (drivenFrom === null || drivenFrom !== callerHost);
+    if (changed || (takeover && !driver.force)) {
       const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
       const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
-      if (isSessionLive(stored, lastEventAt, dbNow)) {
-        return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt) } };
+      if (changed || isSessionLive(stored, lastEventAt, dbNow)) {
+        return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt), changed } };
       }
     }
-    if (stored.lastDrivenFromHost !== callerHost) {
+    if (callerHost && stored.lastDrivenFromHost !== callerHost) {
       hostWrite = { lastDrivenFromHost: callerHost, ...(takeover && ctx.userId ? { updatedBy: ctx.userId } : {}) };
     }
   }
