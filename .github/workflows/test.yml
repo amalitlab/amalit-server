@@ -138,9 +138,9 @@ jobs:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # #4487: PG17 like prod, except the one pg16 floor lane (see the matrix).
-        # hadron-internal#264: no service on a private copy (its runner has no Docker); every lane there, the pg16 floor
-        # lane included, runs on the runner's Postgres 17, so the floor is tested only here.
-        image: ${{ github.event.repository.private && '' || format('pgvector/pgvector:pg{0}', matrix.pg) }}
+        # hadron-internal#264: no service on a private copy (its runner has no Docker, and its Postgres is 17). There the
+        # pg16 floor lane runs none of its tests and says so (the step after the runner's Postgres); the floor is tested here.
+        image: ${{ !github.event.repository.private && format('pgvector/pgvector:pg{0}', matrix.pg) || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test
@@ -165,6 +165,9 @@ jobs:
       - name: Use the runner's Postgres (private repository only)
         if: github.event.repository.private
         run: bash scripts/ci/local-postgres.sh hadron_test
+      - name: The pg16 floor lane runs no tests on a private copy
+        if: github.event.repository.private && matrix.pg == 16
+        run: echo "::warning::this runner has Postgres 17 only, so the pg16 floor lane ran no tests here; the public repository's pg16 lane tests the floor (hadron-internal#264)"
 
       # No `version:` — pnpm/action-setup@v4 reads `packageManager` from
       # package.json. Keeps CI, Docker, and local dev on one pnpm version.
@@ -228,6 +231,8 @@ jobs:
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
         id: suite
+        # hadron-internal#264: not the pg16 lane on a private copy, whose runner has only Postgres 17.
+        if: ${{ !(github.event.repository.private && matrix.pg == 16) }}
         # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
         # from it. `--shard=i/N` deterministically splits the test FILES into N
         # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
@@ -294,7 +299,7 @@ jobs:
       # here the PG17-only pins skip and the no-GUC guard path is the live executor (the PG17 lanes run the rest).
       - name: PG16 floor - the transaction_timeout guard's no-GUC path (#4487)
         id: floor
-        if: matrix.pg == 16
+        if: matrix.pg == 16 && !github.event.repository.private
         env:
           AMALIT_TEST_MAX_WORKERS: '1'
         run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
@@ -382,7 +387,7 @@ jobs:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # PG17 matches production; the full suite tests the PG16 floor.
-        image: ${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test

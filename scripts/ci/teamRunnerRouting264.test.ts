@@ -73,20 +73,45 @@ const jobs: Array<{ key: string; job: Job }> = readdirSync(DIR)
     return Object.entries(doc.jobs).map(([id, job]) => ({ key: `${f.replace(/\.yml$/, '')}/${id}`, job }));
   });
 
-/** The exact expression forms the workflows use; anything else throws. */
+/**
+ * GitHub's `a && b || c` as GitHub evaluates it, not as a ternary: `&&` yields `a` when `a` is falsy, else `b`; `||`
+ * yields its left side when that is truthy, else `c`. `''`, `false`, `null` and `0` are falsy (BLIND P1 on #8727: with
+ * a ternary, `private && '' || 'img'` read as '' on a private copy, where GitHub gives 'img').
+ */
+const truthy = (v: unknown) => v !== '' && v !== false && v !== null && v !== undefined && v !== 0;
+const andOr = (a: unknown, b: unknown, c: unknown) => {
+  const left = truthy(a) ? b : a;
+  return truthy(left) ? left : c;
+};
+
+/** The exact expression forms the workflows use, evaluated with GitHub's semantics; anything else throws. */
 function evaluate(value: string, isPrivate: boolean): string {
   if (!value.includes('${{')) return value;
-  let m = /^\$\{\{ github\.event\.repository\.private && '([^']*)' \|\| '([^']*)' \}\}$/.exec(value);
-  if (m) return isPrivate ? m[1] : m[2];
-  // The test.yml shard matrix: the public branch is the old literal with the matrix reference left in place.
-  m = /^\$\{\{ github\.event\.repository\.private && '' \|\| format\('([^']*)\{0\}', matrix\.pg\) \}\}$/.exec(value);
-  if (m) return isPrivate ? '' : `${m[1]}\${{ matrix.pg }}`;
-  throw new Error(`not an admitted expression: ${value}`);
+  const ctx = '(!?)github\\.event\\.repository\\.private';
+  const str = "'([^']*)'";
+  // The shard matrix's image: the public branch is the old literal with the matrix reference left in place.
+  const fmt = "format\\('([^']*)\\{0\\}', matrix\\.pg\\)";
+  const m = new RegExp(`^\\$\\{\\{ ${ctx} && (?:${str}|${fmt}) \\|\\| ${str} \\}\\}$`).exec(value);
+  if (!m) throw new Error(`not an admitted expression: ${value}`);
+  const [, neg, lit, fmtPrefix, alt] = m;
+  const cond = neg ? !isPrivate : isPrivate;
+  const b = lit ?? `${fmtPrefix}\${{ matrix.pg }}`;
+  return String(andOr(cond, b, alt));
 }
 
 describe('hadron-internal#264: runner choice by repository visibility', () => {
+  it('the evaluator falls through like GitHub, and catches the inverted image form', () => {
+    expect(andOr(true, '', 'img')).toBe('img');
+    expect(andOr(false, 'x', '')).toBe('');
+    expect(evaluate("${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}", true)).toBe('pgvector/pgvector:pg17');
+    expect(evaluate("${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}", true)).toBe('');
+    expect(evaluate("${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}", false)).toBe('pgvector/pgvector:pg17');
+  });
+
   it('every job is in the frozen table, and the table holds no job the tree lacks', () => {
-    expect(jobs.map((j) => j.key).sort()).toEqual(PUBLIC.map(([w, j]) => `${w}/${j}`).sort());
+    // A new or renamed job fails here: add its row to PUBLIC with the runner and image it has on this public repository,
+    // and either give it the runs-on form (and the Postgres step, if it has a service) or add it to SKIPPED_ON_PRIVATE.
+    expect(jobs.map((j) => j.key).sort(), 'add the job to PUBLIC (and decide its private side): see the comment above').toEqual(PUBLIC.map(([w, j]) => `${w}/${j}`).sort());
   });
 
   it('on this public repository every job resolves to the runner and Postgres image it had before', () => {
@@ -147,6 +172,19 @@ describe('hadron-internal#264: runner choice by repository visibility', () => {
         }
       }
     }
+  });
+
+  it('on a private copy the pg16 floor lane runs no tests and says so; the PG17 lanes and this repository run as before', () => {
+    const shard = jobs.find((j) => j.key === 'test/test-shard')!.job;
+    const step = (name: RegExp) => shard.steps.find((s) => name.test(String(s.name)));
+    expect(step(/^Run vitest suite/)?.if).toBe('${{ !(github.event.repository.private && matrix.pg == 16) }}');
+    expect(step(/^PG16 floor/)?.if).toBe('matrix.pg == 16 && !github.event.repository.private');
+    const notice = step(/^The pg16 floor lane runs no tests on a private copy/);
+    expect(notice?.if).toBe('github.event.repository.private && matrix.pg == 16');
+    expect(notice?.run).toMatch(/^echo "::warning::/);
+    // It sits right after the runner's Postgres step, before any test step.
+    const pg = shard.steps.findIndex((s) => s.run?.includes('local-postgres.sh'));
+    expect(shard.steps[pg + 1]).toBe(notice);
   });
 
   it('a path-filtered workflow that runs the Postgres step lists the script, so a change to it runs the workflow', () => {

@@ -33,7 +33,7 @@ jobs:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
     services:
       postgres:
-        image: ${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test

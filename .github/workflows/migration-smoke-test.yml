@@ -47,7 +47,7 @@ jobs:
       postgres:
         # 033-rag-vector-retrieval: pgvector-bearing image so `CREATE EXTENSION vector` works in CI.
         # #4487: PG17 like prod (the pg16 floor lane is test.yml's shard 1).
-        image: ${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_smoke
@@ -146,7 +146,7 @@ jobs:
       SERVE_ROLE: hadron_app
     services:
       postgres:
-        image: ${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:

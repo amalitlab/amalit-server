@@ -347,6 +347,26 @@ describe('check-workflow-triggers: the private-repository runner choice (hadron-
     expect(resolve({}, f)).toBe('ubuntu-latest');
     expect(resolve({ repository: { private: true } }, f)).toBe('team2-private');
   });
+
+  // BLIND P2 on #8727: every event this repository's workflows take, in the shape its payload has. Each carries this
+  // (public) repository as `repository`, or, for `schedule`, no repository at all; neither takes the private branch.
+  it('every event shape a public repository sends resolves to the hosted label', () => {
+    const resolve = (event: Record<string, unknown>) => {
+      const repo = event.repository as { private?: unknown } | undefined;
+      const left = repo?.private ? 'team2-private' : repo?.private; // GitHub's `a && b`
+      return left ? left : 'ubuntu-latest'; // `|| c`
+    };
+    const repository = { full_name: 'amalitlab/amalit-server', private: false, visibility: 'public' };
+    const events: Record<string, Record<string, unknown>> = {
+      pull_request: { action: 'synchronize', repository, pull_request: { head: { repo: { private: false } } } },
+      'pull_request (fork)': { action: 'opened', repository, pull_request: { head: { repo: { full_name: 'someone/amalit-server', private: false } } } },
+      push: { ref: 'refs/heads/main', repository },
+      merge_group: { action: 'checks_requested', merge_group: { head_sha: 'x' }, repository },
+      workflow_dispatch: { ref: 'refs/heads/main', inputs: {}, repository },
+      schedule: { schedule: '0 3 * * *' },
+    };
+    for (const [name, payload] of Object.entries(events)) expect(resolve(payload), name).toBe('ubuntu-latest');
+  });
 });
 
 describe('check-workflow-triggers: the real tree', () => {

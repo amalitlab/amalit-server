@@ -37,7 +37,7 @@ jobs:
       AMALIT_TEST_MAX_WORKERS: '2'
     services:
       postgres:
-        image: ${{ github.event.repository.private && '' || 'pgvector/pgvector:pg17' }}
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: hadron_test

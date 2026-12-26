@@ -15,6 +15,8 @@
 set -euo pipefail
 
 db="${1:?usage: local-postgres.sh <database name>}"
+# It drops and recreates a database: only in CI (Actions sets CI=true), never on a developer's machine.
+[ "${CI:-}" = true ] || { echo '::error::local-postgres.sh runs only in CI (CI=true): it drops and recreates the database'; exit 1; }
 # The name reaches dropdb/createdb as one argument (they quote it); refuse anything that is not a plain identifier
 # anyway, so a typo fails here and not as a half-made database.
 [[ "$db" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo "::error::unexpected database name: $db"; exit 1; }
@@ -28,7 +30,7 @@ q() { psql -d postgres -v ON_ERROR_STOP=1 -X -tAc "$1"; }
 q 'SELECT 1' >/dev/null || { echo '::error::cannot sign in to the runner Postgres as postgres/postgres'; exit 1; }
 [ "$(q "SELECT count(*) FROM pg_available_extensions WHERE name = 'vector'")" = 1 ] \
   || { echo '::error::the pgvector extension is not installed in the runner Postgres'; exit 1; }
-# Production and the PG17 lanes run 17. The test.yml PG16 floor lane runs here on 17 too; the step says so.
+# Production and the PG17 lanes run 17. The test.yml PG16 floor lane runs no tests on a private copy (its own step says so).
 major=$(q 'SHOW server_version_num' | cut -c1-2)
 [ "$major" = 17 ] || { echo "::error::expected Postgres 17 on the runner, found $major"; exit 1; }
 
