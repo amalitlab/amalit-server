@@ -397,11 +397,11 @@ describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
     fault.mcpWatch = holdingMemoryId;
   });
 
-  it('the surfaces differ on this memory, and each answers for its own read', async () => {
+  it('the surfaces agree on this memory: an App-bound holding is not read by its creator on either', async () => {
     const read = await post(apiKey, 'query($ref: ID!) { node(ref: $ref) { id } }', { ref: HOLDING_URN });
-    expect(read.data).toEqual({ node: { id: holdingTaskId } });
+    expect(read.data).toEqual({ node: null });
     const cli = await viaCliWire();
-    expect(cli.errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHORING_ATTESTATION_MISSING', taskAccess: 'READABLE', task: HOLDING_URN }));
+    expect(cli.errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', taskAccess: 'UNAVAILABLE', task: null }));
 
     expect((await call('amalit_get_node', { urn: HOLDING_URN })).content[0]!.text).toContain('Memory not found');
     const mcp = await viaMcp();
@@ -418,12 +418,11 @@ describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
     // failed it once). 30 s declares what it costs; the suite-wide default is left alone on purpose.
   }, 30_000);
 
-  it('an exact claim is admitted on GraphQL and refused on MCP: the disclosed admission difference', async () => {
+  it('an exact claim is refused on GraphQL and on MCP alike, and nothing is written', async () => {
     const mcp = await viaMcp(claim);
     expect(mcp.structuredContent?.error.code).toBe('AUTHOR_TASK_BROKEN');
+    expect((await viaCliWire(claim)).errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', taskAccess: 'UNAVAILABLE' }));
     expect(await db.node.count({ where: { memoryId, loc: 'a' } })).toBe(0);
-    expect((await viaCliWire(claim)).errors).toBeUndefined();
-    expect(await db.node.findFirstOrThrow({ where: { memoryId, loc: 'a' } })).toMatchObject({ authoredByTask: holdingTaskId });
   });
 
   it("is judged on the write's own transaction", async () => {
