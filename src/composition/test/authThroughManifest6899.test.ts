@@ -122,9 +122,9 @@ POST /signing/:id/complete x4
 POST /signing/:id/decline x4
 GET /grant-signing/ceremony.js x2
 GET /grant-signing/:id x2
-POST /grant-signing/:id/proof/challenge x2
-POST /grant-signing/:id/proof x4
-POST /grant-signing/:id/challenge x3
+POST /grant-signing/:id/proof/challenge x3
+POST /grant-signing/:id/proof x5
+POST /grant-signing/:id/challenge x4
 POST /grant-signing/:id/complete x4
 POST /grant-signing/:id/decline x4
 GET /grant-selection-signing/ceremony.js x2
