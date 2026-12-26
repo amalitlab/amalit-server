@@ -44,8 +44,10 @@ describe('#8837 the holder list says which sessions can hold this database\'s ho
     expect(by('here-8837')?.holds_horizon).toBe(true);
     expect(by('foreign-8837')?.holds_horizon).toBe(false);
     expect(by('snapshot-only-8837')?.holds_horizon).toBe(false);
-    const first = rows.findIndex((r) => r.holds_horizon === false);
-    const lastHolding = rows.map((r) => r.holds_horizon).lastIndexOf(true);
-    expect(lastHolding, 'the holders that can hold come before the ones that cannot').toBeLessThan(first === -1 ? Infinity : first);
+    // Blockers come first by design (#6697), whatever they hold: the order claim is about the rest. The list is the
+    // instance's, so another test's blocker can be in it.
+    const blockers = new Set(rows.flatMap((r) => r.blocked_by as number[]));
+    const rest = rows.filter((r) => !blockers.has(r.pid as number)).map((r) => r.holds_horizon);
+    expect(rest.lastIndexOf(true), 'the holders that can hold come before the ones that cannot').toBeLessThan(rest.indexOf(false) === -1 ? Infinity : rest.indexOf(false));
   });
 });

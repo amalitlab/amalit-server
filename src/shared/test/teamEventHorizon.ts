@@ -28,7 +28,9 @@ const POLL_MS = 50;
 /**
  * #5165: on a timeout, name the holders (test output only, never a product log line). Rows come from
  * pg_stat_activity for the whole instance: since #8569 only those of this database (or unknown) can hold the horizon,
- * and `datname` says which is which.
+ * and `datname` says which is which. #8837: `holds_horizon` says it per row (a transaction with an id in this database;
+ * a session of another database, or one with a snapshot and no id such as an autovacuum, cannot), and those come first,
+ * after the blockers (#6697). A holder nobody lists (a transaction that ended since, a prepared one) is not in this list.
  */
 async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   try {
@@ -43,12 +45,14 @@ async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Prom
              to_char(now() - a.xact_start, 'HH24:MI:SS.MS') AS xact_age,
              a.backend_start, a.xact_start, a.state_change,
              pg_blocking_pids(a.pid) AS blocked_by,
+             (a.backend_xid IS NOT NULL AND a.datname = current_database()) AS holds_horizon,
              left(regexp_replace(a.query, '\s+', ' ', 'g'), 200) AS query
         FROM pg_stat_activity a
        WHERE a.pid <> pg_backend_pid()
          AND ((a.xact_start IS NOT NULL AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL))
               OR a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w))
        ORDER BY (a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w)) DESC,
+                (a.backend_xid IS NOT NULL AND a.datname = current_database()) DESC,
                 a.xact_start ASC NULLS LAST LIMIT 10`;
     return rows.length ? JSON.stringify(rows) : 'none visible in pg_stat_activity';
   } catch (error) {
