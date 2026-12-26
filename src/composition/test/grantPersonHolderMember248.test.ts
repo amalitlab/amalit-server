@@ -16,7 +16,7 @@ import { runAsActor } from '../../shared/lib/requestActor.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
-import { openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../modules/platform/lib/signing/grantCeremony.js';
+import { UNSIGNABLE_REASON, openGrantProofCeremony, proveForGrantSigning, currentGrantSigningChallenge, completeGrantSigning } from '../../modules/platform/lib/signing/grantCeremony.js';
 import { openSecretRevealCeremony, revealForPasskeyPerson } from '../../modules/platform/lib/secrets/personReveal.js';
 import { createGrantSelectionInTransaction } from '../../modules/platform/lib/signing/grantSelectionRequests.js';
 import { openGrantSelectionProofCeremony, proveForGrantSelectionSigning, currentGrantSelectionSigningChallenge, completeGrantSelectionSigning } from '../../modules/platform/lib/signing/grantSelectionCeremony.js';
@@ -81,7 +81,8 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllEnvs());
 
 /** Mia signs the grant with her passkey; the read client it mints, or null. */
-async function signAsManager(grantId: string): Promise<string | null> {
+const signAsManager = (grantId: string) => signAs(mia, grantId);
+async function signAs(mia: Person, grantId: string): Promise<string | null> {
   const req = await M.requestGrantSignature({}, { grantRef: grantId }, ctx(mia.id));
   const n = hash(generateId());
   const open = await openGrantProofCeremony(db, { requestId: req.id, browserNonceHash: n });
@@ -210,7 +211,19 @@ describe('hadron-internal#248: a person holder of a secret.reveal grant takes pa
       const { proved } = await proveOne(grant.id);
       expect(proved.outcome).toBe('open');
       expect(proved.canSign).toBe(false);
+      expect(proved.view.unsignableReason).toBe(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP);
       await stillPending(grant.id);
+    }, 30_000);
+
+    it('one-grant page: when a worker session also asked for the grant, the reason is WORKER_ASKED, not HOLDER_NOT_IN_APP (#8848)', async () => {
+      const grant = await byManager(input('USER', max.id));
+      // As the worker door wrote it before #121: the guard trigger is off for this one update only.
+      await withGrantsTriggerOff('grants_guard', (tx) => tx.$executeRaw`
+        UPDATE grants SET requested_by_user_id = ${dan.id}, requested_by_worker_id = ${workerId}, requested_by_session_id = ${sessionId} WHERE id = ${grant.id}`);
+      await leaveOrg(max);
+      const { proved } = await proveOne(grant.id);
+      expect(proved.canSign).toBe(false);
+      expect(proved.view.unsignableReason).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
     }, 30_000);
 
     it('one-grant completion: refused with SIGNER_NOT_ELIGIBLE, even after a proof made while the holder took part', async () => {
@@ -228,7 +241,11 @@ describe('hadron-internal#248: a person holder of a secret.reveal grant takes pa
       await leaveOrg(max);
       const page = await proveSelection([gone.id, stays.id]);
       expect(page.proved.offered).toEqual([stays.id]);
-      expect(page.proved.view.items.find((i: { grantId: string }) => i.grantId === gone.id)?.status).toBe('UNREADABLE');
+      const goneItem = page.proved.view.items.find((i: { grantId: string }) => i.grantId === gone.id);
+      expect(goneItem?.status).toBe('UNREADABLE');
+      // #8848: the sentence word for word, and a blank summary (no text is written for a grant no one may sign).
+      expect(goneItem?.unsignableReason).toBe(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP);
+      expect(goneItem?.summary).toBeNull();
 
       // Completion judges again: a holder who stopped taking part after the proof offered the grant.
       const later = await byManager(input('USER', dan.id));
@@ -251,10 +268,52 @@ describe('hadron-internal#248: a person holder of a secret.reveal grant takes pa
     }, 30_000);
   });
 
+  it('read: a grant signed while the holder took part stops reading when they stop taking part (#8848; readClientReveal R5)', async () => {
+    const clientId = await signAsManager((await byManager(input('USER', max.id))).id);
+    expect(clientId).not.toBeNull();
+    expect(JSON.parse(((await readAs(max, clientId!)) as { value: string }).value)).toBe('CANARY');
+    await leaveOrg(max);
+    // The read judges participation again, so the answer is the uniform not-found of a wrong holder, and no value comes back.
+    expect(await refusal(readAs(max, clientId!))).toEqual({ code: 'SECRET_READ_CLIENT_NOT_FOUND', message: 'No such read client.' });
+  }, 30_000);
+
   it('unchanged: a grant signed while the holder took part stays signed and unrevoked after they leave', async () => {
     const grant = await byManager(input('USER', max.id));
     await signAsManager(grant.id);
     await leaveOrg(max);
     expect(await db.grant.findUnique({ where: { id: grant.id }, select: { activatedAt: true, revokedAt: true } })).toEqual({ activatedAt: expect.any(Date), revokedAt: null });
+  }, 30_000);
+});
+
+/**
+ * #8848 item 3: a user-owned App has no organization and no AppMember rows; its owner takes part through the owner arm of
+ * `isAppParticipant`, which the organization-App scenarios above never reach. Una owns the App; Ola is a stranger to it.
+ */
+describe('hadron-internal#248: a user-owned App (the owner arm of isAppParticipant)', () => {
+  let una: Person, ownAppId: string, ownSecretId: string;
+  const ownInput = (holderRef: string) => ({ ...input('USER', holderRef, 'secret.reveal', { secret: ownSecretId, 'auto-delete': 'keep' }), appRef: ownAppId });
+  const create = (holderRef: string) => M.createGrant({}, { input: ownInput(holderRef) }, ctx(una.id)) as Promise<{ id: string }>;
+
+  beforeEach(async () => {
+    const tag = generateId().slice(-8).toLowerCase();
+    const u = await db.user.create({ data: { handle: `una-${tag}` } });
+    const key = softPasskey();
+    await insertSoftPasskey(db, u.id, key, { rpId: RP });
+    una = { id: u.id, key, counter: 0 };
+    ownAppId = (await db.app.create({ data: { ownerUserId: una.id, name: 'own', urn: `una-${tag}.test:own` } as never })).id;
+    ownSecretId = (await M.createSecret({}, { ownerType: 'app', ownerRef: ownAppId, name: 'own-tok', kind: 'generic', value: 'OWNCANARY' }, ctx(una.id))).id;
+  });
+
+  it('create: the owner may hold the grant; a person who is not the owner is refused with no row written', async () => {
+    const before = await grantCount();
+    expect(await outcome(create(ola.id))).toBe('GRANT_HOLDER_NOT_ALLOWED');
+    expect(await grantCount()).toBe(before);
+    await pending((await create(una.id)).id);
+  });
+
+  it('signing and reading: the owner\'s grant is signed and read, and is never reported as outside the App', async () => {
+    const clientId = await signAs(una, (await create(una.id)).id);
+    expect(clientId).not.toBeNull();
+    expect(JSON.parse(((await readAs(una, clientId!)) as { value: string }).value)).toBe('OWNCANARY');
   }, 30_000);
 });

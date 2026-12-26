@@ -31,6 +31,30 @@ describe('unsignableReasonOf', () => {
   });
 });
 
+describe('a person holder who does not take part in the App (hadron-internal#248, #8848)', () => {
+  const asked = row({ requested_by_worker_id: 'w1', user_id: 'u1', action: 'secret.reveal' });
+  const byPerson = row({ user_id: 'u1', action: 'secret.reveal' });
+
+  it('says so, with or without a sentence (an unreadable grant of such a holder names the holder, not the text)', () => {
+    expect(unsignableReasonOf(byPerson, 'Reveal the secret.', true)).toBe(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP);
+    expect(unsignableReasonOf(byPerson, null, true)).toBe(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP);
+  });
+
+  it('WORKER_ASKED is given first when both hold', () => {
+    expect(unsignableReasonOf(asked, null, true)).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
+    expect(unsignableReasonOf(asked, 'Reveal the secret.', true)).toBe(UNSIGNABLE_REASON.WORKER_ASKED);
+  });
+
+  it('is not given when the holder takes part (the default)', () => {
+    expect(unsignableReasonOf(byPerson, 'Reveal the secret.')).toBeNull();
+    expect(unsignableReasonOf(byPerson, 'Reveal the secret.', false)).toBeNull();
+  });
+
+  it('names revokeGrant, like the other grants that stay pending', () => {
+    expect(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP).toContain('revokeGrant');
+  });
+});
+
 describe('the sentences', () => {
   it('every one is a single line, and only the two grants that stay pending name revokeGrant', () => {
     for (const x of [...Object.values(UNSIGNABLE_REASON), ...Object.values(ENDED_REASON)]) expect(x).toMatch(/^[^\n]+\.$/);
@@ -55,6 +79,7 @@ describe('the sentences', () => {
 
 describe('the wording is pinned, word for word (a change of sentence is a change of this file)', () => {
   it('WORKER_ASKED', () => { expect(UNSIGNABLE_REASON.WORKER_ASKED).toBe('A worker session asked for this grant for a person, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.'); });
+  it('HOLDER_NOT_IN_APP', () => { expect(UNSIGNABLE_REASON.HOLDER_NOT_IN_APP).toBe('The person this grant is held by does not take part in the App, and such a grant is never signed; someone who manages the App can clear it with revokeGrant.'); });
   it('UNREADABLE', () => { expect(UNSIGNABLE_REASON.UNREADABLE).toBe('You cannot sign this grant: you cannot read everything it refers to, or its text cannot be written from its values; someone who can may sign it, or someone who manages the App can clear it with revokeGrant.'); });
   it('COMPLETED', () => { expect(ENDED_REASON.COMPLETED).toBe('This grant was already signed through this request, so there is nothing more to sign.'); });
   it('DECLINED', () => { expect(ENDED_REASON.DECLINED).toBe('This request was declined, so it can no longer be signed; if the grant is still pending, a new signature request can be asked.'); });
