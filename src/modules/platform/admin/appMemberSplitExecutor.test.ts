@@ -55,6 +55,42 @@ describe('offline App/member split executor',()=>{
    expect(row.urn.startsWith(`${org.urn}:`)).toBe(true);
   }
  });
+ it('with two Agents of different organizations on one user-owned App, both writers own a holding under the provisioning Agent\'s organization',async()=>{
+  const appOwner=await db.user.create({data:{handle:`ao-${generateId()}`}});
+  const first=await db.agent.findUniqueOrThrow({where:{id:(await db.memory.findUniqueOrThrow({where:{id:source}})).userMemoryOfAgentId!}});
+  const org2=await db.organization.create({data:{name:'Split two',urn:`s2-${generateId()}.example`}});
+  const second=await db.agent.create({data:{name:'Agent two',urn:`${org2.urn}:agent`,organizationId:org2.id,createdBy:owner,visibility:'PUBLIC'}});
+  await db.agent.update({where:{id:first.id},data:{visibility:'PUBLIC'}});
+  await db.app.updateMany({where:{id:{in:[a,b]}},data:{organizationId:null,ownerUserId:appOwner.id}});
+  for(const ag of [first,second]){
+   await db.agentSubscription.create({data:{userId:appOwner.id,agentId:ag.id,activatedAt:new Date()}});
+   for(const appId of [a,b])await db.appAgent.upsert({where:{appId_agentId:{appId,agentId:ag.id}},create:{appId,agentId:ag.id},update:{}});
+  }
+  // The legacy source names the Agent that sorts LAST by id, so an executor that took the first installed Agent would pick the other one.
+  const [early,late]=[first,second].sort((x,y)=>x.id<y.id?-1:1);
+  await db.memory.update({where:{id:source},data:{userMemoryOfAgentId:late.id}});
+  const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  expect(preview.manifest.blockers).toEqual([]);
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash});
+  const split=await db.memory.findFirstOrThrow({where:{appId:b,userId:owner,appMemberHolding:true}});
+  const m1=await db.user.create({data:{handle:`m1-${generateId()}`}});
+  const m2=await db.user.create({data:{handle:`m2-${generateId()}`}});
+  const viaLate=await db.$transaction(tx=>findOrCreateAppMemberHolding(tx,{appId:b,userId:m1.id,agentId:late.id}));
+  const viaEarly=await db.$transaction(tx=>findOrCreateAppMemberHolding(tx,{appId:b,userId:m2.id,agentId:early.id}));
+  const orgOf=(row:{organizationId:string|null;ownerUserId:string|null})=>({organizationId:row.organizationId,ownerUserId:row.ownerUserId});
+  // The executor and the runtime agree for the same Agent; the other Agent's organization is a different tenant, never the App owner's.
+  expect(orgOf(split)).toEqual({organizationId:late.organizationId,ownerUserId:null});
+  expect(orgOf(viaLate)).toEqual(orgOf(split));
+  expect(orgOf(viaEarly)).toEqual({organizationId:early.organizationId,ownerUserId:null});
+  expect(viaEarly.organizationId).not.toBe(viaLate.organizationId);
+ });
+ it('refuses a malformed expected proof hash as stale before it reads the database',async()=>{
+  // The check is the first line of applyMemberSplitGroup: a database that was touched would fail differently.
+  for(const bad of ['','xyz','A'.repeat(64),'0'.repeat(63),'0'.repeat(65),` ${'0'.repeat(63)}`])
+   await expect(applyMemberSplitGroup({} as never,{ownerUserId:owner,proofs,expectedProofHash:bad}),JSON.stringify(bad)).rejects.toThrow('STALE_SPLIT_PROOF');
+  // Control: a well-formed hash passes the check and goes on to need the database.
+  await expect(applyMemberSplitGroup({} as never,{ownerUserId:owner,proofs,expectedProofHash:'0'.repeat(64)})).rejects.not.toThrow('STALE_SPLIT_PROOF');
+ });
  it('defaults to dry preview and rejects a changed or missing proof before mutation',async()=>{
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
   expect(p.manifest.blockers).toEqual([]);

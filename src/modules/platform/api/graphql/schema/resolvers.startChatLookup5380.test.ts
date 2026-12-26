@@ -12,11 +12,20 @@
  *     the knowledge-home controls now pin that no such home is provisioned, and that one left from before is never reused.
  */
 import { generateId } from '../../../../../shared/lib/id.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
+import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
+
+// Passes every call through; only counts them, so a test can tell WHICH place refused a start (the resolver's own check or the
+// provisioning step).
+vi.mock('../../../lib/appMemberHolding.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/appMemberHolding.js')>();
+  return { ...real, findOrCreateAppMemberHolding: vi.fn(real.findOrCreateAppMemberHolding) };
+});
 
 const M = resolvers.Mutation as any;
 let orgId: string, orgUrn: string, appId: string, agentId: string, systemId: string;
@@ -24,6 +33,7 @@ let ann: string, bob: string, adminId: string;
 const as = (userId: string): Context => ({ db, userId, roles: ['READER'] } as Context);
 
 beforeEach(async () => {
+  vi.mocked(findOrCreateAppMemberHolding).mockClear();
   await cleanDb(db);
   const org = await db.organization.create({ data: { name: 'Lookup', urn: 'chat5380.test' } });
   orgId = org.id; orgUrn = org.urn;
@@ -185,5 +195,66 @@ describe('#5380 the order within one class is deterministic (LOCAL P3-1 on #5382
     await personalRow('newer', new Date('2026-06-01T00:00:00Z'), false);
     await personalRow('older', new Date('2026-01-01T00:00:00Z'), false);
     for (let i = 0; i < 2; i++) await expect(start(ann)).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+  });
+});
+
+describe('where the legacy-home refusal is made, and which holding a start finds (internal#5 follow-ups)', () => {
+  it('a legacy home is refused by startChat itself, before the provisioning step runs (the resolver-side check is not redundant)', async () => {
+    await appMemory('personal');
+    await expect(start(ann)).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+    expect(vi.mocked(findOrCreateAppMemberHolding)).not.toHaveBeenCalled();
+  });
+
+  it('control: a start with no legacy home does reach the provisioning step, once', async () => {
+    const started = await start(ann);
+    expect(await homeOf(started.chatId)).toBeTruthy();
+    expect(vi.mocked(findOrCreateAppMemberHolding)).toHaveBeenCalledTimes(1);
+  });
+
+  it('two members of one App each land in their own holding: the lookup is by the caller, not by the App alone', async () => {
+    const annHolding = await holdingRow(ann);
+    const bobHolding = await holdingRow(bob);
+    expect(await startAndSend(bob)).toBe(bobHolding);
+    expect(await startAndSend(ann)).toBe(annHolding);
+    expect(vi.mocked(findOrCreateAppMemberHolding)).not.toHaveBeenCalled();
+  });
+
+  it('a member with no holding of their own gets a new one, never another member\'s', async () => {
+    const annHolding = await holdingRow(ann);
+    const home = await startAndSend(bob);
+    expect(home).not.toBe(annHolding);
+    const row = await db.memory.findUniqueOrThrow({ where: { id: home }, select: { userId: true, appId: true, appMemberHolding: true } });
+    expect(row).toEqual({ userId: bob, appId, appMemberHolding: true });
+  });
+});
+
+describe('canonicalChatAgent when the chat has no recorded Agent (internal#5 follow-ups)', () => {
+  const startedChat = async () => {
+    const started = await start(ann);
+    await M.sendChatMessage({}, { chatId: started.chatId, userMessage: 'hello' }, as(ann));
+    const node = await chatNodeByLocOrThrow(db, started.chatId);
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: node.memoryId as string }, select: { appId: true, appMemberHolding: true } });
+    expect(memory.appMemberHolding).toBe(true);
+    return { rootId: node.id as string, memory, data: node.data as Record<string, unknown> };
+  };
+
+  it('the chat records its Agent at the start, and a licensed one is answered', async () => {
+    const { rootId, memory, data } = await startedChat();
+    expect((await db.chatRootCounter.findUniqueOrThrow({ where: { chatRootNodeId: rootId } })).agentId).toBe(agentId);
+    expect((await canonicalChatAgent(db, memory, data, rootId))!.id).toBe(agentId);
+  });
+
+  it('counter row removed, Agent still licensed: the pointer is accepted only because the licence holds', async () => {
+    const { rootId, memory, data } = await startedChat();
+    await db.chatRootCounter.delete({ where: { chatRootNodeId: rootId } });
+    expect((await canonicalChatAgent(db, memory, data, rootId))!.id).toBe(agentId);
+  });
+
+  it('counter row removed AND the install gone: refused (the unrecorded pointer cannot be trusted), where a recorded Agent would answer null', async () => {
+    const { rootId, memory, data } = await startedChat();
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+    expect(await canonicalChatAgent(db, memory, data, rootId)).toBeNull();
+    await db.chatRootCounter.delete({ where: { chatRootNodeId: rootId } });
+    await expect(canonicalChatAgent(db, memory, data, rootId)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
 });
