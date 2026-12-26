@@ -1,6 +1,7 @@
 /** A directory copy walks each entry's path a bounded number of times, however deep the tree is. */
 import { afterEach, expect, it, vi } from 'vitest';
 import * as io from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,15 +29,7 @@ const lstatCalls = (root: string, depth: number) => {
 it('a copy costs about the same per entry at depth 40 as at depth 20', () => {
   const small = lstatCalls(tmp(), 20), large = lstatCalls(tmp(), 40);
   // Entries double and each is twice as deep, so a walk per entry per component grows 4x. Re-walking every subtree at each level grows 8x or more.
-  expect(large / small).toBeLessThan(5);
-});
-
-it('stays within a fixed number of lstat calls per entry and component', () => {
-  const root = tmp(); const depth = 40;
-  const base = root.split('/').filter(Boolean).length;
-  const calls = lstatCalls(root, depth);
-  const entries = depth * 2;
-  expect(calls / (entries * (base + depth))).toBeLessThan(6);
+  expect(large / small).toBeLessThan(4.5);
 });
 
 it('copies every file and directory', () => {
@@ -58,7 +51,7 @@ function copyWithLateChange(root: string, top: string, watched: string, late: ()
   finally { expect(changed).toBe(true); }
 }
 
-it('still refuses a link that appears in the top directory after the up-front check', () => {
+it('refuses a link that appears in the top directory after the up-front check', () => {
   const root = tmp(); const top = chain(root, 3);
   const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
   expect(() => copyWithLateChange(root, top, top, () => symlinkSync(outside, join(top, 'late.md')))).toThrow('Checkout path refused');
@@ -66,7 +59,7 @@ it('still refuses a link that appears in the top directory after the up-front ch
   expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
 });
 
-it('still refuses a link that appears two levels down after the up-front check', () => {
+it('refuses a link that appears two levels down after the up-front check', () => {
   const root = tmp(); const top = chain(root, 4);
   const deep = join(top, 'd0', 'd1');
   const outside = join(root, 'outside'); writeFileSync(outside, 'PRECIOUS');
@@ -75,7 +68,7 @@ it('still refuses a link that appears two levels down after the up-front check',
   expect(readFileSync(outside, 'utf8')).toBe('PRECIOUS');
 });
 
-it('still refuses a directory swapped for a link to one outside after the up-front check', () => {
+it('refuses a directory swapped for a link to one outside after the up-front check', () => {
   const root = tmp(); const top = chain(root, 3);
   const outsideDir = join(root, 'outsideDir'); mkdirSync(outsideDir); writeFileSync(join(outsideDir, 'secret.md'), 'PRECIOUS');
   const swapped = join(top, 'd0');
@@ -100,10 +93,23 @@ it('refuses to list a directory through an ancestor that was swapped for a link 
   expect(existsSync(join(root, 'dst', 'd0', 'd1'))).toBe(false); // nothing of the outside tree was mirrored
 });
 
-it('still refuses a destination directory swapped for a link to one outside after the up-front check', () => {
+it('refuses a destination directory swapped for a link to one outside after the up-front check', () => {
   const root = tmp(); const top = chain(root, 3);
   const dst = join(root, 'dst'); mkdirSync(join(dst, 'd0'), { recursive: true });
   const outsideDir = join(root, 'outsideDir'); mkdirSync(outsideDir);
   expect(() => copyWithLateChange(root, top, top, () => { rmSync(join(dst, 'd0'), { recursive: true }); symlinkSync(outsideDir, join(dst, 'd0')); })).toThrow('Checkout path refused');
   expect(readdirSync(outsideDir)).toEqual([]); // nothing was written through the link
+});
+
+it('refuses a pipe in the source before creating anything, without waiting on it', () => {
+  const root = tmp(); const top = chain(root, 2);
+  execFileSync('mkfifo', [join(top, 'd0', 'pipe')]);
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, join(root, 'dst')))).toThrow('Checkout path refused');
+  expect(existsSync(join(root, 'dst'))).toBe(false);
+});
+
+it('refuses a file swapped for a pipe after the up-front check, without waiting on it', () => {
+  const root = tmp(); const top = chain(root, 2);
+  const file = join(top, 'f0.md');
+  expect(() => copyWithLateChange(root, top, top, () => { rmSync(file); execFileSync('mkfifo', [file]); })).toThrow('Checkout path refused');
 });

@@ -556,7 +556,7 @@ it('a sync that fails on a checkout filesystem error reports it once, as checkou
  const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"EACCES"')||String(call[0]).includes('Failed to sync'));
  expect(reports).toHaveLength(1);
  expect(reports[0][1]).toMatchObject({phase:'tree',class:'TREE_WRITE',providerCode:'EACCES'});
- expect(reports[0][0]).toContain('Failed to sync memory "'+(await memory()).name+'"'); // the line names the memory it concerns
+ expect(reports[0][0]).toBe('Failed to sync memory '+memoryId+': checkout IO failed'); // the line names the memory by id, never by its user-chosen name
 });
 
 it('a socket failure raised inside a sync logs bounded fields as a sync failure, never the socket path', async () => {
@@ -569,6 +569,7 @@ it('a socket failure raised inside a sync logs bounded fields as a sync failure,
  const reports=diagnostics.mock.calls.filter(call=>JSON.stringify(call).includes('"providerCode":"ENOENT"'));
  expect(reports).toHaveLength(1);
  expect(reports[0][1]).toMatchObject({phase:'sync',class:'SYNC_FAILED',providerCode:'ENOENT'}); // the whole sync, not a tree write
+ expect(reports[0][0]).toBe('Failed to sync memory '+memoryId+': operation failed');
 });
 
 it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{

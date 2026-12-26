@@ -39,14 +39,18 @@ export function checkoutFailureText(error: unknown, otherwise: string): string {
  * The one diagnostic of a failure whose text `checkoutFailureText` replaces (a native errno). A checkout filesystem
  * failure is labelled as checkout I/O; a native errno of another origin keeps the caller's phase and class. Returns
  * whether it reported, so a caller that logs its own line for every other failure logs exactly one line per failure.
- * Bounded fields only: no path, no message.
+ * The metadata is bounded fields only: no path, no message. A label is the caller's fixed text (a memory id at most).
  */
-export function reportCheckoutFailure(error: unknown, where: { phase: MirrorFailurePhase; failureClass: MirrorFailureClass }, label = '[gitCheckout] Checkout IO failed'): boolean {
+export function reportCheckoutFailure(
+  error: unknown,
+  where: { phase: MirrorFailurePhase; failureClass: MirrorFailureClass },
+  labels = { filesystem: '[gitCheckout] Checkout IO failed', other: '[gitCheckout] Operation failed' },
+): boolean {
   if (isCheckoutFilesystemFailure(error)) {
-    console.error(label, mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
+    console.error(labels.filesystem, mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
     return true;
   }
   if (!isNativeErrno(error)) return false;
-  console.error('[gitCheckout] Operation failed', mirrorFailureMetadata(error, where.phase, where.failureClass));
+  console.error(labels.other, mirrorFailureMetadata(error, where.phase, where.failureClass));
   return true;
 }

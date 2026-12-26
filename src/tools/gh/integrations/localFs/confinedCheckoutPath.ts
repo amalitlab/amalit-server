@@ -1,7 +1,7 @@
 /** Checkout IO boundary. Parent safety relies on the per-memory checkout lock;
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
-  constants, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
+  constants, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
   writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -173,11 +173,15 @@ export function writeCheckoutFile(root: string, path: string, content: string): 
 }
 
 /** Validate the complete tree before removing anything; never follow a child link. */
-export function preflightCheckoutTree(root: string, path: string): void {
+export function preflightCheckoutTree(root: string, path: string, only: { regularFiles?: boolean } = {}): void {
   confinedCheckoutPath(root, path);
   if (!checkoutPathExists(root, path)) return;
-  if (lstatSync(path).isDirectory()) {
-    for (const name of readdirSync(path)) preflightCheckoutTree(root, join(path, name));
+  const stat = lstatSync(path);
+  if (stat.isDirectory()) {
+    for (const name of readdirSync(path)) preflightCheckoutTree(root, join(path, name), only);
+  } else if (only.regularFiles && !stat.isFile()) {
+    // A pipe, socket or device is not content to copy: opening one can block while the checkout lock is held.
+    throw new UnsafeCheckoutPathError();
   }
 }
 
@@ -206,7 +210,7 @@ export function copyCheckoutPath(root: string, source: string, destination: stri
   }
   // Both trees are validated once, whole, before anything is created. The entries below then keep the checks that
   // guard their own use (each path, just before it is opened, listed or created) and do not re-walk their subtree.
-  preflightCheckoutTree(root, source);
+  preflightCheckoutTree(root, source, { regularFiles: true });
   preflightCheckoutTree(root, destination);
   copyValidatedEntry(root, source, destination);
 }
@@ -220,8 +224,11 @@ function copyValidatedEntry(root: string, source: string, destination: string): 
     for (const name of readdirSync(source)) copyValidatedEntry(root, join(source, name), join(destination, name));
     return;
   }
-  const input = openNoFollow(confinedCheckoutPath(root, source), constants.O_RDONLY);
+  if (!stat.isFile()) throw new UnsafeCheckoutPathError();
+  // Non-blocking, and the descriptor itself is checked: an entry swapped for a pipe after the up-front check is refused, not waited on.
+  const input = openNoFollow(confinedCheckoutPath(root, source), constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    if (!fstatSync(input).isFile()) throw new UnsafeCheckoutPathError();
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
     const output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);

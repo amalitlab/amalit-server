@@ -7,7 +7,8 @@ import { join, relative } from 'node:path';
 import * as confined from '../localFs/confinedCheckoutPath.js';
 import { preserveUnmanagedFrontmatter, readNodeFileId } from './nodeFrontmatter.js';
 import { checkoutFailureText, isCheckoutFilesystemFailure, reportCheckoutFailure } from './checkoutFailureText.js';
-import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
+import { writeNodeFile, removeNodeFile, restoreLegacyRootFile, type NodeForGit } from './writeNodeToGit.js';
+import { rootReadmeBelongsToRepository } from './rootPages.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 import * as mirrorLock from './mirrorCheckoutLock.js';
 import { pushMemoryToGit } from './pushMemoryToGit.js';
@@ -93,6 +94,32 @@ describe('an unmanaged metadata file that cannot be read', () => {
   });
 });
 
+describe('a caller of the node id reader sees its read error and changes nothing', () => {
+  const eacces = () => Object.assign(new Error('EACCES open /private/path'), { code: 'EACCES', syscall: 'open' });
+  const node = (loc: string): NodeForGit => ({ id: 'a'.repeat(32), loc, name: 'a', content: 'new', tags: [], role: null, isRunnable: null, isPlaceholder: false, authorshipKind: null, authoredByTask: null, authoredByRevision: null, outgoingEdges: [] });
+  const owned = (root: string, name = 'a.md') => { const file = join(root, name); writeFileSync(file, `---\nid: ${'a'.repeat(32)}\n---\nbody`); return file; };
+
+  it('removeNodeFile raises it and leaves the file in place', () => {
+    const root = tmp(); const file = owned(root);
+    vi.spyOn(confined, 'readCheckoutFile').mockImplementation(() => { throw eacces(); });
+    expect(() => removeNodeFile(root, 'a', 'a'.repeat(32))).toThrow(/EACCES/);
+    expect(readFileSync(file, 'utf8')).toContain('body');
+  });
+  it('restoreLegacyRootFile raises it and writes nothing', () => {
+    const root = tmp(); const file = owned(root, 'a.md');
+    vi.spyOn(confined, 'readCheckoutFile').mockImplementation(() => { throw eacces(); });
+    expect(() => restoreLegacyRootFile(root, node('a'), 'b'.repeat(32), undefined)).toThrow(/EACCES/);
+    expect(readFileSync(file, 'utf8')).toContain('body');
+  });
+  it('rootReadmeBelongsToRepository rejects with it before it asks the database anything', async () => {
+    const root = tmp(); owned(root, 'README.md');
+    vi.spyOn(confined, 'readCheckoutFile').mockImplementation(() => { throw eacces(); });
+    const db = { node: { findFirst: vi.fn() } };
+    await expect(rootReadmeBelongsToRepository(db as never, root, 'm', { urn: 'o:m', name: 'm', description: null, tags: [], source: 'https://github.com/o/r.git' } as never, { id: 'n', ownerRepo: null })).rejects.toThrow(/EACCES/);
+    expect(db.node.findFirst).not.toHaveBeenCalled();
+  });
+});
+
 describe('the unsafe-path test is one function', () => {
   it('accepts UNSAFE_PATH and ELOOP only', () => {
     const accepts = (confined as unknown as { isUnsafeCheckoutPathError?: (e: unknown) => boolean }).isUnsafeCheckoutPathError;
@@ -118,7 +145,7 @@ describe('the unsafe-path test is one function', () => {
     // ...and the helper is the refusal test where the graph loader handles the refusal.
     expect(readFileSync(join(src, 'tools/gh/integrations/localFs/loadGraphFromFs.ts'), 'utf8')).toContain('isUnsafeCheckoutPathError');
   });
-  it('reads the code as the inline checks did, an inherited one included', () => {
+  it('reads the code from the error itself, an inherited one included', () => {
     expect((confined as unknown as { isUnsafeCheckoutPathError: (e: unknown) => boolean }).isUnsafeCheckoutPathError(Object.create({ code: 'ELOOP' }))).toBe(true);
   });
 });
