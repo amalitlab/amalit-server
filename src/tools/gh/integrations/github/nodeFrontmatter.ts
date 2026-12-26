@@ -108,7 +108,7 @@ export function orphanedLegacyPaths(
  * NOT treated as a match: an id-less file was written by a human or another
  * tool, and is not the mirror's to delete either.
  */
-export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
+export function readNodeFileId(mdPath: string, checkoutRoot: string): string | null {
   if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
   try {
     const existing = readCheckoutFile(checkoutRoot, mdPath);
@@ -135,7 +135,7 @@ export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): 
 export function preserveUnmanagedFrontmatter(
   frontmatter: Record<string, unknown>,
   mdPath: string,
-  checkoutRoot = dirname(mdPath),
+  checkoutRoot: string,
 ): void {
   if (!checkoutPathExists(checkoutRoot, mdPath)) return;
   try {

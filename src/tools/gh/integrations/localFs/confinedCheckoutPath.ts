@@ -72,9 +72,17 @@ export class UnsafeCheckoutPathError extends Error {
 }
 const absent = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
 class MissingCheckoutParentError extends Error {}
+/** The final-open race is closed only by O_NOFOLLOW. A platform that does not define it cannot give that guarantee, so every
+ * entry that opens a file refuses first, before it creates or truncates anything, with the same typed refusal as a link. */
+function requireNoFollow(): number {
+  const flag = constants.O_NOFOLLOW;
+  if (typeof flag !== 'number' || flag === 0) throw new UnsafeCheckoutPathError();
+  return flag;
+}
 function openNoFollow(path: string, flags: number, mode?: number): number {
+  const noFollow = requireNoFollow();
   try {
-    return openSync(path, flags | constants.O_NOFOLLOW, mode);
+    return openSync(path, flags | noFollow, mode);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ELOOP') throw new UnsafeCheckoutPathError();
     throw err;
@@ -151,6 +159,7 @@ export function removeCheckoutFile(root: string, path: string): void {
 }
 
 export function readCheckoutFile(root: string, path: string): string {
+  requireNoFollow();
   const target = confinedCheckoutPath(root, path);
   const fd = openNoFollow(target, constants.O_RDONLY);
   try {
@@ -161,6 +170,7 @@ export function readCheckoutFile(root: string, path: string): string {
 }
 
 export function writeCheckoutFile(root: string, path: string, content: string): void {
+  requireNoFollow();
   confinedCheckoutPath(root, path);
   ensureCheckoutDirectory(root, dirname(path));
   const fd = openNoFollow(confinedCheckoutPath(root, path), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
@@ -196,6 +206,7 @@ export function removeCheckoutPath(root: string, path: string): void {
 
 /** Binary-safe checkpoint/restore through the same final-open boundary. */
 export function copyCheckoutPath(root: string, source: string, destination: string): void {
+  requireNoFollow();
   // Match cpSync's identity/descendant refusal before opening or allocating:
   // a checkpoint must never truncate its input or recursively copy itself.
   const sourcePath = resolve(source), destinationPath = resolve(destination);
