@@ -61,6 +61,7 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { name: 'Team', urn: appUrn, organizationId: orgId } })).id;
   otherAppId = (await db.app.create({ data: { name: 'Other', urn: `${org.urn}:other`, organizationId: orgId } })).id;
   personalAppId = (await db.app.create({ data: { name: 'Mine', urn: `mine-${generateId()}:mine`, ownerUserId: personalOwner.id } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: owner.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
   await db.appMember.create({ data: { appId, userId: owner.id, role: 'owner' } });
   await db.appMember.create({ data: { appId, userId: member.id, role: 'member' } });
   agentId = (await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: orgId } })).id;
@@ -333,7 +334,7 @@ describe('#3125 S1 read gate (PR #3131 security P2-1): App.properties reads like
     expect(await read(ctx(manager.id), personalAppId)).toEqual({ properties: null, revision: null });
   });
 
-  it('setAppProperties returns an App its writer can read back, even an App owner-member outside the org', async () => {
+  it('setAppProperties returns an App its writer can read back, even an App owner-member who is no org admin', async () => {
     const res = await apollo.executeOperation({
       query: 'mutation($a: String!, $p: JSON) { setAppProperties(appRef: $a, properties: $p) { properties propertiesRevision } }',
       variables: { a: appId, p: { notes: 'owner-wrote' } },

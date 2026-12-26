@@ -87,6 +87,7 @@ beforeEach(async () => {
   const beta = await db.organization.create({ data: { id: generateId(), name: 'Beta', urn: `beta-${tag}.example` } });
   guest = await db.app.create({ data: { id: generateId(), organizationId: beta.id, name: 'G', urn: `${beta.urn}:g` } as never });
   for (const a of [agentR, agentN]) for (const p of [app, guest]) await db.appAgent.create({ data: { appId: p.id, agentId: a.id } as never });
+  await setRole(ana, 'CONTRIBUTOR'); // hadron-internal#125: an owner of an org App is a live member of it
   await db.appMember.create({ data: { appId: app.id, userId: ana.id, role: 'owner' } });
   keyId = (await db.appKey.create({ data: { appId: guest.id, keyHash: generateId(), keyPreview: 'k' } })).id;
   await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, (await person('host')).id);

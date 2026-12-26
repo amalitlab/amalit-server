@@ -47,6 +47,8 @@ beforeEach(async () => {
   app = await db.app.create({ data: { organizationId: org.id, name: 'Protocol', urn: `${org.urn}:app` } });
   foreign = await db.app.create({ data: { organizationId: org.id, name: 'Foreign', urn: `${org.urn}:foreign` } });
   for (const u of [owner, author, reviewer, other]) await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'owner' } });
   build = await M.createAgentTask!({}, { input: { appRef: app.id, title: 'Build', source: 'synthetic', assignee: { user: author.id }, references: [{ kind: 'PULL_REQUEST', target: 'https://github.com/example/project/pull/1' }] } }, ctx(owner.id));
 });

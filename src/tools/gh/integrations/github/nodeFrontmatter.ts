@@ -106,12 +106,13 @@ export function orphanedLegacyPaths(
  * that exact path. Removing it blind would erase a live node from the repo and
  * let the next repo-wins sync act on the absence. A null answer is deliberately
  * NOT treated as a match: an id-less file was written by a human or another
- * tool, and is not the mirror's to delete either.
+ * tool, and is not the mirror's to delete either. A file that cannot be read is an I/O error and is raised: the caller
+ * acts on the answer only for a file it could read.
  */
 export function readNodeFileId(mdPath: string, checkoutRoot: string): string | null {
-  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
+  const existing = readMetadataFile(mdPath, checkoutRoot);
+  if (existing === null) return null;
   try {
-    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return null;
@@ -120,11 +121,25 @@ export function readNodeFileId(mdPath: string, checkoutRoot: string): string | n
       const id = (meta as Record<string, unknown>).id;
       return typeof id === 'string' ? id : null;
     }
-  } catch (err) {
-    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
+  } catch {
     // Malformed frontmatter — we cannot claim the file, so we don't.
   }
   return null;
+}
+
+/**
+ * The text of a metadata file in the checkout, or null when there is none. A read that fails is an I/O error and is
+ * raised, whatever its code (a refused path included): only the content, once read, may be malformed. A file that is
+ * gone by the read is absent, as when it was never there.
+ */
+function readMetadataFile(mdPath: string, checkoutRoot: string): string | null {
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
+  try {
+    return readCheckoutFile(checkoutRoot, mdPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 /**
@@ -137,9 +152,9 @@ export function preserveUnmanagedFrontmatter(
   mdPath: string,
   checkoutRoot: string,
 ): void {
-  if (!checkoutPathExists(checkoutRoot, mdPath)) return;
+  const existing = readMetadataFile(mdPath, checkoutRoot);
+  if (existing === null) return;
   try {
-    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return;
@@ -154,8 +169,7 @@ export function preserveUnmanagedFrontmatter(
         }
       }
     }
-  } catch (err) {
-    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
+  } catch {
     // Malformed existing frontmatter — nothing to preserve.
   }
 }

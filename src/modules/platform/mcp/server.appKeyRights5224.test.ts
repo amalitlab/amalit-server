@@ -133,6 +133,8 @@ async function makeWorld(kind: 'organization' | 'user'): Promise<World> {
   const agentId = (await db.agent.create({ data: { id: generateId(), ...tenant, name: 'A', urn: `${root}:a` } as never })).id;
   const appId = (await db.app.create({ data: { id: generateId(), ...tenant, name: 'X', urn: `${root}:x` } as never })).id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  if (kind === 'organization') await db.orgMember.create({ data: { organizationId: org.id, userId: mia, role: 'READER' } });
   await db.appMember.create({ data: { appId, userId: mia, role: 'owner' } });
   await createDbAgentSubscription(db, mia, agentId);
   const bearer = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
@@ -332,6 +334,7 @@ const READ_DOORS: Door[] = [
   g('nodeAuthoringCheck', 'query($r: String) { nodeAuthoringCheck(input: { ref: $r }) { state code } }', (t) => ({ r: node(t) }),
     { reach: (out) => out.includes('"nodeAuthoringCheck":{"state"') }),
   g('nodeEdgeRemovals', 'query($r: ID!) { nodeEdgeRemovals(nodeRef: $r) { id edgeName targetId } }', (t) => ({ r: node(t) })),
+  g('nodeEdgeRemovalsPage', 'query($r: ID!) { nodeEdgeRemovalsPage(nodeRef: $r) { items { id edgeName targetId } } }', (t) => ({ r: node(t) })),
   g('specBacklinksPage', 'query($r: ID!) { specBacklinksPage(memoryRef: $r, loc: "diary:one") { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   g('specUnresolvedReferencesPage', 'query($r: ID!) { specUnresolvedReferencesPage(memoryRef: $r) { total items { sourceNodeId } } }', (t) => ({ r: t.id })),
   // The node has no compiled prompt, so the owner's answer is an empty one, where the key's is a refusal.
