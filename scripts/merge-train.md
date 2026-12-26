@@ -36,8 +36,8 @@ which have no shebang and are not meant to be started on their own.
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
-operator's row in the authorizations register (hadron-server#5906, "Depends on grant"). The script does not check
-the register.
+operator's grant (hadron-server#5906, "Depends on grant"). The script does not check
+the grant.
 
 ## The receipts: how one step hands to the next
 
@@ -345,7 +345,7 @@ sets `AMALIT_REQUIRE_BOUNDARY=1` so that it fails there instead.
 ### The test database role (hadron-server#8028)
 
 The batch's `DATABASE_URL` role is its whole reach into the cluster, so a train host gives it a role of its own that
-reaches only the test databases. Creating it is a **host step**: it needs its own register row, and the host manager
+reaches only the test databases. Creating it is a **host step**: it needs its own grant, and the host manager
 runs it, not the operator. On orca1, as the cluster's superuser (`sudo -u postgres psql -v ON_ERROR_STOP=1`):
 
 ```sql

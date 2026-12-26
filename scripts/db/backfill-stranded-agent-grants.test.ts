@@ -1,5 +1,5 @@
 /**
- * #4179 clause 1: the backfill tool. Dry run by default and writes nothing; --apply needs a register grant reference and echoes it;
+ * #4179 clause 1: the backfill tool. Dry run by default and writes nothing; --apply needs a grant reference and echoes it;
  * output is counts only; a second run ends nothing. The rule and the limits live in src/lib/grants/strandedBackfill.ts.
  */
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
@@ -16,7 +16,7 @@ const departed = async (id: string) => (await db.$queryRaw<Array<{ d: boolean }>
 const held = () => insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, app_id: w.appId, activated_at: raw(`${DB_NOW} - interval '1 hour'`) } as never);
 
 describe('#4179 backfill tool', () => {
-  it('the tool: dry run by default, --apply needs a register grant reference, output is counts only', async () => {
+  it('the tool: dry run by default, --apply needs a grant reference, output is counts only', async () => {
     const id = await held();
     const out: string[] = [];
     const io = { env: { DATABASE_URL: process.env.DATABASE_URL }, log: (l: string) => out.push(l) };
