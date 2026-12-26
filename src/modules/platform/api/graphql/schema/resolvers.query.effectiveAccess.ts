@@ -218,8 +218,7 @@ async function auditAnswer(ctx: Context, subjectUser: AuditSubject, resolved: Re
     ctx.db,
     memo?.subject ?? auditSubjectOf(subjectUser),
     resolved,
-    ctx.impersonation ? { restrictOrgId: ctx.impersonation.orgId } : undefined,
-    memo,
+    { restrictOrgId: ctx.impersonation?.orgId, memo },
   );
   return { ...result, user: subjectUser };
 }
@@ -272,6 +271,12 @@ export const effectiveAccessQueries = {
         );
       }
       const subjectUser = await loadAuditSubject(ctx, user);
+      // The three loops below run one resource at a time, on purpose. The shared lookups do not need it: `recordBatch` and the
+      // memo's system-memory batch store each lookup's promise before it is awaited (`??=`, and a map entry set at once), so
+      // two resources in flight would share one read. What does: (1) the admission loop stops at the first FORBIDDEN, so no
+      // statement is spent on the resources after it; (2) one call holds one pool connection at a time, where up to
+      // EFFECTIVE_ACCESSES_MAX resources in flight would hold many and queue other requests past the pool's start deadline.
+      // A change to bounded concurrency must keep (1), and keep the batches filling by promise.
       // A duplicate ref is judged once and answered at each of its places.
       const distinct = [...new Set(resources)];
       const resolvedByRef = new Map<string, ResolvedResource>();
