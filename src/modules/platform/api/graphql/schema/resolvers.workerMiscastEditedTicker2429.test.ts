@@ -125,7 +125,9 @@ describe('#2429 edit vs repair interleave', () => {
       }
       await holder.query('UPDATE tickers SET edited_at = now() WHERE id = $1', [ticker.id]);
       await holder.query('COMMIT');
-      expect(await repairing).toBe('WORKER_IN_USE');
+      // #8655: the edit committed under the repair's snapshot aborts it (a retryable abort); the retry's census sees the edit.
+      expect(await repairing).toBe('WORKER_CHANGED_CONCURRENTLY');
+      expect(await refusal(repair(worker.id))).toBe('WORKER_IN_USE');
     } finally {
       await holder.end();
     }

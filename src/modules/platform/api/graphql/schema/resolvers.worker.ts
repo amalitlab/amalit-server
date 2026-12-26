@@ -124,6 +124,18 @@ const censusIncomplete = (workerId: string) => new GraphQLError('The reference c
 });
 
 /**
+ * #8655: `deleteWorker` runs SERIALIZABLE and Postgres aborts it (40001, 40P01) when a concurrent transaction changes a row it read or
+ * locks. That is not a reference: its own code, never `WORKER_IN_USE` ("retire it instead"). Cause-neutral on purpose: 40001 also
+ * follows a concurrent change of a reference, a grant or the worker, and the door does not know which; a retry re-judges everything
+ * (census, grant, authority), so it can end in `WORKER_IN_USE`, `FORBIDDEN` or success. `retryable` says the retry is SAFE (nothing was
+ * written), not that it will succeed (the convention of AUTH_STORE_BUSY and TEAM_READ_BUSY). No server-side retry: a retry re-judges a
+ * grant that may have been exhausted or revoked, and loops under a busy shared grant.
+ */
+const changedConcurrently = (workerId: string) => new GraphQLError('Something changed while this worker was being checked, so it was not deleted. A retry checks everything again; it may succeed or be refused.', {
+  extensions: { code: 'WORKER_CHANGED_CONCURRENTLY', retryable: true, workerId },
+});
+
+/**
  * Backstop on slug-race retries in `castWorker` (#991). Not an allocation
  * budget — see `createWithSlug` for why it must sit far above any plausible
  * concurrent-cast count rather than at a handful.
@@ -2067,9 +2079,7 @@ export const workerMutations = {
       // Raw statements report 40001/40P01 as P2010; model writes use P2034.
       if (error instanceof Prisma.PrismaClientKnownRequestError &&
         (error.code === 'P2034' || (error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code))))) {
-        throw new GraphQLError('Worker references changed concurrently. Retry the verified-unused repair, or retire instead.', {
-          extensions: { code: 'WORKER_IN_USE', workerId: worker.id },
-        });
+        throw changedConcurrently(worker.id);
       }
       throw error;
     }
