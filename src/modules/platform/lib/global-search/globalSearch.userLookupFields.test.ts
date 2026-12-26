@@ -211,4 +211,11 @@ describe('a term is a literal', () => {
     expect(await handles('mia.mail@ul-hit.test')).toEqual(['ul-mailhit']);
     expect(JSON.stringify(hits)).not.toMatch(/Mia Mail|Mia\.Mail@/);
   });
+
+  it('a partial handle is found with the name field alone: the handle arm is a substring match of its own', async () => {
+    await mk({ handle: 'ul-partial-handle', githubUsername: 'gh-partial-ul' });
+    const find = async (q: string) => (await globalSearch(db, { query: q, fields: ['name'], entityTypes: ['user'], limit: 50 }, asViewer())).hits.length;
+    expect(await find('partial-hand')).toBe(1);
+    expect(await find('partial-ul')).toBe(1);
+  });
 });
