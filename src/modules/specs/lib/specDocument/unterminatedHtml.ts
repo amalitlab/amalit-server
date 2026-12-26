@@ -2896,7 +2896,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
     // #7376: a line indented four columns or more (a tab is to the next tab stop, so any leading tab) is indented code, or a paragraph's
     // continuation: never a fence, and (outside a list item, which the walk judges) never a container, so a fence run in it opens nothing (CommonMark 4.4).
     // What follows the indent is judged as any line is: a fence run (with its info string) or plain prose; anything else is left to the caller's walk.
-    const indented = legacy ? null : /^(?: {4,}| {0,3}\t)[ \t]*(.*)$/.exec(line);
+    const indented = legacy ? null : INDENTED_LINE.exec(line);
     const unindented = indented ? indented[1]! : line;
     if (indented && (unindented === '' || /^(?:`{3,}|~{3,})[^`]*$/.test(unindented))) continue;
     if (!/^[A-Za-z][A-Za-z0-9 .,;:'"()-]*$/.test(unindented)) return 'cannot-tell';
@@ -2961,7 +2961,7 @@ export function topFenceOpenPastItems(text: string): string | null {
       paragraph = false;
       continue;
     }
-    const marker = /^([-*+]|(\d{1,9})[.)])([ \t]+)(.*)$/.exec(rest);
+    const marker = LIST_MARKER_REST.exec(rest);
     if (!marker || item > 0 || !PLAIN_TEXT_LINE.test(marker[4]!)) return null;
     // An ordered marker interrupts a paragraph only when it is 1 (CommonMark 5.2).
     if (paragraph && marker[2] !== undefined && Number(marker[2]) !== 1) return null;
@@ -3190,6 +3190,23 @@ function escapeHashInterruptedListFence(text: string): string {
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
+
+/**
+ * hadron-internal#205 — a line indented four columns or more (a tab is to the next tab stop, so any leading tab), and what follows the indent. What
+ * `/^(?: {4,}| {0,3}\t)[ \t]*(.*)$/` gave, with the same groups: four spaces and then any blanks are the spaces of `{4,}` and the blanks after them, so
+ * the run is read by one `[ \t]*`, and `(.*)` starts at a character that is no blank (the blanks are all before it), so a carriage return that fails the
+ * match does not split the run between the two in every way (the old shape took time cubic in the run).
+ */
+const INDENTED_LINE = /^(?: {4}| {0,3}\t)[ \t]*((?:[^ \t\r\n\u2028\u2029].*)?)$/;
+/**
+ * hadron-internal#205 — a list marker, the blanks after it and the rest of the line: what `/^([-*+]|(\d{1,9})[.)])([ \t]+)(.*)$/` gave, with the same
+ * groups. The rest starts at a character that is no blank, as the old pattern's did (its `[ \t]+` took every blank), so a carriage return that fails
+ * the match does not hand the run to `.*` one blank at a time.
+ */
+const LIST_MARKER_REST = /^([-*+]|(\d{1,9})[.)])([ \t]+)((?:[^ \t\r\n\u2028\u2029].*)?)$/;
+/** Test seams for the two patterns above, compared with the ones they replaced (bodyEndBlankRun205.test.ts). */
+export const indentedLineForTests = INDENTED_LINE;
+export const listMarkerRestForTests = LIST_MARKER_REST;
 
 /** #6580 — the fence line #6204's escape reads: two or three spaces, a run, and at most a short word or two of info string.
  * hadron-internal#205 — the blanks after the info string follow a character of it (`(?:…{1,40}[ \t]*)?`), not a second `[ \t]*` beside the first: the same
