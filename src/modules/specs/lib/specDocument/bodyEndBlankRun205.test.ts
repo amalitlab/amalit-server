@@ -187,9 +187,9 @@ describe('hadron-internal#205: the list marker and indented-line patterns match 
 });
 
 describe('hadron-internal#205: a long run of fence marks, then a carriage return and text, or a backtick', () => {
-  // Not blanks, the same stall: two more patterns read a line that begins with a run of fence marks with a greedy `.*` or `[^`]*` that can take the
-  // marks too, so a carriage return (which `.` does not match) or a backtick that failed the match after the run split it in every way. The server
-  // stores such a body in a tenth of a second (importNode), and the pass took time quadratic in the run: about 80 s at 300,000 marks.
+  // Not blanks, the same shape: two more patterns read a line that begins with a run of fence marks with a greedy `.*` or `[^`]*` that can take the
+  // marks too, so a carriage return (which `.` does not match) or a backtick that failed the match after the run split it in every way (time
+  // quadratic in the run).
   it.each([
     ['backticks, a carriage return and text, then a fence line', '`'.repeat(131_072), '\ry\n  ```'],
     ['tildes, a carriage return and text, then a fence line', '~'.repeat(131_072), '\ry\n  ~~~'],
