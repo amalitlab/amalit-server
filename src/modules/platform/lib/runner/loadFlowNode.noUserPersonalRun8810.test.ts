@@ -123,7 +123,7 @@ describe('#8810 a no-user run on a person\'s App', () => {
 
     it('an admin-role run principal is no bypass of a strict-owner memory (F1)', async () => {
       const { a, b, ctx } = await setup();
-      const admin = { ...ctx, roles: ['admin', 'platform_admin'] } as typeof ctx;
+      const admin = { ...ctx, roles: ['ADMIN', 'OWNER'] } as typeof ctx;
       for (const klass of ['personal', 'private'] as const) {
         const theirs = await mem({ class: klass, userId: b.user.id, ownerUserId: b.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
         const own = await mem({ class: klass, userId: a.user.id, ownerUserId: a.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
