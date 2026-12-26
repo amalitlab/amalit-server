@@ -10,7 +10,7 @@ import { assertSecretUseHeader, assertUrlWithinPrefix } from '../runner/secrets.
  * WHO. Two callers, both judged by the caller's gate (resolvers.grantCreate.ts) and re-judged here under the locks it took, BEFORE
  * the first write. A bound worker, in its own App, for ITSELF or its ROLE AGENT (`Worker.agentId`), and no one else (item 6: this
  * refusal is the rule; hadron-internal#121: a person holder included). And (#3711) a PERSON who manages the App, for any live worker of it, an
- * agent installed and licensed in it or, for secret.reveal, a live person; the row
+ * agent installed and licensed in it or, for secret.reveal, a person who takes part in the App (hadron-internal#248); the row
  * records that person as requester and no worker or session. The other callers rulings 0253 and 0255 allow (an installed
  * agent's headless run or session) are a later slice; their absence here is an omission, not the rule.
  *
