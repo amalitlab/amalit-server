@@ -253,6 +253,41 @@ describe('hadron-internal#71: a rename onto an address committed after the locke
   });
 });
 
+describe('hadron-internal#254 (QAEO = A): a deleted org-owned holder the caller may not reclaim', () => {
+  // carol is a CONTRIBUTOR: no memory.create in the org, so she may not reclaim an org-owned deleted memory. Each door answers
+  // her the one refusal it gives for a live holder, and the deleted memory stays as it was. A caller with memory.create still
+  // reclaims (the controls below).
+  const deadOrgHolder = (slug: string) => holder(slug, { class: 'knowledge', visibility: 'ORGANIZATION', deletedAt: new Date() });
+  const mine = () => M.createMemory({}, { orgRef: orgId, name: `mine ${generateId().slice(-6)}`, memoryClass: 'personal' }, as(carolId));
+  const carolDoors = {
+    createMemory: async (slug: string) => M.createMemory({}, { orgRef: orgId, name: 'Diary', slug, memoryClass: 'personal' }, as(carolId)),
+    cloneMemory: async (slug: string) => M.cloneMemory({}, { ref: (await mine()).id, targetUrn: target(slug) }, as(carolId)),
+    updateMemory: async (slug: string) => M.updateMemory({}, { ref: (await mine()).id, urn: slug }, as(carolId)),
+  } as const;
+
+  for (const [door, attempt] of Object.entries(carolDoors)) {
+    it(`${door}: the same refusal as for a live holder, and the deleted memory survives`, async () => {
+      await holder(`live-${door.toLowerCase()}`, { class: 'knowledge', visibility: 'ORGANIZATION' });
+      const live = await refusal(attempt(`live-${door.toLowerCase()}`));
+      const dead = await deadOrgHolder(`dead-${door.toLowerCase()}`);
+      const r = await refusal(attempt(`dead-${door.toLowerCase()}`));
+      expect(live).toEqual(EXPECTED);
+      expect(r).toEqual(EXPECTED);
+      expect(await db.memory.findUnique({ where: { id: dead.id } })).toMatchObject({ deletedAt: expect.any(Date), urn: `${ORG}:dead-${door.toLowerCase()}` });
+    });
+  }
+
+  it('updateMemory: a personal memory\'s own user who is not a member of the org gets the same refusal', async () => {
+    const own = await mine();
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: carolId }, data: { deletedAt: new Date() } });
+    await holder('live-gone', { class: 'knowledge', visibility: 'ORGANIZATION' });
+    const dead = await deadOrgHolder('dead-gone');
+    expect(await refusal(M.updateMemory({}, { ref: own.id, urn: 'live-gone' }, as(carolId)))).toEqual(EXPECTED);
+    expect(await refusal(M.updateMemory({}, { ref: own.id, urn: 'dead-gone' }, as(carolId)))).toEqual(EXPECTED);
+    expect(await db.memory.findUnique({ where: { id: dead.id } })).toMatchObject({ deletedAt: expect.any(Date) });
+  });
+});
+
 describe('hadron-internal#71 controls: what does not refuse', () => {
   it('a derived slug (no `slug`) still picks the next free one (cor:urn:010:01)', async () => {
     await HOLDERS['another member\'s private memory']('diary');
