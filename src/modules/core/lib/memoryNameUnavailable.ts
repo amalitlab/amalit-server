@@ -1,4 +1,6 @@
 import { GraphQLError } from 'graphql';
+import { AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
+import { requireOrgAction, type OrgActionCaller } from '../../auth/lib/auth/orgAction.js';
 
 /** The code of {@link memoryNameUnavailable}. */
 export const MEMORY_NAME_UNAVAILABLE = 'MEMORY_NAME_UNAVAILABLE';
@@ -33,6 +35,21 @@ export async function refuseLateMemoryAddressHolder<T>(
     return await run();
   } catch (err) {
     if (isAddressClash(err)) throw memoryNameUnavailable();
+    throw err;
+  }
+}
+
+/**
+ * The authority to take over the address of a deleted org-owned memory: `memory.create` in `orgId`, as createMemory's
+ * org-shared arm takes it (hadron-internal#78). A caller without it gets {@link memoryNameUnavailable}, the refusal of every
+ * other holder they may not take (hadron-internal#254, ruling QAEO = A); a caller with it reclaims as before. Only the
+ * gate's typed denial is turned into that refusal; any other error is thrown as it came.
+ */
+export async function requireMemoryAddressReclaim(ctx: OrgActionCaller, orgId: string): Promise<void> {
+  try {
+    await requireOrgAction(ctx, orgId, 'memory.create');
+  } catch (err) {
+    if (err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE) throw memoryNameUnavailable();
     throw err;
   }
 }

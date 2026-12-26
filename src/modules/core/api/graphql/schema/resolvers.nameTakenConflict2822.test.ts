@@ -188,7 +188,8 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
       const mover = await memory('mover', { class: 'personal', userId: owner });
       const dead = await memory('target', { deletedAt: new Date() });
       const r = await refusal(rename(mover, 'target', owner));
-      expect(r.code).toBe('FORBIDDEN');
+      // hadron-internal#254 (QAEO = A): refused with the one held-address refusal, no longer FORBIDDEN.
+      expect(r.code).toBe('MEMORY_NAME_UNAVAILABLE');
       expect(await db.memory.count({ where: { id: dead } })).toBe(1);
       expect(await urnOf(mover)).toBe('org2822:mover');
     },

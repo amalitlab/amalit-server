@@ -108,7 +108,8 @@ describe('same-org clone and extract require a live non-reader membership (hadro
   for (const [name, door] of [['cloneMemory', clone], ['extractParentNodeToMemory', extract]] as const) {
     it(`${name}: a CONTRIBUTOR is refused reuse of a soft-deleted org-owned memory (memory.create, as createMemory)`, async () => {
       const id = await orgTombstone();
-      expect((await refusal(door('contributor'))).code).toBe('FORBIDDEN');
+      // hadron-internal#254 (QAEO = A): refused with the one held-address refusal, no longer FORBIDDEN.
+      expect((await refusal(door('contributor'))).code).toBe('MEMORY_NAME_UNAVAILABLE');
       expect(await survives(id)).toEqual({ memory: 1, nodes: 1 });
       expect(await liveAtTarget()).toBe(0);
     });
