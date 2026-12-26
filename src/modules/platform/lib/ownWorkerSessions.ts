@@ -325,6 +325,22 @@ export interface DrivenElsewhere {
   changed: boolean;
 }
 
+/** What the refusal shows for a stored host made only of control characters, which would otherwise show as nothing. */
+export const HOST_CONTROL_ONLY = '(control characters only)';
+
+/**
+ * #8738: a stored host as the refusal shows it. The host is self-reported and bounded only for NUL and unpaired surrogates
+ * (`refuseUnstorableHost`), so ESC, CR/LF and the like are storable and would reach the holder's terminal or log: every C0
+ * and C1 control character (DEL included) and U+2028/U+2029 is replaced by a space, then the result is trimmed; a host
+ * that is nothing but such characters shows as `HOST_CONTROL_ONLY`, never as an empty string. Output only: the stored value
+ * and the stored-value comparison are untouched. One amendment, recorded on #8738: `expectedDrivenFrom` also names the
+ * driver when it equals this form (the shown value must be sendable back, #8673); two stored hosts that clean to the same
+ * text therefore both match it, which is no wider than the guard itself (it judges the caller's own session only).
+ */
+export function hostAsShown(host: string): string {
+  return host.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim() || HOST_CONTROL_ONLY;
+}
+
 /** What a resume answered: it resumed (both null), was refused for a named condition, or was held out as driven elsewhere. */
 export interface ResumeOutcome {
   reason: ResumeRefusalReason | null;
@@ -394,7 +410,8 @@ export async function resumeOwnSessionFromHostInTx(
     });
     const drivenFrom = (stored.lastDrivenFromHost ?? stored.host)?.trim() || null;
     const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
-    const changed = expectedHost !== null && drivenFrom !== expectedHost && (drivenFrom === null || drivenFrom !== callerHost);
+    const namesDriver = expectedHost !== null && drivenFrom !== null && (drivenFrom === expectedHost || hostAsShown(drivenFrom) === expectedHost);
+    const changed = expectedHost !== null && !namesDriver && (drivenFrom === null || drivenFrom !== callerHost);
     if (changed || (takeover && !driver.force)) {
       const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
       const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
