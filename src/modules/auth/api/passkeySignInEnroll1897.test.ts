@@ -173,7 +173,8 @@ describe('a person with no passkey', () => {
     const leg = await githubLeg('sign-in');
     expect(leg.nextCookie).toBe('amalit_ceremony_next=sign-in');
     expect(leg.confirmBody).toContain('href="/passkeys/register?next=sign-in"');
-    expect(leg.confirmBody).toContain('You have not been signed in');
+    // amalit-server#8429: the plain-words Confirmed page still says the sign-in is not done.
+    expect(leg.confirmBody).toContain("You aren't signed in yet");
     // An unknown next never becomes an open redirect.
     const other = await githubLeg('https://evil.example');
     expect(other.confirmBody).toContain('href="/passkeys/register"');
