@@ -153,9 +153,14 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
   });
 
   /**
-   * #8619 F1: every roster read the request makes, by its shape, not by a word in its arguments. A roster read is any
-   * `orgMember.findMany` (the gate's own read of the caller is a `findFirst`) or an `organization` read that selects or includes
-   * `members` (the batched loader's). Counting only the second would pass a door that read the roster eagerly through orgMember.
+   * #8619 F1: every Prisma roster read the request makes through its context's `db`, by its shape, not by a word in its
+   * arguments. A roster read is any `orgMember.findMany` (the gate's own read of the caller is a `findFirst`) or an
+   * `organization` read that selects or includes `members` (the batched loader's). Counting only the second would pass a door
+   * that read the roster eagerly through orgMember. Not seen (#8815 item 5): a raw query (`$queryRaw`), a read through a
+   * transaction client, or one through the shared `db` instead of the context's.
+   *
+   * #8815 item 1: the batched loader reads on a later macrotask (`setImmediate`), which can land after the response; a door
+   * that asked for the roster eagerly would then read it unseen. The count waits one macrotask more before it answers.
    */
   async function rosterReads(query: string) {
     const reads: string[] = [];
@@ -179,6 +184,7 @@ describe('#8588 the shared nested loader: no roster for a caller the reader gate
     });
     const { errors } = await ask(as(owner, { db: counting as typeof db }), query, { r: app });
     expect(errors).toEqual([]);
+    await new Promise((settled) => setImmediate(settled));
     return reads;
   }
 
