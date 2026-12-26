@@ -471,7 +471,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // Judged by participation, the memory and task gates, an organization role or the caller's own session; where a
     // memory gate reaches the manager right, it is through an install memory's audience, which asks managesApp.
     const notManagement = words(`
-      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess node findNodes object findObjects
+      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess effectiveAccesses node findNodes object findObjects
       globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport nodeUsage nodeRevisions nodeRevisionsPage nodeRevision
       nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode validateMemory checkNodeSchema specBacklinksPage specDocument
       specUnresolvedReferencesPage teamSpecSchema memory memories memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig

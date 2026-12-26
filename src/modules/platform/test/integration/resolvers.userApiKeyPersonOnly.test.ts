@@ -9,7 +9,10 @@
  * and this door's own gate is what answers. With the switches on, the confirmation's answers for these shapes
  * (ACT_CONFIRMATION_UNAVAILABLE with a reason, #7269) are unchanged: resolvers.actConfirmationUnavailable7269 pins them.
  */
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { createServer as httpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -17,6 +20,8 @@ import { RUN_CLIENT_PREFIX } from '../../../auth/lib/auth/runPrincipal.js';
 import { requestActorStorage, runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../auth/middleware/auth.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -35,7 +40,17 @@ async function answers(run: (shape: (call: (c: Context) => Promise<unknown>) => 
 }
 const allForbidden = () => Object.fromEntries(Object.keys(shapes).map((n) => [n, FORBIDDEN]));
 
+let http: Server;
+let base: string;
+beforeAll(async () => {
+  http = httpServer(await createServerOnCleanDb());
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+});
+afterAll(async () => { await closeServerIfStarted(http); });
+
 let user: { id: string };
+let workerSessionId: string;
 /** Every non-person shape, each a way to run `call` with the user's own id in the context. */
 let shapes: Record<string, (call: (c: Context) => Promise<unknown>) => Promise<unknown>>;
 
@@ -49,6 +64,7 @@ beforeEach(async () => {
   const agent = await db.agent.create({ data: { organizationId: org.id, name: 'PO Agent', urn: 'po127.test:agent' } });
   const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'PO Worker', slug: 'po-worker', heldByUserId: user.id } });
   const workerSession = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: user.id, tool: 'vitest' } });
+  workerSessionId = workerSession.id;
   shapes = {
     boundWorker: (call) => runAsActor({ workerId: worker.id, agentId: agent.id }, () => call(userCtx(user.id))),
     sessionRowWorker: (call) => call(userCtx(user.id, { sessionId: workerSession.id })),
@@ -93,11 +109,57 @@ describe('revokeUserApiKey is person-only', () => {
     expect(await keys()).toEqual([{ id: k.userApiKey.id, revokedAt: null }, { id: child.userApiKey.id, revokedAt: null }]);
   });
 
+  it('every worker-bound shape and a run is refused FORBIDDEN before the key is looked up: an unknown id answers FORBIDDEN, not NOT_FOUND', async () => {
+    expect(await answers((shape) => shape((c) => outcome(revoke(generateId(), c))))).toEqual(allForbidden());
+  });
+
+  it('the person may revoke the very key the request presents, and the keys it minted', async () => {
+    const k = await mint(userCtx(user.id));
+    const child = await mint(userCtx(user.id, { apiKeyId: k.userApiKey.id }), 'child');
+    const out = await revoke(k.userApiKey.id, userCtx(user.id, { apiKeyId: k.userApiKey.id }));
+    expect(out).toMatchObject({ id: k.userApiKey.id });
+    const after = await keys();
+    expect(after.map((r) => [r.id, r.revokedAt !== null])).toEqual([[k.userApiKey.id, true], [child.userApiKey.id, true]]);
+  });
+
   it('the person with no worker binding revokes a key and the keys it minted, as before', async () => {
     const k = await mint(userCtx(user.id));
     const child = await mint(userCtx(user.id, { apiKeyId: k.userApiKey.id }), 'child');
     await revoke(k.userApiKey.id, userCtx(user.id));
     const after = await keys();
     expect(after.map((r) => [r.id, r.revokedAt !== null])).toEqual([[k.userApiKey.id, true], [child.userApiKey.id, true]]);
+  });
+});
+
+describe('over HTTP: the person\'s own key naming a worker session in X-Hadron-Session', () => {
+  async function keyFor(userId: string): Promise<{ raw: string; id: string }> {
+    const raw = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+    const row = await db.userApiKey.create({ data: { userId, oauthScopes: [], keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4) } });
+    return { raw, id: row.id };
+  }
+  async function post(raw: string, session: string | null, query: string, variables: Record<string, unknown> = {}): Promise<any> {
+    const res = await fetch(`${base}/graphql`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${raw}`, ...(session ? { 'X-Hadron-Session': session } : {}) },
+      body: JSON.stringify({ query, variables }),
+    });
+    return res.json();
+  }
+  const MINT = 'mutation($l:String){createUserApiKey(label:$l){rawKey userApiKey{id}}}';
+  const REVOKE = 'mutation($id:ID!){revokeUserApiKey(id:$id){id revokedAt}}';
+
+  it('mints nothing and revokes nothing: both answer FORBIDDEN; without the header the same key mints and revokes', async () => {
+    const own = await keyFor(user.id);
+    const minted = await post(own.raw, workerSessionId, MINT, { l: 'http' });
+    expect(minted.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+    const revoked = await post(own.raw, workerSessionId, REVOKE, { id: own.id });
+    expect(revoked.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
+    expect(await keys()).toEqual([{ id: own.id, revokedAt: null }]);
+
+    const plain = await post(own.raw, null, MINT, { l: 'http' });
+    expect(plain.errors, JSON.stringify(plain.errors)).toBeUndefined();
+    const pulled = await post(own.raw, null, REVOKE, { id: plain.data.createUserApiKey.userApiKey.id });
+    expect(pulled.errors, JSON.stringify(pulled.errors)).toBeUndefined();
+    expect(pulled.data.revokeUserApiKey.revokedAt).not.toBeNull();
   });
 });
