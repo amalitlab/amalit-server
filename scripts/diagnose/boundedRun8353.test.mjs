@@ -73,10 +73,21 @@ test('the outer backstop is reported as the backstop, not as a failure to start'
 });
 
 // #8720: the liveness check the tests below rely on. A killed child whose parent never reaps it is a zombie: `kill(pid, 0)`
-// still succeeds on it, and isAlive must read it as dead. bash `exec`s into a sleep that never waits, so the background
-// child it started stays a zombie once killed (the reaping-less parent a CI container can leave behind).
+// still succeeds on it, and isAlive must read it as dead. The parent here forks the child and never waits, like the
+// reaping-less parent a CI container can leave behind. It sets SIGCHLD back to its default first: a parent that inherited
+// SIGCHLD ignored (a shell cannot undo that) has its children reaped by the kernel, and no zombie is ever made.
 test('isAlive reads a zombie as dead, and a running process as alive', async () => {
-  const parent = spawn('bash', ['-c', 'sleep 60 & echo $!; exec sleep 20'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const neverWaits = [
+    'import os, signal, sys, time',
+    'signal.signal(signal.SIGCHLD, signal.SIG_DFL)',
+    'pid = os.fork()',
+    'if pid == 0:',
+    '    time.sleep(60)',
+    '    os._exit(0)',
+    'print(pid, flush=True)',
+    'time.sleep(20)',
+  ].join('\n');
+  const parent = spawn('python3', ['-I', '-c', neverWaits], { stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     const pid = Number(await new Promise((resolve, reject) => {
       parent.stdout.once('data', (d) => resolve(String(d).trim()));
