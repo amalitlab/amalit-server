@@ -120,6 +120,50 @@ describe('#8810 a no-user run on a person\'s App', () => {
       expect(await canReadMemory(db, ctx, perUser.id)).toBe(false);
     });
 
+    it('an admin-role run principal is no bypass of a strict-owner memory (F1)', async () => {
+      const { a, b, ctx } = await setup();
+      const admin = { ...ctx, roles: ['admin', 'platform_admin'] } as typeof ctx;
+      for (const klass of ['personal', 'private'] as const) {
+        const theirs = await mem({ class: klass, userId: b.user.id, ownerUserId: b.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
+        const own = await mem({ class: klass, userId: a.user.id, ownerUserId: a.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
+        expect(await canReadMemory(db, admin, theirs.id)).toBe(false);
+        expect(await canReadMemory(db, admin, own.id)).toBe(false);
+      }
+      expect(await canReadMemory(db, admin, b.memory.id)).toBe(false);
+    });
+
+    it('a run carrying ANOTHER user does not take the own-App arm (F2)', async () => {
+      const { a, b, run } = await setup();
+      const withB = { ...runContext(db, run), userId: b.user.id } as ReturnType<typeof runContext>;
+      expect(await canReadMemory(db, withB, a.memory.id)).toBe(false);
+    });
+
+    it('a run carrying the owner reads the App\'s own memory as before (F2 control)', async () => {
+      const { a } = await setup();
+      const run = await noUserRun(a, true);
+      expect(run.userId).toBe(a.user.id);
+      expect(await canReadMemory(db, runContext(db, run), a.memory.id)).toBe(true);
+    });
+
+    it('mintAppRun refuses an owner other than the App\'s, so a run is always owned by its App\'s owner (F3)', async () => {
+      const { a, b } = await setup();
+      await expect(mintAppRun(db, {
+        owner: { userId: b.user.id }, appId: a.app.id, agentId: a.agent.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn, publish: false,
+      } as never)).rejects.toThrow(/not found/i);
+    });
+
+    it('an organization App\'s no-user run still loads its own entry node (F6 control)', async () => {
+      const org = await db.organization.create({ data: { name: 'Org8810b', urn: 'org8810b' } as never });
+      const app = await db.app.create({ data: { name: 'orgapp', urn: 'org8810b:app', organizationId: org.id } });
+      const agent = await db.agent.create({ data: { name: 'orgagent', urn: 'org8810b:agent', organizationId: org.id } as never });
+      await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+      const memory = await db.memory.create({ data: { name: 'f', urn: 'org8810b:flow', class: 'app', appId: app.id, organizationId: org.id } });
+      await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, nodeType: 'task', content: 'ok' } });
+      const row = await db.appRun.create({ data: { appId: app.id, agentId: agent.id, organizationId: org.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:org8810b:flow:entry' } as never });
+      const loaded = await loadFlowNode(db, 'hrn:node:org8810b:flow:entry', requireOwnerRefOf(row), runContext(db, row));
+      expect(loaded.node.name).toBe('Entry');
+    });
+
     it('a deleted memory, and a deleted App, read nothing', async () => {
       const { a, ctx } = await setup();
       await db.memory.update({ where: { id: a.memory.id }, data: { deletedAt: new Date() } });
