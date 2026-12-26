@@ -9,6 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import { scratchDbName, baseDbName, isTestDatabaseName } from './dbWorkers.js';
 import { ROLE_SKIPS, suiteRoleCapabilities } from './roleCapabilities.js';
 
@@ -42,66 +43,256 @@ const sources = (dir: string): string[] =>
 const SELF = 'src/shared/test/scratchDatabases8028.test.ts';
 
 /**
- * Each `CREATE DATABASE` in code (any case, split over lines) whose name is not one `scratchDbName` gave: the name must be
- * `${V}`, `"${V}"` or `${quoteDbIdent(V)}`, with V declared before it as `scratchDbName(...)`, or as a template literal
- * that starts with `${W}` or `${schemaTemplateDbName(_, W)}`, or as `schemaTemplateDbName(_, W)`, W such a name in turn.
- * Lines that are comments are not code. Returns the offending sites as `line: text`.
+ * What a `CREATE DATABASE` may name, read from the syntax tree (#8238: a line-by-line text scan let a block comment, a
+ * shadowing parameter, a reassignment, a split string, `createdb` and an alias through). In code (any case, split over
+ * lines or over a `+`) each `CREATE DATABASE` must name `${V}`, `"${V}"` or `${quoteDbIdent(V)}`, V a `const` (or a `let`
+ * nothing assigns) in scope at the site, declared before it, as `scratchDbName(...)`, or as a template literal that starts
+ * with `${W}` or `${schemaTemplateDbName(_, W)}`, or as `schemaTemplateDbName(_, W)`, W such a name in turn. A harness
+ * create `createDatabaseFromTemplate(<any>, name, template)`, under its own name or an alias of it, has the same rule for
+ * its second argument. `createdb` (the command) is a create that names nothing here, so it is refused. Comments are not
+ * code. A shell file (`kind: 'sh'`) has no syntax tree: any create in a line that is not a `#` comment is refused.
+ * What this does not see: a create built from a variable's text or an array join. The pg_hba rule on the train cluster
+ * is the runtime backstop for those: a database outside the base cannot be connected to.
+ * Returns the offending sites as `line: text`.
  */
-function unnamedCreates(text: string): string[] {
+function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
   const lines = text.split('\n');
-  const lineOf = (index: number) => text.slice(0, index).split('\n').length;
-  const isComment = (n: number) => /^\s*(\/\/|\*|\/\*|#)/.test(lines[n - 1]);
-  const declared = (name: string, before: number, seen = new Set<string>()): boolean => {
-    if (seen.has(name)) return false;
-    seen.add(name);
-    let rhs: string | undefined;
-    for (const m of text.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*([^;\\n]+)`, 'g'))) {
-      if (lineOf(m.index!) < before) rhs = m[1].trim();
-    }
-    if (rhs === undefined) return false;
-    if (/^scratchDbName\(/.test(rhs)) return true;
-    const from = rhs.match(/^`\$\{(?:schemaTemplateDbName\([^,()]+,\s*)?(\w+)\)?\}/) ?? rhs.match(/^schemaTemplateDbName\([^,()]+,\s*(\w+)\)/);
-    return !!from && declared(from[1], before, seen);
-  };
+  if (kind === 'sh') {
+    return lines.flatMap((l, i) => (!/^\s*#/.test(l) && (/create\s+database/i.test(l) || /\bcreatedb\b/.test(l)) ? [`${i + 1}: ${l.trim()}`] : []));
+  }
+  const sf = ts.createSourceFile('scan.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
-  for (const m of text.matchAll(/create\s+database\s+(\S*)/gi)) {
-    const at = lineOf(m.index!);
-    if (isComment(at)) continue;
-    const name = m[1].match(/^(?:"?\$\{(\w+)\}"?|\$\{quoteDbIdent\((\w+)\)\})/);
-    const v = name && (name[1] ?? name[2]);
-    if (!v || !declared(v, at)) out.push(`${at}: ${lines[at - 1].trim()}`);
-  }
-  // The harness's own create, dbWorkers.ts createDatabaseFromTemplate(admin, name, template): its name is the second
-  // argument (#8218: edgeMarkPlan6720/6795 named their clones by hand through it, and the train's role was refused).
-  for (const m of text.matchAll(/\bcreateDatabaseFromTemplate\(\s*[\w!.]+\s*,\s*([^,)]*)/g)) {
-    const at = lineOf(m.index!);
-    if (isComment(at) || /^\s*(export\s+)?(async\s+)?function\b/.test(lines[at - 1])) continue;
-    const v = m[1].trim().match(/^(\w+)$/)?.[1];
-    if (!v || !declared(v, at)) out.push(`${at}: ${lines[at - 1].trim()}`);
-  }
-  return out;
+  const report = (node: ts.Node) => {
+    const at = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    out.push(`${at}: ${lines[at - 1].trim()}`);
+  };
+  const unwrap = (e: ts.Expression): ts.Expression =>
+    ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e) || ts.isSatisfiesExpression(e)
+      ? unwrap(e.expression) : e;
+
+  // The binding a name means at a place: the innermost scope that declares it. Unresolved names are refused.
+  const bindingIn = (scope: ts.Node, name: string): ts.Node | undefined => {
+    const named = (n: ts.BindingName): boolean =>
+      ts.isIdentifier(n) ? n.text === name : n.elements.some((e) => !ts.isOmittedExpression(e) && named(e.name));
+    const inStatements = (statements: readonly ts.Statement[]): ts.Node | undefined => {
+      for (const st of statements) {
+        if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (named(d.name)) return d;
+        if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name?.text === name) return st;
+        if (ts.isImportDeclaration(st) && st.importClause) {
+          const c = st.importClause;
+          if (c.name?.text === name) return c;
+          if (c.namedBindings && ts.isNamespaceImport(c.namedBindings) && c.namedBindings.name.text === name) return c.namedBindings;
+          if (c.namedBindings && ts.isNamedImports(c.namedBindings)) for (const e of c.namedBindings.elements) if (e.name.text === name) return e;
+        }
+      }
+      return undefined;
+    };
+    if (ts.isSourceFile(scope) || ts.isBlock(scope) || ts.isModuleBlock(scope)) return inStatements(scope.statements);
+    if (ts.isCaseBlock(scope)) return inStatements(scope.clauses.flatMap((c) => [...c.statements]));
+    if (ts.isFunctionLike(scope) && 'parameters' in scope) return scope.parameters.find((p) => named(p.name));
+    if (ts.isCatchClause(scope) && scope.variableDeclaration && named(scope.variableDeclaration.name)) return scope.variableDeclaration;
+    if ((ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) && scope.initializer && ts.isVariableDeclarationList(scope.initializer)) {
+      return scope.initializer.declarations.find((d) => named(d.name));
+    }
+    return undefined;
+  };
+  const declarationOf = (use: ts.Node, name: string): ts.Node | undefined => {
+    for (let n: ts.Node | undefined = use.parent; n; n = n.parent) {
+      const found = bindingIn(n, name);
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  // Every binding some assignment (`=`, `+=`, `++`, a destructuring target, a for-in/of variable) writes to.
+  const assigned = new Set<ts.Node>();
+  const writeTargets = (e: ts.Node) => {
+    const t = ts.isExpression(e) ? unwrap(e) : e;
+    if (ts.isIdentifier(t)) { const d = declarationOf(t, t.text); if (d) assigned.add(d); }
+    else if (ts.isArrayLiteralExpression(t)) t.elements.forEach(writeTargets);
+    else if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) {
+      if (ts.isShorthandPropertyAssignment(p)) writeTargets(p.name);
+      else if (ts.isPropertyAssignment(p)) writeTargets(p.initializer);
+      else if (ts.isSpreadAssignment(p)) writeTargets(p.expression);
+    }
+    else if (ts.isSpreadElement(t)) writeTargets(t.expression);
+  };
+  const collectWrites = (n: ts.Node) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) writeTargets(n.left);
+    else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) writeTargets(n.operand);
+    else if ((ts.isForInStatement(n) || ts.isForOfStatement(n)) && !ts.isVariableDeclarationList(n.initializer)) writeTargets(n.initializer);
+    ts.forEachChild(n, collectWrites);
+  };
+  collectWrites(sf);
+
+  const calleeName = (call: ts.CallExpression): string | undefined => {
+    const c = unwrap(call.expression);
+    return ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : undefined;
+  };
+  /** `scratchDbName(...)`-derived: a name the helper gave, or one built on such a name. */
+  const isScratch = (id: ts.Identifier, seen = new Set<ts.Node>()): boolean => {
+    const d = declarationOf(id, id.text);
+    if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || !d.initializer || seen.has(d)) return false;
+    seen.add(d);
+    if (d.getEnd() > id.getStart(sf) || assigned.has(d)) return false;
+    const init = unwrap(d.initializer);
+    const under = (e: ts.Expression): boolean => {
+      const x = unwrap(e);
+      if (ts.isIdentifier(x)) return isScratch(x, seen);
+      return ts.isCallExpression(x) && calleeName(x) === 'schemaTemplateDbName' && x.arguments.length === 2 && ts.isIdentifier(unwrap(x.arguments[1])) && isScratch(unwrap(x.arguments[1]) as ts.Identifier, seen);
+    };
+    if (ts.isCallExpression(init)) return calleeName(init) === 'scratchDbName' || under(init);
+    if (ts.isTemplateExpression(init)) return init.head.text === '' && under(init.templateSpans[0].expression);
+    return false;
+  };
+  const scratchName = (e: ts.Expression): boolean => {
+    const x = unwrap(e);
+    return ts.isIdentifier(x) && isScratch(x);
+  };
+
+  // The harness create and its aliases: `import { createDatabaseFromTemplate as mk }`, `const mk = createDatabaseFromTemplate`.
+  const HARNESS = 'createDatabaseFromTemplate';
+  const harnessNames = new Set([HARNESS]);
+  const findAliases = (n: ts.Node) => {
+    if (ts.isImportSpecifier(n) && (n.propertyName ?? n.name).text === HARNESS) harnessNames.add(n.name.text);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      const i = unwrap(n.initializer);
+      if ((ts.isIdentifier(i) && i.text === HARNESS) || (ts.isPropertyAccessExpression(i) && i.name.text === HARNESS)) harnessNames.add(n.name.text);
+    }
+    ts.forEachChild(n, findAliases);
+  };
+  findAliases(sf);
+
+  // The text of a string, a template, or a `+` of them, with each non-string piece as a placeholder, so `'CREATE ' + 'DATABASE x'` reads as one.
+  type Part = string | ts.Expression;
+  const partsOf = (n: ts.Node): Part[] | undefined => {
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return [n.text];
+    if (ts.isTemplateExpression(n)) return [n.head.text, ...n.templateSpans.flatMap((sp): Part[] => [sp.expression, sp.literal.text])];
+    if (ts.isParenthesizedExpression(n)) return partsOf(n.expression);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const l = partsOf(n.left), r = partsOf(n.right);
+      if (l && r) return [...l, ...r];
+      if (l) return [...l, n.right];
+      if (r) return [n.left, ...r];
+    }
+    return undefined;
+  };
+  const checkCreates = (parts: Part[], at: ts.Node) => {
+    const exprs: ts.Expression[] = [];
+    const joined = parts.map((p) => (typeof p === 'string' ? p : `\u0000${exprs.push(p) - 1}\u0000`)).join('');
+    if (/\bcreatedb\b/.test(joined)) report(at);
+    for (const m of joined.matchAll(/create\s+database\s+(\S*)/gi)) {
+      const t = m[1].match(/^"?\u0000(\d+)\u0000/);
+      let e = t && unwrap(exprs[Number(t[1])]);
+      if (e && ts.isCallExpression(e) && calleeName(e) === 'quoteDbIdent' && e.arguments.length === 1) e = unwrap(e.arguments[0]);
+      if (!e || !ts.isIdentifier(e) || !isScratch(e)) report(at);
+    }
+  };
+
+  const consumed = new Set<ts.Node>();
+  const consume = (n: ts.Node) => {
+    if (ts.isParenthesizedExpression(n)) { consumed.add(n.expression); consume(n.expression); }
+    else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) { consumed.add(n.left); consumed.add(n.right); consume(n.left); consume(n.right); }
+  };
+  const visit = (n: ts.Node) => {
+    if (!consumed.has(n)) {
+      const parts = partsOf(n);
+      if (parts) { checkCreates(parts, n); consume(n); }
+    }
+    if (ts.isCallExpression(n)) {
+      const callee = unwrap(n.expression);
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
+      if (name && harnessNames.has(name)) {
+        const arg = n.arguments[1];
+        if (!arg || ts.isSpreadElement(arg) || !scratchName(arg)) report(n);
+      }
+    } else if (ts.isIdentifier(n) && harnessNames.has(n.text)) {
+      // A reference that is not a call (passed on, stored): the name it creates under cannot be followed.
+      const p = n.parent;
+      const isCallee = ts.isCallExpression(p) && p.expression === n;
+      const isMember = ts.isPropertyAccessExpression(p) && p.name === n;
+      const isDeclaration = (ts.isFunctionDeclaration(p) && p.name === n) || (ts.isImportSpecifier(p)) || (ts.isVariableDeclaration(p) && p.name === n) ||
+        (ts.isVariableDeclaration(p) && p.initializer === n) || ts.isExportSpecifier(p) || ts.isParameter(p) || ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p);
+      if (!isCallee && !isDeclaration && !(isMember && ts.isCallExpression(p.parent) && p.parent.expression === p) && !isMember) report(n);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return [...new Set(out)];
 }
 
 /**
- * The skip sites on the role's capabilities in one file (BLIND F4 on #8218): `<it|test|describe|suite>[.x].skipIf(!caps.X)`
- * or `.runIf(caps.X)`, and `... caps.X) ctx.skip()`. Every other use of `caps` must be a hook's `if (!caps.X) return;`
- * (the whole-file skips): anything else, an alias or a destructuring among them, is returned as `other`.
+ * The skip sites on the role's capabilities in one file (BLIND F4 on #8218), read from the syntax tree (#8238):
+ * `<it|test|describe|suite>[.x].skipIf(!caps.X)` or `.runIf(caps.X)`, and `if (!caps.X) ctx.skip()`. The one other use of
+ * `caps` that is allowed is `if (!caps.X) return;` as the whole guard of a `beforeAll`/`afterAll`/`beforeEach`/`afterEach`
+ * hook: in a test body it is a skip that reports a pass. Everything else, an alias or a destructuring among them, is
+ * returned as `other`.
  */
 function skipSites(text: string): { sites: string[]; other: string[] } {
+  const sf = ts.createSourceFile('skips.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const sites: string[] = [], other: string[] = [];
-  const code = text.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-  for (const m of code.matchAll(/(\b(?:it|test|describe|suite)(?:\.\w+)*\.(?:skipIf\(\s*!\s*|runIf\(\s*)caps\.(\w+)\s*\))|(!\s*caps\.(\w+)\s*\)\s*ctx\.skip\(\))|(if\s*\(\s*!\s*caps\.\w+\s*\)\s*return\s*;)|(\bconst\s+caps\s*=\s*await\s+suiteRoleCapabilities\(\))|(\bcaps\b)/g)) {
-    if (m[1]) sites.push(`caps.${m[2]}`);
-    else if (m[3]) sites.push(`caps.${m[4]}`);
-    else if (m[5] || m[6]) continue;
-    else other.push(code.slice(Math.max(0, m.index! - 30), m.index! + 30).replace(/\s+/g, ' '));
-  }
+  const HOOKS = new Set(['beforeAll', 'afterAll', 'beforeEach', 'afterEach']);
+  const SUITES = new Set(['it', 'test', 'describe', 'suite']);
+  const rootName = (e: ts.Expression): string | undefined => (ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? rootName(e.expression) : undefined);
+  const capKey = (e: ts.Node): string | undefined => (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'caps' ? e.name.text : undefined);
+  const notCaps = (e: ts.Expression): string | undefined => (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken ? capKey(e.operand) : undefined);
+  /** `!caps.X`, as the whole condition or as one conjunct of an `&&` chain (`if (name.includes(...) && !caps.X) ctx.skip()`). */
+  const notCapsConjunct = (e: ts.Expression): ts.PrefixUnaryExpression | undefined => {
+    const x = ts.isParenthesizedExpression(e) ? notCapsConjunct(e.expression) : undefined;
+    if (x) return x;
+    if (ts.isPrefixUnaryExpression(e) && notCaps(e)) return e;
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return notCapsConjunct(e.left) ?? notCapsConjunct(e.right);
+    return undefined;
+  };
+  const stripParens = (e: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(e) ? stripParens(e.expression) : e);
+  const isReturn = (st: ts.Statement): boolean =>
+    (ts.isReturnStatement(st) && !st.expression) || (ts.isBlock(st) && st.statements.length === 1 && isReturn(st.statements[0]));
+  const isCtxSkip = (st: ts.Statement): boolean => {
+    const x = ts.isBlock(st) && st.statements.length === 1 ? st.statements[0] : st;
+    return ts.isExpressionStatement(x) && ts.isCallExpression(x.expression) && x.expression.expression.getText(sf) === 'ctx.skip' && x.expression.arguments.length === 0;
+  };
+  const inHookGuard = (ifs: ts.IfStatement): boolean => {
+    const body = ifs.parent;
+    if (!ts.isBlock(body) || body.statements[0] !== ifs) return false;
+    const fn = body.parent;
+    return (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isCallExpression(fn.parent) && ts.isIdentifier(fn.parent.expression) && HOOKS.has(fn.parent.expression.text) && fn.parent.arguments.includes(fn);
+  };
+  const handled = new Set<ts.Node>();
+  const visit = (n: ts.Node) => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['skipIf', 'runIf'].includes(n.expression.name.text)
+      && SUITES.has(rootName(n.expression.expression) ?? '') && n.arguments.length === 1) {
+      const arg = stripParens(n.arguments[0]);
+      const key = n.expression.name.text === 'skipIf' ? notCaps(arg) : capKey(arg);
+      if (key) { sites.push(`caps.${key}`); handled.add(ts.isPrefixUnaryExpression(arg) ? arg.operand : arg); }
+    } else if (ts.isIfStatement(n) && !n.elseStatement) {
+      const neg = notCapsConjunct(n.expression);
+      const key = neg && notCaps(neg);
+      if (neg && key && isCtxSkip(n.thenStatement)) { sites.push(`caps.${key}`); handled.add(neg.operand); }
+      else if (neg && key && stripParens(n.expression) === neg && isReturn(n.thenStatement) && inHookGuard(n)) handled.add(neg.operand);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  const rest = (n: ts.Node) => {
+    if (ts.isIdentifier(n) && n.text === 'caps') {
+      const p = n.parent;
+      const declaresIt = ts.isVariableDeclaration(p) && p.name === n;
+      const handledAccess = ts.isPropertyAccessExpression(p) && p.expression === n && handled.has(p);
+      if (!declaresIt && !handledAccess && !(ts.isPropertyAccessExpression(p) && p.name === n)) {
+        const at = n.getStart(sf);
+        other.push(text.slice(Math.max(0, at - 30), at + 30).replace(/\s+/g, ' '));
+      }
+    }
+    ts.forEachChild(n, rest);
+  };
+  rest(sf);
   return { sites, other };
 }
 
 /** Whether a source spells its own test-database name pattern (#8028 8.F2: the one place is `isTestDatabaseName`). */
 function spellsOwnTestDbPattern(text: string): boolean {
-  return /\/\^hadron_(?:train_)?test/.test(text);
+  // An anchored pattern in any spelling (a regex literal, a RegExp string, a wildcard or a group in it), or a prefix test.
+  return /\^hadron_[\w\\*+?()|:[\]{}-]*test/.test(text) || /startsWith\(\s*['"`]hadron_(?:train_)?test/.test(text);
 }
 
 describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.17444.1.2)', () => {
@@ -125,7 +316,6 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     ['a name declared in another block', "{ const n = scratchDbName('a'); }\nawait q(`CREATE DATABASE ${quoteDbIdent(n)}`);"],
     // item 3: creates that do not spell CREATE DATABASE in one piece.
     ['createdb through execFileSync', "execFileSync('createdb', [name]);"],
-    ['createdb in a shell line', "createdb hand_named"],
     ['a split string', "await q('CREATE ' + 'DATABASE hand_named');"],
     ['a split template', "await q(`CREATE ` + `DATABASE ${hand}`);"],
     // item 7 F1: the first argument of the harness create is any expression.
@@ -141,6 +331,12 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     expect(unnamedCreates(text)).not.toEqual([]);
   });
 
+  it('a shell file: any create or createdb outside a comment line is refused', () => {
+    expect(unnamedCreates('createdb hand_named', 'sh')).toEqual(['1: createdb hand_named']);
+    expect(unnamedCreates('psql -c "CREATE DATABASE hand"', 'sh')).not.toEqual([]);
+    expect(unnamedCreates('# createdb is a comment in a shell file\necho ok', 'sh')).toEqual([]);
+  });
+
   it('admits what is not a create: comments, the definition of the harness create, shared names and inner uses', () => {
     for (const text of [
       '/* CREATE DATABASE hand */ const x = 1;',
@@ -149,7 +345,6 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
       "const a = scratchDbName('a');\nit('1', async () => { const n = scratchDbName('b'); await q(`CREATE DATABASE ${n}`); });\nit('2', async () => { const n = scratchDbName('c'); await q(`CREATE DATABASE ${n}`); });",
       "const n = scratchDbName('a');\nfunction f() { return q(`CREATE DATABASE ${quoteDbIdent(n)}`); }",
       "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nconst name = scratchDbName('a');\nawait mk(pool.admin(), name, template);",
-      "# createdb is a comment in a shell file\necho ok",
     ]) expect(unnamedCreates(text), text).toEqual([]);
   });
 
@@ -227,13 +422,16 @@ describe('#8028: databases a test creates are named under the base', () => {
 
   it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', () => {
     const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
-    const creating = files.filter((f) => /create\s+database|\bcreateDatabaseFromTemplate\(/i.test(readFileSync(join(ROOT, f), 'utf8')));
+    // Parsing every source costs about 16 s, so only a file that can hold a create is parsed: one that spells it (a split
+    // string too, `'CREATE ' + 'DATABASE'`), or names createdb or the harness create.
+    const CAN_CREATE = /create[\s'"`+]{0,16}database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i;
+    const creating = files.filter((f) => CAN_CREATE.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(creating.length).toBeGreaterThan(15);
     const unnamed = creating.filter((f) => !(f in OWN_NAMES))
-      .flatMap((f) => unnamedCreates(readFileSync(join(ROOT, f), 'utf8')).map((site) => `${f}:${site}`));
+      .flatMap((f) => unnamedCreates(readFileSync(join(ROOT, f), 'utf8'), f.endsWith('.sh') ? 'sh' : 'js').map((site) => `${f}:${site}`));
     expect(unnamed).toEqual([]);
     // The exemptions stay true: each still exists and still creates (or drops) databases.
-    expect(Object.keys(OWN_NAMES).filter((f) => !/(create|drop)\s+database|\bcreateDatabaseFromTemplate\(/i.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+    expect(Object.keys(OWN_NAMES).filter((f) => !/(create|drop)\s+database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
   });
 });
 
