@@ -78,7 +78,10 @@ describe.each(Object.entries(admittedThenRevoked))('%s door: the in-transaction 
           return v.call(t2, q, ...a);
         };
       } })), ...rest) });
-    await expect(door({ db: revoking, userId: memberId, roles: [] } as unknown as Context)).rejects.toMatchObject({ extensions: { code: expect.any(String) } });
+    // hadron-internal#222: the protect door is refused by its own gate, FORBIDDEN, not by whatever later step happens to throw: with
+    // the in-transaction gate a no-op, a revoked member still ends in some other refusal, which any code string would accept.
+    const refusal = _name === 'protect' ? 'FORBIDDEN' : expect.any(String);
+    await expect(door({ db: revoking, userId: memberId, roles: [] } as unknown as Context)).rejects.toMatchObject({ extensions: { code: refusal } });
     expect(revoked).toBe(true); // the membership really ended between the first pass and the gate
   });
 });
