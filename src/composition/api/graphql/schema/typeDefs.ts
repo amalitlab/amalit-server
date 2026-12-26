@@ -1203,6 +1203,15 @@ const restTypeDefs = `#graphql
     stop-gap until the per-session credential is in effect, not fencing. Omitted or false: no takeover.
     """
     force: Boolean
+    """
+    #8673 (hrn:node:hadronmemory.com:specs:cor:agt:020:03): the driver you were shown, the drivenFrom of a
+    SESSION_DRIVEN_ELSEWHERE refusal, sent with the \`force\` retry. When an open session's driver (compared trimmed) is no
+    longer that one, the resume refuses SESSION_DRIVEN_ELSEWHERE again with the current drivenFrom and lastSeenAt, nothing
+    written and a claim unspent. A session that records no driver refuses it too, with drivenFrom null. It passes when the
+    driver is already \`host\`. Judged whenever sent, with or without \`force\`. Omitted or null: nothing is compared.
+    Blank: BAD_USER_INPUT, before any claim is read.
+    """
+    expectedDrivenFrom: String
   }
 
   type UsageEvent {
@@ -10958,6 +10967,10 @@ const restTypeDefs = `#graphql
     session's, and never overwrites Session.host or transcriptPath. The refusal tells only the session's own holder
     anything, after ownership: anyone else gets NOTHING_TO_RESUME as before. It is judged under the worker lock on the
     database clock, before any write. The rotation (the claimed stint ended) and startSession are unchanged.
+
+    #8673: send drivenFrom back as \`input.expectedDrivenFrom\` with force, so the takeover is refused if another host has
+    driven the session since you were shown it (see ResumeSessionInput.expectedDrivenFrom). Without that field force
+    passes whoever drives.
 
     This is a stop-gap guard against honest duplicates (two relays recovering one session from copied state), NOT fencing:
     the per-session credential is the fencing, and until it is in effect this holds. It is the stated exception to
