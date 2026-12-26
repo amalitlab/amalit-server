@@ -149,6 +149,10 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     ['parent a, depth 2, a page in the middle', { parentRel: 'a', depth: 2, limit: 3, offset: 2 }],
     ['parent a, depth 3, the last page', { parentRel: 'a', depth: 3, limit: 4, offset: 8 }],
     ['parent a:b:c:d:e (a leaf)', { parentRel: 'a:b:c:d:e' }],
+    // Depths the schema admits outside 1..256: no window at 0 or below, and past 256 segments the full read stays.
+    ['parent a, depth 0', { parentRel: 'a', depth: 0 }],
+    ['parent a, depth -1', { parentRel: 'a', depth: -1 }],
+    ['parent a, depth 300 (past the 256-segment window)', { parentRel: 'a', depth: 300 }],
   ];
 
   it.each(PLAIN)('%s', async (_label, args) => {
@@ -259,6 +263,48 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     }
   });
 
+  it('another tenant: nodes under the same locs in a second org\'s memory are never read into the listing (SECURITY P2-1)', async () => {
+    const { user, org, srv } = await reader('ten8635.example');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+    const own = await db.memory.create({ data: { urn: 'ten8635.example:kb', name: 'kb', class: 'knowledge', organizationId: org.id } });
+    await seed(own.id, ['top', 'top:a', 'top:a:b', 't_p', 't_p:k']);
+    // Bob, in another org, holds a private memory with nodes under the same locs, below every window asked here.
+    const bob = await db.user.create({ data: { handle: 'bob-ten8635', roles: ['READER'] } });
+    const bobOrg = await db.organization.create({ data: { urn: 'bob8635.example', name: 'Bob 8635' } });
+    const bobs = await db.memory.create({ data: {
+      urn: 'bob8635.example:secret', name: 'secret', class: 'private', organizationId: bobOrg.id, userId: bob.id,
+    } });
+    await seed(bobs.id, ['top:SECRETX:deep1', 'top:a:SECRETY:deep2:x', 'top:a:b:SECRETZ:deep3', 'SECRETW:one:two']);
+    // N1: '_' in a listed prefix is a literal; 'tXp' would match an unescaped 't_p:%'.
+    await seed(own.id, ['tXp:k:deep:x', 'tXp:other:deep:y']);
+    const memoryUrn = `hrn:mem:${own.urn}`;
+    const calls: Array<Record<string, unknown>> = [
+      { memoryUrn, depth: 1 }, { memoryUrn, depth: 2 },
+      { memoryUrn, parentRel: 'top', depth: 1 }, { memoryUrn, parentRel: 'top', depth: 2 },
+      { parentRel: `hrn:node:${own.urn}:top`, depth: 1 }, { parentRel: `hrn:node:${own.urn}:top:a`, depth: 1 },
+    ];
+    for (const args of calls) {
+      const text = await srv.callToolText('amalit_list_nodes', args);
+      expect(text, JSON.stringify(args)).not.toContain('SECRET');
+      expect(text, JSON.stringify(args)).not.toContain('bob8635');
+    }
+    // The counts are the caller's own: top has one child (top:a), top:a has one (top:a:b), top:a:b none.
+    expect(await srv.callToolText('amalit_list_nodes', { memoryUrn, depth: 1 })).toContain(':top — top [info] (1 children)');
+    expect(await srv.callToolText('amalit_list_nodes', { memoryUrn, parentRel: 'top', depth: 1 })).toContain(':top:a — top:a [info] (1 children)');
+    const deep = await srv.callToolText('amalit_list_nodes', { memoryUrn, parentRel: 'top', depth: 2 });
+    expect(deep).toMatch(/:top:a:b — top:a:b \[info\]$/m);
+    expect(deep).not.toMatch(/top:a:b \[info\] \(/);
+    // N1: under t_p, only t_p's own child, with no count from tXp's deep rows.
+    const under = await srv.callToolText('amalit_list_nodes', { memoryUrn, parentRel: 't_p', depth: 1 });
+    expect(under).toBe(`Tree: t_p\n├── hrn:node:${own.urn}:t_p:k — t_p:k [info]`);
+    // The '_' is matched literally in the aggregate too: rows under tXp are not read, so adding them changes nothing read.
+    const before = await measured(srv, { memoryUrn, parentRel: 't_p', depth: 1 });
+    await seed(own.id, Array.from({ length: 12 }, (_, i) => `tXp:n${i}:deep:x`));
+    const after = await measured(srv, { memoryUrn, parentRel: 't_p', depth: 1 });
+    expect(after.text).toBe(before.text);
+    expect(after.rows).toBe(before.rows);
+  });
+
   it.each([
     ['two memories, parent shared, depth 2', { parentRel: 'shared', depth: 2 }],
     ['two memories, parent shared, depth 1, runnable', { parentRel: 'shared', depth: 1, isRunnable: true }],
@@ -278,6 +324,12 @@ describe('#8635 slice B: the same answer as before, literally', () => {
 
 /** The listings main gave at f8e408ed68, before slice B, for the fixtures above. */
 const EXPECTED: Record<string, string> = {
+  "parent a, depth 0":
+    "No child nodes found under \"a\".",
+  "parent a, depth -1":
+    "No child nodes found under \"a\".",
+  "parent a, depth 300 (past the 256-segment window)":
+    "Tree: a\n├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:b:c:d — a:b:c:d [info] (1 children)\n      ├── hrn:node:same8635.example:kb:a:b:c:d:e — a:b:c:d:e [info]\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:x:y:z — a:x:y:z [info]",
   "whole memory, depth 1":
     "Tree: hrn:mem:same8635.example:kb\n├── hrn:node:same8635.example:kb:a — a [info] (3 children)\n├── hrn:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n├── hrn:node:same8635.example:kb:m — m [info] (3 children)\n├── hrn:node:same8635.example:kb:m-x — m-x [info] (1 children)",
   "whole memory, depth 2":
