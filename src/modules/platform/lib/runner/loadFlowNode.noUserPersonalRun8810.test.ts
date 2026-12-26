@@ -153,12 +153,18 @@ describe('#8810 a no-user run on a person\'s App', () => {
       } as never)).rejects.toThrow(/not found/i);
     });
 
-    it('a run row owned by someone else (direct insert, not via mintAppRun) is judged on the row\'s owner: loadFlowNode finds nothing (F3)', async () => {
+    it('a run row owned by someone else (direct insert, not via mintAppRun) finds nothing at the loader; an A-owned row on the same App and entry loads (F3)', async () => {
       // mintAppRun is the only source creator of run rows (appRuns.ts createRun; teamReadRun.ts is a test helper), and it forces the
-      // App's own owner. A row inserted with another owner is still no way in: the loader's tenant filter is the row's owner.
+      // App's own owner. The own-App arm is keyed to the App row (its owner), never the run's, so for a row owned by someone else
+      // the tenant guard is the loader's `ownedBy(tenant)`: the memory is not found for that owner, while the control row loads it.
       const { a, b } = await setup();
-      const row = await db.appRun.create({ data: { appId: a.app.id, agentId: a.agent.id, ownerUserId: b.user.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn } as never });
-      await expect(loadFlowNode(db, a.entryUrn, requireOwnerRefOf(row), runContext(db, row))).rejects.toThrow(/Flow memory not found/);
+      const foreign = await db.appRun.create({ data: { appId: a.app.id, agentId: a.agent.id, ownerUserId: b.user.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn } as never });
+      const own = await db.appRun.create({ data: { appId: a.app.id, agentId: a.agent.id, ownerUserId: a.user.id, triggerKind: 'MANUAL', entryNodeUrn: a.entryUrn } as never });
+      // the memory and node exist: the control loads, so a miss for the foreign row can come only from the tenant filter
+      expect((await loadFlowNode(db, a.entryUrn, requireOwnerRefOf(own), runContext(db, own))).node.id).toBe(a.entryId);
+      await expect(loadFlowNode(db, a.entryUrn, requireOwnerRefOf(foreign), runContext(db, foreign))).rejects.toThrow(/^Flow memory not found/);
+      // and nothing of the foreign owner's is reachable through the gate: B's own memory stays refused under the foreign row's principal
+      expect(await canReadMemory(db, runContext(db, foreign), b.memory.id)).toBe(false);
     });
 
     it('the guard\'s organizationId half is unreachable: the database refuses an App with both an owner user and an organization (security P3)', async () => {
