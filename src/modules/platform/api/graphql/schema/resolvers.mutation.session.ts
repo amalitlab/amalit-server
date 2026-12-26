@@ -992,7 +992,9 @@ const resumeRefused = (dormant: boolean) =>
  * left UNSPENT, so the retry with `force: true` redeems the same one.
  *
  * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
- * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none.
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none; the text then
+ * says to leave `expectedDrivenFrom` out, deliberately: there is no driver to name, so that retry drops the compare (and
+ * with no recorded host the host guard has nothing to hold out either). A rotation never gets here: it starts a new session.
  */
 const sessionDrivenElsewhere = (e: DrivenElsewhere) =>
   new GraphQLError(

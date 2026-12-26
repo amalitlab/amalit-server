@@ -1209,7 +1209,10 @@ const restTypeDefs = `#graphql
     longer that one, the resume refuses SESSION_DRIVEN_ELSEWHERE again with the current drivenFrom and lastSeenAt, nothing
     written and a claim unspent. A session that records no driver refuses it too, with drivenFrom null. It passes when the
     driver is already \`host\`. Judged whenever sent, with or without \`force\`. Omitted or null: nothing is compared.
-    Blank: BAD_USER_INPUT, before any claim is read.
+    Blank: BAD_USER_INPUT, before any claim is read. It applies to the resume of an OPEN session only: a resume that
+    rotates (the claimed session has ended) starts a new session and ignores it. When the refusal says the session
+    records no driver (drivenFrom null), there is nothing to name: resend without this field, which deliberately drops
+    the compare on that retry.
     """
     expectedDrivenFrom: String
   }
