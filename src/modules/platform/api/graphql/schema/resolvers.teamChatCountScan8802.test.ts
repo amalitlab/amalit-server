@@ -294,4 +294,23 @@ describe('#8802: the SQL count leaves out what a read never shows', () => {
     expect(page.items.map((m: any) => m.seq)).toEqual([a.seq, c.seq]);
     expect(page.total).toBe(2);
   });
+
+  // SECURITY F1 (Leander, #8816): the count is raw SQL, so the tenant boundary is its own predicates, not the Prisma `where`
+  // the page rows are fetched under. Each of the four below leaks another scope's mentions into `total` if dropped.
+  it('counts only live chat messages of this channel in this memory: a clone elsewhere is not counted', async () => {
+    const a = await humanSays(manager.id, 'one @liam');
+    const b = await humanSays(manager.id, 'two @liam');
+    const src = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, nodeType: 'chat-message', seq: a.seq } });
+    const otherMemory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared-b`, name: 'shared-b', class: 'knowledge' } });
+    const clone = (over: Record<string, unknown>) => db.node.create({
+      data: { id: generateId(), memoryId: memory.id, loc: `${channel.loc}:messages:clone-${generateId()}`, name: 'clone', nodeType: 'chat-message', seq: 900 + Math.floor(Math.random() * 1000), messageChannelId: channel.id, content: src.content, data: src.data as never, ...over },
+    });
+    await clone({ nodeType: 'info' });                                                    // not a chat message
+    await clone({ loc: `team:other-channel:messages:${generateId()}` });                  // another channel's loc in the same memory
+    await clone({ memoryId: otherMemory.id, messageChannelId: null });                    // another memory's row under the same loc prefix
+    await clone({ deletedAt: new Date() });                                               // soft-deleted
+    const page = await Q.teamChatMessages({}, { appRef: app.id, mentionsRef: liam.id, limit: 10 }, ctx(liam.holder), WITH_TOTAL);
+    expect(page.items.map((m: any) => m.seq)).toEqual([a.seq, b.seq]);
+    expect(page.total).toBe(2);
+  });
 });
