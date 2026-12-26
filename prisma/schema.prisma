@@ -4618,8 +4618,13 @@ model AgentOrgGrant {
 /// imported Agent, and it cannot be deleted while the import exists.
 ///
 /// Behaviour:
-/// - An App that installs the parent also has its imported Agents: the required ones always, the optional ones
-///   (`required = false`) only when the installer chooses them.
+/// - An imported Agent counts as installed wherever its parent is installed, optional imports (`required = false`)
+///   as well as required ones (ruling 0068, entity spec
+///   hrn:node:hadronmemory.com:specs:cor:dmo:050:06). `required` does not decide that. The organization's own
+///   grant of the imported Agent is still checked when it is cast, so an optional import adds no reach.
+/// - `required` governs the install cascade: when the parent is installed into an org App, each required import
+///   is also installed as its own sibling App, and each optional one only when the installer lists it
+///   (`installOptional`). A personal App cannot take the cascade yet.
 /// - Imports are one level deep: an imported Agent must not itself import anything. An Agent cannot import
 ///   itself.
 /// - `position` orders the imports of one parent and is unique per parent. Values are spaced out (100, 200, …)
