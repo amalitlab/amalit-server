@@ -126,18 +126,21 @@ describe('#5454 item 3: amalit_run_task hands runTask the request session mcpReq
       .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: initSession, sessionBindingRefused: false });
 
+    // hadron-internal#223: a session-bound key reads no entry in the App's own memory, and nor would its userless run, so
+    // the door answers as for a missing node. Which session `runTask` was handed is what this pins.
+    const KEY_ANSWER = 'Could not start run: NODE_NOT_FOUND: nothing found for the given ref.';
     // App-key transport: the request's own header session wins over the initialization's (N5 is request-local, #1749).
     const key = { appId: a.app.id, roles: [], clientId: `app:${a.app.id}`, sessionId: keyInit };
     expect(await mcpAs({ ...key, requestSession: { sessionId: keyRequest, refused: false } })
-      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe(KEY_ANSWER);
     expect(seen()).toEqual({ sessionId: keyRequest, sessionBindingRefused: false });
 
     // App-key transport, this request with no header: the initialization's binding is the floor (hadron-internal#122,
     // cor:aut:020:02), as the MCP gates read it; a key bound on `initialize` is never served unbound on a later request.
     expect(await mcpAs({ ...key, requestSession: { sessionId: undefined, refused: false } })
-      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toBe(KEY_ANSWER);
     expect(seen()).toEqual({ sessionId: keyInit, sessionBindingRefused: false });
-    expect(await db.appRun.count()).toBe(3);
+    expect(await db.appRun.count()).toBe(1);
   });
 
   it('item 4: a refused binding reaches runTask with both keys of the helper (the flag set, no session)', async () => {
@@ -234,7 +237,7 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
     } }, ctx);
   }
 
-  it('the owner gets main\'s refusal and no run or node; anyone else gets FORBIDDEN first, for every off value', async () => {
+  it('the owner gets main\'s refusal and no run or node; anyone else, who cannot read the entry, a missing node, for every off value', async () => {
     const a = await person('rs5454');
     const outsider = await db.user.create({ data: { handle: 'out5454' } });
     const nodesBefore = await db.node.count();
@@ -246,7 +249,7 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
       const err = await importTask(a, ctxFor(a.user.id)).catch((e: unknown) => e) as { message: string; extensions: { code: string } };
       expect(err.message, `off=${String(value)}`).toBe('Manual runs are not supported for user-owned Apps yet.');
       expect(err.extensions.code).toBe('BAD_USER_INPUT');
-      expect(code(await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e)), `off=${String(value)}`).toBe('FORBIDDEN');
+      expect(((await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e)) as Error).message, `off=${String(value)}`).toBe('NODE_NOT_FOUND: nothing found for the given ref.');
     }
     expect(await db.appRun.count()).toBe(0);
     // importTask makes a fresh clips memory for the outsider on each call (four here), and nothing else: no node was
@@ -254,12 +257,12 @@ describe('#5454 item 8: importNode(taskRef:) on a person\'s App with the switch 
     expect(await db.node.count()).toBe(nodesBefore);
   });
 
-  it('with the switch on, the owner launches and the outsider is still FORBIDDEN (the two arms side by side)', async () => {
+  it('with the switch on, the owner launches and the outsider still gets a missing node (the two arms side by side)', async () => {
     const a = await person('rs5454');
     const outsider = await db.user.create({ data: { handle: 'out5454' } });
     const imported = await importTask(a, ctxFor(a.user.id));
     expect(await db.appRun.findUniqueOrThrow({ where: { id: imported.jobId } })).toMatchObject({ organizationId: null, ownerUserId: a.user.id });
-    expect(code(await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e))).toBe('FORBIDDEN');
+    expect(((await importTask(a, ctxFor(outsider.id)).catch((e: unknown) => e)) as Error).message).toBe('NODE_NOT_FOUND: nothing found for the given ref.');
     expect(await db.appRun.count()).toBe(1);
   });
 });

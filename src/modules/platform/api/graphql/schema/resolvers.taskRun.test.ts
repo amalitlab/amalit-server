@@ -83,6 +83,10 @@ beforeEach(async () => {
   targetMemoryUrn = target.urn;
 });
 
+async function publishTasks() {
+  await db.memory.updateMany({ where: { urn: 'tr-org::tr-tasks' }, data: { visibility: 'PUBLIC' } });
+}
+
 // ───── #529 — runTask(appRef:) executes ──────────────────────────────────────
 
 describe('#529 — runTask(appRef:) mints a MANUAL app run', () => {
@@ -120,6 +124,7 @@ describe('#529 — runTask(appRef:) mints a MANUAL app run', () => {
   });
 
   it('#530: a non-admin AppMember can trigger an interactive run', async () => {
+    await publishTasks(); // the caller reads the task: an unreadable one the run cannot load answers as missing (hadron-internal#223)
     await installServedAgent();
     const member = await db.user.create({ data: { githubId: 9703, githubUsername: 'tr-member' } });
     await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
@@ -134,6 +139,7 @@ describe('#529 — runTask(appRef:) mints a MANUAL app run', () => {
   });
 
   it('#530: a non-admin with an active AgentSubscription to an App agent can trigger', async () => {
+    await publishTasks(); // the caller reads the task: an unreadable one the run cannot load answers as missing (hadron-internal#223)
     // Install an agent in the App, then subscribe a plain user to it.
     const agent = await db.agent.create({
       data: { id: generateId(), organizationId: orgId, urn: 'tr-org::sub-agent', name: 'sub-agent' },
