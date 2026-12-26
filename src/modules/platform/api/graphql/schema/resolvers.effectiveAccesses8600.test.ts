@@ -205,6 +205,19 @@ describe('#8600 effectiveAccesses: each entry is the single answer (same-answer 
     expect(out).toEqual({ err: FORBIDDEN });
   });
 
+  it('an impersonated session judges the subject within the session\'s org: a platform admin subject holds no platform role on its system memories', async () => {
+    const sources = (o: Outcome) => ('ok' in o ? (o.ok as ({ grants: { source: string }[] } | null)[]).map((e) => e?.grants.map((g) => g.source) ?? null) : o);
+    // Outside an impersonation the platform role is a grant on an organization's Agent's system memory (with no capability).
+    const plain = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], ctx({ userId: orgAdmin, roles: ['READER'] }));
+    expect(sources(plain)).toEqual([['PLATFORM_ROLE'], ['PLATFORM_ROLE']]);
+    // An impersonated session carries no platform role, for the subject it audits either: both forms answer no grant.
+    const imp = ctx({ userId: orgAdmin, roles: [], impersonation: { orgId } as Context['impersonation'] });
+    const scoped = await expectSameAnswer(platformAdmin, [R.sysLoose, R.sysInstalled], imp);
+    expect(sources(scoped)).toEqual([[], []]);
+    // The single form, on its own.
+    expect(await single(platformAdmin, R.sysLoose, imp)).toMatchObject({ ok: { grants: [], canRead: false } });
+  });
+
   it('a duplicate resource is answered at each of its places, and the order asked is kept', async () => {
     const c = ctx({ userId: platformAdmin, roles: ['ADMIN'] });
     const refs = [R.knowledge, R.app, R.absent, R.knowledge, R.sysInstalled];
