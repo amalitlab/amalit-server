@@ -362,12 +362,16 @@ describe('#1540 — authoring through a live session keeps it live', () => {
     };
     const heartbeat = async (id: string) =>
       (await db.session.findUniqueOrThrow({ where: { id } })).updatedAt!.getTime();
+    // #8740: the resume touch writes the DATABASE clock, and only the app clock is faked here, so "touched now" is measured
+    // against the database's own clock (`updated_at` is a timestamp without time zone, UTC), not against `Date.now()`.
+    const heartbeatAgeMs = async (id: string) =>
+      Number((await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) * 1000 AS d FROM sessions WHERE id = ${id}`)[0]!.d);
 
     it('a post through it resumes it under the SAME id, and it reads live again', async () => {
       await hold();
       const session = await lapsedSession();
       await expect(post(session.id, 'back after a quiet night')).resolves.toBeTruthy();
-      expect(await heartbeat(session.id)).toBe(Date.now());
+      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
       await expect(post(session.id, 'and again')).resolves.toBeTruthy();
     });
 
@@ -375,7 +379,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await Q.channelMessages({}, { channelRef: release.id, sinceSeq: 0 }, { ...ctx(admin.id), sessionId: session.id });
-      expect(await heartbeat(session.id)).toBe(Date.now());
+      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
     });
 
     it('is refused when the caller does not hold the name', async () => {

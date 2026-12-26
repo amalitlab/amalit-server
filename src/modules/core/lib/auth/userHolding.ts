@@ -10,15 +10,17 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
  *
  * Shapes: every path that sets the marker makes a personal/private row (its own audience), an app-class anonymous row, or the
  * startChat no-App knowledge row (App null). Only the last is a holding in this sense. A group-class or App-attached knowledge row
- * carrying the marker is created by no shipped path; the creator arms (the node-access set, the MCP `readsOwnNoAppHolding`) are
- * knowledge-only, so such a row fails closed for everybody. If one is ever created, widening those arms is a decision for that change.
+ * carrying the marker is created by no shipped path; every creator arm (the record gate, the node-access set, the MCP
+ * `readsOwnNoAppHolding`) is knowledge-only and no-App, so such a row fails closed for everybody. If one is ever created, widening
+ * those arms is a decision for that change.
  *
  * One DENY rule for every surface: the record gate (`canReadMemoryRecord`), the platform-admin "see all" filters
  * (`foreignIdentityScopedMemoryFilter`), the MCP point and batch gates (`canReadMemoryRow`) and the write gates ask the predicates
  * below, so no role shortcut admits a non-creator. The creator ALLOW side is not one copy: the record gate uses
- * `userHoldingCreatorMayRead`; the node-access set (`getAccessibleMemoryIds`, knowledge holdings, no run principal; impersonation
- * returns earlier) and MCP `readsOwnNoAppHolding` (no App, no bound worker session) are narrower arms. Each is at most as wide
- * as the record gate, so nothing leaks; a creator of a shape the arms do not cover fails closed.
+ * `userHoldingCreatorMayRead` (knowledge, no App); the node-access set (`getAccessibleMemoryIds`: knowledge, no App, no run
+ * principal; impersonation returns earlier) and MCP `readsOwnNoAppHolding` (no App, no bound worker session) say the same shape
+ * and add their own caller exclusions. No arm is wider than the record gate, so nothing leaks; a creator of a shape the arms do
+ * not cover fails closed.
  */
 export const USER_HOLDING_CLASSES = ['knowledge', 'group'] as const;
 
@@ -28,15 +30,32 @@ export function isUserHolding(row: { class: string; userMemoryOfAgentId: string 
 }
 
 /**
+ * Is this principal the creator of this holding, acting as itself? The creator is the user the row names in `createdBy`; an
+ * impersonated session, an App key (no user) and a run principal are never the creator by virtue of carrying its user id. The
+ * MANAGE gate asks this: it refuses everybody else and then applies its own role rules to the creator. It says nothing about
+ * where the creator may READ (that is {@link userHoldingCreatorMayRead}, which also asks the shape of the row).
+ */
+export function isHoldingCreatorPrincipal(
+  auth: { userId?: string | null; impersonation?: unknown; clientId?: string | null },
+  row: { createdBy: string | null },
+): boolean {
+  return !!auth.userId && !auth.impersonation && !isRunPrincipal(auth) && row.createdBy === auth.userId;
+}
+
+/**
  * May this principal read a holding as its creator? The creator is the user the row names in `createdBy` (never an App or
  * client id; `clientId` here is only what `isRunPrincipal` reads). An impersonated session, an App key (no user) and a run principal never read by virtue of this rule, even when
  * they carry the creator's user id.
  */
 export function userHoldingCreatorMayRead(
   auth: { userId?: string | null; impersonation?: unknown; clientId?: string | null },
-  row: { createdBy: string | null },
+  row: { createdBy: string | null; class: string; appId: string | null },
 ): boolean {
-  return !!auth.userId && !auth.impersonation && !isRunPrincipal(auth) && row.createdBy === auth.userId;
+  // The creator reads only the no-App knowledge holding (cor:cht:010:02). A row with an App is reached through its App
+  // (cor:acl:010:01), and a group-class row has no creator arm. `=== null` (not `== null`) so a row loaded without its
+  // `appId` fails closed instead of reading as "no App".
+  if (row.class !== 'knowledge' || row.appId !== null) return false;
+  return isHoldingCreatorPrincipal(auth, row);
 }
 
 /**

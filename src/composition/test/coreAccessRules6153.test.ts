@@ -485,7 +485,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w['sys:org']!));
       expect(await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!)
         .then(() => 'W', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e)))).toBe('FORBIDDEN');
-      expect(await asks(() => getOrgReadableMemoryIds(c, w.admin!, w['sys:org']!))).toEqual([w['sys:org']]);
+      expect(await asks(() => getOrgReadableMemoryIds(c, w.admin!, { onlyMemoryId: w['sys:org']! }))).toEqual([w['sys:org']]);
       expect(await asks(() => canWriteToMemory(c, run, w.legacy!))).toBe(true);
       expect(await asks(() => canReadMemory(c, run, w['in-app']!))).toBe(true);
       expect([...await asks(() => filterReadableMemoryIds(c, run, [w.legacy!, w['in-app']!]))].sort()).toEqual([w.legacy!, w['in-app']!].sort());
@@ -578,7 +578,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     expect(await canWriteToMemory(db, padmin(), w['sys:solo']!)).toBe(false);
     expect(await allowed(requireMemoryWriteAccess(ctxOf(admin()), w['sys:org']!))).toBe(false);
     expect(await allowed(requireMemoryWriteAccess(ctxOf(padmin()), w['sys:solo']!))).toBe(false);
-    expect(await getOrgReadableMemoryIds(db, w.admin!, w['sys:org']!)).toEqual([]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: w['sys:org']! })).toEqual([]);
     for (const id of [w.legacy!, w['in-app']!]) {
       expect([await canWriteToMemory(db, run, id), await canReadMemory(db, run, id)]).toEqual([false, false]);
     }

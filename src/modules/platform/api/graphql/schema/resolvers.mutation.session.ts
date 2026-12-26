@@ -133,7 +133,7 @@ import {
   toCandidates,
   writeResumeClaim,
 } from '../../../lib/resumeClaims.js';
-import { lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
+import { hostAsShown, lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
@@ -992,19 +992,24 @@ const resumeRefused = (dormant: boolean) =>
  * left UNSPENT, so the retry with `force: true` redeems the same one.
  *
  * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
- * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none.
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none; the text then
+ * says to leave `expectedDrivenFrom` out, deliberately: there is no driver to name, so that retry drops the compare (and
+ * with no recorded host the host guard has nothing to hold out either). A rotation never gets here: it starts a new session.
  */
-const sessionDrivenElsewhere = (e: DrivenElsewhere) =>
-  new GraphQLError(
+const sessionDrivenElsewhere = (e: DrivenElsewhere) => {
+  // #8738: the stored host is echoed without control characters (output only: the stored value is not rewritten and the stored-value comparison is as it was; `hostAsShown` names the one amendment).
+  const drivenFrom = e.drivenFrom === null ? null : hostAsShown(e.drivenFrom);
+  return new GraphQLError(
     (e.changed
-      ? `That session's driver is not the one you named: ${e.drivenFrom === null ? 'it records none' : `it was last driven from ${e.drivenFrom}`}. ` +
+      ? `That session's driver is not the one you named: ${drivenFrom === null ? 'it records none' : `it was last driven from ${drivenFrom}`}. ` +
         'Nothing was bound and any resume claim is unspent. If you still mean to take it over, resume again with force, ' +
         'naming the driver shown here (with no driver recorded, leave expectedDrivenFrom out); '
-      : `That session is live and was last driven from another host (${e.drivenFrom}). Nothing was bound and any resume claim ` +
+      : `That session is live and was last driven from another host (${drivenFrom}). Nothing was bound and any resume claim ` +
         'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ') +
       'this refusal is a guard against duplicates, not fencing, and holds only until the per-session credential is in effect.',
-    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: e.drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
+    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
   );
+};
 
 /**
  * #3822 (cor:agt:020:03; Vera's FIT and ruling on the issue) — the caller named the worker it expects to recover, nothing

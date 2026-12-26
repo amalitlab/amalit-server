@@ -35,7 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { isForeignUserHolding, isHoldingCreatorPrincipal, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import {
@@ -1313,7 +1313,7 @@ export async function requireMemoryManageAccess(
   // source and a push would publish it, a grant would serve it). Doors that do not call this gate (delete, the source-memory delete of a
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
-  if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  if (isUserHolding(memory) && !isHoldingCreatorPrincipal(ctx, memory)) throw authorizationDenied();
   // #6961: a run holds the conjunction of its App's authority and its user's (cor:agt:010:01, cor:acl:040:02), and an App
   // that installs an Agent does not make its managers the Agent's managers (cor:dmo:050:13). The App has no right to
   // manage the Agent, so its run has none on the memory that holds the Agent's instructions, whoever it acts for: the
@@ -1832,13 +1832,11 @@ async function accessibleMemoryIdsWithin(
     // 035-visibility-enum-cleanup rationale for `class IN (knowledge, group)`
     // (app/system reached via AppMember/the agent surface, not this node
     // query) now lives in that helper's header.
-    const orgPublicIds = await getOrgReadableMemoryIds(
-      ctx.db,
-      ctx.userId,
-      only,
-      ctx.impersonation?.orgId,
-      ctx.membershipReadsCache,
-    );
+    const orgPublicIds = await getOrgReadableMemoryIds(ctx.db, ctx.userId, {
+      onlyMemoryId: only,
+      restrictToOrgId: ctx.impersonation?.orgId,
+      memo: ctx.membershipReadsCache,
+    });
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
     // scope admits ONLY the org/public/subscription set computed above.
@@ -1856,7 +1854,7 @@ async function accessibleMemoryIdsWithin(
         OR: [
           { class: { in: ['personal', 'private'] as any }, userId: ctx.userId },
           // hadron-internal#88: a run principal carrying the creator's id does not read a holding by virtue of it.
-          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
+          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
           // spec 047: a user-owned memory is readable ONLY by its owner.
           //
           // NON-personal classes, for the reason MCP's `getMemoryAccess` states

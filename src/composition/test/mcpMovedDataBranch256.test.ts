@@ -6,8 +6,8 @@
  *     its parent, each judged under the read predicate and the branch, as on the whole-read path. The parent answers with and
  *     without a literal `#data` alias that names nothing the key may read; a parent outside the branch answers as a never-used
  *     address does.
- *   - `amalit_get_nodes`, the batch's moved-node fallback (#257): the `#data` note is kept when the PARENT answers (F1), and a
- *     moved node whose current memory the key reads only by its `branch` grant is returned (F2).
+ *   - `amalit_get_nodes`, the batch's moved-node fallback (#257): the `#data` note is kept when the PARENT answers, and a
+ *     moved node whose current memory the key reads only by its `branch` grant is returned.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -70,7 +70,39 @@ describe('amalit_get_node, an old #data address through a memory read only by a 
     await alias(`${y.urn}:docs:was#data`, literal.id);
     const answer = await call('amalit_get_node', { urn: ref });
     expect(answer).toContain(`ID: ${literal.id}`);
+    expect(answer).toContain('LITERAL256');
     expect(answer).not.toContain(DATA_NOTE);
+  });
+
+  describe('an old address in the branch-only memory whose node now lives in a memory read whole', () => {
+    async function movedToWholeRead() {
+      const r = await alicesMemory();
+      await activeGrant({ memory: r.id });
+      return r;
+    }
+
+    it('a literal #data alias: reads that node with its content, with no #data note', async () => {
+      const r = await movedToWholeRead();
+      const literal = await mk(r.id, 'now#literal', 'WHOLELITERAL256');
+      const parent = await mk(r.id, 'now', 'WHOLEPARENT256');
+      await alias(`${y.urn}:docs:was`, parent.id);
+      await alias(`${y.urn}:docs:was#data`, literal.id);
+      const answer = await call('amalit_get_node', { urn: `${emitNodeUrnV2(y.urn, 'docs:was')}#data` });
+      expect(answer).toContain(`ID: ${literal.id}`);
+      expect(answer).toContain('WHOLELITERAL256');
+      expect(answer).not.toContain('WHOLEPARENT256');
+      expect(answer).not.toContain(DATA_NOTE);
+    });
+
+    it('only the parent aliased: reads the parent, with the #data note', async () => {
+      const r = await movedToWholeRead();
+      const parent = await mk(r.id, 'now', 'WHOLEPARENT256');
+      await alias(`${y.urn}:docs:was`, parent.id);
+      const answer = await call('amalit_get_node', { urn: `${emitNodeUrnV2(y.urn, 'docs:was')}#data` });
+      expect(answer).toContain(`ID: ${parent.id}`);
+      expect(answer).toContain('WHOLEPARENT256');
+      expect(answer).toContain(DATA_NOTE);
+    });
   });
 
   it.each(['outside the branch', 'in a memory it does not read'] as const)(
@@ -86,7 +118,7 @@ describe('amalit_get_node, an old #data address through a memory read only by a 
 });
 
 describe('amalit_get_nodes, the moved-node fallback (#257)', () => {
-  it('F1: when the parent answers a #data address whose literal alias it may not read, the #data note is kept', async () => {
+  it('the #data note is kept when the parent answers a #data address whose literal alias it may not read, the #data note is kept', async () => {
     const r = await alicesMemory();
     await activeGrant({ memory: r.id });
     const parent = await mk(r.id, 'now', 'PARENT257');
@@ -98,7 +130,7 @@ describe('amalit_get_nodes, the moved-node fallback (#257)', () => {
     expect(answer).toContain(DATA_NOTE);
   });
 
-  it('F2: a moved node whose current memory it reads only by a branch grant is returned inside the branch, not outside it', async () => {
+  it('a moved node whose current memory it reads only by a branch grant is returned inside the branch, not outside it', async () => {
     const r = await alicesMemory();
     await activeGrant({ memory: r.id });
     const inside = await mk(y.id, 'docs:now', 'INSIDE257');

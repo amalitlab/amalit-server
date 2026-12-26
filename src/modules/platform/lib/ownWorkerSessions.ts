@@ -305,7 +305,10 @@ export interface ResumeDriver {
   force: boolean;
   /**
    * #8673: the driver the caller was shown (`ResumeSessionInput.expectedDrivenFrom`), compared trimmed. Null or omitted
-   * means none was named, and nothing is compared.
+   * means none was named, and nothing is compared. Judged on the resume of an OPEN session only; a rotation (the claimed
+   * session ended) starts a new one through startSession and never reaches this gate. When no driver is recorded the
+   * refusal names none (`drivenFrom` null) and tells the caller to leave this out: deliberate, since there is nothing to
+   * name, and the retry then drops the compare.
    */
   expectedDrivenFrom?: string | null;
 }
@@ -320,6 +323,22 @@ export interface DrivenElsewhere {
   drivenFrom: string | null;
   lastSeenAt: Date;
   changed: boolean;
+}
+
+/** What the refusal shows for a stored host made only of control characters, which would otherwise show as nothing. */
+export const HOST_CONTROL_ONLY = '(control characters only)';
+
+/**
+ * #8738: a stored host as the refusal shows it. The host is self-reported and bounded only for NUL and unpaired surrogates
+ * (`refuseUnstorableHost`), so ESC, CR/LF and the like are storable and would reach the holder's terminal or log: every C0
+ * and C1 control character (DEL included) and U+2028/U+2029 is replaced by a space, then the result is trimmed; a host
+ * that is nothing but such characters shows as `HOST_CONTROL_ONLY`, never as an empty string. Output only: the stored value
+ * and the stored-value comparison are untouched. One amendment, recorded on #8738: `expectedDrivenFrom` also names the
+ * driver when it equals this form (the shown value must be sendable back, #8673); two stored hosts that clean to the same
+ * text therefore both match it, which is no wider than the guard itself (it judges the caller's own session only).
+ */
+export function hostAsShown(host: string): string {
+  return host.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim() || HOST_CONTROL_ONLY;
 }
 
 /** What a resume answered: it resumed (both null), was refused for a named condition, or was held out as driven elsewhere. */
@@ -372,6 +391,15 @@ export async function resumeOwnSessionFromHostInTx(
   if (!app || app.deleted_at || app.uninstalled_at) return refused('NOT_OWNER');
   await tx.$queryRaw`SELECT id FROM workers WHERE id = ${pre.workerId} FOR UPDATE`;
   const now = new Date();
+  // #8740: the database clock, read at most once in this transaction. The guard judges liveness on it, so the touch below
+  // writes it: an app clock behind the database would otherwise stamp an older `updatedAt` than the guard's own reading of
+  // "now", and the next cross-host resume would read the session as idle sooner and admit it without `force`. This write only:
+  // every other `updatedAt` (Prisma's `@updatedAt`) keeps the app clock.
+  let dbClock: Date | null = null;
+  const databaseNow = async (): Promise<Date> => {
+    if (!dbClock) [{ now: dbClock }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+    return dbClock!;
+  };
   const db = tx as unknown as Context['db'];
   const decision = await resumeDecision(ctx, db, sessionId, now);
   if (decision.verdict !== 'OK') return refused(decision.reason);
@@ -391,9 +419,10 @@ export async function resumeOwnSessionFromHostInTx(
     });
     const drivenFrom = (stored.lastDrivenFromHost ?? stored.host)?.trim() || null;
     const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
-    const changed = expectedHost !== null && drivenFrom !== expectedHost && (drivenFrom === null || drivenFrom !== callerHost);
+    const namesDriver = expectedHost !== null && drivenFrom !== null && (drivenFrom === expectedHost || hostAsShown(drivenFrom) === expectedHost);
+    const changed = expectedHost !== null && !namesDriver && (drivenFrom === null || drivenFrom !== callerHost);
     if (changed || (takeover && !driver.force)) {
-      const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+      const dbNow = await databaseNow();
       const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
       if (changed || isSessionLive(stored, lastEventAt, dbNow)) {
         return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt), changed } };
@@ -411,7 +440,7 @@ export async function resumeOwnSessionFromHostInTx(
       ...(ctx.userId ? { userId: ctx.userId } : { userId: null, appId: ctx.appId }),
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
-    data: { updatedAt: now, ...(hostWrite ?? {}) },
+    data: { updatedAt: await databaseNow(), ...(hostWrite ?? {}) },
   });
   // A guarded write that matched nothing means the session ended or expired between the decision and the write.
   return touched.count === 1 ? { reason: null, drivenElsewhere: null } : refused('ENDED');

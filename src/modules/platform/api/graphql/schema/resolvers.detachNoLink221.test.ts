@@ -11,6 +11,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { mintAppLinkHandle } from '../../../lib/appLinkHandle.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as any;
 
@@ -80,19 +81,22 @@ describe('detachMemoryFromApp: a manager of the App, a memory with no link in it
     expect(await links(m.id)).toHaveLength(1);
   });
 
-  /** Holds the exclusive anchor on a memory until `release()`; `settled` resolves when the holder has committed. */
+  /**
+   * Holds the exclusive anchor on a memory until `release()`; `settled` resolves when the holder has committed. `pid` is the
+   * holder's backend, for a probe that something waits behind it (#8671).
+   */
   async function holdMemoryAnchor(memoryId: string) {
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const isHeld = new Promise<void>((r) => { held = r; });
+    const isHeld = new Promise<number>((r) => { held = r; });
     const settled = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'memory', id: memoryId }], 'exclusive');
-      held();
+      held(await backendPid(tx));
       await gate;
     }, { timeout: 20_000 });
-    await isHeld;
-    return { release, settled };
+    const pid = await isHeld;
+    return { release, settled, pid };
   }
 
   /** Resolves 'waited' if `call` is still pending after `ms`, else what it resolved to. The timer never outlives the race. */
@@ -121,14 +125,19 @@ describe('detachMemoryFromApp: a manager of the App, a memory with no link in it
     await attach(asUser(attacher), m.id, orgApp.id);
     const holder = await holdMemoryAnchor(m.id);
     const losing = detach(asUser(reader), m.id, orgApp.id);
+    // Settled however the assertions go, so a failure below never leaves the detach dangling (#8671 item 2).
+    const outcome = losing.then((value: unknown) => ({ value }), (error: unknown) => ({ error }));
     try {
-      expect(await raceTimer(losing.then(() => 'done', () => 'done'), 750)).toBe('waited');
+      // #8671 item 1: the detach is BLOCKED on the holder's lock, read from the database (pg_blocking_pids), not inferred from a
+      // timer: a slow detach cannot pass for a waiting one. Then a short race shows it has not finished while it waits.
+      await waitForLockWaitersBlockedBy(db, holder.pid, 1, 3_000);
+      expect(await raceTimer(outcome, 200)).toBe('waited');
       expect(await links(m.id)).toHaveLength(1);
     } finally {
       holder.release();
       await holder.settled;
     }
-    expect(await losing).toBe(true);
+    expect(await outcome).toEqual({ value: true });
     expect(await links(m.id)).toEqual([]);
   });
 
@@ -169,7 +178,8 @@ describe('detachMemoryFromApp: a manager of the App, a memory with no link in it
     try {
       expect(await detach(asUser(reader), m.id, orgApp.id)).toBe(true);
       // One read through the request's client (the check before any anchor); the re-check under the anchors goes through the
-      // transaction's client, so it never shows here.
+      // transaction's client, so it never shows here. The number is a pin on WHERE the re-check reads, not a budget: a change
+      // to the count of outer reads is a decision to make and restate here, not a regression by itself (#8671 item 3).
       expect(outer).toHaveBeenCalledTimes(1);
     } finally {
       outer.mockRestore();

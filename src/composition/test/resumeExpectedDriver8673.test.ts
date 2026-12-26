@@ -8,7 +8,10 @@
  *    nothing and leaving a claim unspent; a match passes; an omitted field behaves as before;
  *  - no readable driver fails closed;
  *  - the holder gate comes first: a caller without standing learns nothing about the driver;
- *  - judged under the worker lock: of two takeovers that were shown the same driver, one passes.
+ *  - judged under the worker lock: of two takeovers that were shown the same driver, one passes;
+ *  - #8723 (follow-ups of #8695): a caller that sends no host on a session recording no driver is refused too (the own-host
+ *    exception does not cover a null driver); the gate itself, called directly; the field on a rotation, which starts a new
+ *    session and ignores it; the field omitted on a session recording no host passes.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -18,6 +21,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { resumeOwnSessionFromHostInTx, type ResumeDriver } from '../../modules/platform/lib/ownWorkerSessions.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
@@ -109,8 +113,12 @@ describe('the driver changed since it was shown', () => {
 
   it('two takeovers shown the same driver: one passes, the other is refused naming the winner', async () => {
     const s = await start({ host: 'host-a' });
+    await claim(s.id);
     const results = await Promise.allSettled(['host-b', 'host-c'].map((host) => resume({ host, force: true, expectedDrivenFrom: 'host-a' })));
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    // #8723: the winner redeemed the one claim; the loser was held out by the compare (SESSION_DRIVEN_ELSEWHERE, asserted
+    // below), not by a lost claim (NOTHING_TO_RESUME), so it spent nothing and wrote nothing of its own.
+    expect((await claimRow(s.id)).consumedAt).not.toBeNull();
     const winner = (await row(s.id)).lastDrivenFromHost;
     const lost = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')!.reason as GraphQLError;
     expect(lost.extensions).toMatchObject({ code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: winner });
@@ -155,6 +163,28 @@ describe('no driver can be read', () => {
     expect(await row(s.id)).toEqual(before);
     expect((await claimRow(s.id)).consumedAt).toBeNull();
   });
+
+  // #8723 (LOCAL F1): the own-host exception ("the recorded driver is the caller's own host") must not cover a null driver:
+  // with no host sent, callerHost is null too, and `null !== null` is false. Without `drivenFrom === null ||` in the exception
+  // this resume would pass.
+  it.each([undefined, '   '])('refuses a caller that sends no host, on a session recording host %j', async (host) => {
+    const s = await start(host === undefined ? {} : { host });
+    await claim(s.id);
+    const before = await row(s.id);
+    for (const input of [{}, { force: true }, { host: '  ' }]) {
+      const e = await refusal(resume({ ...input, expectedDrivenFrom: 'host-a' }));
+      expect(e.extensions, JSON.stringify(input)).toMatchObject({ code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: null });
+    }
+    expect(await row(s.id)).toEqual(before);
+    expect((await claimRow(s.id)).consumedAt).toBeNull();
+  });
+
+  it('passes with the field omitted, from a caller that sends no host, on a session recording no host', async () => {
+    const s = await start();
+    expect((await resume({})).outcome).toBe('RESUMED');
+    expect((await resume({ force: true })).outcome).toBe('RESUMED');
+    expect((await row(s.id)).lastDrivenFromHost).toBeNull();
+  });
 });
 
 describe('the holder gate comes first', () => {
@@ -185,5 +215,56 @@ describe('a blank expected driver', () => {
     }
     expect((await claimRow(s.id)).consumedAt).toBeNull();
     expect((await row(s.id)).lastDrivenFromHost).toBeNull();
+  });
+});
+
+describe('a rotation ignores the field (#8723)', () => {
+  it('starts a new session when the claimed one has ended, whatever driver is named', async () => {
+    const s = await takenOverSinceShown();
+    await claim(s.id);
+    await db.session.update({ where: { id: s.id }, data: { endedAt: new Date() } });
+    const r = await resume({ host: 'host-b', expectedDrivenFrom: 'host-a' }); // host-a is stale: on an open session this refuses
+    expect(r.outcome).toBe('STARTED');
+    expect(r.session.id).not.toBe(s.id);
+    expect((await claimRow(s.id)).consumedAt).not.toBeNull();
+  });
+});
+
+describe('resumeOwnSessionFromHostInTx, called directly (#8723)', () => {
+  const gate = (sessionId: string, driver?: ResumeDriver, c: Context = ctx(holder)) =>
+    db.$transaction((tx) => resumeOwnSessionFromHostInTx(c, tx, sessionId, driver));
+
+  it('answers drivenElsewhere{changed} for a stale driver, whatever host the caller sent', async () => {
+    const s = await takenOverSinceShown();
+    for (const host of ['host-b', null, undefined, '  ']) {
+      const o = await gate(s.id, { host, force: true, expectedDrivenFrom: 'host-a' });
+      expect(o.reason, String(host)).toBeNull();
+      expect(o.drivenElsewhere, String(host)).toMatchObject({ drivenFrom: 'host-c', changed: true });
+    }
+  });
+
+  it('fails closed with no driver recorded, with or without a caller host', async () => {
+    const s = await start();
+    for (const host of ['host-b', null]) {
+      const o = await gate(s.id, { host, force: true, expectedDrivenFrom: 'host-a' });
+      expect(o.drivenElsewhere, String(host)).toMatchObject({ drivenFrom: null, changed: true });
+    }
+  });
+
+  it('the own-host exception: the recorded driver is the caller, so a stale name displaces nobody', async () => {
+    const s = await start({ host: 'host-a' });
+    const o = await gate(s.id, { host: 'host-a', force: true, expectedDrivenFrom: 'host-z' });
+    expect(o).toEqual({ reason: null, drivenElsewhere: null });
+  });
+
+  it('compares nothing without a name: no host and no recorded driver passes', async () => {
+    const s = await start();
+    expect(await gate(s.id, { host: null, force: false })).toEqual({ reason: null, drivenElsewhere: null });
+    expect(await gate(s.id, { host: null, force: false, expectedDrivenFrom: null })).toEqual({ reason: null, drivenElsewhere: null });
+  });
+
+  it('refuses a caller without standing before it reads the driver', async () => {
+    const s = await takenOverSinceShown();
+    expect(await gate(s.id, { host: 'host-b', force: true, expectedDrivenFrom: 'host-a' }, ctx(other))).toEqual({ reason: 'NOT_OWNER', drivenElsewhere: null });
   });
 });

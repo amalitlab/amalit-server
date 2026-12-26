@@ -164,6 +164,17 @@ export function createEffectiveAccessMemo(subject: Subject, opts?: { restrictOrg
   return { subject, restrictOrgId: opts?.restrictOrgId, systemPrincipal, systemBatch: createSystemMemoryGrantBatch(systemPrincipal) };
 }
 
+/**
+ * Whether a memo built for `a` may serve `b`. The memo's principal is built from the subject's id and roles alone, so a
+ * subject rebuilt with the same id and the same set of roles (in any order) is the same subject; any other difference is not.
+ */
+function sameSubject(a: Subject, b: Subject): boolean {
+  if (a.id !== b.id) return false;
+  const ra = new Set(a.roles);
+  const rb = new Set(b.roles);
+  return ra.size === rb.size && [...rb].every((r) => ra.has(r));
+}
+
 /** The principal `systemMemoryReadGrants` judges a subject as: the SUBJECT, never the caller's credential (#8140). */
 function systemGrantPrincipal(subject: Subject, restrictOrgId: string | undefined): GrantPrincipal {
   return {
@@ -918,14 +929,17 @@ export async function computeEffectiveAccess(
   db: PrismaClient,
   subject: Subject,
   resolved: ResolvedResource,
-  // Admin impersonation: the caller is a read-only session scoped to ONE org
-  // (the resolver has already refused resources outside it); this narrows the
-  // remaining cross-org enumeration (agent org-grants) to that org.
-  opts?: { restrictOrgId?: string },
-  // #8600: a list audit's per-call memo; it must have been built for this very subject and scope.
-  memo?: EffectiveAccessMemo,
+  opts?: {
+    // Admin impersonation: the caller is a read-only session scoped to ONE org
+    // (the resolver has already refused resources outside it); this narrows the
+    // remaining cross-org enumeration (agent org-grants) to that org.
+    restrictOrgId?: string;
+    // #8600: a list audit's per-call memo; it must have been built for this very subject and scope.
+    memo?: EffectiveAccessMemo;
+  },
 ): Promise<EffectiveAccessResult> {
-  if (memo && (memo.subject !== subject || memo.restrictOrgId !== opts?.restrictOrgId)) {
+  const memo = opts?.memo;
+  if (memo && (!sameSubject(memo.subject, subject) || memo.restrictOrgId !== opts?.restrictOrgId)) {
     throw new Error('computeEffectiveAccess: memo built for a different subject or scope');
   }
   switch (resolved.kind) {

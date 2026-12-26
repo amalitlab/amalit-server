@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { baseDbName, maintenanceUrl, parseWorkerDbName, quoteDbIdent } from './dbWorkers.js';
 
@@ -47,6 +47,9 @@ const perCore = (n: number) => Math.round(n * 10) / 10;
  * refusal by either gate is returned as `held`, which the cases turn into a skip that names the hold. A child that neither
  * ran its probe nor was held throws, so no case can pass because the child was killed or refused.
  */
+// The wording below is the gates' own, copied: the first two strings are printed by `testHold.ts` (the "is held by another run; waiting"
+// line at :77 and the "was still held" refusal at :82), the third by `trainQuietGate.ts` (its refusal message, :40). A reworded gate
+// turns the held cases into "the child never ran its probe" throws, which is the loud way for this copy to go stale.
 const HELD_BY_TEST_HOLD = /\[test-hold\] .* is held by another run|AMALIT_TEST_HOLD_FILE .* was still held/;
 const HELD_BY_TRAIN = /train-quiet: merge train \S+ holds orca1 quiet/;
 
@@ -67,6 +70,8 @@ function child(probe: string, flag: string | undefined, extraEnv: Record<string,
   if (flag === undefined) delete env.AMALIT_TEST_KEEP_FAILED_CLONE; else env.AMALIT_TEST_KEEP_FAILED_CLONE = flag;
   for (const [k, v] of Object.entries(extraEnv)) { if (v === undefined) delete env[k]; else env[k] = v; }
   const readLoad = opts.readLoadPerCore ?? hostLoadPerCore;
+  // #8650 item 6: read on every call, though it matters only when the child is killed. It cannot be deferred: the load that counts is the one
+  // BEFORE the spawn (the kill itself lowers it), and whether there will be a kill is not known until after. One read of /proc/loadavg is trivial.
   const loadBefore = readLoad();
   const r = spawnSync(process.execPath, [vitestBin, 'run', '--config', 'vitest.keepFailed8502.config.ts', `src/shared/test/fixtures/keepFailed8502/${probe}.probe.ts`], { cwd: root, env, encoding: 'utf8', timeout: opts.timeoutMs ?? SPAWN_TIMEOUT_MS });
   const out = `${r.stdout}\n${r.stderr}`.replace(/\x1b\[[0-9;]*m/g, '');
@@ -93,8 +98,8 @@ function skipIfSlow(ctx: { skip: (note?: string) => never }, r: { slow: string |
 }
 
 /** The result of a child run, or a skip that says the child was held: the cases are about the keep path, not the host's holds. */
-function ran(ctx: { skip: (note?: string) => never }, probe: string, flag: string | undefined) {
-  const r = child(probe, flag);
+function ran(ctx: { skip: (note?: string) => never }, probe: string, flag: string | undefined, extraEnv: Record<string, string | undefined> = {}) {
+  const r = child(probe, flag, extraEnv);
   skipIfSlow(ctx, r);
   if (r.held) ctx.skip(`held: ${r.held}; the child did not start, so this case did not run (re-run after the hold)`);
   return r;
@@ -130,7 +135,8 @@ describe('#8502 the state line the child cases look for', () => {
 });
 
 describe('#8578 a child that a host hold keeps from starting is reported held, never killed', () => {
-  const tmp = mkdtempSync(join(tmpdir(), 'keepfailed8578-'));
+  let tmp = '';
+  beforeAll(() => { tmp = mkdtempSync(join(tmpdir(), 'keepfailed8578-')); });
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
   // The hold files are this test's own, so what it shows does not depend on the host having a hold.
   it('a live test hold (the first gate) answers held at once, not a 150 s kill', (ctx) => {
@@ -148,13 +154,27 @@ describe('#8578 a child that a host hold keeps from starting is reported held, n
     const dir = join(tmp, 'quiet');
     mkdirSync(dir);
     writeFileSync(join(dir, 'hold.json'), JSON.stringify({ train: 't8578', pid: 0, since: 1, expires: Math.floor(Date.now() / 1000) + 600 }));
+    const t0 = Date.now();
     const r = child('failing', '1', { AMALIT_TEST_HOLD_FILE: undefined, TRAIN_QUIET_DIR: dir, TRAIN_QUIET_OVERRIDE: undefined });
     skipIfSlow(ctx, r);
     expect(r.held, r.out.slice(-800)).toMatch(/train-quiet/);
+    expect(Date.now() - t0).toBeLessThan(60_000); // refused at once, as the first gate's case shows, not killed at the spawn timeout
+  }, 170_000);
+  it('a held child makes ran() skip the case and name the hold; the skip is what keeps a held run from reading as a failure', async () => {
+    const file = join(tmp, 'test-hold-ran');
+    writeFileSync(file, 'some-other-run');
+    // A ctx whose skip throws its note, so the case can see ran() reach it (vitest's own skip would skip THIS case).
+    const skipped: { skip: (note?: string) => never } = { skip: (note) => { throw new Error(`skipped: ${note}`); } };
+    await expect(async () => ran(skipped, 'failing', '1', { AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: 'not-the-holder', TRAIN_QUIET_DIR: join(tmp, 'none'), TRAIN_QUIET_OVERRIDE: undefined }))
+      .rejects.toThrow(/^skipped: held: a host test hold \(AMALIT_TEST_HOLD_FILE\) is live; the child did not start/);
   }, 170_000);
   it('a child that never ran its probe throws and names it, instead of letting a case pass', () => {
+    // No hold and no train-quiet directory of its own making, as in the no-hold case below: a host hold must not change what this shows.
     // The load is pinned low so that, even if the host were slow enough to kill this child, it throws (the kill message) instead of skipping.
-    expect(() => child('no-such-probe', '1', {}, { readLoadPerCore: () => 0 })).toThrow(/never ran its probe|killed at the spawn timeout/);
+    // #8650 item 4: the regex takes either message on purpose. A missing probe file makes vitest exit at once ("never ran its probe"), but on a host so
+    // loaded that even that start-up passes the spawn timeout the child is killed and the kill message comes instead. Both are a throw, which is what
+    // this case is for (a child that did not run its probe never lets a case pass); asserting the fast path alone would make this case flaky there.
+    expect(() => child('no-such-probe', '1', { AMALIT_TEST_HOLD_FILE: undefined, TRAIN_QUIET_DIR: join(tmp, 'none'), TRAIN_QUIET_OVERRIDE: undefined }, { readLoadPerCore: () => 0 })).toThrow(/never ran its probe|killed at the spawn timeout/);
   }, 170_000);
   it('with no hold the child runs its probe and is not held, and is not classified slow whatever the load (#8603)', (ctx) => {
     const r = child('passing', undefined, { AMALIT_TEST_HOLD_FILE: undefined, TRAIN_QUIET_DIR: join(tmp, 'none'), TRAIN_QUIET_OVERRIDE: undefined }, { readLoadPerCore: () => 9 });
@@ -219,6 +239,8 @@ describe('#8603 a child killed at the spawn timeout', () => {
     expect(r.held).toBeNull();
   }, 60_000);
   it('counts the load BEFORE the spawn: a host already loaded when the child started is slow even if the load fell by the kill', () => {
+    // #8650 item 5: `reads` is consumed in order by child()'s readLoad() calls: the first is the load BEFORE the spawn (3.5), the second the load
+    // after the kill (0.1), and any further read falls back to 0.1. Adding a readLoad() call to child() before the spawn shifts these and breaks this case.
     const reads = [3.5, 0.1];
     expect(killedAt(() => reads.shift() ?? 0.1).slow).toMatch(/load 3\.5 per core/);
   }, 60_000);
