@@ -198,7 +198,7 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
   const PROJECTION = new Set([
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
     'ownerUserId', // #956 (QJJ = B): a plain member can read the App, so it gains the owner's user id (an opaque id, behind the App's own read gate)
-    'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+    'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerManageSources', 'viewerAppUserMemoryClasses',
   ]);
   it('lists the App type from the SDL and reads each field as a plain member', async () => {
     const { checked, leaks, unproven, missingFixture } = await appFieldInventory(

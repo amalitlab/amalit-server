@@ -25,7 +25,7 @@ import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphq
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from '../../../../modules/platform/api/graphql/schema/appUserMemoryEligibility.js';
-import { loadViewerManages } from '../../../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
+import { loadViewerManages, loadViewerManageSources } from '../../../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
 import { loadSelfJoinFacts } from '../../../../modules/platform/api/graphql/schema/resolvers.appSelfJoinFacts.js';
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../../../modules/platform/controller/operations/joinApp.js';
 import { isRefusedPrincipal } from '../../../../modules/auth/lib/auth/requestPrincipal.js';
@@ -1176,6 +1176,8 @@ export const typeResolvers = {
     },
     /** #2109 — whether the caller manages this App; the shared managesApp predicate as a read-time fact. */
     viewerManages: (a: { id: string }, _: unknown, ctx: Context) => loadViewerManages(ctx, a.id),
+    /** #8697 — why the caller manages this App: the shared predicate's own sources, the caller's claims only. */
+    viewerManageSources: (a: { id: string }, _: unknown, ctx: Context) => loadViewerManageSources(ctx, a.id),
     /** #5218 — what createMemoryInApp would still admit for the viewer; the door's own check, from the viewer's own rows. */
     viewerAppUserMemoryClasses: (a: { id: string }, _: unknown, ctx: Context) => creatableAppUserMemoryClasses(ctx, a.id),
     /**
