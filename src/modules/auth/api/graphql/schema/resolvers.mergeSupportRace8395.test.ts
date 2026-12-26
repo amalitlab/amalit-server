@@ -190,18 +190,18 @@ describe('#8395 the org-support starter\'s standing is judged under lock for the
       where: { organizationId_userId: { organizationId: other, userId: s.target.id } }, data: { role: 'CONTRIBUTOR' } }))).toBe('DONE');
   });
 
+  type Seeded = Awaited<ReturnType<typeof supportMerge>>;
+  const member = (s: Seeded, who: 'source' | 'target') => ({ organizationId_userId: { organizationId: s.orgId, userId: s[who].id } });
+
   // QA note (AT0.18549.1.3): the other order, a change that committed before the merge started.
-  it.each([
-    ['the starter is demoted to READER', (s: Awaited<ReturnType<typeof supportMerge>>) =>
+  it.each<[string, (s: Seeded) => Promise<unknown>]>([
+    ['the starter is demoted to READER', (s) =>
       db.orgMember.update({ where: { organizationId_userId: { organizationId: s.orgId, userId: s.support.id } }, data: { role: 'READER' } })],
-    ['the org is deleted', (s: Awaited<ReturnType<typeof supportMerge>>) =>
-      db.organization.update({ where: { id: s.orgId }, data: { deletedAt: new Date() } })],
-    ...(['source', 'target'] as const).flatMap((who) => [
-      [`the ${who} account's membership is revoked`, (s: Awaited<ReturnType<typeof supportMerge>>) =>
-        db.orgMember.update({ where: { organizationId_userId: { organizationId: s.orgId, userId: s[who].id } }, data: { deletedAt: new Date() } })],
-      [`the ${who} account's membership row is removed`, (s: Awaited<ReturnType<typeof supportMerge>>) =>
-        db.orgMember.delete({ where: { organizationId_userId: { organizationId: s.orgId, userId: s[who].id } } })],
-    ] as const),
+    ['the org is deleted', (s) => db.organization.update({ where: { id: s.orgId }, data: { deletedAt: new Date() } })],
+    ['the source account\'s membership is revoked', (s) => db.orgMember.update({ where: member(s, 'source'), data: { deletedAt: new Date() } })],
+    ['the source account\'s membership row is removed', (s) => db.orgMember.delete({ where: member(s, 'source') })],
+    ['the target account\'s membership is revoked', (s) => db.orgMember.update({ where: member(s, 'target'), data: { deletedAt: new Date() } })],
+    ['the target account\'s membership row is removed', (s) => db.orgMember.delete({ where: member(s, 'target') })],
   ])('%s before the merge starts: the merge is refused with nothing moved', async (_n, revoke) => {
     const s = await supportMerge();
     await revoke(s);
