@@ -53,7 +53,9 @@ beforeEach(async () => {
 });
 
 describe('#8826 protectedLocsCovering answers what protectedLocsIn filtered by locsOverlap answers', () => {
-  const CHANNELS = ['chats:team', 'chats:teamx', 'aXb:c', 'pZZq:c', 'a_b', 'deep:x:y', 'dead'];
+  // A Channel UNDER a parent whose loc holds _, % or \ pins the LIKE arm's escaping in both directions: unescaped, `_`
+  // and `%` over-match (dropped again by locsOverlap) and `\` under-matches; escaped twice, all three under-match.
+  const CHANNELS = ['chats:team', 'chats:teamx', 'aXb:c', 'pZZq:c', 'a_b', 'a_b:c', 'p%q:c', 'b\\s:c', 'bs:c', 'deep:x:y', 'dead'];
 
   it.each<[string, string[], string[]]>([
     ['the target is a Channel loc', ['chats:team'], ['chats:team']],
@@ -63,11 +65,13 @@ describe('#8826 protectedLocsCovering answers what protectedLocsIn filtered by l
     ['the target is an ancestor between two levels', ['deep:x'], ['deep:x:y']],
     ['a shared prefix that is not a segment matches nothing', ['chats:tea'], []],
     ['chats:team does not reach chats:teamx', ['chats:team:m'], ['chats:team']],
-    ['_ in the target is a literal, not a wildcard', ['a_b'], ['a_b']],
+    ['_ in the target is a literal, not a wildcard', ['a_b'], ['a_b', 'a_b:c']],
     ['_ in the target does not reach aXb', ['a_b:z'], ['a_b']],
-    ['a target with _ and a Channel under a lookalike', ['a_b', 'zz'], ['a_b']],
-    ['% in the target is a literal, not a wildcard', ['p%q'], []],
+    ['a target with _ and a Channel under a lookalike', ['a_b', 'zz'], ['a_b', 'a_b:c']],
+    ['% in the target is a literal, not a wildcard', ['p%q'], ['p%q:c']],
     ['the lookalike itself is found', ['pZZq'], ['pZZq:c']],
+    ['\\ in the target is a literal, not an escape', ['b\\s'], ['b\\s:c']],
+    ['the \\ lookalike is not reached', ['bs'], ['bs:c']],
     ['a tombstoned Channel is included', ['dead:messages:1'], ['dead (dead)']],
     ['several locs at once', ['notes:a', 'chats:team:m', 'dead'], ['chats:team', 'dead (dead)']],
     ['a loc and its own descendant', ['chats', 'chats:team:m'], ['chats:team', 'chats:teamx']],
@@ -81,6 +85,14 @@ describe('#8826 protectedLocsCovering answers what protectedLocsIn filtered by l
     // Whole entries, not only the locs: name, liveness, Channel id and owner are what the refusal is built from.
     expect(byLoc(covering)).toEqual(byLoc(filtered));
   });
+
+  it.each([['a_b', 'a_b:c'], ['p%q', 'p%q:c'], ['b\\s', 'b\\s:c']])(
+    'a delete of %s is refused by the Channel under it (%s)', async (parent, child) => {
+      await channelsAt([child]); // the only Channel, so the refusal can only come from the LIKE arm
+      const refused = await assertLocWritable(db, memoryId, parent, 'delete').then(() => null, (e) => e);
+      expect(refused).toBeInstanceOf(LocProtectedError);
+      expect((refused as LocProtectedError).extensions.protectedLoc).toBe(child);
+    });
 
   it('a Channel in another memory is never returned', async () => {
     await channelsAt(['chats:team']);
@@ -116,6 +128,13 @@ describe('#8826 the gates read only the overlapping Channels', () => {
     const refused = await assertLocWritable(reader, memoryId, 'chats:c7:messages:1', 'create').then(() => null, (e) => e);
     expect(refused).toBeInstanceOf(LocProtectedError);
     expect((refused as LocProtectedError).extensions.protectedLoc).toBe('chats:c7');
+    expect(calls.map((c) => c.rows)).toEqual([1]);
+  });
+
+  it('the pattern ends at a segment: deleting chats:c1 reads chats:c1 alone, not chats:c10 to chats:c199', async () => {
+    await channelsAt(MANY);
+    const { reader, calls } = recordingReader();
+    await expect(assertLocWritable(reader, memoryId, 'chats:c1', 'delete')).rejects.toBeInstanceOf(LocProtectedError);
     expect(calls.map((c) => c.rows)).toEqual([1]);
   });
 
