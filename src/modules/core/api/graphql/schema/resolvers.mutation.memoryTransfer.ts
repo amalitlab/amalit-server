@@ -23,7 +23,7 @@ import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.j
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
-import { currentUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
+import { anyUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
@@ -256,7 +256,7 @@ async function transferPreview(
     .filter((urn): urn is string => !!urn))];
   const entryPrefixes = entryUrns.flatMap((urn) => [
     `${urn}:`, `${urn.replace(':', '::')}::`,
-    ...currentUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
+    ...anyUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
   ]);
   const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } })) };
   // Only the source tenant's triggers are dependents the source owner can

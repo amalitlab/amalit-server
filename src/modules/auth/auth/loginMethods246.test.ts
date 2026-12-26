@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { createHash } from 'node:crypto';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -17,7 +18,12 @@ import { LOGIN_METHODS, isLoginMethod, type LoginMethod, type AmalitJwtPayload }
 beforeEach(() => cleanDb(db));
 
 const ACCEPTED = ['github', 'google', 'apple', 'email'];
-/** Values no login callback writes: each gate must refuse every one, so a gate that alone admits another method is caught. */
+/**
+ * Values no login callback writes: each gate must refuse every one, so a gate that alone admits another method is caught.
+ * `passkey` is listed because no callback writes it TODAY (a passkey confirms an act; it is not a sign-in). If a passkey
+ * sign-in ever becomes a login method, this list and ACCEPTED need an edit with it: the test then fails on purpose, to say
+ * the set changed.
+ */
 const OUTSIDE = ['dev', 'passkey'];
 const code = async (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e) => ((e as { extensions?: { code?: string } }).extensions?.code) ?? String(e));
 
@@ -33,16 +39,55 @@ describe('hadron-internal#246: one set of login methods', () => {
     expectTypeOf<LoginMethod>().toEqualTypeOf<(typeof LOGIN_METHODS)[number]>();
   });
 
+  // Read from the syntax tree, not the text: a comment, a renamed variable or a different spacing changes nothing here.
   it('no gate restates the list: the three places read the constant, and each gate refuses on exactly that guard', () => {
-    const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-    const restated = /'github'\s*[,|]\s*'google'/;
+    const parse = (rel: string) => ts.createSourceFile(rel, readFileSync(new URL(rel, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+    const methodLiteral = (n: ts.Node) => (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && ACCEPTED.includes(n.text);
+    /** Every node of the file outside the declaration of the constant itself. */
+    const walk = (n: ts.Node, visit: (n: ts.Node) => void) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'LOGIN_METHODS') return;
+      visit(n);
+      ts.forEachChild(n, (c) => walk(c, visit));
+    };
     for (const rel of ['./jwt.ts', '../lib/auth/freshPortalSignIn.ts', '../lib/userMergeConsent.ts']) {
-      const text = rel === './jwt.ts' ? read(rel).replace(/export const LOGIN_METHODS[^;]*;/, '') : read(rel);
-      expect(restated.test(text), rel).toBe(false);
+      // A list is two or more of the method names together: in an array, a union type or a case list.
+      const restated: string[] = [];
+      walk(parse(rel), (n) => {
+        const holders = ts.isArrayLiteralExpression(n) ? n.elements : ts.isUnionTypeNode(n) ? n.types.map((t) => (ts.isLiteralTypeNode(t) ? t.literal : t)) : ts.isCaseBlock(n) ? n.clauses.map((c) => (ts.isCaseClause(c) ? c.expression : c)) : [];
+        if (holders.filter(methodLiteral).length >= 2) restated.push(n.getText().slice(0, 60));
+      });
+      expect(restated, rel).toEqual([]);
     }
-    // Each gate's refusal is the guard and nothing else: a second condition beside it could admit a method of its own.
+    // Each gate's refusal is the guard and nothing else: the `if` that calls isLoginMethod(login.method) negated throws, and its
+    // condition has nothing beside the refusals (a second condition could admit a method of its own).
     for (const rel of ['../lib/auth/freshPortalSignIn.ts', '../lib/userMergeConsent.ts']) {
-      expect(read(rel), rel).toContain('!isLoginMethod(login.method)) throw');
+      const guards: ts.IfStatement[] = [];
+      walk(parse(rel), (n) => {
+        if (!ts.isIfStatement(n)) return;
+        const negatedCalls: ts.Node[] = [];
+        const find = (c: ts.Node) => {
+          if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(c.operand)
+            && ts.isIdentifier(c.operand.expression) && c.operand.expression.text === 'isLoginMethod' && c.operand.arguments.length === 1
+            && c.operand.arguments[0]!.getText() === 'login.method') negatedCalls.push(c);
+          ts.forEachChild(c, find);
+        };
+        find(n.expression);
+        if (negatedCalls.length) guards.push(n);
+      });
+      expect(guards, rel).toHaveLength(1);
+      const guard = guards[0]!;
+      const throws = ts.isThrowStatement(guard.thenStatement) || (ts.isBlock(guard.thenStatement) && guard.thenStatement.statements.length === 1 && ts.isThrowStatement(guard.thenStatement.statements[0]!));
+      expect(throws, `${rel}: the guard throws`).toBe(true);
+      expect(guard.elseStatement, `${rel}: no else`).toBeUndefined();
+      // The condition is a chain of refusals joined by `||`: no `&&` (which could let a case through) and no string of its own.
+      const extras: string[] = [];
+      const scan = (c: ts.Node) => {
+        if (ts.isStringLiteralLike(c)) extras.push(c.text);
+        if (ts.isBinaryExpression(c) && c.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) extras.push('&&');
+        ts.forEachChild(c, scan);
+      };
+      scan(guard.expression);
+      expect(extras, `${rel}: the guard's condition has no string and no &&`).toEqual([]);
     }
   });
 

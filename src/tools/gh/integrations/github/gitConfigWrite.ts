@@ -51,9 +51,13 @@ export interface ConfigWriteOptions extends Pick<ExecGitOptions, 'timeout' | 'en
   recover?: boolean;
   /** The log's phase for a recovery verdict: 'token' for an install site, 'restore' (default) for a restore site. */
   phase?: 'token' | 'restore';
-  /** @internal Test seam: runs after the command failed and before the lock is judged. */
+}
+
+/** Test seams: moments of the recovery a test makes something happen at. A caller of {@link execGitConfigWrite} cannot pass them. */
+export interface ConfigWriteHooks {
+  /** Runs after the command failed and before the lock is judged. */
   beforeJudge?: () => void;
-  /** @internal Test seam: runs between the identity read and the unlink. */
+  /** Runs between the identity read and the unlink. */
   beforeUnlink?: () => void;
 }
 
@@ -137,8 +141,14 @@ function judge(cwd: string, prior: WriterRecord | null): { outcome: ConfigLockOu
   return { outcome: 'recovered', dev: lock.dev, ino: lock.ino };
 }
 
-export async function execGitConfigWrite(args: string[], options: ConfigWriteOptions): Promise<{ stdout: string; stderr: string }> {
-  const { cwd, recover, phase = 'restore', beforeJudge, beforeUnlink, ...gitOptions } = options;
+export function execGitConfigWrite(args: string[], options: ConfigWriteOptions): Promise<{ stdout: string; stderr: string }> {
+  return runConfigWrite(args, options, {});
+}
+
+/** {@link execGitConfigWrite} with the test hooks: for tests only. */
+export async function runConfigWrite(args: string[], options: ConfigWriteOptions, hooks: ConfigWriteHooks): Promise<{ stdout: string; stderr: string }> {
+  const { cwd, recover, phase = 'restore', ...gitOptions } = options;
+  const { beforeJudge, beforeUnlink } = hooks;
   const prior = readRecord(cwd);
   const run = async (): Promise<{ stdout: string; stderr: string }> => {
     const record: WriterRecord = {

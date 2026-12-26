@@ -1,5 +1,5 @@
 import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
-import { join, dirname } from 'path';
+import { join } from 'path';
 import { parse, stringify } from 'yaml';
 import { slugRootLoc } from './rootPages.js';
 
@@ -109,7 +109,7 @@ export function orphanedLegacyPaths(
  * tool, and is not the mirror's to delete either. A file that cannot be read is an I/O error and is raised: the caller
  * acts on the answer only for a file it could read.
  */
-export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
+export function readNodeFileId(mdPath: string, checkoutRoot: string): string | null {
   const existing = readMetadataFile(mdPath, checkoutRoot);
   if (existing === null) return null;
   try {
@@ -150,7 +150,7 @@ function readMetadataFile(mdPath: string, checkoutRoot: string): string | null {
 export function preserveUnmanagedFrontmatter(
   frontmatter: Record<string, unknown>,
   mdPath: string,
-  checkoutRoot = dirname(mdPath),
+  checkoutRoot: string,
 ): void {
   const existing = readMetadataFile(mdPath, checkoutRoot);
   if (existing === null) return;
