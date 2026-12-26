@@ -4,8 +4,9 @@
  *
  * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from hadron dueWakes
  * to the worker's terminal, then acks the wake by proof. Mentions are not
- * relayed: chat posts reach terminals through hadron-chat-send. Interim until
- * hadron-cli#907 (C1); shares no token, ledger or lock with the attention router.
+ * relayed: a worker reads its own mentions through the channel check the nudge names
+ * (below), never through this script. Interim until hadron-cli#907 (C1); shares no token, ledger or lock with the
+ * attention router.
  *
  * #2138 §5.2: the nudge names the commands: learn its read mark C from one
  * `team chat read --mentions-me --limit 1`, read everything tagged from C with
@@ -21,8 +22,8 @@
  *    TICK+MENTION wake; skipping it would starve that worker of ticks. Since R53
  *    (#2072, cor:agt:080:04/:16) acknowledging a wake moves NO message mark: it
  *    records the tick and spends the reservation, and the mention stays unread
- *    and due (it is delivered by an S1 batch / hadron-chat-send, never by this
- *    script). The nudge tells the worker to run its standing routine and read only its own
+ *    and due (it is delivered by an S1 batch or the worker's own channel check, never
+ *    by this script). The nudge tells the worker to run its standing routine and read only its own
  *    mentions; it forbids an unfiltered chat catch-up.
  *  - a TASK reason for an assignment (ASSIGNED, REASSIGNED, MATCHED; #2138
  *    §5.2), alone or joined with ticks or a mention: nudged once, naming the
