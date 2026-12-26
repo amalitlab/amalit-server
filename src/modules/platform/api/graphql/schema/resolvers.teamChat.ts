@@ -1997,7 +1997,7 @@ export async function resolveTeamChatReadTarget(ctx: Context, appRef: string): P
  * and above `items.length` while more matches exist). A caller with no GraphQL selection cannot say this through
  * `selectsField` (no `info` counts as "selected"), so it says it here: a filtered read stops once its page is known (#2980).
  */
-const RUN_TOOL_READ = { countAll: false } as const;
+const RUN_TOOL_READ = Object.freeze({ countAll: false });
 
 /**
  * #2520 — read ONE page of a team chat (`appRef`) or a named Channel (`channelRef`) for a principal with NO read-state
