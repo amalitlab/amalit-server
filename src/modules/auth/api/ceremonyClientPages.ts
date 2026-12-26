@@ -266,7 +266,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
     var ends = Date.now() + 1000 * Number(left.dataset.secondsLeft || 0);
     var tick = function () {
       var s = Math.round((ends - Date.now()) / 1000);
-      if (s <= 0) { clearInterval(timer); if (!registering) showConfirmAgain(true); return; }
+      if (s <= 0) { stopCountdown(); if (!registering) showConfirmAgain(true); return; }
       var m = Math.max(1, Math.ceil(s / 60));
       left.textContent = m + (m === 1 ? ' minute' : ' minutes') + ' left';
     };
@@ -275,7 +275,9 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
     if (document.addEventListener) document.addEventListener('visibilitychange', function () { if (timer) tick(); });
   }
   // The confirmation is spent once register/start binds it: nothing counts down to an expiry after that (#8640 F1).
-  var stopCountdown = function () { if (timer) { clearInterval(timer); timer = null; } };
+  // #8654 N1: the last "N minutes left" must not stay on screen; "Confirmed with X. Ready to add your passkey." is true.
+  // #8654 F3: at zero the timer is cleared too, so a tab coming back does not re-run tick and move focus again.
+  var stopCountdown = function () { if (timer) { clearInterval(timer); timer = null; } if (left) left.textContent = 'Ready'; };
   var confirmedHere = function () { return !!(left && $('confirm-live') && !$('confirm-live').hidden); };
   var NOT_CREATED = 'Your passkey wasn\'t created. The prompt may have been closed or timed out, or this device may not be able to keep a passkey. You can try again, or use another device or browser, or a passkey manager.';
   // One open ceremony (#3700 BLIND P2: one account check serves both openers). amalit-server#8429: a failed or
@@ -317,7 +319,16 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
     }).then(function (done) { open = null; registering = false; finished(c.vouch, done); }, function (e) {
       registering = false;
       if (e && e.message === TOO_MANY) return show(out, TOO_MANY);
-      var stillOpen = Date.now() < c.until && !c.finishSent;
+      // #8654 N2: once finish was sent, a lost or failed reply does not say whether the passkey was saved. Say so, and
+      // point at the list; nothing is re-sent. A non-vouched page shows its sign-in choices again, as before.
+      if (c.finishSent) {
+        open = null;
+        show(out, 'We could not confirm that your passkey was saved: it may not have been saved, or it may have been added already. Check your passkey list before you add another, or start again from the buttons on this page.',
+          { label: 'Check my passkeys', run: function () { window.location.assign('/passkeys/revoke'); } });
+        if (!c.vouch) showConfirmAgain(true);
+        return;
+      }
+      var stillOpen = Date.now() < c.until;
       if (stillOpen) return show(out, NOT_CREATED, { label: 'Try again', run: function () { registering = true; createAndFinish(); } });
       open = null;
       if (!c.vouch) { show(out, ''); return showConfirmAgain(true); }
