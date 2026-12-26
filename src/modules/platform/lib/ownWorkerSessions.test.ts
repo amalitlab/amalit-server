@@ -698,7 +698,9 @@ describe('#1540 — a mark-read through a live session keeps it live', () => {
     // The worker's own mark-read is the act that resumes it.
     await expect(M.markOwnTeamChatRead({}, { appRef: app.urn, sessionRef: sessionId, channelRef: channel.id, seq: 1 }, userCtx()))
       .resolves.toMatchObject({ lastSeenSeq: 1 });
-    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).updatedAt!.getTime()).toBe(Date.now());
+    // #8740: the touch writes the DATABASE clock (only the app clock is faked here): measure it on the database's own clock.
+    const [{ d }] = await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) * 1000 AS d FROM sessions WHERE id = ${sessionId}`;
+    expect(Number(d)).toBeLessThan(2000);
   });
 
   it('control: a session nobody drove for a whole window still cannot mark read', async () => {
