@@ -22,7 +22,8 @@
  *   `NESTED_PASSWORD_COMMANDS`, a closed list.
  * - A secret piped into `--password-stdin` (`echo S | docker login --password-stdin`) is an argument of `echo`, which no rule names; so is one piped
  *   into `redis-cli` (`echo "AUTH S" | redis-cli`, `printf 'AUTH S\n' | redis-cli`). An `AUTH` on a LATER line than `redis-cli` is not read either: the rule
- *   reads one line (#8463).
+ *   reads one line (#8463). These are declared limits and a product decision, not gaps waiting for a fix (#8630): `echo "AUTH S" | redis-cli` and an `AUTH` on a later
+ *   line are a plausible real-world shape, and closing one is a new issue with its own pin, not an edit of this note.
  * - The here-document or here-string of `--password-stdin` is read when it starts on the flag's own line and is the first on it. A `<<EOF` on the next
  *   line after a `\` continuation, and a second here-document on the same line (`<<A; cat <<B`), keep their bodies (#8463).
  * - `mongostat`, `mongotop` and `mongofiles` are on `NESTED_PASSWORD_COMMANDS` (#8463): the `-p` exception of a command that runs one (`ssh db mongostat -p
@@ -37,7 +38,8 @@
  * - A client's name more than 240 characters before a spaced `-p` or `-u` is not known, and that flag is redacted; an attached `-pX` reads the whole
  *   command before it for a mysql-family name (#8287).
  * - Cost: a long run of short flags costs a few microseconds per character, many times a line without them. It is linear, so it is not cached.
- *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287). An
+ *   The longest input costs about 0.7 s and 0.5 GB (one million U+FDFA, eighteen characters each in NFKC; four million took 3 s and 1.8 GB, #8287); the one test that runs it, at that size on purpose, is item 9 of
+ *   scripts/merge-train-diagnostic8463.test.ts, and it holds the allocation for about a second (#8630). An
  *   input over the bound prints nothing of itself, `tail: true` included: a build log over a million units says why it failed in no message.
  *   Why `tail: true` does not cut first: the failure reason of a long log is at its end, but a cut made before redaction can part a secret from the
  *   name or the `BEGIN` line that marks it, and the printer cannot know where a safe cut is. A caller that wants the reason of a log over the bound
@@ -360,6 +362,13 @@ function redactStdinBodies(text) {
 
 /** The word `Basic` in any case, whole, and the space after it: the front of the three bare-`Basic` rules in `safeDiagnostic` (one copy, #8463). */
 const BASIC = String.raw`\b[Bb][Aa][Ss][Ii][Cc]\s+`;
+/**
+ * The three bare-`Basic` rules, compiled once (#8630): they were built again on every call. A global pattern given to `replace` starts at index 0 each time, and none
+ * of the three callbacks reads the text again, so sharing them keeps no state from one call to the next.
+ */
+const BASIC_LONG = new RegExp(String.raw`${BASIC}(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}`, 'g');
+const BASIC_CAPITALS = new RegExp(String.raw`${BASIC}(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}`, 'g');
+const BASIC_PAIR = new RegExp(String.raw`${BASIC}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])`, 'g');
 
 /** A `Basic` value (base64, any length from four) that decodes to a printable `user:password`; a word of prose decodes to bytes that are not text. */
 function redactBasicPair(match, encoded) {
@@ -430,10 +439,10 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     // A bare `Basic <base64>`: eight or more base64 characters with a digit, `+`, `/` or `=` in them, so prose (`Basic installation`)
     // stays; and a digit-less one of sixteen or more letters with at least three capitals, which prose does not have.
     // The word is read in any case (`basic <base64>`, #8287); only the word is, so the capitals of the second rule still tell a value from prose.
-    .replace(new RegExp(String.raw`${BASIC}(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}`, 'g'), 'Basic [REDACTED]')
-    .replace(new RegExp(String.raw`${BASIC}(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}`, 'g'), 'Basic [REDACTED]')
+    .replace(BASIC_LONG, 'Basic [REDACTED]')
+    .replace(BASIC_CAPITALS, 'Basic [REDACTED]')
     // Any shorter run: only if it decodes to a printable `user:password` (a short value with a digit, `+` or `/` as well, #8287).
-    .replace(new RegExp(String.raw`${BASIC}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])`, 'g'), redactBasicPair)
+    .replace(BASIC_PAIR, redactBasicPair)
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\S+/g, redactUserinfo)
