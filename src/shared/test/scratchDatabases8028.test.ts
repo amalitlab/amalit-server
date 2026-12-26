@@ -61,6 +61,9 @@ function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
     return lines.flatMap((l, i) => (!/^\s*#/.test(l) && (/create\s+database/i.test(l) || /\bcreatedb\b/.test(l)) ? [`${i + 1}: ${l.trim()}`] : []));
   }
   const sf = ts.createSourceFile('scan.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  // A file the parser cannot read in full is not scanned in full: refuse it rather than pass what a partial tree hides.
+  const parseErrors = (sf as unknown as { parseDiagnostics?: readonly unknown[] }).parseDiagnostics ?? [];
+  if (parseErrors.length) return [`1: the file does not parse (${parseErrors.length} syntax errors), so the scan cannot read it`];
   const out: string[] = [];
   const report = (node: ts.Node) => {
     const at = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
@@ -207,13 +210,16 @@ function unnamedCreates(text: string, kind: 'js' | 'sh' = 'js'): string[] {
         if (!arg || ts.isSpreadElement(arg) || !scratchName(arg)) report(n);
       }
     } else if (ts.isIdentifier(n) && harnessNames.has(n.text)) {
-      // A reference that is not a call (passed on, stored): the name it creates under cannot be followed.
+      // A reference that is not a call (passed on, stored, defaulted, a shorthand property): the name it creates under cannot
+      // be followed. Not references: a declaration's own name, an import or export specifier, a key or method of that name,
+      // the alias's initializer (the alias is followed), and a callee, plain or as a member of another object.
       const p = n.parent;
-      const isCallee = ts.isCallExpression(p) && p.expression === n;
-      const isMember = ts.isPropertyAccessExpression(p) && p.name === n;
-      const isDeclaration = (ts.isFunctionDeclaration(p) && p.name === n) || (ts.isImportSpecifier(p)) || (ts.isVariableDeclaration(p) && p.name === n) ||
-        (ts.isVariableDeclaration(p) && p.initializer === n) || ts.isExportSpecifier(p) || ts.isParameter(p) || ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p);
-      if (!isCallee && !isDeclaration && !(isMember && ts.isCallExpression(p.parent) && p.parent.expression === p) && !isMember) report(n);
+      const isCallee = (ts.isCallExpression(p) && p.expression === n)
+        || (ts.isPropertyAccessExpression(p) && p.name === n && ts.isCallExpression(p.parent) && p.parent.expression === p);
+      const isName = ((ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isMethodDeclaration(p)
+        || ts.isPropertyDeclaration(p) || ts.isMethodSignature(p) || ts.isPropertySignature(p) || ts.isPropertyAssignment(p)) && p.name === n)
+        || ts.isImportSpecifier(p) || ts.isExportSpecifier(p) || (ts.isVariableDeclaration(p) && p.initializer === n);
+      if (!isCallee && !isName) report(n);
     }
     ts.forEachChild(n, visit);
   };
@@ -327,9 +333,19 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     // item 7 F3: an alias, and a parameter that shadows a helper name.
     ['an import alias', "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nawait mk(admin, 'hand', template);"],
     ['a const alias', "const mk = createDatabaseFromTemplate;\nawait mk(admin, 'hand', template);"],
+    // #8238 BLIND F1: a reference that is stored or passed on is refused, not only a call that names badly.
+    ['a property that stores it', "const h = { f: createDatabaseFromTemplate };\nawait h.f(admin, 'hand', template);"],
+    ['a shorthand property', "const h = { createDatabaseFromTemplate };"],
+    ['a default parameter', "async function make(create = createDatabaseFromTemplate) { await create(admin, 'hand', template); }"],
+    ['a member passed on', "run(dbWorkers.createDatabaseFromTemplate);"],
+    ['a callback', "names.map(createDatabaseFromTemplate);"],
     ['a parameter that shadows a helper name in a harness create', "const name = scratchDbName('a');\nasync function make(name) { await createDatabaseFromTemplate(admin, name, template); }"],
   ])('refuses %s', (_what, text) => {
     expect(unnamedCreates(text)).not.toEqual([]);
+  });
+
+  it('refuses a file that does not parse, rather than reading half of it', () => {
+    expect(unnamedCreates("const a = ;\nawait q(`CREATE DATABASE ${n}`")).toEqual([expect.stringMatching(/does not parse/)]);
   });
 
   it('a shell file: any create or createdb outside a comment line is refused', () => {
@@ -349,6 +365,9 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
       "const n = scratchDbName('a');\nawait q('CREATE DATABASE ' + n);",
       "const n = scratchDbName('a');\nawait q(('CREATE ' + 'DATABASE ') + quoteDbIdent(n));",
       "import { createDatabaseFromTemplate as mk } from './dbWorkers.js';\nconst name = scratchDbName('a');\nawait mk(pool.admin(), name, template);",
+      // A key or a method of that name is not a reference to the harness create.
+      "const h = { createDatabaseFromTemplate: 1 };\ninterface H { createDatabaseFromTemplate(a: string): void }",
+      "const name = scratchDbName('a');\nawait dbWorkers.createDatabaseFromTemplate(pool.admin(), name, template);",
     ]) expect(unnamedCreates(text), text).toEqual([]);
   });
 
@@ -357,7 +376,7 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
   });
 
   it('admits a helper name, a name under one, a schema template under one, and comments', () => {
-    expect(unnamedCreates(ok + "const b = `${n}_bad`;\nawait c.query(`CREATE DATABASE ${b}`);\nconst t = `${schemaTemplateDbName(fp, n)}_build`;\nawait c.query(`CREATE DATABASE ${quoteDbIdent(t)}`);\n// CREATE DATABASE anything\n * CREATE DATABASE anything")).toEqual([]);
+    expect(unnamedCreates(ok + "const b = `${n}_bad`;\nawait c.query(`CREATE DATABASE ${b}`);\nconst t = `${schemaTemplateDbName(fp, n)}_build`;\nawait c.query(`CREATE DATABASE ${quoteDbIdent(t)}`);\n// CREATE DATABASE anything\n/*\n * CREATE DATABASE anything\n */")).toEqual([]);
   });
 
   it.each([
@@ -429,9 +448,10 @@ describe('#8028: databases a test creates are named under the base', () => {
     for (const bad of ['', 'Upper', 'a_b', 'x'.repeat(13)]) expect(() => scratchDbName(bad), bad).toThrow(/tag/);
   });
 
-  it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', () => {
+  it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', { timeout: 120_000 }, () => {
     const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
-    // Parsing every source costs about 16 s, so only a file that can hold a create is parsed: one that spells it (a split
+    // Parsing every source costs about 16 s (measured: 5167 files), so only a file that can hold a create is parsed (about 0.5 s;
+    // the test has its own 120 s timeout against a loaded host): one that spells it (a split
     // string too, `'CREATE ' + 'DATABASE'`), or names createdb or the harness create.
     const CAN_CREATE = /create[\s'"`+]{0,16}database|\bcreatedb\b|\bcreateDatabaseFromTemplate\b/i;
     const creating = files.filter((f) => CAN_CREATE.test(readFileSync(join(ROOT, f), 'utf8')));
