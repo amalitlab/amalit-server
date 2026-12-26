@@ -12,27 +12,27 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 beforeEach(() => cleanDb(db));
 
 it('cleanDb waits for an in-flight repository-scoped node delete instead of deadlocking with it', async () => {
   const { graph } = await createDbOrgAndGraph(db, { orgName: 'o3835', graphName: 'm3835' });
   await db.node.create({ data: { memoryId: graph.id, loc: 'a', name: 'a', ownerRepo: 'test/repo' } });
-  let held!: () => void, release!: () => void;
-  const ready = new Promise<void>((r) => { held = r; });
+  let held!: (pid: number) => void, release!: () => void;
+  const ready = new Promise<number>((r) => { held = r; });
   const gate = new Promise<void>((r) => { release = r; });
   const writer = db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('LOCK TABLE user_api_key_deletions IN ROW EXCLUSIVE MODE');
-    held();
+    held(await backendPid(tx));
     await gate;
     return tx.node.deleteMany({ where: { memoryId: graph.id, ownerRepo: 'test/repo', nodeType: { not: 'compiled-boot-prompt' } } });
   }, { timeout: 15_000 });
-  await ready;
+  const writerPid = await ready;
   const cleaning = cleanDb(db);
   // Wake the writer once the cleaner is demonstrably blocked behind it, or, for
   // a cleaner that waits without taking a lock, after a short beat.
-  await waitForLockWaiters(db, 1, 1_000).catch(() => undefined);
+  await waitForLockWaitersBlockedBy(db, writerPid, 1, 1_000).catch(() => undefined);
   release();
   const [w, c] = await Promise.allSettled([writer, cleaning]);
   const codes = [w, c].flatMap((s) => (s.status === 'rejected' ? [String((s.reason as { message?: string }).message)] : []));
@@ -58,6 +58,7 @@ it('cleanDb survives a node-delete-first writer that starts after the busy snaps
   await barrier.query('CREATE FUNCTION pg_temp.pause_3835() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(38353835); RETURN NULL; END $$');
   await barrier.query('CREATE TRIGGER pause_3835 BEFORE DELETE ON signing_requests FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.pause_3835()');
   await barrier.query('SELECT pg_advisory_lock(38353835)');
+  const barrierPid = await backendPid(barrier);
   const original = Client.prototype.query as unknown as (...a: unknown[]) => Promise<unknown>;
   let admit!: () => void;
   const admission = new Promise<void>((r) => { admit = r; });
@@ -67,7 +68,7 @@ it('cleanDb survives a node-delete-first writer that starts after the busy snaps
       started = true;
       admit();
       // Let the writer park on its trigger before cleanDb's next statement.
-      return waitForLockWaiters(db, 1, 3_000).catch(() => undefined).then(() => original.apply(this, args));
+      return waitForLockWaitersBlockedBy(db, barrierPid, 1, 3_000).catch(() => undefined).then(() => original.apply(this, args));
     }
     return original.apply(this, args);
   } as never);
@@ -81,7 +82,7 @@ it('cleanDb survives a node-delete-first writer that starts after the busy snaps
   })();
   const cleaning = cleanDb(db);
   // Release the parked writer once cleanDb is demonstrably blocked behind it, or after a beat.
-  await waitForLockWaiters(db, 2, 2_000).catch(() => undefined);
+  await waitForLockWaitersBlockedBy(db, barrierPid, 2, 2_000).catch(() => undefined);
   await barrier.query('SELECT pg_advisory_unlock(38353835)');
   const [w, c] = await Promise.allSettled([writer, cleaning]);
   spy.mockRestore();

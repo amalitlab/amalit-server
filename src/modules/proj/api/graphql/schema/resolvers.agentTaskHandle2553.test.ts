@@ -15,7 +15,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
@@ -234,15 +234,16 @@ describe('numbering', () => {
     const held = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
     const lockedP = new Promise<void>((r) => { locked = r; });
+    let holderPid!: number;
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM agent_task_counters WHERE parent_task_id = ${zeroId} FOR UPDATE`;
-      locked();
+      holderPid = await backendPid(tx); locked();
       await held;
     });
     await lockedP;
     let createDone = false;
     const blockedCreate = mk(appX, 'waits on the counter').then((r: any) => { createDone = true; return r; });
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     // A write to another task of the same App is not stuck behind the create: the App row is only an anchor.
     const cancelled = await M.cancelAgentTask({}, { taskRef: t.id }, as(alice));
     expect(cancelled.status).toBe('cancelled');
