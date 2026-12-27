@@ -328,8 +328,10 @@ describe('App.mainAgent keeps the roster gate (#2089, #5761)', () => {
 describe('the backfill (B5) and its one source', () => {
   const backfill = () => /UPDATE apps a SET main_agent_id = first\.agent_id[\s\S]*?;/.exec(file('app-main-agent-invariants.sql'))![0];
 
-  it('the migration ends with the invariants file verbatim, and post-push applies it', () => {
-    expect(file('migrations/20261226230000_app_main_agent_8875/migration.sql').endsWith(file('app-main-agent-invariants.sql'))).toBe(true);
+  it('the migration ends with the statements of the invariants file, and post-push applies it', () => {
+    // Comment lines are left out: the file's comments may gain text, and an applied migration is not edited (#8945).
+    const sql = (path: string) => file(path).split('\n').filter((l) => !l.startsWith('--')).join('\n').trim();
+    expect(sql('migrations/20261226230000_app_main_agent_8875/migration.sql').endsWith(sql('app-main-agent-invariants.sql'))).toBe(true);
     expect(file('post-push.sql')).toContain('\\ir app-main-agent-invariants.sql');
   });
 

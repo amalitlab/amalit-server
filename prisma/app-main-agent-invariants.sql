@@ -1,8 +1,8 @@
 -- #8875 (#6382 W2, QAFU = a; plan hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge 4.2):
 -- the App's main Agent (`apps.main_agent_id`) follows the App's installation rows in the statement that changes them,
--- whoever writes the row (an install, createApp, the previous image during a deploy, a script). One source, shared
--- verbatim with migration 20261226230000_app_main_agent_8875 (pinned by
--- src/composition/test/appMainAgent8875.test.ts).
+-- whoever writes the row (an install, createApp, the previous image during a deploy, a script). One source: its
+-- statements are shared with migration 20261226230000_app_main_agent_8875 (pinned by
+-- src/composition/test/appMainAgent8875.test.ts; comment lines may differ, an applied migration is not edited).
 --
 -- An install sets it only into an App that has no other installation row and no main Agent: a NULL left by uninstalling
 -- the main Agent while other Agents stay installed stays NULL (no hidden successor; `setAppMainAgent` names the next one).
@@ -12,6 +12,10 @@
 -- The install trigger's UPDATE qualifies only when the App has no main Agent and no other row, so in every other case it
 -- locks nothing. `installAgentIntoAppCore` takes the App row FOR NO KEY UPDATE first while `main_agent_id` is NULL, so two
 -- first installs into one App queue instead of deadlocking on this UPDATE behind each other's FOR SHARE.
+--
+-- LIMIT (#8945): the trigger is FOR EACH ROW and fires after the statement's rows are in. One statement that inserts
+-- several rows into an App with no Agents leaves `main_agent_id` NULL, because each firing sees the other rows. A writer
+-- that adds several rows at once names the main Agent itself.
 
 -- The backfill (B5): each App's oldest installation row, ties broken on the Agent id, so `App.agent` answers as before for
 -- every App. It runs only while no App in the database has a main Agent yet (the first run: the migration, or a dev
