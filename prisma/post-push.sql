@@ -366,16 +366,11 @@ ALTER TABLE memory_config_template_rules
 -- #974 Worker model (cor:dmo:050:11, cor:agt:020:02): a worker's name is unique per App, case-insensitively — a
 -- functional unique, so it lives here and in the migrations (Prisma cannot express it).
 -- #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): among LIVE workers only (`retired_at IS NULL`, migration
--- 20261227010000_worker_names_history_8884): a retired worker's name is free again. A dev database that still has the
--- full index from before drops it here, so the partial one is created in its place.
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'workers_app_name_uniq'
-             AND indexdef NOT LIKE '%WHERE%') THEN
-    DROP INDEX workers_app_name_uniq;
-  END IF;
-END $$;
-CREATE UNIQUE INDEX IF NOT EXISTS workers_app_name_uniq
+-- 20261227010000_worker_names_history_8884): a retired worker's name is free again. Dropped and rebuilt on every push,
+-- so a dev database that still has the full index from before gets the partial one (the manifest parser takes no DO
+-- block; the table is small on a dev database).
+DROP INDEX IF EXISTS workers_app_name_uniq;
+CREATE UNIQUE INDEX workers_app_name_uniq
   ON workers (app_id, lower(name)) WHERE retired_at IS NULL;
 
 -- The mention-token unique that briefly followed here
