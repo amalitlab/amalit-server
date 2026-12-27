@@ -327,8 +327,8 @@ describe('#8822 item 1: bindRequestId is the last middleware before the handler 
       expect(at, 'bindRequestId is on the route').toBeGreaterThan(-1);
       expect(at, 'bindRequestId is the last middleware before the handler').toBe(handlers!.length - 2);
       expect(handlers!.filter((h) => h === bindRequestId)).toHaveLength(1);
-      // The limiters (and the body parser) come first: the id is only bound for a request that got past them.
-      expect(at).toBeGreaterThanOrEqual(2);
+      // The limiter (and, where there is one, the body parser) comes first: the id is only bound for a request that got past them.
+      expect(at).toBeGreaterThanOrEqual(1);
     });
   }
 
