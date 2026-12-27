@@ -15,7 +15,7 @@ import { requireMemoryManageAccess, type Context, type ContextBase } from '../..
 
 /** What {@link managesGrantMemory} reads of the memory. */
 export const MANAGED_MEMORY_SELECT = {
-  id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true,
+  id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true,
 } as const;
 
 export type ManagedMemory = Prisma.MemoryGetPayload<{ select: typeof MANAGED_MEMORY_SELECT }>;

@@ -35,7 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isHoldingCreatorPrincipal, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import {
@@ -1298,6 +1298,8 @@ export async function requireMemoryManageAccess(
     ownerUserId: string | null;
     userMemoryOfAgentId: string | null;
     createdBy: string | null;
+    /** hadron-internal#272: a per-user holding is managed only while it has no App, as it is read only then (hadron-internal#141). */
+    appId: string | null;
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
@@ -1313,7 +1315,9 @@ export async function requireMemoryManageAccess(
   // source and a push would publish it, a grant would serve it). Doors that do not call this gate (delete, the source-memory delete of a
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
-  if (isUserHolding(memory) && !isHoldingCreatorPrincipal(ctx, memory)) throw authorizationDenied();
+  // hadron-internal#272: and only a holding with no App, as the read gates admit its creator only then (hadron-internal#141), so the creator
+  // of an App-bound holding is refused here as there, whatever role they hold in the organisation.
+  if (isUserHolding(memory) && !userHoldingCreatorMayManage(ctx, memory)) throw authorizationDenied();
   // #6961: a run holds the conjunction of its App's authority and its user's (cor:agt:010:01, cor:acl:040:02), and an App
   // that installs an Agent does not make its managers the Agent's managers (cor:dmo:050:13). The App has no right to
   // manage the Agent, so its run has none on the memory that holds the Agent's instructions, whoever it acts for: the
