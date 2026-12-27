@@ -175,7 +175,8 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
   const byAddress = new Map(nodes.map((n) => [`${n.memoryUrn}:${n.oldLoc}`.toLowerCase(), n]));
   const byMemoryLoc = new Map(nodes.map((n) => [`${n.memoryId}\u0000${n.oldLoc}`, n]));
   const addresses = nodes.map((n) => `${n.memoryUrn}:${n.oldLoc}`);
-  // A citation may spell an address with single or doubled colons (`root::slug::loc`); look for both.
+  // A citation may spell an address with single or doubled colons (`root::slug::loc`), and in any case (the server
+  // resolves the memory root case-insensitively); look for both spellings, case-insensitively. It errs toward stopping.
   const spellings = nodes.flatMap((n) => {
     const single = `${n.memoryUrn}:${n.oldLoc}`;
     const doubled = single.replace(/:/g, '::');
@@ -250,7 +251,7 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
   const texts = spellings.map((x) => x.text);
   const citing = await db.$queryRaw<Array<{ id: string; address: string }>>`
     SELECT n.id, a.address FROM nodes n
-    JOIN unnest(${texts}::text[]) AS a(address) ON strpos(n.content, a.address) > 0 OR strpos(n.data::text, a.address) > 0
+    JOIN unnest(${texts}::text[]) AS a(address) ON strpos(lower(n.content), lower(a.address)) > 0 OR strpos(lower(n.data::text), lower(a.address)) > 0
     WHERE n.deleted_at IS NULL ORDER BY 1, 2`;
   const cited = new Set<string>();
   for (const c of citing) {
@@ -261,7 +262,7 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
   }
   for (const table of ['agent_schedules', 'agent_webhooks'] as const) {
     const pins = await db.$queryRawUnsafe<Array<{ id: string; address: string }>>(
-      `SELECT t.id, a.address FROM ${table} t JOIN unnest($1::text[]) AS a(address) ON strpos(t.automation_pin::text, a.address) > 0 ORDER BY 1, 2`, texts);
+      `SELECT t.id, a.address FROM ${table} t JOIN unnest($1::text[]) AS a(address) ON strpos(lower(t.automation_pin::text), lower(a.address)) > 0 ORDER BY 1, 2`, texts);
     const pinned = new Set<string>();
     for (const p of pins) {
       const nodeId = spelledBy.get(p.address)!;

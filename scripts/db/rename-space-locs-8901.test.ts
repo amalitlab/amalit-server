@@ -181,6 +181,12 @@ describe('#8901 stop and ask: the plan refuses, and the apply writes nothing', (
     await refused('citation');
   });
 
+  it('node content cites an old address with the memory root in another case (BLIND delta F2)', async () => {
+    await node('a b');
+    await node('cites', { content: `see hrn:node:${ROOT.toUpperCase()}:m:a b for more` });
+    await refused('citation');
+  });
+
   it('an automation pin names an old address', async () => {
     await node('a b');
     await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}:m:other`, automationPin: { entry: `${ROOT}:m:a b` } } as never });
@@ -300,6 +306,25 @@ describe('#8901 the apply', () => {
     expect(isMoveRefusal(Object.assign(new Error('deadlock detected'), { code: 'P2034' }))).toBe(false);
   });
 
+  it('a database fault inside the run fails it (exit by throw), writes nothing and is no refusal (BLIND delta F1)', async () => {
+    await node('a b');
+    const r = await dryRun();
+    const before = await snapshot();
+    const pg = new Client({ connectionString: process.env.DATABASE_URL });
+    await pg.connect();
+    try {
+      // A fault the mover does not raise: any UPDATE of a node raises a plain PL/pgSQL error (SQLSTATE P0001).
+      await pg.query(`CREATE FUNCTION ren8901_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault'; END $$`);
+      await pg.query('CREATE TRIGGER ren8901_fault BEFORE UPDATE ON nodes FOR EACH ROW EXECUTE FUNCTION ren8901_fault()');
+      await expect(run(['--apply', '--mapping', r.out, '--mapping-sha256', r.sha])).rejects.toThrow(/injected fault/);
+    } finally {
+      await pg.query('DROP TRIGGER IF EXISTS ren8901_fault ON nodes').catch(() => undefined);
+      await pg.query('DROP FUNCTION IF EXISTS ren8901_fault()').catch(() => undefined);
+      await pg.end();
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
   it('refuses a mapping whose hash is not the granted one', async () => {
     await node('a b');
     const r = await dryRun();
@@ -406,6 +431,7 @@ describe('#8901 the production preflight (scripts/db/preflight/8901-space-loc-re
     const ab = await node('a b');
     await node('ab');
     await node('cites2', { content: `the doubled spelling hrn:node:${ROOT}::m::a b (BLIND F4)` });
+    const cites3 = await node('cites3', { content: `the root in upper case: ${ROOT.toUpperCase()}:m:a b (BLIND delta F2)` });
     const gone = await node('flow start:old', { deletedAt: new Date() });
     const sched0 = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}::m::flow start` } });
     await node('cites', { content: `see ${ROOT}:m:flow start:sub page` });
@@ -424,10 +450,12 @@ describe('#8901 the production preflight (scripts/db/preflight/8901-space-loc-re
       JSON.stringify(['agent_schedules', 'entry_node_urn', p.id, 'rewrite: stamp entry_node_id']),
       JSON.stringify(['nodes', 'content', p.id, 'STOP']),
       JSON.stringify(['nodes', 'content', ab.id, 'STOP']),
+
       JSON.stringify(['nodes', 'content', sub, 'STOP']),
     ]));
     // The script stops on the same rows (two citations, one occupied target).
-    expect(script.refusals.map((r) => r.kind).sort()).toEqual(['citation', 'citation', 'citation', 'occupied']);
+    expect(script.refusals.map((r) => r.kind).sort()).toEqual(['citation', 'citation', 'citation', 'citation', 'occupied']);
+    expect(references!.filter((r) => r.table === 'nodes' && r.id === cites3.id).map((r) => r.node_id)).toEqual([ab.id]);
     expect(summary).toMatchObject({ live_spaced_nodes: '3', soft_deleted_spaced_nodes: '1' });
   });
 });

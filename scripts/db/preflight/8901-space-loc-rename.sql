@@ -112,17 +112,17 @@ refs AS (
   UNION ALL
   SELECT 'include_source_coverage', c.id, 'source_loc', s.id, 'STOP' FROM include_source_coverage c JOIN spaced s ON s.memory_id = c.source_memory_id AND s.loc = c.source_loc
   UNION ALL
-  -- A citation may spell the address with single or doubled colons (`root::slug::loc`); both stop.
+  -- A citation may spell the address with single or doubled colons (`root::slug::loc`), in any case; both stop.
   SELECT DISTINCT 'nodes', n.id, 'content', s.id, 'STOP' FROM nodes n JOIN spaced s
-    ON strpos(n.content, s.address) > 0 OR strpos(n.data::text, s.address) > 0
-    OR strpos(n.content, replace(s.address, ':', '::')) > 0 OR strpos(n.data::text, replace(s.address, ':', '::')) > 0
+    ON strpos(lower(n.content), lower(s.address)) > 0 OR strpos(lower(n.data::text), lower(s.address)) > 0
+    OR strpos(lower(n.content), lower(replace(s.address, ':', '::'))) > 0 OR strpos(lower(n.data::text), lower(replace(s.address, ':', '::'))) > 0
   WHERE n.deleted_at IS NULL
   UNION ALL
   SELECT 'agent_schedules', p.id, 'automation_pin', s.id, 'STOP' FROM agent_schedules p JOIN spaced s
-    ON strpos(p.automation_pin::text, s.address) > 0 OR strpos(p.automation_pin::text, replace(s.address, ':', '::')) > 0
+    ON strpos(lower(p.automation_pin::text), lower(s.address)) > 0 OR strpos(lower(p.automation_pin::text), lower(replace(s.address, ':', '::'))) > 0
   UNION ALL
   SELECT 'agent_webhooks', p.id, 'automation_pin', s.id, 'STOP' FROM agent_webhooks p JOIN spaced s
-    ON strpos(p.automation_pin::text, s.address) > 0 OR strpos(p.automation_pin::text, replace(s.address, ':', '::')) > 0
+    ON strpos(lower(p.automation_pin::text), lower(s.address)) > 0 OR strpos(lower(p.automation_pin::text), lower(replace(s.address, ':', '::'))) > 0
 )
 SELECT tbl AS "table", id, col AS "column", node_id, action FROM refs ORDER BY 1, 2, 3, 4;
 
