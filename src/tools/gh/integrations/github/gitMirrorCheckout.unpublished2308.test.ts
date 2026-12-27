@@ -331,7 +331,8 @@ describe('the token URL is restored on every new exit path (#2308 §10 P3-1)', (
   });
 
   it('a verify that raises a read error fails the row once, with one diagnostic and no path', async () => {
-    await setup();
+    await setup({ token: true });
+    const tipBefore = remoteTip('main');
     const outcome = await withMirrorCheckout({
       memoryId, commitSubject: 'mirror write', logPrefix: '[t]',
       verify: () => { throw Object.assign(new Error('EACCES open /private/path'), { code: 'EACCES', syscall: 'open' }); },
@@ -340,5 +341,12 @@ describe('the token URL is restored on every new exit path (#2308 §10 P3-1)', (
     const lines = errors.filter(line => line.includes('Commit/push failed'));
     expect(lines).toHaveLength(1);
     expect(errors.join('\n')).not.toContain('/private/path');
+    // Every error line of the run is counted, not only the one named above.
+    expect(errors).toHaveLength(lines.length);
+    // The siblings' guarantees: the token URL is restored, no token is logged, and nothing was pushed.
+    expect(originUrl()).toBe(SOURCE);
+    noLeak();
+    expect(remoteTip('main')).toBe(tipBefore);
+    expect(remoteTip('hadron-updates')).toBeNull();
   });
 });

@@ -131,6 +131,31 @@ describe('#3242 row-local file operation failures', () => {
   expect(readFileSync(join(localPath(),'bad.md'),'utf8')).toBe(original);
  });
 
+ it('an EACCES raised by removeNodeFile, through the sweep\'s catch chain, restores the row and logs bounded fields only', async () => {
+  const healthy = await node('healthy');
+  const bad = await node('moved-bad');
+  const original = '---\nid: '+bad.id+'\n---\noriginal bad bytes\n';
+  baseline({'bad.md':original});
+  await debt(healthy.id,'WRITE');
+  await debt(bad.id,'REMOVE','bad');
+  const real=files.removeNodeFile; let calls=0;
+  vi.spyOn(files,'removeNodeFile').mockImplementation((...args)=>{
+   if(args[2]===bad.id) { calls++; real(...args); throw Object.assign(new Error('EACCES: permission denied, unlink /private/path/bad.md'),{code:'EACCES',syscall:'unlink',path:'/private/path/bad.md'}); }
+   return real(...args);
+  });
+  await tick();
+  expect(calls).toBe(1);
+  expect(readFileSync(join(localPath(),'bad.md'),'utf8')).toBe(original); // rolled back
+  expect(remote('healthy.md')).toContain('fresh healthy');
+  const lines=(console.error as unknown as {mock:{calls:unknown[][]}}).mock.calls;
+  expect(lines.some(call=>call.some(arg=>arg instanceof Error))).toBe(false);
+  expect(JSON.stringify(lines)).not.toContain('/private/path');
+  // One failure, one diagnostic per catch that owns it: the row's rollback and the sweep's own, each with the one code.
+  const withCode=lines.filter(call=>(call[1] as {providerCode?:string}|undefined)?.providerCode==='EACCES');
+  expect(withCode).toHaveLength(2);
+  expect(withCode.map(call=>call[0]).sort()).toEqual(['[git-mirror-sweep] File mutation failed','[git-mirror] Row mutation failed; rolling back']);
+ });
+
  it('beforeGit REMOVE owner outage cannot exhaust a healthy REMOVE sibling', async()=>{
   const bad=await node('moved-bad'); const healthy=await node('moved-healthy');
   baseline({'old-bad.md':'---\nid: '+bad.id+'\n---\nbad',
