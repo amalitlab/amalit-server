@@ -161,7 +161,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
 const BASELINE = [
   'Mutation.addAgentToAppWithGrantReport', 'Mutation.blankGrantUseNote', 'Mutation.cloneAgentWithGrantReport', 'Mutation.createAgentOrgGrant', 'Mutation.createAgentOrgGrantWithGrantReport', 'Mutation.createAppWithGrantReport',
   'Mutation.createConnectionGrant', 'Mutation.createGrant', 'Mutation.createPrincipalGrant', 'Mutation.grantApp', 'Mutation.grantAppKeyScope',
-  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
+  'Mutation.grantCredits', 'Mutation.mintActionTickets', 'Mutation.publishAgentImportWithGrantReport', 'Mutation.recordAppAction', 'Mutation.recordGrantUse', 'Mutation.redeemLaunchGrant', 'Mutation.reinstallAppWithGrantReport', 'Mutation.requestGrantSelectionSignature',
   'Mutation.requestGrantSignature', 'Mutation.revokeAgentOrgGrant', 'Mutation.revokeAppGrant', 'Mutation.revokeAutomationTeamSnapshotGrant', 'Mutation.revokeConnectionGrant',
   'Mutation.revokeGrant', 'Mutation.revokePrincipalGrant', 'Mutation.setAutomationTeamSnapshotGrant', 'Mutation.withdrawGrant', 'Mutation.withdrawGrantSigningRequest',
   'Mutation.withdrawGrantSigningSelection', 'Query.action', 'Query.actionRegisterIndex', 'Query.actionTickets', 'Query.appGrants', 'Query.appWorkerGrants',
@@ -176,6 +176,6 @@ const BASELINE = [
   'TYPE GrantSignature', 'TYPE GrantSignatureState', 'TYPE GrantSignatureStatus', 'TYPE GrantSigningRequest', 'TYPE GrantSigningRequestState',
   'TYPE GrantSigningSelection', 'TYPE GrantSigningSelectionState', 'TYPE GrantState', 'TYPE GrantUse', 'TYPE GrantUseReceipt', 'TYPE GrantUsesPage', 'TYPE GrantsPage', 'TYPE InstallGrantRequestsReport',
   'TYPE InstallGrantSkipReason', 'TYPE InstallGrantSkipped', 'TYPE InstallGrantWritten', 'TYPE MintActionTicketsInput', 'TYPE PrProtocolAction',
-  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
+  'TYPE PrincipalGrant', 'TYPE PrincipalGrantsPage', 'TYPE PublishAgentImportWithGrantReportPayload', 'TYPE RecordAppActionResult', 'TYPE RedeemLaunchGrantInput', 'TYPE ReinstallAppWithGrantReportPayload', 'TYPE SkillExportAction',
   'TYPE TickAction', 'TYPE TickActionState',
 ];

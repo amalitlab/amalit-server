@@ -71,7 +71,7 @@ export const hostLaunchConsentMutations = {
         const [host] = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM agent_team_hosts WHERE app_id = ${app.id} AND host_id = ${hostId} AND removed_at IS NULL FOR SHARE`;
         // One answer for an App the caller cannot hold workers of, whether or not they can see it.
-        const given = await giveHostLaunchConsent(tx, txCtx as unknown as Context, current, hostId);
+        const given = await giveHostLaunchConsent(tx, txCtx, current, hostId);
         if (!given) throw appNotFound();
         if (!host) throw hostNotInApp();
         return given;

@@ -14,8 +14,8 @@
  * other whole.
  */
 import { Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { mayHoldWorkerOfApp, type WorkerSessionCredentialEnd } from './workerSessionCredential.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { appsHolderMayNotHold, mayHoldWorkerOfApp, type WorkerSessionCredentialEnd } from './workerSessionCredential.js';
 
 /** Why a permission was withdrawn. Closed set, the same as `chk_host_launch_consent_shape`'s. */
 export type HostLaunchConsentEnd = 'withdrawn' | 'host-removed' | 'holder-may-not-hold' | 'app-uninstalled';
@@ -47,10 +47,11 @@ export async function hostLaunchConsentLive(tx: Prisma.TransactionClient | Conte
  * answered as it is: giving twice is not two givings. Refused (null) when the person may not hold the App's workers.
  */
 export async function giveHostLaunchConsent(
-  tx: Prisma.TransactionClient, txCtx: Context, app: { id: string; organizationId: string | null; ownerUserId: string | null }, hostId: string,
+  tx: Prisma.TransactionClient, txCtx: ContextBase, app: { id: string; organizationId: string | null; ownerUserId: string | null }, hostId: string,
 ): Promise<HostLaunchConsentRow | null> {
   const holderUserId = txCtx.userId!;
-  if (!(await mayHoldWorkerOfApp({ ...txCtx, db: tx } as Context, app))) return null;
+  // `txCtx` is the authorized transaction's context: its `db` is `tx`.
+  if (!(await mayHoldWorkerOfApp(txCtx, app))) return null;
   const live = await tx.hostLaunchConsent.findFirst({ where: { appId: app.id, hostId, holderUserId, withdrawnAt: null } });
   if (live) return live;
   return tx.hostLaunchConsent.create({ data: { appId: app.id, hostId, holderUserId } });
@@ -106,16 +107,7 @@ export async function endHostLaunchConsentsHolderMayNotHold(
     orderBy: { id: 'asc' },
   });
   if (live.length === 0) return 0;
-  const apps = await tx.app.findMany({
-    where: { id: { in: [...new Set(live.map((c) => c.appId))] }, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
-    select: { id: true, organizationId: true, ownerUserId: true },
-  });
-  const holder = await tx.user.findUnique({ where: { id: holderUserId }, select: { roles: true } });
-  const lost = new Set<string>();
-  for (const app of apps) {
-    const holderCtx = { db: tx, userId: holderUserId, roles: holder?.roles ?? [] } as unknown as Context;
-    if (!(await mayHoldWorkerOfApp(holderCtx, app))) lost.add(app.id);
-  }
+  const lost = await appsHolderMayNotHold(tx, holderUserId, live.map((c) => c.appId), scope.organizationId);
   const ids = live.filter((c) => lost.has(c.appId)).map((c) => c.id);
   if (ids.length === 0) return 0;
   await tx.$queryRaw`SELECT id FROM host_launch_consents WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`;

@@ -10889,7 +10889,7 @@ const restTypeDefs = `#graphql
     """
     startSession(input: SessionInput!): Session!
     """
-    amalit-server#8996 (S5 of #1880; hrn:node:hadronmemory.com:specs:cor:agt:020:03, QME A) — a host-launched agent's
+    amalit-server#8996 (S5 of #1880; hrn:node:hadronmemory.com:specs:cor:agt:020:03) — a host-launched agent's
     start with NO bearer: the launch grant in input.launchGrant is the only credential, good for this one act, and
     input.hostId names the host that runs it. The App, the worker and the holder are the grant's. It is checked as startSession with a launchGrant checks it, plus a live host launch
     permission (giveHostLaunchConsent) of the grant's holder for that host; the session is bound on the holder's behalf in

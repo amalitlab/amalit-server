@@ -171,8 +171,19 @@ export async function endCredentialsHolderMayNotHold(
     select: { id: true, appId: true },
   });
   if (live.length === 0) return 0;
+  const lost = await appsHolderMayNotHold(tx, holderUserId, live.map((c) => c.appId), scope.organizationId);
+  return stampMayNotHold(tx, live.filter((c) => lost.has(c.appId)).map((c) => c.id));
+}
+
+/**
+ * Of these Apps (narrowed to one organization when given), the ones whose workers this person may no longer hold, judged
+ * on the transaction's view with their platform roles as the user row holds them now.
+ */
+export async function appsHolderMayNotHold(
+  tx: Prisma.TransactionClient, holderUserId: string, appIds: string[], organizationId?: string,
+): Promise<Set<string>> {
   const apps = await tx.app.findMany({
-    where: { id: { in: live.map((c) => c.appId) }, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
+    where: { id: { in: [...new Set(appIds)] }, ...(organizationId ? { organizationId } : {}) },
     select: { id: true, organizationId: true, ownerUserId: true },
   });
   const holder = await tx.user.findUnique({ where: { id: holderUserId }, select: { roles: true } });
@@ -181,7 +192,7 @@ export async function endCredentialsHolderMayNotHold(
     const holderCtx = { db: tx, userId: holderUserId, roles: holder?.roles ?? [] } as unknown as Context;
     if (!(await mayHoldWorkerOfApp(holderCtx, app))) lost.add(app.id);
   }
-  return stampMayNotHold(tx, live.filter((c) => lost.has(c.appId)).map((c) => c.id));
+  return lost;
 }
 
 /**
