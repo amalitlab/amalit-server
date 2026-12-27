@@ -92,18 +92,17 @@ describe('headless run output', () => {
     expect((await read(w.ctx, 'plain'))?.content).toContain('B-BODY');
   });
 
-  it('a run writing onto an EXISTING plain info node (writeTo) makes that node the run\'s output: info, stamped, literal', async () => {
+  it('a run writing onto an EXISTING plain info node (writeTo) leaves it as it is: not stamped, still a template (#9012, QAJA = refuse)', async () => {
     const w = await world();
     const deps = makeProdRunDeps(db);
     await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:existing', name: 'existing', nodeType: 'info', content: 'was {{> b}}' } });
     expect((await read(w.ctx, 'out:existing'))?.content).toContain('B-BODY'); // a template before the run writes it
     await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:existing' } } } });
-    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now {{> b}}');
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now plain');
     const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
     expect(row.loc).toBe('out:existing');
     expect(row.nodeType).toBe('info');
-    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
-    expect((await read(w.ctx, 'out:existing'))?.content).toBe('now {{> b}}');
+    expect((row.data as Record<string, unknown> | null)?.appRunId).toBeUndefined();
   });
 
   it('a run writing onto an existing legacy RECORD target keeps it a record (existing rows stay), stamped, and literal', async () => {
