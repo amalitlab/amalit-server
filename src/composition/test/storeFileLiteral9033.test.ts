@@ -3,7 +3,9 @@
  * literal. The model's filename goes into that text outside code: shaped like an include tag or a data variable, it is only text.
  * The node is stamped `data.appRunId`, as run output is (#8314).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { db } from '../../shared/integrations/db/client.js';
@@ -20,10 +22,6 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createMcpServerInstance } from '../mcp/server.js';
 
-vi.mock('../../modules/core/integrations/objectstore/index.js', () => ({
-  putObject: vi.fn(async () => undefined),
-  deleteObject: vi.fn(async () => undefined),
-}));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -80,6 +78,20 @@ async function store(w: World, loc: string, filename: string, extra: Record<stri
   return db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc, memoryId: w.memory.id } } });
 }
 
+// The store tool writes its bytes through the real S3 client; this answers every request with an empty 200.
+const objectStore = createServer((req, res) => { req.resume(); req.on('end', () => res.writeHead(200).end()); });
+beforeAll(async () => {
+  await new Promise<void>((r) => objectStore.listen(0, '127.0.0.1', r));
+  vi.stubEnv('ASSET_STORAGE_ENDPOINT', `http://127.0.0.1:${(objectStore.address() as AddressInfo).port}`);
+  vi.stubEnv('ASSET_STORAGE_BUCKET', 'test');
+  vi.stubEnv('ASSET_STORAGE_ACCESS_KEY_ID', 'test');
+  vi.stubEnv('ASSET_STORAGE_SECRET_ACCESS_KEY', 'test');
+});
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  objectStore.closeAllConnections();
+  await new Promise((r) => objectStore.close(r));
+});
 beforeEach(async () => { await cleanDb(db); });
 
 describe('the reference node of a stored file is literal (#9033)', () => {
