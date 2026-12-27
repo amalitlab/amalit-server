@@ -130,8 +130,9 @@ describe('#9074: GraphQL carries no sessionAppId, and nothing but MCP code sets 
     const files = [...new Set(hits.map((l) => l.split(':')[0]))].sort();
     expect(files).toEqual([
       'src/composition/mcp/server.ts',
+      'src/composition/mcp/sessionApp.ts',
       'src/modules/auth/lib/auth/principalProjection.ts',
-      'src/modules/core/mcp/sessionApp.ts',
+      'src/shared/lib/callSessionApp.ts',
     ]);
   });
 });

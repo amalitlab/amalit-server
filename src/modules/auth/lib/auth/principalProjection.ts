@@ -1,3 +1,4 @@
+import { callerSessionAppId } from '../../../../shared/lib/callSessionApp.js';
 import type { AuthContext } from '../../middleware/auth.js';
 
 // Review allowlist for the fields considered by the explicit projection below.
@@ -23,7 +24,7 @@ export function projectAuthContext(auth: AuthContext): AuthContext {
     signInId: auth.signInId, apiKeyId: auth.apiKeyId, signInCredential: auth.signInCredential,
     portalHumanUserId: auth.portalHumanUserId, oauthScopes: auth.oauthScopes,
     oauthClientId: auth.oauthClientId, impersonation: auth.impersonation,
-    workerCredential: auth.workerCredential, sessionAppId: auth.sessionAppId,
+    workerCredential: auth.workerCredential, sessionAppId: callerSessionAppId(auth),
   } satisfies AuthContext & Record<keyof AuthContext, unknown>;
   return projected;
 }

@@ -66,7 +66,8 @@ import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
-import { attachSessionApp } from '../../modules/core/mcp/sessionApp.js';
+import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
+import { attachSessionApp } from './sessionApp.js';
 import {
   type AppResolution,
 } from '../../modules/auth/auth/user-app-resolution.js';
@@ -691,17 +692,17 @@ export function createMcpServerInstance(
    * is credited to the one session the connection started and still holds. A connection that holds several is not credited
    * (the #1701 gate already refuses its unnamed writes) and the call stays as it was. MCP only: nothing sets this for GraphQL.
    */
-  const attachCallSessionApp = async (): Promise<void> => {
-    if (!auth.userId) { auth.sessionAppId = undefined; return; }
+  const attachCallSessionApp = async (named?: string | null): Promise<void> => {
+    if (!auth.userId) { bindCallSessionApp(undefined); return; }
     let credited: string | null = null;
-    if (!mcpRequestSessionContext(auth).sessionId) {
+    if (!named && !mcpRequestSessionContext(auth).sessionId) {
       const mcpSessionId = getSessionId();
       if (mcpSessionId) {
         const live = await liveConnectionBindings(mcpSessionId, auth);
         if (live.length === 1 && !connectionIsAmbiguous(mcpSessionId, live)) credited = live[0].sessionId;
       }
     }
-    await attachSessionApp(db, auth, credited);
+    await attachSessionApp(db, auth, { named, credited });
   };
 
   const settleCallerSession = async (
@@ -784,9 +785,10 @@ export function createMcpServerInstance(
       // Read per call: `auth` is the connection's, refreshed per request.
       // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
       // never outlives the call that built it.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
+      // #9074: and its own session-App holder, so a call in a batch never reads a sibling's.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(() => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs));
+        : guarded(...callArgs)));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -807,8 +809,10 @@ export function createMcpServerInstance(
         }
         args[index] = async (input: unknown, extra: unknown) => {
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
-          await attachCallSessionApp();
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
+          // #9074: a session this read names in its own `session` argument decides for the call, when the caller holds it.
+          const namedRead = !addsSession && shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
+          await attachCallSessionApp(typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -865,7 +869,6 @@ export function createMcpServerInstance(
           // Every tool answers so, amalit_whoami and amalit_server_info included: the key recovers by naming a live session
           // on its next request, which decides for itself (mcpGateSessionBinding).
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
-          await attachCallSessionApp();
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
@@ -887,6 +890,8 @@ export function createMcpServerInstance(
           // `amalit_start_session` and `amalit_resume_session` are neutral tools: they take the other wrapper and never
           // reach this gate, so a stale header cannot lock a caller out of them.
           if (!boundByArgument && name !== 'amalit_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
+          // #9074: the session the call is in, bound for this call only: the one it named (accepted just above), else the request's.
+          await attachCallSessionApp(boundByArgument ? footerSession ?? null : null);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would
           // otherwise carry it into the node row. Only when the gate added it:

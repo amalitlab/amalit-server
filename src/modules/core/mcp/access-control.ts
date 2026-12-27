@@ -43,6 +43,7 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
+import { callerSessionAppId } from '../../../shared/lib/callSessionApp.js';
 import { refusedBySessionApp, withoutOtherAppOwnMemories } from '../lib/auth/sessionAppRefusal.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
@@ -313,7 +314,8 @@ async function strictOwnerCallAppId(
  * set over MCP only, so a GraphQL call reads `auth.appId` as it always has.
  */
 export function gateAppId(auth: AuthContext): string | undefined {
-  return auth.sessionAppId && auth.appId && auth.sessionAppId !== auth.appId ? auth.sessionAppId : auth.appId;
+  const sessionAppId = callerSessionAppId(auth);
+  return sessionAppId && auth.appId && sessionAppId !== auth.appId ? sessionAppId : auth.appId;
 }
 
 /** No session is bound to the call and no binding was refused: the same reading directMemoryOwner takes. */
