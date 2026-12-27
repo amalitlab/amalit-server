@@ -1067,7 +1067,9 @@ export function createMcpServerInstance(
       const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
       // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
       // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
-      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
+      // #8355 (QZO = app, Holger 2026-12-24): the App id too, so the count says which App still calls a former name; null for a
+      // principal with no App selected. Never a user id, a key id or a client name (a string the caller chose).
+      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name, appId: auth.appId ?? null });
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
       reachedCallIds.add(callIdOf(ctx));
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
