@@ -69,5 +69,13 @@ export async function connectedVia(
     where: { userId_provider: { userId: input.userId, provider: input.method } },
     select: { addedVia: true },
   });
-  return signInCounts(helper?.addedVia, input.method, identityProvider) ? 'provider_fresh_sign_in' : 'helped';
+  if (!signInCounts(helper?.addedVia, input.method, identityProvider)) return 'helped';
+  // With no record, the strength comes from identityProvider alone, and a past merge may have filled that in: the
+  // account was a merge target of one with the same value, or of one that says nothing any more (erased). Such a sign-in
+  // still confirms a change, but what is added with its help is stored for good, so it takes the stricter reading.
+  if ((!helper || helper.addedVia === 'unknown') && await tx.userMerge.findFirst({
+    where: { targetUserId: input.userId, source: { OR: [{ identityProvider }, { identityProvider: null }] } },
+    select: { sourceUserId: true },
+  })) return 'helped';
+  return 'provider_fresh_sign_in';
 }
