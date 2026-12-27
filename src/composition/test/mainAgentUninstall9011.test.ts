@@ -1,10 +1,11 @@
 /**
- * #9011 (epic #6382; QAHN, Holger 2026-12-26 23:21Z: "you can't uninstall the main agent from an app"): while the App has
- * more than one installation row of its own (`app_agents`), uninstalling its main Agent is refused, through
- * `uninstallAgentFromApp` and the deprecated `removeAgentFromApp` alike. The way out is `setAppMainAgent`, then the uninstall.
+ * #9011 (epic #6382; QAHN, Holger 2026-12-26 23:21Z: "you can't uninstall the main agent from an app"; QAIP = a, 2026-12-27
+ * 16:18Z: refuse always): uninstalling an App's main Agent is refused, through `uninstallAgentFromApp` and the deprecated
+ * `removeAgentFromApp` alike, also when it is the App's only Agent. The way out is `setAppMainAgent` naming another Agent installed
+ * by its own row (installed first if there is none), then the uninstall.
  *
- * - The App's only Agent is out of scope (QAIP open): it uninstalls as before and leaves no main Agent. An Agent present only
- *   by import is not a row of the App's own, so an App whose main Agent imports it is that case (gate delta 1).
+ * - An Agent present only by import, or a deleted Agent whose row survived an App's uninstall, cannot be named the main Agent; the
+ *   way out then starts with installing one that can.
  * - What still clears the main Agent: a hard delete of the Agent (its owner's account erased), and an Agent deleted while its
  *   App was uninstalled, read after the App is reinstalled (gate delta 2).
  * - The check reads `main_agent_id` under the App's lock, so an uninstall that waited for `setAppMainAgent` is judged on the
@@ -85,7 +86,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' } });
 });
 
-describe('the main Agent of an App with more than one Agent is not uninstalled', () => {
+describe('the main Agent of an App with other Agents is not uninstalled', () => {
   it('uninstallAgentFromApp refuses the main Agent and changes nothing; the other Agent uninstalls', async () => {
     const { app, a, b } = await twoInstalled();
     const r = await refusal(uninstall(app.id, a.id));
@@ -139,31 +140,25 @@ describe('the main Agent of an App with more than one Agent is not uninstalled',
   });
 });
 
-describe('the only-Agent case is unchanged until QAIP is answered (gate delta 1)', () => {
-  it('the App\'s only Agent uninstalls and leaves no main Agent', async () => {
+describe('the main Agent is refused also when no other Agent can be named (QAIP = a)', () => {
+  it('the App\'s only Agent is refused; installed beside it and named, another lets it go', async () => {
     const app = await bareApp();
     const a = await agent('A');
     await install(app.id, a.id);
+    const r = await refusal(uninstall(app.id, a.id));
+    expect(r?.code).toBe(REFUSED);
+    expect(r?.message).toMatch(/install one first/);
+    expect(await rows(app.id)).toEqual([a.id]);
+    expect(await main(app.id)).toBe(a.id);
+    const c = await agent('C');
+    await install(app.id, c.id);
+    await setMain(app.id, c.id);
     await uninstall(app.id, a.id);
-    expect(await rows(app.id)).toEqual([]);
-    expect(await main(app.id)).toBeNull();
+    expect(await rows(app.id)).toEqual([c.id]);
+    expect(await main(app.id)).toBe(c.id);
   });
 
-  // BLIND F7 (#9014): an Agent deleted while its App was uninstalled keeps its row after the reinstall, and it can be neither
-  // uninstalled nor named the main Agent (both answer AGENT_NOT_FOUND). Counted, it would leave the main Agent stuck for good.
-  it('a deleted Agent\'s row does not count: the main Agent uninstalls, as the App\'s only live Agent', async () => {
-    const { app, a, b } = await twoInstalled();
-    expect(await M.uninstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
-    expect(await M.deleteAgent({}, { ref: b.id }, ctx(admin.id))).toBe(true);
-    expect(await M.reinstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
-    expect(await rows(app.id)).toEqual([a.id, b.id].sort());
-    expect((await refusal(setMain(app.id, b.id)))?.code).not.toBeUndefined(); // the deleted Agent cannot be named
-    await uninstall(app.id, a.id);
-    expect(await rows(app.id)).toEqual([b.id]);
-    expect(await main(app.id)).toBeNull();
-  });
-
-  it('an Agent present only by import of the main Agent does not count: the main Agent uninstalls', async () => {
+  it('an Agent present only by import of the main Agent cannot be named, and the main Agent is refused', async () => {
     const app = await bareApp();
     const [parent, child] = [await agent('Parent'), await agent('Child')];
     await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: child.id, activatedAt: new Date() } });
@@ -173,9 +168,28 @@ describe('the only-Agent case is unchanged until QAIP is answered (gate delta 1)
     // The child is installed here by the import alone (BLIND F8): a derived installation, and no row of its own.
     expect(await resolveAppInstallation(db, app.id, child.id)).not.toBeNull();
     expect(await rows(app.id)).toEqual([parent.id]);
-    await uninstall(app.id, parent.id);
-    expect(await rows(app.id)).toEqual([]);
-    expect(await main(app.id)).toBeNull();
+    expect((await refusal(setMain(app.id, child.id)))?.code).toBe('AGENT_NOT_INSTALLED');
+    expect((await refusal(uninstall(app.id, parent.id)))?.code).toBe(REFUSED);
+    expect(await rows(app.id)).toEqual([parent.id]);
+    expect(await main(app.id)).toBe(parent.id);
+  });
+
+  // BLIND F7 (#9014): an Agent deleted while its App was uninstalled keeps its row after the reinstall and can be neither
+  // uninstalled nor named (both AGENT_NOT_FOUND). The main Agent is refused; the way out is a live Agent installed and named.
+  it('a deleted Agent\'s row: the main Agent is refused, and an Agent installed and named lets it go', async () => {
+    const { app, a, b } = await twoInstalled();
+    expect(await M.uninstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
+    expect(await M.deleteAgent({}, { ref: b.id }, ctx(admin.id))).toBe(true);
+    expect(await M.reinstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
+    expect(await rows(app.id)).toEqual([a.id, b.id].sort());
+    expect((await refusal(setMain(app.id, b.id)))?.code).not.toBeUndefined();
+    expect((await refusal(uninstall(app.id, a.id)))?.code).toBe(REFUSED);
+    const c = await agent('C');
+    await install(app.id, c.id);
+    await setMain(app.id, c.id);
+    await uninstall(app.id, a.id);
+    expect(await rows(app.id)).toEqual([b.id, c.id].sort());
+    expect(await main(app.id)).toBe(c.id);
   });
 });
 
