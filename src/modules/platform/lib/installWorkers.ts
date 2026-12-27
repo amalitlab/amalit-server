@@ -169,6 +169,14 @@ export async function reconcileInstallWorkers(
 export async function requireNotLastOfInstall(tx: Tx, worker: { id: string; appId: string; agentId: string }): Promise<void> {
   const [row] = await tx.$queryRaw<Array<{ retired_at: Date | null }>>`SELECT retired_at FROM workers WHERE id = ${worker.id}`;
   if (!row || row.retired_at !== null) return;
+  // #8920 E003 P2: the pair lock serializes retire and delete, but deleteWorker runs SERIALIZABLE with a snapshot taken before
+  // it waited, so its count below could still see a Worker a retire committed meanwhile (both acts pass; the pair keeps none).
+  // Every act judged here first writes the pair's own fence tuple in worker_reference_fences (the table's purpose: make a stale
+  // SERIALIZABLE snapshot abort). Under READ COMMITTED the write just succeeds; a SERIALIZABLE transaction whose snapshot predates
+  // a committed write of the tuple fails it with 40001, which deleteWorker answers WORKER_CHANGED_CONCURRENTLY. Only acts that hold
+  // the pair lock take this tuple, so it never waits and joins no lock cycle (no Worker row is touched: #2805's F(W) order stands).
+  await tx.$executeRaw`INSERT INTO worker_reference_fences(subject_id) VALUES (${`install-workers:${worker.appId}:${worker.agentId}`})
+    ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
   const others = await tx.worker.count({
     where: { appId: worker.appId, agentId: worker.agentId, retiredAt: null, strandedAt: null, id: { not: worker.id } },
   });

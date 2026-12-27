@@ -6,6 +6,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../platform/test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -375,7 +376,7 @@ describe('S12 head casts while standby is inert (Ada36559)', () => {
     }
   });
   it('refuses retired heads in preview and cast with no partial Worker or event', async () => {
-  await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
+    await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
     const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
     await M.retireWorker({}, { workerRef: head.id }, ctx());
     for (const operation of [M.castWorker, Q.castWorkerPreview]) {
@@ -434,7 +435,7 @@ it('a late template failure rolls back reporting and S6 coverage/notices togethe
 });
 
 it('retirement winning the shared App anchor refuses the later head cast without residue', async () => {
-  await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
+    await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
   const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
   let release!: () => void; let ready!: () => void;
   const held = new Promise<void>(r => { release = r; }); const started = new Promise<void>(r => { ready = r; });
@@ -625,7 +626,6 @@ it('the worker read distinguishes stored NO_TEAM from legacy UNSET', async () =>
 
 import { lockStopFence } from '../../lib/stopSignals/state.js';
 import { advisoryWaiterPresent } from '../../../../shared/test/advisoryWaiter.js';
-import { addInstallWorker } from '../../../platform/test/installWorker.js';
 for (const choice of [{}, { noTeam: true }]) {
   it(`a cast without a reporting head does not wait for an unrelated stop fence: ${JSON.stringify(choice)}`, async () => {
     let release!: () => void; let ready!: () => void;

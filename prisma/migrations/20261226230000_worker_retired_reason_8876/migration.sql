@@ -37,7 +37,7 @@ ALTER TABLE "workers" ADD COLUMN IF NOT EXISTS "stranded_at" TIMESTAMP(3);
 
 -- #8876 (#6382 W3): a retired Worker records why (workers.retired_reason), and only a retired one does. One source, shared
 -- verbatim with the latest migration that applies it, 20261226230000_worker_retired_reason_8876 (pinned by
--- src/modules/platform/lib/installWorkers8876.test.ts).
+-- src/modules/platform/api/graphql/schema/resolvers.installWorkers8876.test.ts).
 --
 -- The reasons: MANUAL (a person retired it, `retireWorker`), UNINSTALL (the platform retired it when its Agent left the App;
 -- the only reason a reinstall revives, QAGK = a), AGENT_DELETED (its Agent was deleted; written from W5).

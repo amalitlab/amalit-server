@@ -252,6 +252,11 @@ export async function installAgentIntoAppCore(
       // #8876 (#6382 W3, plan 4.2): the install makes the pair's default Worker, or revives the ones its last uninstall retired,
       // under the install lock and the pair lock, before the grant requests (whose rows are the last locks this act takes).
       await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+      // #8920 E003 P2: the agents this one imports are installed here by derivation again (or still), so their Workers record it
+      // and a strand a previous uninstall of this parent left is cleared. Marker and strand only: W5 (#8878) makes derived Workers.
+      for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+      }
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
       fullReport = await writeInstallGrantRequests(tx, {
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
@@ -335,6 +340,11 @@ export async function uninstallAgentFromAppCore(
       // #8876 (#6382 W3, plan 4.2): with no witness left the Agent's Workers are retired (UNINSTALL); with one left (a derived
       // install) they stay and record the importer. Before the grant step: their own grants end last, below.
       const workers = await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'retire' });
+      // #8920 E003 P1: an agent this one imports keeps its Workers (QAGL = b: losing a derived install strands, never retires); with
+      // another witness left they record it, with none they are stranded. Their grants stay the departure judge's below (AGENT_IMPORTER_UNINSTALLED), as before.
+      for (const pair of [...importedHere].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+      }
       await endGrantsOfAgentsNoLongerInstalled(
         tx, [{ appId: resolvedAppId, agentId: resolvedAgentId }, ...importedHere], ctx.userId ?? null,
         (p) => (p.agentId === resolvedAgentId ? 'AGENT_UNINSTALLED' : 'AGENT_IMPORTER_UNINSTALLED'));

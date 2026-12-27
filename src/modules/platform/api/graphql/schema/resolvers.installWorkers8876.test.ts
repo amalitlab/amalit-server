@@ -7,6 +7,7 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { Client } from 'pg';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -14,6 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { installWorkersHooks } from '../../../lib/installWorkers.js';
+import { publishAgentImport } from '../../../controller/operations/publishAgentImport.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { grantLiveSql } from '../../../lib/grants/live.js';
@@ -27,6 +29,7 @@ const install = (agentId: string, appId = app.id) => M.installAgentIntoApp({}, {
 const uninstall = (agentId: string) => M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, ctx());
 const cast = (agentId: string, name: string) => M.castWorker({}, { appRef: app.id, agentRef: agentId, name }, ctx());
 const retire = (workerId: string) => M.retireWorker({}, { workerRef: workerId }, ctx());
+const publish = (p: string, c: string) => publishAgentImport(db, { parentAgentId: p, importedAgentId: c, position: 100, actorId: admin.id } as never);
 const removeImport = (parentId: string, childId: string) =>
   M.removeAgentImport({}, { parentAgentRef: parentId, importedAgentRef: childId }, ctx());
 const workersOf = (agentId: string, appId = app.id) =>
@@ -161,6 +164,29 @@ describe('the last Worker of an installed Agent (WORKER_LAST_OF_INSTALL)', () =>
     expect(await codeOf(retire(gone.id))).toBe('OK');
   });
 
+  it('a stranded sibling does not count as another Worker: retiring the live one refuses', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [platform] = await liveOf(a.id);
+    const iris = await cast(a.id, 'Iris');
+    await db.worker.update({ where: { id: iris.id }, data: { strandedAt: new Date() } });
+    expect(await codeOf(retire(platform.id))).toBe('WORKER_LAST_OF_INSTALL');
+  });
+
+  it('installed is judged licence-free (#8920 SECOND F2): with the importer\'s licence revoked the row uninstall keeps the Workers, marked, and the last refuses', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    await install(b.id);
+    const ids = (await liveOf(b.id)).map((w) => w.id);
+    await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: org.id, agentId: b.id } }, data: { revokedAt: new Date() } });
+    await uninstall(b.id);
+    expect(await resolveAppInstallation(db, app.id, b.id)).toBeNull(); // the licensed read: not usable
+    const live = await liveOf(b.id);
+    expect(live.map((w) => [w.id, w.viaImportOfAgentId, w.strandedAt])).toEqual(ids.map((id) => [id, p.id, null]));
+    expect(await codeOf(retire(ids[0]))).toBe('WORKER_LAST_OF_INSTALL');
+  });
+
   it('a Worker of an Agent no longer installed may be retired (nothing to keep installed)', async () => {
     const a = await agent('Alpha');
     const left = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: a.id, name: 'Left', slug: 'left' } });
@@ -278,6 +304,13 @@ describe('a deleted App\'s URN: an unused install Worker does not hold it (cor:a
     await db.worker.update({ where: { id: used.id }, data: { memoryId: memory.id } }); // its first bind made its working memory
     await db.app.update({ where: { id: second.id }, data: { deletedAt: new Date() } });
     expect(await codeOf(createAt(a.id, 'Kept', 'kept'))).toBe('WORKER_NAMES_RESERVED');
+
+    // #8920 E003 P2: named but never bound (no memory) holds the URN too: the guard is "no name AND no memory", not either.
+    const third = await createAt(a.id, 'Named', 'named');
+    const [named] = await liveOf(a.id, third.id);
+    await db.worker.update({ where: { id: named.id }, data: { name: 'Iris', slug: 'iris' } });
+    await db.app.update({ where: { id: third.id }, data: { deletedAt: new Date() } });
+    expect(await codeOf(createAt(a.id, 'Named', 'named'))).toBe('WORKER_NAMES_RESERVED');
   });
 });
 
@@ -310,11 +343,159 @@ describe('every writer makes or revives a Worker under the pair lock (QAFT = b, 
     expect(await liveOf(a.id)).toHaveLength(1);
   });
 
+  it('createApp\'s cascaded dependency App (its row install of the required import)', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await importEdge(p.id, b.id);
+    watch();
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: p.id, name: 'Bundle' }, ctx());
+    const dep = await db.appAgent.findFirstOrThrow({ where: { agentId: b.id, appId: { not: created.id } } });
+    expect(held).toEqual(expect.arrayContaining([{ appId: created.id, agentId: p.id, locked: true }, { appId: dep.appId, agentId: b.id, locked: true }]));
+    expect((await liveOf(b.id, dep.appId)).map((w) => [w.name, w.runBy])).toEqual([[null, 'PLATFORM']]);
+  });
+
   it('createApp (its row install)', async () => {
     const a = await agent('Alpha');
     watch();
     const created = await M.createApp({}, { orgRef: org.id, agentRef: a.id, name: 'Fresh' }, ctx());
     expect(held).toEqual([{ appId: created.id, agentId: a.id, locked: true }]);
     expect((await liveOf(a.id, created.id)).map((w) => w.name)).toEqual([null]);
+  });
+});
+
+describe('a parent\'s install, uninstall and import publication keep its imported agents\' Workers true (#8920 E003 P1, P2)', () => {
+  const read = (id: string) => db.worker.findUniqueOrThrow({ where: { id } });
+
+  it('uninstalling the only importer strands the import-only agent\'s Worker (not retired); reinstalling it clears the strand', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    await uninstall(p.id);
+    expect(await read(iris.id)).toMatchObject({ retiredAt: null, retiredReason: null, viaImportOfAgentId: p.id });
+    expect((await read(iris.id)).strandedAt).not.toBeNull();
+    expect(await resolveAppInstallation(db, app.id, b.id)).toBeNull();
+    await install(p.id);
+    expect(await read(iris.id)).toMatchObject({ retiredAt: null, strandedAt: null, viaImportOfAgentId: p.id });
+  });
+
+  it('uninstalling one of two importers moves the marker to the other, and strands nothing', async () => {
+    const [p, q, b] = [await agent('Parent'), await agent('Quill'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    expect((await read(iris.id)).viaImportOfAgentId).toBe(p.id);
+    await install(q.id);
+    await importEdge(q.id, b.id);
+    await uninstall(p.id);
+    expect(await read(iris.id)).toMatchObject({ retiredAt: null, strandedAt: null, viaImportOfAgentId: q.id });
+  });
+
+  it('uninstalling a parent leaves a row-installed imported agent\'s Workers as they are (marker NULL)', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    await install(b.id);
+    const before = await liveOf(b.id);
+    await uninstall(p.id);
+    expect((await liveOf(b.id)).map((w) => [w.id, w.strandedAt, w.viaImportOfAgentId])).toEqual(before.map((w) => [w.id, null, null]));
+  });
+
+  it('re-publishing a removed import clears the strand and sets the marker', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    const iris = await cast(b.id, 'Iris');
+    await removeImport(p.id, b.id);
+    expect((await read(iris.id)).strandedAt).not.toBeNull();
+    await publish(p.id, b.id);
+    expect(await read(iris.id)).toMatchObject({ retiredAt: null, strandedAt: null, viaImportOfAgentId: p.id });
+    // Its only Worker counts again: retiring it refuses as for any installed pair.
+    expect(await codeOf(retire(iris.id))).toBe('WORKER_LAST_OF_INSTALL');
+  });
+});
+
+describe('the pair lock serializes every act on a pair\'s Workers (#8920 E003 P2)', () => {
+  // Hold the pair's advisory lock on another connection; the act must wait for it, then finish once it is released.
+  async function waitsOnPairLock(appId: string, agentId: string, act: () => Promise<unknown>) {
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`install-workers:${appId}:${agentId}`]);
+      let done = false;
+      const running = act().then((v) => { done = true; return v; }, (e) => { done = true; throw e; });
+      await new Promise((r) => setTimeout(r, 750));
+      const waited = !done;
+      await other.query('COMMIT');
+      await running;
+      return waited;
+    } finally {
+      await other.end();
+    }
+  }
+
+  it('castWorker', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    expect(await waitsOnPairLock(app.id, a.id, () => cast(a.id, 'Iris'))).toBe(true);
+  });
+
+  it('retireWorker and deleteWorker', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [w1, w2] = [await cast(a.id, 'Iris'), await cast(a.id, 'Juno')];
+    expect(await waitsOnPairLock(app.id, a.id, () => retire(w1.id))).toBe(true);
+    expect(await waitsOnPairLock(app.id, a.id, () => M.deleteWorker({}, { workerRef: w2.id, confirmNoExternalAttribution: true }, ctx()))).toBe(true);
+  });
+
+  it('uninstallAgentFromApp, for the agent and for the agent it imports', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    expect(await waitsOnPairLock(app.id, b.id, () => uninstall(p.id))).toBe(true);
+    await install(p.id);
+    expect(await waitsOnPairLock(app.id, p.id, () => uninstall(p.id))).toBe(true);
+  });
+
+  it('removeAgentImport and publishAgentImport', async () => {
+    const [p, b] = [await agent('Parent'), await agent('Beta')];
+    await install(p.id);
+    await importEdge(p.id, b.id);
+    expect(await waitsOnPairLock(app.id, b.id, () => removeImport(p.id, b.id))).toBe(true);
+    expect(await waitsOnPairLock(app.id, b.id, () => publish(p.id, b.id))).toBe(true);
+  });
+
+  it('two retires of a pair\'s last two Workers, at once: exactly one is refused', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [platform] = await liveOf(a.id);
+    const iris = await cast(a.id, 'Iris');
+    const codes = await Promise.all([codeOf(retire(platform.id)), codeOf(retire(iris.id))]);
+    expect(codes.sort()).toEqual(['OK', 'WORKER_LAST_OF_INSTALL']);
+    expect(await liveOf(a.id)).toHaveLength(1);
+  });
+
+  it('a retire and a delete of a pair\'s last two Workers, queued on the pair lock: the delete, its snapshot now stale, is refused', async () => {
+    const a = await agent('Alpha');
+    await install(a.id);
+    const [platform] = await liveOf(a.id);
+    const iris = await cast(a.id, 'Iris');
+    // Both start (and the SERIALIZABLE delete takes its snapshot) while another connection holds the pair lock; the retire queues
+    // first, so it commits first and the delete then judges from a snapshot that still shows the retired Worker live.
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`install-workers:${app.id}:${a.id}`]);
+      const retired = codeOf(retire(platform.id));
+      await new Promise((r) => setTimeout(r, 500));
+      const deleted = codeOf(M.deleteWorker({}, { workerRef: iris.id, confirmNoExternalAttribution: true }, ctx()));
+      await new Promise((r) => setTimeout(r, 500));
+      await other.query('COMMIT');
+      expect([await retired, await deleted]).toEqual(['OK', 'WORKER_CHANGED_CONCURRENTLY']);
+    } finally {
+      await other.end();
+    }
+    expect((await liveOf(a.id)).map((w) => w.id)).toEqual([iris.id]);
   });
 });
