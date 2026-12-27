@@ -263,4 +263,14 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     expect(await memoryCount()).toBe(before);
     expect((await row(ada.id)).memoryId).toBeNull();
   });
+
+  // SECURITY N1: the tenant check is the one guard that keeps another owner's `class = 'app'` row from becoming a workspace.
+  it('17. a shared-memory row moved under another organization is no Worker\'s workspace', async () => {
+    const ada = await cast('Ada');
+    const other = await db.organization.create({ data: { id: generateId(), name: 'w8-other', urn: `w8-other-${Date.now()}-${Math.floor(Math.random() * 100_000)}.com` } });
+    await db.memory.update({ where: { id: sharedId }, data: { organizationId: other.id } });
+    const r = await row(ada.id);
+    expect(await W.memoryId(r, {}, ctx(adminId))).toBeNull();
+    expect(await W.stateNoteUrn(r, {}, ctx(adminId))).toBeNull();
+  });
 });
