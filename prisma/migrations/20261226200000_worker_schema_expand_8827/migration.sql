@@ -1,5 +1,5 @@
 -- #8827 (#6382 W1, D-2026-12-11-005; plan hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge
--- section 4.1, approved by Holger, QAFZ): the Worker schema expand.
+-- section 4.1, approved as question QAFZ on 2026-12-26): the Worker schema expand.
 --   workers.name            NOT NULL dropped: a Worker may have no name (written from W3 on, not here).
 --   workers.run_by          "WorkerRunner" HOST | PLATFORM, NOT NULL DEFAULT 'HOST': every existing row reads HOST.
 --   workers.via_import_of_agent_id  TEXT NULL, no foreign key (a record, like retired_by).
@@ -10,13 +10,16 @@
 -- column with a constant default is added without a table rewrite (PostgreSQL 11+), and dropping NOT NULL scans
 -- nothing. Nothing refuses on data.
 --
--- HDPRF refusal (#3770): only while `workers` or `apps` is busy (lock_timeout 10s); boot then marks this migration rolled
--- back and serves the schema that exists, and the next boot retries (#6834).
+-- HDPRF refusal (#3770): only while a table it locks is busy (lock_timeout 10s): `workers` and `apps` (altered),
+-- `agents` (the new foreign key's target) and `worker_names` (the invariants file rebuilds its index and triggers). All four
+-- are taken first, in one handled block, so a busy one refuses with HDPRF; boot then marks this migration rolled back and
+-- serves the schema that exists, and the next boot retries (#6834).
 SET LOCAL lock_timeout = '10s';
 
 DO $$
 BEGIN
-  LOCK TABLE "workers", "apps" IN ACCESS EXCLUSIVE MODE;
+  LOCK TABLE "workers", "apps", "worker_names" IN ACCESS EXCLUSIVE MODE;
+  LOCK TABLE "agents" IN SHARE ROW EXCLUSIVE MODE;
 EXCEPTION
   WHEN lock_not_available OR deadlock_detected THEN
     RAISE EXCEPTION 'refusing the Worker schema expand (#8827): a table is busy (%)', SQLSTATE

@@ -17,8 +17,9 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { mentionTokenOf } from '../../../lib/mentionToken.js';
-import { workerDisplayName } from '../../../lib/workerDisplayName.js';
+import { appUrnIfNameless, workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
+import { resolveMentionTokens } from './resolvers.teamChat.js';
 
 const M = resolvers.Mutation as any;
 const W = resolvers.Worker as any;
@@ -91,7 +92,44 @@ describe('#8827 a Worker with no name', () => {
     expect(workerDisplayName({ id: 'w1', name: 'Iris', slug: 'iris' }, 'acme.example:ops')).toBe('Iris');
     expect(workerDisplayName({ id: 'w1', name: null, slug: 'quill-2' }, 'acme.example:ops')).toBe('hrn:worker:acme.example:ops:quill-2');
     expect(workerDisplayName({ id: 'w1', name: null, slug: 'quill-2' }, null)).toBe('quill-2');
-    expect(workerDisplayName({ id: 'w1', name: null })).toBe('w1');
+    expect(workerDisplayName({ id: 'w1', name: null }, null)).toBe('w1');
+  });
+});
+
+describe('#8827 surfaces that meet a nameless Worker', () => {
+  it('renaming it is refused with WORKER_NAMELESS until first naming is built', async () => {
+    const w = await namelessWorker();
+    await expect(M.renameWorker({}, { workerRef: w.id, name: 'Juno' }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'WORKER_NAMELESS' } });
+    expect((await db.worker.findUniqueOrThrow({ where: { id: w.id } })).name).toBeNull();
+  });
+
+  it('applying ticker templates to it is refused with WORKER_NAMELESS (plan B2: an install-made Worker takes no templates)', async () => {
+    const w = await namelessWorker();
+    await expect(M.applyAgentTickerTemplates({}, { workerRef: w.id }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'WORKER_NAMELESS' } });
+  });
+
+  it('signs with its URN: {{worker.name}} in its signature renders the URN', async () => {
+    const w = await namelessWorker();
+    const row = await db.worker.update({ where: { id: w.id }, data: { signature: 'by {{worker.name}}' } });
+    expect(await W.renderedSignature(row, {}, ctx(admin.id))).toBe(`by hrn:worker:${org.urn}:w1-team:${w.slug}`);
+  });
+
+  it('team-chat mention filtering: a nameless staff member is found by id with no token, and does not hide a named one', async () => {
+    const w = await namelessWorker();
+    const named = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada' } });
+    expect(await resolveMentionTokens(ctx(admin.id), app.id, w.id)).toEqual({ tokens: [], workerId: w.id });
+    expect(await resolveMentionTokens(ctx(admin.id), app.id, 'ada')).toEqual({ tokens: ['ada'], workerId: named.id });
+  });
+});
+
+describe('#8827 appUrnIfNameless', () => {
+  it('reads the App URN only when a Worker has no name (no extra query for named Workers, #7101)', async () => {
+    let reads = 0;
+    const counting = { app: { findUnique: async (a: { where: { id: string }; select: { urn: true } }) => { reads += 1; return db.app.findUnique(a); } } };
+    expect(await appUrnIfNameless(counting, app.id, [{ name: 'Ada' }, { name: 'Bo' }])).toBeNull();
+    expect(reads).toBe(0);
+    expect(await appUrnIfNameless(counting, app.id, [{ name: 'Ada' }, { name: null }])).toBe(app.urn);
+    expect(reads).toBe(1);
   });
 });
 
@@ -101,7 +139,13 @@ describe('#8827 Worker.runBy', () => {
     const row = await db.worker.findUniqueOrThrow({ where: { id: cast.id } });
     expect(row.runBy).toBe('HOST');
     expect(row.viaImportOfAgentId).toBeNull();
-    expect(W.runBy(row)).toBe('HOST');
+    expect(await W.runBy(row, {}, ctx(admin.id))).toBe('HOST');
+  });
+
+  it('reads the stored value when the parent row was selected without it, never assuming HOST', async () => {
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Cy' }, ctx(admin.id));
+    await db.worker.update({ where: { id: cast.id }, data: { runBy: 'PLATFORM' } });
+    expect(await W.runBy({ id: cast.id }, {}, ctx(admin.id))).toBe('PLATFORM');
   });
 });
 

@@ -1,4 +1,5 @@
 /** #1077: the names table's raw SQL has one source, and its backfill covers the workers that were there before it. */
+import { Client } from 'pg';
 import { readFileSync } from 'fs';
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -42,5 +43,15 @@ it('#8827: the backfill skips a Worker with no name, and post-push can run it ag
   await db.$executeRaw`DELETE FROM worker_names WHERE app_id = ${app.id}`;
   const backfill = /INSERT INTO worker_names \(id, app_id, worker_id, name, created_at\)[\s\S]*?;/.exec(file('worker-name-invariants.sql'))![0];
   await db.$executeRawUnsafe(backfill);
+  expect((await db.workerName.findMany({ where: { appId: app.id } })).map((r) => r.name)).toEqual(['Cy']);
+  // The whole file, twice, as post-push runs it on every deploy: no error on the nameless row, and nothing more written.
+  const pg = new Client({ connectionString: process.env.DATABASE_URL });
+  await pg.connect();
+  try {
+    await pg.query(file('worker-name-invariants.sql'));
+    await pg.query(file('worker-name-invariants.sql'));
+  } finally {
+    await pg.end();
+  }
   expect((await db.workerName.findMany({ where: { appId: app.id } })).map((r) => r.name)).toEqual(['Cy']);
 });

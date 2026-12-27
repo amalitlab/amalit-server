@@ -183,7 +183,7 @@ export async function loadHostDesiredState(
 ): Promise<HostDesiredState | null> {
   const listed = await hostWorkers(db, appId, hostId);
   if (listed === null) return null;
-  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true } });
+  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true, urn: true } });
   if (!app) return null;
   const { hostAlarmWindowSeconds } = await loadDeliverySettings(db, appId);
   const ids = listed.map((w) => w.workerId);
@@ -231,7 +231,7 @@ export async function loadHostDesiredState(
     const lifecycle = effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle);
     return {
       workerId: w.id,
-      name: workerDisplayName(w),
+      name: workerDisplayName(w, app?.urn ?? null),
       lifecycle,
       ...decideDesiredState({
         sweepMode: app.sweepMode,

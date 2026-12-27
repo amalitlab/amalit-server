@@ -4184,7 +4184,9 @@ export const nodeMutations = {
           }
 
           // #1468 — the complete removal scope, under the address lock taken
-          // above (no row can join it now). A hard delete also removes
+          // above (a door that takes an ancestor's address key cannot join it
+          // now; one that takes none, a comment, can, so the write below
+          // removes these ids, not the subtree: #8896). A hard delete also removes
           // tombstones, so they count; a soft delete removes live rows only.
           // Hard deletes reuse these ids for the cross-memory edge gate +
           // PendingEdge cleanup — the safeguards amalit_delete_node applies.
@@ -4255,7 +4257,10 @@ export const nodeMutations = {
             pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, affectedIds);
 
             if (useSubtree) {
-              await tx.node.deleteMany({ where: subtree });
+              // #8896: the ids judged above, not the subtree filter. A door that takes no address key this delete holds
+              // (a comment, at `comments:<id>`) can put a row under the root after the scope read; it was not judged, so
+              // the write does not reach it.
+              await tx.node.deleteMany({ where: { id: { in: affectedIds }, memoryId } });
             } else {
               // Scope the write to the authorized memory: if the node was moved
               // to another memory between the access check and here, this yields
@@ -4270,8 +4275,9 @@ export const nodeMutations = {
           } else if (useSubtree) {
             // Soft-delete the whole subtree; only touch live rows so an
             // already-deleted node keeps its original audit stamp (idempotent).
+            // #8896: only the judged ids (see the hard branch).
             await tx.node.updateMany({
-              where: { ...subtree, deletedAt: null },
+              where: { id: { in: affectedIds }, memoryId, deletedAt: null },
               data: { deletedAt: now, deletedBy },
             });
           } else {
