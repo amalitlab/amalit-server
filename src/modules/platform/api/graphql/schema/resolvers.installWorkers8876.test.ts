@@ -97,6 +97,33 @@ describe('an install makes a Worker; uninstall retires it; a reinstall revives i
     expect(await db.worker.count({ where: { appId: app.id, agentId: a.id } })).toBe(1);
   });
 
+  it('QAHH: a revived Worker whose name a live Worker took meanwhile (#8884 frees a retired name) comes back nameless, slug kept', async () => {
+    const a = await agent('Alpha');
+    const b = await agent('Beta');
+    await install(a.id);
+    await install(b.id);
+    const iris = await cast(a.id, 'Iris');
+    await uninstall(a.id);
+    const taker = await cast(b.id, 'Iris');
+    await install(a.id);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: iris.id } })).toMatchObject({ retiredAt: null, retiredReason: null, name: null, slug: iris.slug });
+    expect(await db.worker.findUniqueOrThrow({ where: { id: taker.id } })).toMatchObject({ retiredAt: null, name: 'Iris' });
+  });
+
+  it('QAHH: a confusable live name counts as taken too (the cast rule, workerNameComparisonKeys); a free name comes back', async () => {
+    const a = await agent('Alpha');
+    const b = await agent('Beta');
+    await install(a.id);
+    await install(b.id);
+    const ai = await cast(a.id, 'AI');
+    const zoe = await cast(a.id, 'Zoe');
+    await uninstall(a.id);
+    await cast(b.id, 'Al');
+    await install(a.id);
+    expect(await db.worker.findUniqueOrThrow({ where: { id: ai.id } })).toMatchObject({ retiredAt: null, name: null });
+    expect(await db.worker.findUniqueOrThrow({ where: { id: zoe.id } })).toMatchObject({ retiredAt: null, name: 'Zoe' });
+  });
+
   it('a Worker a manager retired before the uninstall stays retired after the reinstall (MANUAL is never revived)', async () => {
     const a = await agent('Alpha');
     await install(a.id);
