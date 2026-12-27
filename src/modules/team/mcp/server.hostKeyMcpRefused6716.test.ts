@@ -291,3 +291,43 @@ describe('#6716 at the unit: one place in front of every tool', () => {
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 });
+
+// #6858 F1 (cor:agt:070:07: "calls the platform refuses" count): the SDK checks a `tools/call` envelope before any of our
+// handlers run, so a malformed one used to get its `-32602` with no typed refusal and no use row, even from a host key.
+const MALFORMED_ENVELOPES: Array<[string, (id: number) => unknown]> = [
+  ['no params', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call' })],
+  ['no name', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { arguments: {} } })],
+  ['a numeric name', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 12345, arguments: {} } })],
+  ['arguments a string', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_whoami', arguments: 'nope' } })],
+  ['arguments an array', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_whoami', arguments: [] } })],
+];
+describe.each([['sessionful'], ['sessionless']])('#6858 F1: a malformed tools/call is refused for a host key, before the SDK\'s envelope check (%s)', (mode) => {
+  beforeEach(() => {
+    if (mode === 'sessionless') process.env.MCP_SERVING_MODE = 'sessionless';
+  });
+  const send = async (key: string, session: string | undefined, build: (id: number) => unknown) => {
+    const res = await post(build(rpc++), { key, mcpSession: session });
+    expect(res.status).toBe(200);
+    const [m] = await messages(res);
+    return m as { result?: unknown; error?: { code: number; message: string; data?: { code?: string } } };
+  };
+
+  it.each(MALFORMED_ENVELOPES)('a host key sending %s gets the typed refusal and one use row', async (_name, build) => {
+    const m = await open(hostKey.raw);
+    expectRefused(await send(hostKey.raw, m, build));
+    expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null]]);
+  });
+
+  it.each(MALFORMED_ENVELOPES)('control: a plain App key and a user key sending %s keep the SDK\'s -32602 and leave no row', async (_name, build) => {
+    const p = await open(plainKey.raw);
+    const plain = await send(plainKey.raw, p, build);
+    expect(plain.error?.code, JSON.stringify(plain)).toBe(-32602);
+    expect(plain.error?.data?.code).toBeUndefined();
+    const u = await open(userKey);
+    const user = await send(userKey, u, build);
+    expect(user.error?.code, JSON.stringify(user)).toBe(-32602);
+    expect(user.error?.data?.code).toBeUndefined();
+    expect(await uses(plainKey.id)).toHaveLength(0);
+    expect(await uses(hostKey.id)).toHaveLength(0);
+  });
+});
