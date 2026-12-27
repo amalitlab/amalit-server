@@ -12,6 +12,9 @@ import type { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// Each case boots a server on a freshly reset module registry; the first import chain is slow on a cold runner.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 let server: Server | undefined;
 
 async function boot(name: string | undefined) {

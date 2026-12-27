@@ -13,7 +13,7 @@
  * - {@link brandNameHtml}: HTML-escaped (a mail body, a page);
  * - {@link brandNameJs}: the characters that go between the quotes of a JavaScript string literal.
  *
- * Not the brand, and not read from here: URN roots, host names, identifiers and tool names (`hadron_*`, `hadron://`),
+ * Not the brand, and not read from here: URN roots, host names, identifiers and MCP tool names, `hadron://` addresses,
  * package and repository names, `hrn:` and spec citations, the `X-Hadron-*` and `X-Amalit-*` headers, the passkey
  * `rp.id` (`PASSKEY_RP_ID`, the registrable domain, cor:aut:040:06) and the grant sentence the platform's act templates
  * write (cor:acl:140:02, a database row written at deploy).
