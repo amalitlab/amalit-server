@@ -14,7 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
-import { ensureWorkerMemoryForBind } from '../../platform/api/graphql/schema/resolvers.worker.js';
+import { ensureWorkerMemoryForBind, workerPlatformValues, WORKER_MEMORY_UNSET } from '../../platform/api/graphql/schema/resolvers.worker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -217,5 +217,50 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', ownUrn));
     expect(await W.stateNoteUrn(await row(ada.id), {}, ctx(adminId))).toBe(emitNodeUrnV2(ownUrn, 'state'));
     expect((await db.node.findUniqueOrThrow({ where: { id: note.id } })).deletedAt).toBeNull();
+  });
+
+  // Re-gate (issuecomment-8125191678) item 3: find-or-create at bind and handoff only, never on a read.
+  it('13. reading memoryId, stateNoteUrn, continuity or {{worker.memory}} creates nothing and answers null or the unfilled token', async () => {
+    await db.memory.delete({ where: { id: sharedId } });
+    const ada = await cast('Ada');
+    const before = await memoryCount();
+    const r = await row(ada.id);
+    expect(await W.memoryId(r, {}, ctx(adminId))).toBeNull();
+    expect(await W.stateNoteUrn(r, {}, ctx(adminId))).toBeNull();
+    expect((await W.continuity(r, {}, ctx(adminId))).handoff).toBeNull();
+    expect((await workerPlatformValues(ctx(adminId), r, null, 'engineer', null))['worker.memory']).toBe(WORKER_MEMORY_UNSET);
+    expect(await memoryCount()).toBe(before);
+  });
+
+  it('14. two main-Agent Workers binding at once into an App with no shared memory leave exactly one, and no memory of their own', async () => {
+    await db.memory.delete({ where: { id: sharedId } });
+    const ada = await cast('Ada');
+    const bea = await cast('Bea');
+    const before = await memoryCount();
+    const [sa, sb] = await Promise.all([start(ada.id), start(bea.id)]);
+    expect(await memoryCount()).toBe(before + 1);
+    const shared = await db.memory.findUniqueOrThrow({ where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: mainAgentId } } });
+    for (const [w, s] of [[ada, sa], [bea, sb]] as const) {
+      expect((await row(w.id)).memoryId).toBeNull();
+      expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', shared.urn));
+    }
+  });
+
+  // Re-gate item 2(b): the old CLI reads `state` at the memory's root; the server must never write one there.
+  it('15. the server writes no main-Agent Worker a root `state` in the shared memory', async () => {
+    const ada = await cast('Ada');
+    const s = await start(ada.id);
+    await end(s.id, 'ada handoff');
+    expect(await db.node.count({ where: { memoryId: sharedId, loc: 'state' } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: sharedId, NOT: { loc: { startsWith: `workers:${ada.id}:` } } } })).toBe(0);
+  });
+
+  it('16. a main-Agent Worker of an uninstalled App is refused APP_UNINSTALLED at bind, and nothing is created', async () => {
+    const ada = await cast('Ada');
+    await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
+    const before = await memoryCount();
+    await expect(start(ada.id)).rejects.toMatchObject({ extensions: { code: 'APP_UNINSTALLED' } });
+    expect(await memoryCount()).toBe(before);
+    expect((await row(ada.id)).memoryId).toBeNull();
   });
 });
