@@ -19,6 +19,7 @@ import { publishAgentImport } from '../../../controller/operations/publishAgentI
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { grantLiveSql } from '../../../lib/grants/live.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 let admin: { id: string }, org: { id: string; urn: string }, app: { id: string };
@@ -26,7 +27,11 @@ const ctx = (userId = admin.id): Context => ({ workerCredential: null, db, userI
 const agent = (name: string): Promise<{ id: string }> =>
   M.createAgent({}, { orgRef: org.id, name, personaRole: name.toLowerCase() }, ctx());
 const install = (agentId: string, appId = app.id) => M.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx());
-const uninstall = (agentId: string) => M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, ctx());
+/** #9011: the main Agent is never uninstalled; these tests are about what an uninstall does to Workers, so release it first. */
+const uninstall = async (agentId: string) => {
+  await releaseMainAgent(db, app.id, agentId);
+  return M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, ctx());
+};
 const cast = (agentId: string, name: string) => M.castWorker({}, { appRef: app.id, agentRef: agentId, name }, ctx());
 const retire = (workerId: string) => M.retireWorker({}, { workerRef: workerId }, ctx());
 const publish = (p: string, c: string) => publishAgentImport(db, { parentAgentId: p, importedAgentId: c, position: 100, actorId: admin.id } as never);
