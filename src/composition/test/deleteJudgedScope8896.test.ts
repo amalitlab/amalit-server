@@ -8,10 +8,29 @@
  * connections: B holds a descendant's row lock; A starts a recursive delete of a node at `comments`, reads its scope and waits
  * for that row; a comment is created meanwhile; B lets go. A removes what it judged and the new comment stays, live, with its
  * thread. Each case runs on both doors, soft and hard.
+ *
+ * #8906 F1, the other doors, read for the address keys each takes (both deletes hold the memory's structure key
+ * (`lockMemoryStructure`) and the root's address key (`lockNodeForDelete`) from before the scope read to the commit):
+ * - A create or upsert at or under the root (`createNode`, the MCP write and parent-node tools, spec and revision writes, the
+ *   channel and team-work writers) takes every strict ancestor's key, the root's among them (`lockAncestorsForCreate`,
+ *   `lockPathForCreateUnder`, `lockAncestorsForCreateMany`). It waits for the delete's transaction and runs after it.
+ * - A move into the subtree (`moveNodeSubtree`, GraphQL and MCP) takes the destination's ancestor keys the same way, and
+ *   `lockMemoryStructures` on the memory, which the delete holds. A restore of a tombstone under it (`restoreNode`) takes
+ *   `[...ancestors, loc]`, the root's key included, and the memory's structure key.
+ * - The GitHub sync takes the structure key of the edge-endpoint memories and `lockAncestorsForCreateMany` over every path it
+ *   writes. The memory merge, the parent-node extract and the memory clone take `lockMemoryStructures` of both memories.
+ * - The doors that add no row (the bulk node edit, `compileBootPrompt`, `retireSpec`, an update of an existing node) take only
+ *   the node's own key or none: they change a row that exists. The delete judges that row under its row lock (#8860).
+ * Probed after a committed recursive delete of the root, soft and hard: a create at `root:x:late`, a create at `root:late2`
+ * and a move to `root:x:moved` succeed (the address is free again; the row is a new node written after the delete, not a row
+ * the delete left behind), and a restore of a tombstone under the deleted root is refused (`NODE_PARENT_DELETED`, or
+ * `NODE_NOT_FOUND` once hard-deleted). Only the comment door (no address key, joins) and the question family (ancestor keys,
+ * does not join) were open before; #8905 makes the first harmless, #8896 step 1 settled the second.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -32,7 +51,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   memory = await M.createMemory(null, { orgRef: org.id, name: 'kb' }, as());
   ids = {};
-  for (const loc of ['target', 'comments', 'comments:x', 'comments:x:y']) {
+  for (const loc of ['target', 'other', 'comments', 'comments:x', 'comments:x:y']) {
     ids[loc] = (await M.createNode(null, { input: { memoryRef: memory.id, loc, name: loc } }, as())).id;
   }
 });
@@ -53,34 +72,61 @@ const deleteComments = async (door: Door, hard: boolean): Promise<string> => {
 
 const comment = async (body: string): Promise<string> => (await M.createComment(null, { targetRef: ids.target, body }, as())).id;
 
-/** Wait until some other connection is blocked on a lock (A, waiting for B's row). */
-async function someoneWaitsOnALock(): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-    if (n > 0) return;
-    await new Promise((r) => setTimeout(r, 50));
+/**
+ * #8906 F2: an unrelated lock wait in this database, parked before the race starts: C holds `other`'s row, D waits for it.
+ * `fn` runs while it stands; then C lets go and D finishes. A barrier that counts any lock wait is satisfied by D alone.
+ */
+async function withUnrelatedWait<T>(fn: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let held!: (pid: number) => void;
+  const heldP = new Promise<number>((r) => { held = r; });
+  const c = db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids.other} FOR UPDATE`;
+    held(await backendPid(tx));
+    await gate;
+  }, { timeout: 60_000 });
+  const cPid = await heldP;
+  const d = db.$executeRaw`UPDATE nodes SET name = name WHERE id = ${ids.other}`.then(() => undefined); // .then starts it: a Prisma raw query is lazy
+  try {
+    await waitForLockWaitersBlockedBy(db, cPid);
+    return await fn();
+  } finally {
+    release();
+    await c;
+    await d;
   }
-  throw new Error('the delete never waited for the row lock');
 }
 
-/** B holds `comments:x:y` locked while A (`start`) reads its scope and waits; `meanwhile` runs; then B lets go. */
+/**
+ * B holds `comments:x:y` locked while A (`start`) reads its scope and waits; `meanwhile` runs; then B lets go. `meanwhile`
+ * runs once A's own wait on B is seen (#8906 F2: the waiters behind B's backend, not any lock wait in the database).
+ */
 async function interleaved<T>(start: () => Promise<string>, meanwhile: () => Promise<T>): Promise<{ answer: string; made: T }> {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let held!: () => void;
-  const heldP = new Promise<void>((r) => { held = r; });
+  let held!: (pid: number) => void;
+  const heldP = new Promise<number>((r) => { held = r; });
   const b = db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids['comments:x:y']} FOR UPDATE`;
-    held();
+    held(await backendPid(tx));
     await gate;
   }, { timeout: 60_000 });
-  await heldP;
+  const bPid = await heldP;
   const a = start();
-  await someoneWaitsOnALock();
-  const made = await meanwhile();
-  release();
-  await b;
-  return { answer: await a, made };
+  try {
+    await waitForLockWaitersBlockedBy(db, bPid);
+    // The barrier's contract at its use: A's own wait on B stands now (an unrelated wait must not have satisfied it).
+    expect((await lockWaitersBehind(db, bPid)).size).toBeGreaterThanOrEqual(1);
+    const made = await meanwhile();
+    release();
+    await b;
+    return { answer: await a, made };
+  } finally {
+    release(); // a failed check must not leave B holding the row for the next cell
+    await b.catch(() => undefined);
+    await a.catch(() => undefined);
+  }
 }
 
 /** The row's state: gone, deleted (a tombstone) or live. */
@@ -102,6 +148,13 @@ describe('#8896: a recursive delete removes only the rows it judged', () => {
         expect(await state(made)).toBe('live');
         expect(await db.commentMeta.findUnique({ where: { nodeId: made }, select: { targetNodeId: true, threadDeletedAt: true } }))
           .toEqual({ targetNodeId: ids.target, threadDeletedAt: null });
+      });
+
+      it(`${door} ${hard ? 'hard' : 'soft'}: an unrelated lock wait does not release the barrier before the delete has read its scope`, async () => {
+        const { answer, made } = await withUnrelatedWait(() => interleaved(() => deleteComments(door, hard), () => comment('late')));
+        expect(answer).toBe('deleted');
+        for (const loc of judged) expect(await state(ids[loc])).toBe(removedAs);
+        expect(await state(made)).toBe('live');
       });
 
       it(`${door} ${hard ? 'hard' : 'soft'}: a comment already in the subtree is still refused, and nothing is removed`, async () => {
