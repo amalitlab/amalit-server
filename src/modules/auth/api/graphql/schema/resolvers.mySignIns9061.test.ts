@@ -2,10 +2,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { signInQueries } from './resolvers.signIns.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
-const Q = resolvers.Query as any;
+const Q = signInQueries as any;
 let ana: string;
 let bea: string;
 const ctx = (over: Partial<AuthRequest>): AuthRequest => ({ db, roles: ['READER'], ...over } as AuthRequest);

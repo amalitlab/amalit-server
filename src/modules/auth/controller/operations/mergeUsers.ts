@@ -1,4 +1,6 @@
 import { planUserMerge } from './mergeUsersPlan.js';
+import { forgetSignIns, recordSignIn } from '../../lib/signIns/records.js';
+import { connectedProviders } from '../../lib/signIns/waysIn.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
@@ -608,6 +610,12 @@ async function runMergeTxn(
         updatedBy: actor,
       },
     });
+
+    // amalit-server#9061: a sign-in the target takes over came through this merge; the source keeps no record.
+    for (const provider of connectedProviders(source)) {
+      if (!connectedProviders(target).includes(provider)) await recordSignIn(tx, { userId: targetUserId, provider, via: 'merge' });
+    }
+    await forgetSignIns(tx, sourceUserId);
 
     // Re-own the source's spec-047 owner-namespaced App / Agent / Memory rows
     // onto the target: move `owner_user_id`, re-root each `@source:slug` URN to

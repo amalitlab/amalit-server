@@ -19,6 +19,7 @@
 import type { PrismaClient } from '../../../generated/prisma/client.js';
 import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** `meta.target` spellings for each identity unique (the engine emits either mapping). */
 const EMAIL_TARGETS = ['email', 'users_email_key'];
@@ -83,6 +84,7 @@ export async function provisionGithubUser(db: PrismaClient, ghUser: ProvisionGit
       // cold path the loser's P2002 is retried below. #692: mint the pool
       // principal in the same tx (a no-op on the update branch of an existing user).
       return await db.$transaction(async (tx) => {
+        const before = await tx.user.findUnique({ where: { githubId: ghUser.id }, select: { id: true } });
         const user = await tx.user.upsert({
           where: { githubId: ghUser.id },
           create: {
@@ -101,6 +103,7 @@ export async function provisionGithubUser(db: PrismaClient, ghUser: ProvisionGit
           },
         });
         await ensureUserPrincipal(tx, user);
+        if (!before) await recordSignIn(tx, { userId: user.id, provider: 'github', via: 'signup' });
         return user;
       });
     } catch (err: any) {

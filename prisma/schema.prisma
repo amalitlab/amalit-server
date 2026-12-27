@@ -487,6 +487,7 @@ model User {
   authCodes                     AuthCode[]
   passkeyCredentials            PasskeyCredential[]
   freshSignIns                  FreshSignIn[]
+  providerSignInRecords         ProviderSignInRecord[]
   passkeyCeremonies             PasskeyCeremony[]
   passkeyRegistrationNotices    PasskeyRegistrationNotice[]
   pendingEmailSignIns           PendingEmailSignIn[]
@@ -5647,12 +5648,37 @@ model FreshSignIn {
   signedInAt       DateTime? @map("signed_in_at")
   confirmedAt      DateTime? @map("confirmed_at")
   consumedAt       DateTime? @map("consumed_at")
-  /// 'register' | 'end-window' | 'revoke'
+  /// 'register' | 'end-window' | 'revoke', or 'connect:<provider>' / 'disconnect:<provider>' (provider: apple, google, github)
   consumedFor      String?   @map("consumed_for")
 
   @@index([browserNonceHash])
   @@index([createdAt])
   @@map("fresh_sign_ins")
+}
+
+/// When and how one provider sign-in (Apple, Google or GitHub) came to an account. The sign-in itself is the id column
+/// on User; this row only describes it.
+///
+/// Relationships: belongs to one User and is deleted with the user; erasing or merging away an account removes its rows.
+///
+/// Behaviour:
+/// - No row means the sign-in existed before these records were kept: no date, and how it came is 'unknown'. Rows are
+///   never backfilled or guessed.
+/// - Removing the sign-in removes the row.
+/// - `addedVia` is stored and not returned to any caller.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderSignInRecord {
+  userId   String   @map("user_id")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google' | 'github'
+  provider String
+  addedAt  DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("added_at")
+  /// 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown'
+  addedVia String   @map("added_via")
+
+  @@id([userId, provider])
+  @@map("provider_sign_in_records")
 }
 
 /// An email sign-in that has been held back until the user's passkey confirms it. While the row is pending nothing is

@@ -17,7 +17,9 @@ import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 
 export type FreshSignInMethod = 'github' | 'google' | 'apple' | 'email';
-export type FreshSignInPurpose = 'register' | 'end-window' | 'revoke';
+/** amalit-server#9061: connecting or removing a provider sign-in is a step of its own for each provider. */
+export type SignInLinkStep = `${'connect' | 'disconnect'}:${'apple' | 'google' | 'github'}`;
+export type FreshSignInPurpose = 'register' | 'end-window' | 'revoke' | SignInLinkStep;
 
 /** cor:aut:040:09: no more than 10 minutes old, measured from the identity proof, when the step begins. */
 export const FRESH_SIGN_IN_MAX_AGE_SECONDS = 10 * 60;
@@ -98,14 +100,18 @@ export async function confirmFreshSignIn(
  * Spend one confirmed fresh sign-in, in the CALLER's transaction. The caller has already taken the user authority
  * anchor for `actingUserId` and rechecked the live user; this takes no anchor and starts no transaction. It spends
  * the newest qualifying row: same browser, the acting user's own (Ruth's §10 condition 4), confirmed, unspent, at
- * most 10 minutes after its identity proof by the database clock now, and never a magic link for `revoke`. Null is
- * the one uniform refusal; the caller must not distinguish its causes to the client.
+ * most 10 minutes after its identity proof by the database clock now. A magic link never counts for `revoke`; for
+ * connecting or removing a sign-in it counts only when the account has no Apple, Google or GitHub sign-in
+ * (`noProviderSignIn`, read by the caller under the anchor). Null is the one uniform refusal; the caller must not
+ * distinguish its causes to the client.
  */
 export async function consumeFreshSignIn(
   tx: Prisma.TransactionClient,
-  input: { browserNonceHash: string; actingUserId: string; purpose: FreshSignInPurpose },
+  input: { browserNonceHash: string; actingUserId: string; purpose: FreshSignInPurpose; noProviderSignIn?: boolean },
 ): Promise<{ id: string; method: FreshSignInMethod } | null> {
   if (!HEX64.test(input.browserNonceHash)) return null;
+  const emailCounts = input.purpose === 'register' || input.purpose === 'end-window'
+    || (input.purpose !== 'revoke' && input.noProviderSignIn === true);
   const rows = await tx.$queryRaw<Array<{ id: string; method: FreshSignInMethod }>>`UPDATE fresh_sign_ins
      SET consumed_at = clock_timestamp() AT TIME ZONE 'UTC', consumed_for = ${input.purpose}
    WHERE id = (
@@ -113,7 +119,7 @@ export async function consumeFreshSignIn(
       WHERE browser_nonce_hash = ${input.browserNonceHash} AND user_id = ${input.actingUserId}
         AND confirmed_at IS NOT NULL AND consumed_at IS NULL
         AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})
-        AND (${input.purpose} <> 'revoke' OR method <> 'email')
+        AND (${emailCounts} OR method <> 'email')
       ORDER BY signed_in_at DESC
       LIMIT 1
       FOR UPDATE)

@@ -148,7 +148,8 @@ describe('email leg', () => {
 describe('guard', () => {
   it('the migration and both schema-push paths carry the same guard', () => {
     const guard = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
-    expect(readFileSync('prisma/migrations/20261021080000_fresh_sign_ins/migration.sql', 'utf8').endsWith(guard)).toBe(true);
+    // amalit-server#9061 widened consumed_for: the newest migration that carries the file carries it verbatim.
+    expect(readFileSync('prisma/migrations/20261227130000_provider_sign_in_records/migration.sql', 'utf8').endsWith(guard)).toBe(true);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir fresh-sign-in-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('fresh-sign-in-invariants.sql');
