@@ -316,9 +316,59 @@ describe('a run-written body is exported as written (#8314)', () => {
     const plain = entries.find((e) => JSON.stringify(e).includes('skill-plain'))!;
     expect(stamped.renderedBody).toContain('{{> policies:conduct}}');
     expect(stamped.renderedBody).not.toContain('Be kind.');
+    // #9016 item 1: the stamp is read to judge the body and goes no further: the entry does not carry the node's `data`.
+    expect(JSON.stringify(stamped)).not.toContain('run-1');
     expect(plain.renderedBody).toContain('Be kind.');
     const rec = entries.find((e) => JSON.stringify(e).includes('skill-rec'))!;
     expect(rec.renderedBody).toContain('{{> policies:conduct}}');
+  });
+});
+
+// #9016 item 5: `tsc` was the only guard that `data` stays out of the export's metadata selects (they are bounded, and a metadata
+// select still transfers the whole JSON value). Every node read of an EXPORT plan is seen here: a select without `content` is a
+// metadata pass and must not name `data`; the body read names both (the stamp is judged on it, #8314).
+describe('the export keeps `data` out of its metadata selects (#8314, #9016)', () => {
+  type Sel = Record<string, unknown> | undefined;
+  function spied(): { ctx: Ctx; selects: Sel[] } {
+    const selects: Sel[] = [];
+    const wrapNode = (node: typeof db.node) => new Proxy(node, {
+      get(t, prop, r) {
+        const v = Reflect.get(t, prop, r);
+        if ((prop === 'findMany' || prop === 'findFirst' || prop === 'findUnique') && typeof v === 'function') {
+          return (args?: { select?: Sel }) => { selects.push(args?.select); return (v as (a: unknown) => unknown).call(t, args); };
+        }
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    const wrapTx = (tx: typeof db) => new Proxy(tx, { get: (t, prop, r) => (prop === 'node' ? wrapNode(t.node) : Reflect.get(t, prop, r)) });
+    const proxy = new Proxy(db, {
+      get(t, prop, r) {
+        if (prop === 'node') return wrapNode(t.node);
+        if (prop === '$transaction') {
+          return (fn: unknown, opts?: unknown) => typeof fn === 'function'
+            ? (t.$transaction as (f: unknown, o?: unknown) => unknown)((tx: typeof db) => (fn as (x: typeof db) => unknown)(wrapTx(tx)), opts)
+            : (t.$transaction as (f: unknown, o?: unknown) => unknown)(fn, opts);
+        }
+        const v = Reflect.get(t, prop, r);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    return { ctx: { db: proxy, roles: ['ADMIN'], userId: admin.id } as Ctx, selects };
+  }
+
+  it('no select that leaves `content` out names `data`; the body read names both', async () => {
+    await mkNode('policies:conduct', { content: 'Be kind.', isRunnable: false });
+    await mkNode('tasks:stamped', { properties: declaration({ name: 'skill-stamped' }), content: '# Body\n\n{{> policies:conduct}}', data: { appRunId: 'run-1' } });
+    const { ctx: spy, selects } = spied();
+    const entries = (await plan({ intent: 'EXPORT', files: [] }, spy)).entries as unknown[];
+    expect(entries).toHaveLength(1);
+    const withProps = selects.filter((s): s is Record<string, unknown> => !!s && 'properties' in s);
+    const metadata = withProps.filter((s) => !('content' in s));
+    const body = withProps.filter((s) => 'content' in s);
+    expect(metadata.length, 'the metadata pass ran and was seen').toBeGreaterThan(0);
+    for (const s of metadata) expect(Object.keys(s)).not.toContain('data');
+    expect(body.length, 'the body read ran and was seen').toBeGreaterThan(0);
+    for (const s of body) expect(s).toMatchObject({ content: true, data: true });
   });
 });
 
