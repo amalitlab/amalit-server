@@ -1,4 +1,6 @@
 /** amalit-server#9061: the sign-in paths that already connect or erase a provider keep the record. */
+import type { User } from '../../../../generated/prisma/index.js';
+import { planUserMerge } from './mergeUsersPlan.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -48,6 +50,14 @@ describe('merge and erasure', () => {
     await mergeUsers(db, { sourceUserId: source, targetUserId: target });
     expect(await via(target)).toEqual([['apple', 'signup'], ['google', 'merge']]);
     expect(await via(source)).toEqual([]);
+  });
+
+  // An older sign-in with no record is strong only if its kind made the account. A merge must not supply that kind.
+  it('a merge gives no identityProvider to an account that already has a provider sign-in of its own', () => {
+    const blank = { handle: 'b', githubId: null, githubUsername: null, googleId: null, appleId: null, identityProvider: null } as unknown as User;
+    const source = { ...blank, identityProvider: 'APPLE' as const };
+    expect(planUserMerge(source, { ...blank, appleId: 'a-own' }).targetData.identityProvider).toBeNull();
+    expect(planUserMerge(source, blank).targetData.identityProvider).toBe('APPLE');
   });
 
   it('erasing the account erases its records', async () => {
