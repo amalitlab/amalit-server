@@ -17,7 +17,7 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  * to set reads them.
  */
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
-import { workerDisplayName } from '../../platform/lib/workerDisplayName.js';
+import { appUrnIfNameless, workerDisplayName } from '../../platform/lib/workerDisplayName.js';
 import { workerFieldResolvers } from '../../platform/api/graphql/schema/resolvers.worker.js';
 
 /** #8827: a Worker as the tools show it: its name, or for a nameless one its URN (the Worker.displayName field). */
@@ -163,11 +163,10 @@ export async function renderTicker(t: Row, ctx: Context): Promise<string> {
   ]);
   const names: string[] = [];
   // #8827: a nameless Worker is shown by its URN.
-  const appUrn = (await ctx.db.app.findUnique({ where: { id: t.appId }, select: { urn: true } }))?.urn ?? null;
-  for (const s of subs.items) {
-    const w = await tickerFieldResolvers.TickerSubscription.worker(s, {}, ctx);
-    names.push(w ? workerDisplayName(w, appUrn) : s.workerId);
-  }
+  const subscribers = [];
+  for (const s of subs.items) subscribers.push({ s, w: await tickerFieldResolvers.TickerSubscription.worker(s, {}, ctx) });
+  const appUrn = await appUrnIfNameless(ctx.db, t.appId, subscribers.flatMap(({ w }) => (w ? [w] : [])));
+  for (const { s, w } of subscribers) names.push(w ? workerDisplayName(w, appUrn) : s.workerId);
   const quiet = t.quietHours ? `quiet hours ${t.quietHours.timezone} (${t.quietHours.windows.length} window${t.quietHours.windows.length === 1 ? '' : 's'})` : null;
   return [
     `- ${t.name} · ${urn ?? t.id} · every ${t.cadenceSeconds}s · ${t.enabled ? 'enabled' : 'disabled'} · relevance ${t.relevance}· reasons ${(t.reasons as string[]).map((x) => x.toLowerCase().replace(/_/g, '-')).join('+')}`,

@@ -8790,7 +8790,7 @@ const restTypeDefs = `#graphql
     025-oauth-for-mcp FR-004: list the calling User's API keys (active
     + revoked, createdAt DESC). Powers Phase 3's portal revocation UI
     (SC-006). Rejected with UNAUTHENTICATED for AppKey-resolved
-    callers (no user in context). Impersonation is refused with Forbidden.
+    callers (no user in context). Impersonation is refused with IMPERSONATION_READ_ONLY (#8814).
     """
     myUserApiKeys(
       "#2298: include keys the owner hid with setUserApiKeyHidden. Default false."
@@ -8799,7 +8799,7 @@ const restTypeDefs = `#graphql
 
     """
     #2213 — \`myUserApiKeys\` as a page: the same refusals (UNAUTHENTICATED with no user in
-    context, Forbidden under impersonation), the same rows (active and revoked; hidden keys
+    context, IMPERSONATION_READ_ONLY under impersonation), the same rows (active and revoked; hidden keys
     only with includeHidden), newest first with id descending on a tie, and the real total
     (hrn:node:hadronmemory.com:specs:cor:api:120:04). \`limit\` defaults to 20, 0 returns the
     count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused).

@@ -22,3 +22,18 @@ export function workerDisplayName(
   }
   return worker.slug ?? worker.id;
 }
+
+/**
+ * #8827: the App's URN, read only when one of `workers` has no name (the only case `workerDisplayName` uses it), so a
+ * surface with named Workers costs no extra query (#7101's database-operations budget).
+ */
+export async function appUrnIfNameless(
+  db: { app: { findUnique(args: { where: { id: string }; select: { urn: true } }): PromiseLike<{ urn: string } | null> } },
+  appId: string,
+  workers: Iterable<{ name: string | null }>,
+): Promise<string | null> {
+  for (const w of workers) {
+    if (w.name == null) return (await db.app.findUnique({ where: { id: appId }, select: { urn: true } }))?.urn ?? null;
+  }
+  return null;
+}

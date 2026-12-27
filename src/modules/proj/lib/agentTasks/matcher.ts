@@ -1,5 +1,5 @@
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
-import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { lockTaskGraph } from './blockers.js';
 import { WEIGHT_SCALE, weighTask, weighingRuleOf, ruleReadsOpenChildren, type TaskWeighing, type TaskWeightFacts, type WeighingRule } from '../../../platform/lib/agentTasks/taskWeight.js';
@@ -650,7 +650,6 @@ async function loadOpenSessionPlacements(db: Db, workerIds: string[]): Promise<M
  * One query per kind of input, never one per worker.
  */
 export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opts?: { bySession?: boolean; retiredOnly?: boolean }): Promise<WorkerWorkState[]> {
-  const appUrn = (await db.app.findUnique({ where: { id: appId }, select: { urn: true } }))?.urn ?? null; // #8827: a nameless Worker shows its URN
   const workers = await db.worker.findMany({
     // #3816: `retiredOnly` loads the RETIRED workers instead, only so a failed match can name every reason they were skipped.
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
@@ -661,6 +660,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     },
     orderBy: { id: 'asc' },
   });
+  const appUrn = await appUrnIfNameless(db, appId, workers); // #8827: a nameless Worker shows its URN
   if (workers.length === 0) return [];
   const ids = workers.map((w) => w.id);
   // #2458: a worker with an open session is matched on that session's agent and role, not the live worker row.

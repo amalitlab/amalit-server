@@ -133,7 +133,26 @@ describe('chat serve', () => {
   it('refuses a session-bound App key with no session user through startChat', async () => {
     await seedConversation();
     await expect(mutation.startChat({}, { agentRef: agentId, scope: 'private' }, await keyInSession(null)))
-      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      .rejects.toMatchObject({
+        message: 'A user-owned App has no anonymous chats; pass userId for a user of this App.',
+        extensions: { code: 'BAD_USER_INPUT' },
+      });
+  });
+
+  // A pure App key names an end user only for a live App member, and a session-bound key acts as its session's user: a userId that
+  // names that same user, a real member of the App, is admitted (hadron-internal#146).
+  it('admits a session-bound App key that names its own session user, an end user of the App', async () => {
+    await seedConversation();
+    // The end user's session in this App, over the App's own memory for the Agent (the shape an identified end user's session has).
+    const memory = await db.memory.create({ data: {
+      id: generateId(), organizationId: orgId, urn: `publisher3653.test:enduser-${generateId().slice(-8)}`, name: 'app memory', class: 'app',
+      appId, userMemoryOfAgentId: agentId,
+    } });
+    const session = await db.session.create({ data: {
+      id: generateId(), appId, userId: outsiderId, agentId, memoryId: memory.id, type: 'CHATBOT', startedAt: new Date(),
+    } });
+    const started = await mutation.startChat({}, { agentRef: agentId, scope: 'private', userId: outsiderId }, appKey(appId, session.id));
+    expect(started.systemMessage).toContain(SENTINEL);
   });
 
   // A key with no session passes the gate here and is stopped after it, never as an unknown Agent (hadron-internal#101).

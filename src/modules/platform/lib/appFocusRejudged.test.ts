@@ -67,6 +67,32 @@ describe('rejudgeAppFocus (#275)', () => {
   });
 });
 
+describe('rejudgeAppFocus, an organization set apart from the App', () => {
+  // The reset writes the credential's organization over auth.organizationId and touches nothing else. The organization
+  // a person chooses is not kept there (it is the connection's `activeOrgId` and its stored row); the end-to-end pin
+  // that the choice survives the drop is src/composition/test/mcpSessionFocusDropLiveReaders.test.ts.
+  it('drops the focus and resets auth.organizationId to the credential\'s, whatever it held, and changes nothing else', async () => {
+    const mkOrg = (t: string) => db.organization.create({ data: { id: generateId(), name: `af-${t}-${generateId().slice(-6)}`, urn: `af-${t}-${generateId().slice(-6)}.example` } });
+    const apart = await mkOrg('apart');
+    const credentialOrg = await mkOrg('cred');
+    // A credential with no organization, and one whose organization differs from both the App's and the one set apart.
+    for (const credential of [{}, { organizationId: credentialOrg.id }]) {
+      const auth = { ...focused(), organizationId: apart.id, impersonation: undefined, oauthClientId: 'c1' } as AuthContext;
+      const untouched = structuredClone(auth);
+      expect(await rejudgeAppFocus(db, auth, credential)).toBe(true);
+      expect(auth).toEqual({ ...untouched, appId: undefined, organizationId: credential.organizationId });
+    }
+  });
+
+  it('a held focus keeps an organization set apart from it as it is', async () => {
+    await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'member' } });
+    const auth = { ...focused(), organizationId: generateId() } as AuthContext;
+    const untouched = structuredClone(auth);
+    expect(await rejudgeAppFocus(db, auth, {})).toBe(false);
+    expect(auth).toEqual(untouched);
+  });
+});
+
 describe('rejudgeAppFocus (#275), the App row gone', () => {
   it('a focus on an App id with no row is dropped', async () => {
     const auth = { ...focused(), appId: generateId() } as AuthContext;

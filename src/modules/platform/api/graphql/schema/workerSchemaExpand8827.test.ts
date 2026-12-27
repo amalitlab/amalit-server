@@ -17,7 +17,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { mentionTokenOf } from '../../../lib/mentionToken.js';
-import { workerDisplayName } from '../../../lib/workerDisplayName.js';
+import { appUrnIfNameless, workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolveMentionTokens } from './resolvers.teamChat.js';
 
@@ -119,6 +119,17 @@ describe('#8827 surfaces that meet a nameless Worker', () => {
     const named = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada' } });
     expect(await resolveMentionTokens(ctx(admin.id), app.id, w.id)).toEqual({ tokens: [], workerId: w.id });
     expect(await resolveMentionTokens(ctx(admin.id), app.id, 'ada')).toEqual({ tokens: ['ada'], workerId: named.id });
+  });
+});
+
+describe('#8827 appUrnIfNameless', () => {
+  it('reads the App URN only when a Worker has no name (no extra query for named Workers, #7101)', async () => {
+    let reads = 0;
+    const counting = { app: { findUnique: async (a: { where: { id: string }; select: { urn: true } }) => { reads += 1; return db.app.findUnique(a); } } };
+    expect(await appUrnIfNameless(counting, app.id, [{ name: 'Ada' }, { name: 'Bo' }])).toBeNull();
+    expect(reads).toBe(0);
+    expect(await appUrnIfNameless(counting, app.id, [{ name: 'Ada' }, { name: null }])).toBe(app.urn);
+    expect(reads).toBe(1);
   });
 });
 
