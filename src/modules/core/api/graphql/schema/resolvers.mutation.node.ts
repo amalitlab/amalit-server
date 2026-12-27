@@ -146,7 +146,7 @@ import {
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
+import { assertStorableText, edgeTextFields, findUnstorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { requireCallerIdentity,
   type Context,
@@ -565,13 +565,11 @@ async function writeNodeCoreRaw(
         }
       };
       await authorizeWrite({ ...ctx, installWritePreflight: true });
-      // Validate loc shape at the GraphQL boundary so any caller — portal,
-      // MCP, tests, future — gets the same typed answer instead of a downstream
-      // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
-      // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
-      // #8911: BEFORE the Channel lookup below, which throws a database error for a loc holding a NUL or a lone
-      // surrogate; the check reads no row.
-      validateLocOrThrow(input.loc, 'loc');
+      // #8911: text no node can hold (a NUL byte, a lone surrogate) in the loc is refused BAD_USER_INPUT BEFORE the Channel
+      // lookup below, which throws a database error for it, in every mode; the check reads no row. A loc with white space
+      // is a different matter and stays as #8898 left it (an update names a node that already exists, so only a create,
+      // or an upsert landing on no live node, is held to the grammar, further on).
+      if (findUnstorableText({ loc: input.loc })) validateLocOrThrow(input.loc, 'loc');
 
       // Spec 049 S4 / #1180: a protected address is written by its owning
       // operation only. Since #1201 the ONLY source is the Channel table, and
@@ -593,6 +591,20 @@ async function writeNodeCoreRaw(
         mode === 'update' ? 'update' : 'create',
         opts?.owns,
       );
+
+      // Validate loc shape at the GraphQL boundary so any caller — portal,
+      // MCP, tests, future — gets the same typed answer instead of a downstream
+      // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
+      // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
+      //
+      // #8898: an UPDATE, or an UPSERT that lands on a live node, names a node that already exists, and its loc is that
+      // node's own address, never a new one: the update doors take a node by id, by memoryRef + loc, or by URN, the id path
+      // reads the stored loc, and the write below never sets `loc` (it holds `input.loc` as a predicate, so a loc that
+      // differs from the stored one finds no row). A rename is `moveNode`, which checks its own `destLoc`. A stored loc that
+      // predates the loc rule (white space inside) must keep taking edits until it is rewritten, so those modes are
+      // checked only where no live node holds the address, further down, and that answer is the one this check gave before.
+      // A create always writes a new address, so it is checked here.
+      if (mode === 'create') validateLocOrThrow(input.loc, 'loc');
 
       // #4096: caller text a NUL or unpaired surrogate would fail the write (Postgres 22021 / encoding) is a typed BAD_USER_INPUT naming the field, here at the one
       // writer every node door shares, after authorization and before any write. NOT in `mapChatSeqConflict` (see unstorableTextInput.ts).
@@ -715,6 +727,9 @@ async function writeNodeCoreRaw(
           ? { id: opts.targetNodeId }
           : { loc_memoryId: { loc: input.loc, memoryId: input.memoryId } },
       });
+      // #8898: the check an update or an upsert skipped above, for every case that is not the node's OWN address: no live node
+      // holds it, or the one that does (a write aimed at a node by id) holds a different loc.
+      if (mode !== 'create' && !(existing && !existing.deletedAt && existing.loc === input.loc)) validateLocOrThrow(input.loc, 'loc');
 
       // #1200 (Holger's ruling A, 2026-10-24): an update by address means "the
       // node I found there". Anchor the rest of the write on the probed row's
@@ -1991,6 +2006,10 @@ async function writeNodeCoreRaw(
             // `prompts:<name>`), under the ancestor keys held above; #6153: which ones is asked of the slot
             // `containerParents` (`core/needs.ts`), and none without it. They are live nodes, so the owner-limit check
             // counts them with this one (cor:acl:150:04, FIT pin (a)).
+            // #8898: a fresh insert or a revive writes a NEW address, whatever mode asked for it. An update or an upsert was
+            // exempted from the shape check when its probe found a live node at this loc; if that row moved or went between the
+            // probe and these locks, this is where the write becomes an insert, and the loc is checked here, under the locks.
+            if (!authoritative || reviving) validateLocOrThrow(input.loc, 'loc');
             const containers = !authoritative || reviving ? await missingContainerParents(tx, input.memoryId, [input.loc]) : [];
             if ((!authoritative || reviving) && opts.ownerLimit === 'refuse') {
               await requireNodeHeadroom(tx, {
