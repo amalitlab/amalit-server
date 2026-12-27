@@ -10,7 +10,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { inFreshRolledBackSession, shadowTable } from '../../test/freshSession5089.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
-import { dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 let w: World;
 beforeEach(async () => { await cleanDb(db); w = await seedWorld(); });

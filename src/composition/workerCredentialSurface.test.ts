@@ -138,7 +138,8 @@ describe('#1880 S3: the closed table', () => {
 /**
  * #7701 item 7 (from F1): the HTTP routes that resolve a presented credential, a worker session's included. Each is safe
  * today: `/graphql` and `/mcp` have the table, `GET /graphql/schema` returns only the schema text, `POST
- * /sessions/:id/outcome` is limited to the credential's own session, and `POST /reload` refuses it (no platform role). A
+ * /sessions/:id/outcome` is limited to the credential's own session, `POST /reload` refuses it (no platform role), and `GET
+ * /core/v1/graph/memories/:id` reads through the shared memory gate as `memoryNodes` does (#8912). A
  * new route that resolves a credential fails here until someone decides what a worker's credential may do there.
  */
 describe('#7701 item 7: the routes that resolve a credential', () => {
@@ -183,6 +184,8 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
       'composition/mcp/transportRegistry.ts openOrRejectMcpSession',
       'composition/server.ts post \'/reload\'',
       'composition/server.ts post \'/sessions/:id/outcome\'',
+      // GET /core/v1/graph/memories/:memoryId (amalit-server#8912): reads as `memoryNodes` does, through the shared gate.
+      'modules/core/api/graphViewRoute.ts mountGraphViewRoute',
       // The credential step and then the session binding, for the transports above (no route of their own).
       'modules/platform/lib/requestSessionBinding.ts resolveAuthContext',
       'modules/platform/lib/requestSessionBinding.ts resolveAuthContextWithStatus',

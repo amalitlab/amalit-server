@@ -1,5 +1,5 @@
 /**
- * #8814 (QAFY = B, Holger 2026-12-26): an impersonated read of the user's own API-key inventory (`myUserApiKeys`,
+ * #8814: an impersonated read of the user's own API-key inventory (`myUserApiKeys`,
  * `myUserApiKeysPage`) answers `IMPERSONATION_READ_ONLY`, thrown in `userApiKeyInventoryScope` before any key row or
  * count is read. The refusal carries no row, preview, label or count. A non-impersonated owner still lists their keys
  * and a caller with no user still answers `UNAUTHENTICATED` (the order of the two checks is unchanged).
@@ -67,6 +67,19 @@ describe('#8814 an impersonated read of the key inventory answers IMPERSONATION_
     expect(find).not.toHaveBeenCalled();
     expect(count).not.toHaveBeenCalled();
     expect(tx).not.toHaveBeenCalled();
+    // Control: the same spies see the reads of a non-impersonated owner, so a spy that missed the delegate could not pass above.
+    await Q.myUserApiKeys({}, {}, ctx(user));
+    await Q.myUserApiKeysPage({}, {}, ctx(user));
+    expect(find).toHaveBeenCalled();
+    expect(count).toHaveBeenCalled();
+    expect(tx).toHaveBeenCalled();
+  });
+
+  it('carries the HTTP 403 extension on both fields, as an impersonated mutation does', async () => {
+    for (const field of ['myUserApiKeys', 'myUserApiKeysPage']) {
+      const err = await refusalOf(Q[field]({}, {}, ctx(user, imp())));
+      expect(err.extensions).toMatchObject({ code: 'IMPERSONATION_READ_ONLY', http: { status: 403 } });
+    }
   });
 
   it('the refusal carries no row, preview, label or count (resolver and wire)', async () => {
@@ -78,7 +91,7 @@ describe('#8814 an impersonated read of the key inventory answers IMPERSONATION_
       expect(text).not.toMatch(/"total"\s*:\s*\d/);
     }
     expect(wire.errors?.[0]?.extensions?.code).toBe('IMPERSONATION_READ_ONLY');
-    expect(wire.data ?? null).toBeNull();
+    expect(wire.data?.myUserApiKeysPage ?? null).toBeNull();
   });
 });
 

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { countDanglingAgentLinks } from '../../../lib/agentMemoryLinkCascade.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -191,5 +192,29 @@ describe('#8736 the Agent\'s memory list names no deleted memory and no memory o
     const r = await run('query($o: ID!) { organization(ref: $o) { agents { memoryItems { memory { id name } } } } }', admin, { o: ownOrg });
     expect(r.errors).toBeUndefined();
     expect(JSON.stringify(r.data)).not.toContain('orphan8736');
+  });
+});
+
+describe('#8847 item 2: a memory with no organization (owned by a user) takes the organizationId: null branch', () => {
+  const ownMemory = async (name: string) =>
+    (await db.memory.create({
+      data: { id: generateId(), ownerUserId: admin, urn: `${name}.example:m`, name, class: 'knowledge', visibility: 'PUBLIC' },
+    })).id;
+
+  it('a live one is listed and does not dangle (AGENT_LINK_MEMORY_LIVE, DANGLING_AGENT_LINK)', async () => {
+    const mine = await ownMemory('mine8847');
+    await link(mine);
+    const seen = await listed(admin);
+    expect(seen.errors).toEqual([]);
+    expect(seen.ids).toEqual([mine]);
+    expect(await countDanglingAgentLinks(db)).toEqual({ total: 0, live: 0 });
+  });
+
+  it('a deleted one is not listed and dangles', async () => {
+    const mine = await ownMemory('mine8847');
+    await link(mine);
+    await db.memory.update({ where: { id: mine }, data: { deletedAt: new Date() } });
+    expect((await listed(admin)).ids).toEqual([]);
+    expect(await countDanglingAgentLinks(db)).toEqual({ total: 1, live: 1 });
   });
 });

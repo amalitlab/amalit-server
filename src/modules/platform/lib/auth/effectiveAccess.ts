@@ -158,7 +158,8 @@ export type EffectiveAccessMemo = {
   readonly restrictOrgId: string | undefined;
   readonly systemPrincipal: GrantPrincipal;
   readonly systemBatch: SystemMemoryGrantBatch;
-  readonly memberships: { read?: Promise<OrgRoles> };
+  /** The slot {@link subjectOrgRoles} fills with the subject's ONE reading of their memberships for this call (#8873). */
+  readonly orgRolesHeld: { read?: Promise<OrgRoles> };
 };
 
 /** A fresh memo for one list audit of `subject` (under `opts.restrictOrgId`, an impersonation's org, when set). */
@@ -166,7 +167,7 @@ export function createEffectiveAccessMemo(subject: Subject, opts?: { restrictOrg
   const systemPrincipal = systemGrantPrincipal(subject, opts?.restrictOrgId);
   return {
     subject, restrictOrgId: opts?.restrictOrgId, systemPrincipal,
-    systemBatch: createSystemMemoryGrantBatch(systemPrincipal), memberships: {},
+    systemBatch: createSystemMemoryGrantBatch(systemPrincipal), orgRolesHeld: {},
   };
 }
 
@@ -193,11 +194,18 @@ function systemGrantPrincipal(subject: Subject, restrictOrgId: string | undefine
 // ─── Org-role helpers ───────────────────────────────────────────────────────
 
 type OrgRole = 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
-/** The subject's live memberships, the role by organization id. */
+/** The subject's live memberships, the role by organization id: the VALUE read once (#8709). */
 type OrgRoles = ReadonlyMap<string, OrgRole>;
-/** Reads {@link OrgRoles} on first use and answers the same reading afterwards. */
+/** The per-grant-function reader: `await orgRoles()` returns {@link OrgRoles} (the parameter every `*Grants` function takes). */
 type SubjectOrgRoles = () => Promise<OrgRoles>;
 
+/**
+ * Builds a {@link SubjectOrgRoles} over `held`, the slot that keeps the reading: the first call starts the read and stores
+ * its PROMISE in `held.read`, every later call (of any resource of the same call, once `held` is the memo's) gets that same
+ * promise. A read that fails is kept too: its rejection is stored and answered to every later call, so one failed read
+ * fails the whole call, and nothing retries it (#8873, #8862 blind F1). Without a memo `held` is a fresh `{}`, so a single
+ * audit reads once for itself.
+ */
 function subjectOrgRoles(db: PrismaClient, userId: string, held: { read?: Promise<OrgRoles> }): SubjectOrgRoles {
   return () =>
     (held.read ??= db.orgMember
@@ -206,7 +214,6 @@ function subjectOrgRoles(db: PrismaClient, userId: string, held: { read?: Promis
 }
 
 /** The CALLER's role for the caller gate, read afresh each time: never the audit's per-call reading of the subject. */
-
 async function orgMemberRole(
   db: PrismaClient,
   orgId: string,
@@ -950,7 +957,7 @@ export async function computeEffectiveAccess(
   if (memo && (!sameSubject(memo.subject, subject) || memo.restrictOrgId !== opts?.restrictOrgId)) {
     throw new Error('computeEffectiveAccess: memo built for a different subject or scope');
   }
-  const orgRoles = subjectOrgRoles(db, subject.id, memo?.memberships ?? {});
+  const orgRoles = subjectOrgRoles(db, subject.id, memo?.orgRolesHeld ?? {});
   switch (resolved.kind) {
     case 'memory': {
       const grants = await memoryGrants(db, subject, resolved.memory, orgRoles, opts?.restrictOrgId, memo);

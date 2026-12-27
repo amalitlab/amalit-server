@@ -146,7 +146,7 @@ import {
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
+import { assertStorableText, edgeTextFields, findUnstorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { requireCallerIdentity,
   type Context,
@@ -565,6 +565,12 @@ async function writeNodeCoreRaw(
         }
       };
       await authorizeWrite({ ...ctx, installWritePreflight: true });
+      // #8911: text no node can hold (a NUL byte, a lone surrogate) in the loc is refused BAD_USER_INPUT BEFORE the Channel
+      // lookup below, which throws a database error for it, in every mode; the check reads no row. A loc with white space
+      // is a different matter and stays as #8898 left it (an update names a node that already exists, so only a create,
+      // or an upsert landing on no live node, is held to the grammar, further on).
+      if (findUnstorableText({ loc: input.loc })) validateLocOrThrow(input.loc, 'loc');
+
       // Spec 049 S4 / #1180: a protected address is written by its owning
       // operation only. Since #1201 the ONLY source is the Channel table, and
       // only a Channel's own operations pass the bypass; every node-authoring

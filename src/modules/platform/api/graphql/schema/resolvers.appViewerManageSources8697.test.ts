@@ -4,13 +4,13 @@
  * never a second gate: a source is listed only for an App the fold says the caller manages, and only the caller's own claims.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { requestActorStorage, emptyActor } from '../../../../../shared/lib/requestActor.js';
-import { appManageSourcesBatch, managesAppBatch } from '../../../lib/auth/appManagement.js';
+import { appManageFactsBatch, managesAppBatch } from '../../../lib/auth/appManagement.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
@@ -93,7 +93,7 @@ describe('App.viewerManageSources: one test per source', () => {
   it('a platform ADMIN on a user-owned App: PLATFORM_ROLE, by the same table managesApp reads (direct, the App is not readable to them)', async () => {
     const app = (await db.app.findUniqueOrThrow({ where: { id: personApp }, select: { id: true, organizationId: true, ownerUserId: true } }));
     const caller = { db, userId: padmin, roles: ['ADMIN'], workerCredential: null };
-    expect((await appManageSourcesBatch(caller, [app])).get(personApp)).toEqual([{ kind: 'platform-role', role: 'ADMIN' }]);
+    expect((await appManageFactsBatch(caller, [app])).sources.get(personApp)).toEqual([{ kind: 'platform-role', role: 'ADMIN' }]);
   });
 });
 
@@ -103,25 +103,12 @@ describe('App.viewerManageSources: a claim that is gone is not named', () => {
     await db.orgMember.updateMany({ where: { organizationId: orgO, userId: both }, data: { deletedAt: new Date() } });
     // The App is no longer listed to them, so ask the batch itself.
     const app = await db.app.findUniqueOrThrow({ where: { id: orgApp }, select: { id: true, organizationId: true, ownerUserId: true } });
-    const got = (await appManageSourcesBatch({ db, userId: both, roles: ['ADMIN'], workerCredential: null }, [app])).get(orgApp);
+    const got = (await appManageFactsBatch({ db, userId: both, roles: ['ADMIN'], workerCredential: null }, [app])).sources.get(orgApp);
     expect(got?.map((g) => g.kind)).toEqual(['platform-role']);
   });
 });
 
-describe('App.viewerManageSources: a right revoked between the fold and the sources', () => {
-  it('answers [] and logs, never throws: the second read of the org role finds nothing', async () => {
-    let reads = 0;
-    const racing = db.$extends({ query: { orgMember: { async findMany({ args, query }) { return ++reads === 1 ? query(args) : []; } } } });
-    const app = await db.app.findUniqueOrThrow({ where: { id: orgApp }, select: { id: true, organizationId: true, ownerUserId: true } });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const got = await appManageSourcesBatch({ db: racing as never, userId: orgAdmin, roles: ['READER'], workerCredential: null }, [app]);
-      expect(got.get(orgApp)).toEqual([]);
-      expect(reads).toBe(2); // the fold's read admitted, the sources' read found nothing
-      expect(warn).toHaveBeenCalledTimes(1);
-    } finally { warn.mockRestore(); }
-  });
-
+describe('App.viewerManageSources: the organization behind a role', () => {
   it('via is the organization URN, or null when its URN cannot be read, never the raw id', async () => {
     const noUrn = db.$extends({ query: { organization: { async findMany() { return []; } } } });
     const body = await gql(LIST, { ...ctxFor(orgAdmin), db: noUrn as never });
@@ -181,7 +168,7 @@ describe('App.viewerManageSources cannot drift from managesApp', () => {
       const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { roles: true } });
       const caller = { db, userId, roles: u.roles as string[], workerCredential: null };
       const verdict = await managesAppBatch(caller, apps, 'manage');
-      const sources = await appManageSourcesBatch(caller, apps);
+      const sources = (await appManageFactsBatch(caller, apps)).sources;
       for (const app of apps) expect(sources.get(app.id)!.length > 0, `${userId} on ${app.id}`).toBe(verdict.get(app.id));
     }
   });

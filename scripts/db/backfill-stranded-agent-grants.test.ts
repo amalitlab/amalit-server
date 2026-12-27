@@ -6,7 +6,7 @@ import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { Prisma } from '../../src/generated/prisma/index.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../src/modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../src/modules/platform/test/grantFixtures3668.js';
 import { main } from './backfill-stranded-agent-grants.js';
 
 let w: World;

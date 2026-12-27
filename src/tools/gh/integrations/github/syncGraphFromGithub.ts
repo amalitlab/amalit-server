@@ -45,7 +45,7 @@ import {
   EDGE_TYPE_MAX_LENGTH,
   normalizeRoutingEdgeWrite,
 } from '../../../../modules/core/lib/edgeType.js';
-import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
+import { archiveDeletedEdgeAt, derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
 import { countCrossMemoryEdgesForNodeDelete } from '../../../../modules/core/lib/crossMemoryEdgeDelete.js';
@@ -1761,6 +1761,8 @@ const syncGraphFromGithubAsSystem = async (
           if (!conditionValidation.ok) {
             throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
           }
+          // #6749: a soft-deleted edge on this address gives it up; the live edge is created here (cor:int:010:01).
+          await archiveDeletedEdgeAt(tx, graph.id, edgeLoc);
           const savedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: edgeLoc, memoryId: graph.id } },
             create: {
@@ -1854,6 +1856,7 @@ const syncGraphFromGithubAsSystem = async (
                 name: p.name,
                 type: p.type,
               });
+              await archiveDeletedEdgeAt(tx, pSrc.memoryId, pLoc); // #6749
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
                 create: {

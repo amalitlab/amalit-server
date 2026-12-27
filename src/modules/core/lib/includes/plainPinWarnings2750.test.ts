@@ -7,10 +7,12 @@ import { buildNodeRevisionSnapshot } from '../nodeRevisionSnapshot.js';
 import { getAccessibleMemoryIds, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import * as history from '../../api/graphql/schema/resolvers.query.node.js';
 import { plainPinWarnings } from './plainPinWarnings.js';
+import { remedyOf } from '../nodeAdviceRemedy.js';
 
 const EXPECTED = [{
   code: 'include.pin.unkept',
   text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.',
+  remedy: remedyOf('include.pin.unkept'),
 }];
 let reader: Context;
 let memoryId: string;

@@ -14,7 +14,7 @@
  * Wording and styling are tunable, as the consent screen's are (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
  */
 
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER_STYLE } from './hadron-header.template.js';
 import { SHARED_STYLE } from './email-entry.template.js';
 
 /** The style the two pages add to `SHARED_STYLE`: the choice links stack, one per line. */
@@ -36,10 +36,10 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>Choose an account</h1>
-    <p>You are signed out of Amalit in this browser.</p>
-    <p><strong>{{clientName}}</strong> is asking to connect to your Amalit account.</p>
+    <p>You are signed out of {{brandName}} in this browser.</p>
+    <p><strong>{{clientName}}</strong> is asking to connect to your {{brandName}} account.</p>
     <p class="muted">Returns to: <code>{{redirectAnchor}}</code></p>
     <p>Sign in with the account you want to connect. You will see the approval page again before anything is shared.</p>
     <div class="choices" id="switch-choices">
@@ -63,7 +63,7 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>This page is out of date</h1>
     <p>The account signed in to this browser changed after the page was shown, or the page expired. Nothing was approved.</p>
     {{startAgain}}

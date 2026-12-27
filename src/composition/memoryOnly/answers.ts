@@ -14,6 +14,7 @@
  * | `auth.checkWorkerSessionCredential` | not live, reason `unknown` (the answer `auth/needs.ts` names for a server without worker sessions) | there are no worker sessions; the credential is refused as any unknown key is |
  * | `auth.workerSessionCredentialLiveInTx` | `false` | it is asked only for a credential the token step accepted, which never happens here; `false` refuses, never admits |
  * | `core.beforeMemoryRemoved`, `core.beforeMemoryReconfigured` | nothing | nothing holds a memory: the question logs are `platform`'s |
+ * | `core.afterMemorySoftDeleted` | nothing | the links to a deleted memory are the Agents' (`agent_memory_items`), `platform`'s; there is no Agent |
  * | `core.ownedNodeFamilies` | the empty list | the node families above `core` (boot prompts, questions, messages, chat roots) are `platform`'s, and their nodes are not in a database this server may serve (the start check) |
  * | `core.agentListsTask` | `false` | there is no Agent |
  * | `core.clientErrorMappings` | `../api/graphql/memoryOnlyErrorMappings.ts`: the entries of `shared`, `auth`, `core` and the composition, in the full list's order; the full list is built from the same entries | the classes of a module above `core` are never thrown here |

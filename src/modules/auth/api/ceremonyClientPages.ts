@@ -20,6 +20,7 @@ import { passkeyRpId } from '../lib/signing/config.js';
 import { readRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { getPortalBaseUrl } from '../../../shared/lib/portalUrl.js';
 import type { NextPage } from './freshSignInRoutes.js';
+import { brandNameHtml, brandNameJs } from '../../../shared/lib/brandName.js';
 
 export const CEREMONY_SCRIPT_PATH = '/passkeys/assets/ceremony.js';
 
@@ -99,7 +100,7 @@ export function mountCeremonyClientPages(app: Express, opts: { windowHours: numb
       : '';
     send(res, 'Add a passkey', `<main data-page="register" data-next="${next}" data-after="${after}" data-window-hours="${opts.windowHours}" data-rp-id="${passkeyRpId()}">
 <h1>Add a passkey</h1>
-<p>A passkey lets you approve changes on Amalit with your fingerprint, face or device PIN. You never need one to sign in.</p>
+<p>A passkey lets you approve changes on ${brandNameHtml()} with your fingerprint, face or device PIN. You never need one to sign in.</p>
 ${cancel}
 <h2>Your first passkey</h2>
 <section id="confirm-step" tabindex="-1" aria-labelledby="confirm-heading">
@@ -156,7 +157,7 @@ cooling-off window, whose pending signatures then never count. <strong>Removing 
 <p><button id="revoke-passkey">Use another of my passkeys</button></p>
 <p>Or confirm with the identity provider linked to your account:</p>
 ${viaProvider}
-<p class="hint">Lost every passkey and have no linked GitHub, Google or Apple account? Contact Amalit support.</p>
+<p class="hint">Lost every passkey and have no linked GitHub, Google or Apple account? Contact ${brandNameHtml()} support.</p>
 <p id="status-revoke" role="status" aria-live="polite"></p>
 <h2>2. Choose the passkey to remove</h2>
 <div id="passkey-list" tabindex="-1" aria-live="polite"></div>
@@ -165,11 +166,14 @@ ${viaProvider}
 
   app.get(CEREMONY_SCRIPT_PATH, (_req, res) => {
     res.status(200).set({ 'Cache-Control': 'no-store', 'Content-Type': 'application/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' })
-      .send(CEREMONY_SCRIPT);
+      .send(CEREMONY_SCRIPT.split(BRAND_TOKEN).join(brandNameJs()));
   });
 }
 
 /** The page script: WebAuthn calls and same-origin JSON requests; nothing else. */
+/** amalit-server#8950: where the script carries the brand name; swapped for its JavaScript-string form when served. */
+const BRAND_TOKEN = '@@BRAND@@';
+
 const CEREMONY_SCRIPT = String.raw`'use strict';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
@@ -225,7 +229,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       var box = $('account-check'); var a = $('account');
       // #3700 R3: the check sits directly under the button that opened it.
       if (opener && opener.parentNode && opener.nextSibling !== box) opener.parentNode.insertBefore(box, opener.nextSibling);
-      a.textContent = 'You are adding a passkey to the Amalit account @' + handle + '. Continue only if that is your account.';
+      a.textContent = 'You are adding a passkey to the @@BRAND@@ account @' + handle + '. Continue only if that is your account.';
       box.hidden = false; a.focus();
       $('confirm-account').onclick = function () { box.hidden = true; resolve(); };
       $('stop-account').onclick = function () {
@@ -501,7 +505,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       // Uma P2-4: the case this preview exists to catch.
       n.onclick = function () {
         b.hidden = true; n.hidden = true;
-        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact Amalit support if you need help.',
+        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact @@BRAND@@ support if you need help.',
           { label: 'Remove a passkey', run: function () { window.location.assign('/passkeys/revoke'); } });
       };
       b.onclick = function () {

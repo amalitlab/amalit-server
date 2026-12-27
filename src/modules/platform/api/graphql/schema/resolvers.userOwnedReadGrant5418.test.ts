@@ -29,7 +29,7 @@ import { appReadGrantReach, memoryReadTargetRefusal, READ_GRANT_TARGET_SELECT } 
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import { summaryFor, type GrantRow } from '../../../lib/signing/grantCeremony.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });

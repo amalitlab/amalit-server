@@ -8,7 +8,7 @@ import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { isWaitingBehind } from '../../../../shared/test/lockWait.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { grantLiveSql, isGrantLive, readGrantForUpdate, type GrantLiveFields } from './live.js';
 
 let w: World;

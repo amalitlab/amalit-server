@@ -13,7 +13,7 @@ import { NeedsNotComposedError } from '../../../shared/lib/needs.js';
 import { randomBytes } from 'crypto';
 import type { PrismaClient } from '../../../generated/prisma/client.js';
 import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from '../../../shared/lib/urn.js';
-import { checkRootAvailable, ensureUserPrincipal, RootNameTakenError } from './principal/mintPrincipal.js';
+import { checkRootAvailable, ensureUserPrincipal, isTmpRoot, RootNameTakenError } from './principal/mintPrincipal.js';
 
 /**
  * The canonical `hrn:user:<handle>` URN for a handle, or `null` when the handle
@@ -176,7 +176,10 @@ export async function generateUniqueHandle(
 
   // 2. Collision or no usable seed: random entropy, never a sequential suffix.
   //    Keep a readable stem when we have one; otherwise a bare random handle.
-  const stem = bases[0]; // undefined when every seed was illegal/reserved
+  // #8946: the stem is dropped whenever stem + suffix would start with `tmp-` (a seed `tmp-x`, or `tmp`): the probe
+  // refuses that prefix, so all 25 candidates would be refused and the sign-up would fail.
+  const firstBase = bases[0]; // undefined when every seed was illegal/reserved
+  const stem = firstBase && !isTmpRoot(`${firstBase.slice(0, 40)}-`) ? firstBase : undefined;
   for (let attempt = 0; attempt < 25; attempt++) {
     const candidate = stem
       ? `${stem.slice(0, 40)}-${randomBytes(4).toString('hex')}`

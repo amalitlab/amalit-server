@@ -18,7 +18,7 @@ import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { isActText } from './actText.js';
 import { coverSql, valueCovers, type CoverableAction } from './cover.js';
 import { createPendingGrant, GrantCreateRefusal, type CreateGrantArgs } from './create.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { writeInstallGrantRequests } from './installRequests.js';
 import { listGrantsForWorker } from './read.js';
 import { GrantUseRefusal, recordGrantUse } from './recordUse.js';

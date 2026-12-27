@@ -25,11 +25,13 @@ import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields, decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { finishableParents, finishField } from '../../../../shared/test/finishWarningCarrier.js';
+import { remedyOf } from '../../../core/lib/nodeAdviceRemedy.js';
 
 const M = resolvers.Mutation as any;
 const WARNING = {
   code: 'include.pin.unkept',
   text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.',
+  remedy: remedyOf('include.pin.unkept'),
 };
 
 let userId: string;

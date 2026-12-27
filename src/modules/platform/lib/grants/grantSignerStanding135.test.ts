@@ -23,7 +23,7 @@ import { upsertPlatformActions } from './actions.js';
 import { requireActionIssuer } from './issuers.js';
 import { hasUsableEditGrant } from './bootPromptGrant.js';
 import { grantReadReachDetailFor } from './readGrant.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 type Person = { id: string; roles: string[] };

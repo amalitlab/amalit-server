@@ -9,6 +9,7 @@
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { AppKeyListing } from '../../../core/needs.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../core/lib/agentLinkMemoryLive.js';
 import { listAppInstallations } from '../appInstallations.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../appAgent.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
@@ -29,7 +30,8 @@ export async function appKeyListing<I extends Prisma.MemoryInclude>(
   if (!app || app.deletedAt || app.uninstalledAt) return null;
   const installs = await listAppInstallations(db,appId);
   const installedAgents = await db.agent.findMany({where:{id:{in:installs.map(row=>row.agentId)}},include:{
-    memoryItems:{where:{deletedAt:null,memory:{deletedAt:null}},include:{memory:{include}}},
+    // #8847: and not a memory of a soft-deleted organization (AGENT_LINK_MEMORY_LIVE, as on Agent.memoryItems).
+    memoryItems:{where:{deletedAt:null,memory:AGENT_LINK_MEMORY_LIVE},include:{memory:{include}}},
   }});
   const installedRows = installedAgents.map(agent=>({agent}));
   const licensedAgentIds = await activeAgentInstallLicenseIds(

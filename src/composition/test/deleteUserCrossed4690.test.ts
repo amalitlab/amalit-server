@@ -11,7 +11,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { Prisma } from '../../generated/prisma/index.js';
-import { DB_NOW, insertGrant, seedWorld, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrant, seedWorld, type World } from '../../modules/platform/test/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../modules/platform/lib/grants/terms.js';
 import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../modules/platform/lib/signing/grantPayload.js';
 import { newSigningRequestId } from '../../modules/core/lib/signing/requests.js';
@@ -77,7 +77,8 @@ async function holder(sql: string, ...params: unknown[]) {
   let ready!: (pid: number) => void;
   const readyP = new Promise<number>((r) => { ready = r; });
   const done = db.$transaction(async (t) => { await t.$queryRawUnsafe(sql, ...params); ready(await backendPid(t)); await gate; }, { timeout: 60_000 });
-  const pid = await readyP;
+  // A statement or `backendPid` that throws ends the transaction before `ready`: surface that error instead of waiting for a signal that never comes (#8823).
+  const pid = await Promise.race([readyP, done.then(() => { throw new Error('holder: the transaction ended before it held its lock'); })]);
   return { release, done, pid };
 }
 const waiters = () => db.$queryRaw<Array<{ pid: number; q: string }>>`

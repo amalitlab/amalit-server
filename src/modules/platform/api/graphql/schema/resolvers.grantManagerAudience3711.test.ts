@@ -12,7 +12,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { composeGrantUrnV2 } from '../../../../../shared/lib/urn.js';
-import { APP_SLUG, DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { APP_SLUG, DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js';
 import { markManagerAudience, markPersonAudience } from '../../../lib/grants/read.js';
 import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../../lib/signing/grantPayload.js';
