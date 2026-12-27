@@ -125,7 +125,7 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(names.length).toBeGreaterThan(40);
   });
 
-  it('ADMITTED, turned around by #6716: a call a tool would answer is refused for a host key; one row, mcp, HOST_KEY_MCP_REFUSED, count null', async () => {
+  it('a host key\'s call to a tool that would answer (amalit_whoami) is refused: one row, mcp, HOST_KEY_MCP_REFUSED, count null', async () => {
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'amalit_whoami');
     const rows = await uses(hostKey.id);
@@ -134,13 +134,13 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(rows[0]!.appId).toBe(appId);
   });
 
-  it('ADMITTED, empty answer, turned around by #6716: a list a tool would answer empty is refused for a host key; one row', async () => {
+  it('a host key\'s call to a tool that would answer empty (amalit_list_memories) is refused: one row', async () => {
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'amalit_list_memories');
     expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode])).toEqual([['mcp', HOST_KEY_MCP_REFUSED]]);
   });
 
-  it('REFUSED BY TOOL, turned around by #6716: a call the tool would refuse is refused before the tool, one row with HOST_KEY_MCP_REFUSED', async () => {
+  it('a host key\'s call that the tool would refuse (amalit_get_node, unknown urn) is refused before the tool: one row with HOST_KEY_MCP_REFUSED', async () => {
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'amalit_get_node', { urn: 'hrn:node:nowhere.example:nothing:nope' });
     const rows = await uses(hostKey.id);
@@ -149,7 +149,7 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(rows[0]!.refusedCode).toBe(HOST_KEY_MCP_REFUSED);
   });
 
-  it('DELEGATING, turned around by #6716: a tool whose own door would record is never reached; one row, the MCP refusal, not two', async () => {
+  it('a host key\'s call to a tool whose own door would record (amalit_end_session) never reaches it: one row, the MCP refusal, not two', async () => {
     const session = await db.session.create({ data: { id: generateId(), appId }, select: { id: true } });
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'amalit_end_session', { id: session.id, handoff: 'x' });
@@ -159,14 +159,14 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(rows[0]!.refusedCode).toBe(HOST_KEY_MCP_REFUSED);
   });
 
-  it('CONTROL: a key that never held host:operate records nothing, whatever it calls', async () => {
+  it('a key that never held host:operate records nothing, whatever it calls', async () => {
     const m = await open(plainKey.raw);
     await call(m, plainKey.raw, 'amalit_whoami');
     await call(m, plainKey.raw, 'amalit_get_node', { urn: 'hrn:node:nowhere.example:nothing:nope' });
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
-  it('SDK ARGUMENT VALIDATION (Victor FIT, #171583), turned around by #6716: invalid arguments from a host key get the MCP refusal before the SDK validates; one row; a plain key records none', async () => {
+  it('invalid arguments from a host key get the MCP refusal before the SDK validates them: one row; a plain key records none', async () => {
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'amalit_get_node', { urn: 12345 });
     expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', HOST_KEY_MCP_REFUSED, null]]);
@@ -175,7 +175,7 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
-  it('UNKNOWN TOOL (blind P2, #171884), turned around by #6716: a host key naming no registered tool gets the MCP refusal, not the SDK\'s; one row', async () => {
+  it('a host key naming no registered tool gets the MCP refusal, not the SDK\'s: one row; a plain key records none', async () => {
     const m = await open(hostKey.raw);
     await expectHostKeyRefused(m, 'hadron_no_such_tool');
     expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', HOST_KEY_MCP_REFUSED, null]]);
