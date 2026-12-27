@@ -174,6 +174,24 @@ describe('the main Agent is refused also when no other Agent can be named (QAIP 
     expect(await main(app.id)).toBe(parent.id);
   });
 
+  it('the deprecated removeAgentFromApp refuses the App\'s only Agent too, and changes nothing (#9072)', async () => {
+    const app = await bareApp();
+    const a = await agent('A');
+    await install(app.id, a.id);
+    expect((await refusal(remove(app.id, a.id)))?.code).toBe(REFUSED);
+    expect(await rows(app.id)).toEqual([a.id]);
+    expect(await main(app.id)).toBe(a.id);
+  });
+
+  it('deleting the App is the way to drop its last Agent: deleteApp succeeds while the App has a main Agent (#9072)', async () => {
+    const app = await bareApp();
+    const a = await agent('A');
+    await install(app.id, a.id);
+    expect(await main(app.id)).toBe(a.id);
+    expect(await M.deleteApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
+    expect((await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deletedAt: true } })).deletedAt).not.toBeNull();
+  });
+
   // BLIND F7 (#9014): an Agent deleted while its App was uninstalled keeps its row after the reinstall and can be neither
   // uninstalled nor named (both AGENT_NOT_FOUND). The main Agent is refused; the way out is a live Agent installed and named.
   it('a deleted Agent\'s row: the main Agent is refused, and an Agent installed and named lets it go', async () => {
