@@ -721,8 +721,9 @@ async function writeNodeCoreRaw(
           ? { id: opts.targetNodeId }
           : { loc_memoryId: { loc: input.loc, memoryId: input.memoryId } },
       });
-      // #8898: the check an update or an upsert skipped above, for the one case that is a NEW address: no live node holds it.
-      if (mode !== 'create' && (!existing || existing.deletedAt)) validateLocOrThrow(input.loc, 'loc');
+      // #8898: the check an update or an upsert skipped above, for every case that is not the node's OWN address: no live node
+      // holds it, or the one that does (a write aimed at a node by id) holds a different loc.
+      if (mode !== 'create' && !(existing && !existing.deletedAt && existing.loc === input.loc)) validateLocOrThrow(input.loc, 'loc');
 
       // #1200 (Holger's ruling A, 2026-10-24): an update by address means "the
       // node I found there". Anchor the rest of the write on the probed row's
@@ -1999,6 +2000,10 @@ async function writeNodeCoreRaw(
             // `prompts:<name>`), under the ancestor keys held above; #6153: which ones is asked of the slot
             // `containerParents` (`core/needs.ts`), and none without it. They are live nodes, so the owner-limit check
             // counts them with this one (cor:acl:150:04, FIT pin (a)).
+            // #8898: a fresh insert or a revive writes a NEW address, whatever mode asked for it. An update or an upsert was
+            // exempted from the shape check when its probe found a live node at this loc; if that row moved or went between the
+            // probe and these locks, this is where the write becomes an insert, and the loc is checked here, under the locks.
+            if (!authoritative || reviving) validateLocOrThrow(input.loc, 'loc');
             const containers = !authoritative || reviving ? await missingContainerParents(tx, input.memoryId, [input.loc]) : [];
             if ((!authoritative || reviving) && opts.ownerLimit === 'refuse') {
               await requireNodeHeadroom(tx, {

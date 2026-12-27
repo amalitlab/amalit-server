@@ -25,6 +25,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { splitNodeUrnTolerant } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 
 type Resolver = (...args: unknown[]) => Promise<any>;
@@ -164,6 +165,10 @@ const mcpDoors: Door[] = [
     },
   },
   {
+    name: 'amalit_update_node (inline edge loc)',
+    run: async (l) => mcp.callTool('amalit_update_node', { urn: nodeUrn((await makeNode(uniq('mun'))).loc), edges: [{ targetUrn: nodeUrn('other'), loc: l }] }),
+  },
+  {
     name: 'amalit_create_node (inline edge loc)',
     run: (l) => mcp.callTool('amalit_create_node', { urn: nodeUrn(uniq('mie')), name: 'x', edges: [{ targetUrn: nodeUrn('other'), loc: l }] }),
   },
@@ -173,8 +178,9 @@ const mcpDoors: Door[] = [
   },
 ];
 
-/** The text of an MCP refusal: the loc rule, the URN layer's refusal of the whole URN, or no node at that address. */
-const MCP_REFUSAL = /is not a valid loc|is not a fully qualified|Node not found/;
+/** The text of an MCP refusal: the loc rule or the URN layer's refusal of the whole URN; an update door may also find no node. */
+const MCP_REFUSAL = /is not a valid loc|is not a fully qualified/;
+const MCP_UPDATE_REFUSAL = /is not a valid loc|is not a fully qualified|Node not found/;
 const LOC_REFUSAL = /is not a valid loc/;
 
 describe('#8898 part 1: a new loc with white space is refused at every write door', () => {
@@ -223,7 +229,7 @@ describe('#8898 part 1: a new loc with white space is refused at every write doo
           const res = (await door.run(shape(ws))) as McpResult;
           expect(res.isError, 'the tool must refuse').toBe(true);
           const text = String(res.content?.[0]?.text ?? '');
-          expect(text).toMatch(MCP_REFUSAL);
+          expect(text).toMatch(door.update ? MCP_UPDATE_REFUSAL : MCP_REFUSAL);
           expect(text, 'the value must not come back').not.toContain(MARK);
           expect(await whiteSpaceLocs(), 'no row may be written').toEqual(before);
         });
@@ -347,6 +353,18 @@ describe('#8898 part 2: a stored loc with white space stays readable and writabl
     const err = await failureOf(() => Mutation.updateNode({}, { input: { memoryRef: mem.urn, loc: 'nobody home', name: 'x' } }, ctx()));
     expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
     expect(await whiteSpaceLocs()).toEqual(before);
+  });
+
+  it('the write core refuses a loc that is not the targeted node\'s own, in an update and in an upsert (defence in depth: no public door reaches it)', async () => {
+    const stored = await storedSpaced();
+    for (const mode of ['update', 'upsert'] as const) {
+      const err = await failureOf(() =>
+        writeNodeCore({ memoryId: mem.id, loc: `other ${mode}`, name: 'x' } as never, ctx(), mode, { targetNodeId: stored.id, ownerLimit: 'count-only', sizeCeiling: 'check' } as never),
+      );
+      expect(err?.extensions?.code, mode).toBe('BAD_USER_INPUT');
+    }
+    expect((await reload(stored.id)).loc).toBe('q z');
+    expect(await db.node.count({ where: { memoryId: mem.id, loc: { startsWith: 'other ' } } })).toBe(0);
   });
 
   it('a stored spaced node that was deleted answers an update like an address nobody holds', async () => {
