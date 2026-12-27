@@ -200,8 +200,11 @@ describe('a stranded Worker installs nothing (item 5)', () => {
     await install(app.id, x.id);
     const id = generateId();
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: x.id, name: 'Iris', slug: 'iris' } });
-    await uninstall(app.id, x.id); // the Worker stays, not retired: stranded
-    expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredAt: true } })).toEqual({ retiredAt: null });
+    await uninstall(app.id, x.id);
+    // #8876 (#6382 W3): an uninstall now retires the Agent's Workers (UNINSTALL). The Worker this item is about is the one an
+    // uninstall before W3 left live (W4 (b), #8877, retires those): put the row back in that state by hand.
+    expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredReason: true } })).toEqual({ retiredReason: 'UNINSTALL' });
+    await db.worker.update({ where: { id }, data: { retiredAt: null, retiredReason: null } });
     expect((await gql(app.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null, agents: [] });
     await expect(ensureAppMember(db, app.id, joiner.id, 'member', { actorId: admin.id })).rejects.toBeInstanceOf(OrphanAppError);
     await expect(resolveSelfJoinRole(db, app.id)).rejects.toBeInstanceOf(SelfJoinNotAllowedError);
