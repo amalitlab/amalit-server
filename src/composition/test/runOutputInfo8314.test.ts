@@ -1,0 +1,140 @@
+/**
+ * amalit-server#8314 (slice b of #909; cor:dmo:020:04): a headless run's output and the nodes a run creates are `info`, the
+ * work product of the run, and stay literal: an include-shaped string in either is text, never spliced. The stamp that keeps
+ * them literal is `data.appRunId` (no new node type); a plain `info` node still resolves includes.
+ * Existing `record` rows are left as they are (QYY = leave).
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb, createDbRunConsentPrincipal } from '../../shared/test/helpers.js';
+import { activeMemoryWriteGrant } from '../../modules/platform/test/appGrants5404.js';
+import { generateId } from '../../shared/lib/id.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { appRunMutations } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
+import { mintAppRun } from '../../modules/platform/jobs/appRuns.js';
+import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import { isIncludeLiteralNode } from '../../modules/core/lib/includes/spliceIncludes.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const server = new ApolloServer<Context>({ typeDefs, resolvers });
+const NODE_Q = `query($ref: ID!, $raw: Boolean) { node(ref: $ref, raw: $raw) { nodeType content data } }`;
+const INCLUDE_SHAPED = 'quoted {{> b}} and {{> hrn:node:plain.test:flow:b}}';
+
+async function world() {
+  const user = await db.user.create({ data: { handle: 'ro-owner' } });
+  const org = await db.organization.create({ data: { name: 'Ro', urn: 'plain.test' } });
+  await db.orgMember.create({ data: { userId: user.id, organizationId: org.id, role: 'ADMIN' } });
+  const app = await db.app.create({ data: { name: 'Ro', urn: 'plain.test:app', organizationId: org.id } });
+  await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
+  const agent = await db.agent.create({ data: { name: 'Ro agent', urn: 'plain.test:agent', organizationId: org.id } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
+  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'plain.test:flow', class: 'knowledge', organizationId: org.id } });
+  // The run writes where the App holds a signed memory.write grant (#5404), as the Agent's read-write item reaches it.
+  await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
+  const grantor = await createDbRunConsentPrincipal(db, org.id, app.id);
+  await db.orgMember.update({ where: { organizationId_userId: { organizationId: org.id, userId: grantor.userId } }, data: { role: 'ADMIN' } });
+  await activeMemoryWriteGrant(app.id, memory.id, { issuerUserId: grantor.userId });
+  await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'approved' } });
+  await db.node.create({ data: { memoryId: memory.id, loc: 'b', name: 'b', content: 'B-BODY' } });
+  const ctx = { workerCredential: null, db, userId: user.id, roles: [] } as Context;
+  const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Ro', cron: '* * * * *', entryNodeUrn: 'hrn:node:plain.test:flow:entry', runAsSelf: true } }, ctx);
+  const run = await mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, agentId: agent.id, userId: user.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
+  return { ctx, run, memory };
+}
+const read = async (ctx: Context, loc: string, raw = false) => {
+  const res = await server.executeOperation({ query: NODE_Q, variables: { ref: `hrn:node:plain.test:flow:${loc}`, raw } }, { contextValue: ctx });
+  if (res.body.kind !== 'single') throw new Error('unexpected incremental result');
+  return (res.body.singleResult.data as { node: { nodeType: string; content: string; data: Record<string, unknown> } | null }).node;
+};
+
+beforeEach(async () => { await cleanDb(db); });
+
+describe('the literal stamp', () => {
+  it('a node is literal by its type or by a run\'s stamp, and by nothing else', () => {
+    expect(isIncludeLiteralNode({ nodeType: 'record' })).toBe(true);
+    expect(isIncludeLiteralNode({ nodeType: 'chat-message' })).toBe(true);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: { appRunId: 'run1' } })).toBe(true);
+    expect(isIncludeLiteralNode({ nodeType: 'info' })).toBe(false);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: {} })).toBe(false);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: { appRunId: '' } })).toBe(false);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: { appRunId: 7 } })).toBe(false);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: [{ appRunId: 'run1' }] })).toBe(false);
+    expect(isIncludeLiteralNode({ nodeType: 'info', data: null })).toBe(false);
+  });
+});
+
+describe('headless run output', () => {
+  it('is written as info, stamped with the run, and an include-shaped string in it is text', async () => {
+    const w = await world();
+    const deps = makeProdRunDeps(db);
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', INCLUDE_SHAPED);
+    expect(id).toBeTruthy();
+    const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
+    expect(row.nodeType).toBe('info');
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    const served = await read(w.ctx, row.loc);
+    expect(served?.nodeType).toBe('info');
+    expect(served?.content).toBe(INCLUDE_SHAPED); // not "quoted B-BODY and B-BODY"
+    expect(served?.content).not.toContain('B-BODY');
+  });
+
+  it('control: an ordinary info node with the same text still resolves its includes', async () => {
+    const w = await world();
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'plain', name: 'plain', nodeType: 'info', content: INCLUDE_SHAPED } });
+    expect((await read(w.ctx, 'plain'))?.content).toContain('B-BODY');
+  });
+
+  it('a later write of the same target by a run keeps the stamp (the new run\'s)', async () => {
+    const w = await world();
+    const deps = makeProdRunDeps(db);
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:latest' } } } });
+    await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'first {{> b}}');
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'second {{> b}}');
+    const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
+    expect(row.loc).toBe('out:latest');
+    expect(row.nodeType).toBe('info');
+    expect((await read(w.ctx, 'out:latest'))?.content).toBe('second {{> b}}');
+  });
+});
+
+describe('a node a run creates', () => {
+  const toolCtx = (w: Awaited<ReturnType<typeof world>>) => ({ log: () => {}, db, run: w.run, principal: runContext(db, w.run) });
+
+  it('is info by default, stamped with the run, and an include-shaped string in it is text', async () => {
+    const w = await world();
+    const out = await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made', name: 'made', content: INCLUDE_SHAPED }) as { created: boolean };
+    expect(out.created).toBe(true);
+    const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'made', memoryId: w.memory.id } } });
+    expect(row.nodeType).toBe('info');
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    expect((await read(w.ctx, 'made'))?.content).toBe(INCLUDE_SHAPED);
+  });
+
+  it('keeps the model\'s own data, and the model cannot name another run in the stamp', async () => {
+    const w = await world();
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made2', name: 'made2', content: INCLUDE_SHAPED, data: { topic: 'x', appRunId: 'someone-else' } });
+    const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'made2', memoryId: w.memory.id } } });
+    expect(row.data).toEqual({ topic: 'x', appRunId: w.run.id });
+  });
+
+  it('a patch of the node\'s data by a later update does not remove the stamp', async () => {
+    const w = await world();
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made3', name: 'made3', content: 'v1' });
+    await amalitUpdateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made3', content: INCLUDE_SHAPED, data: { appRunId: null, note: 'n' } });
+    const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'made3', memoryId: w.memory.id } } });
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    expect((await read(w.ctx, 'made3'))?.content).toBe(INCLUDE_SHAPED);
+  });
+
+  it('the model may still choose another type, and then that type decides', async () => {
+    const w = await world();
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:rec', name: 'rec', content: 'x', nodeType: 'record' });
+    expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'rec', memoryId: w.memory.id } } })).nodeType).toBe('record');
+  });
+});

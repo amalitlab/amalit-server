@@ -15,6 +15,7 @@
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
 import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
+import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { runAuthoring, runReadsNode } from '../runAuthoring.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
@@ -39,7 +40,7 @@ const WRITE_ARG_PROPERTIES = {
   content: { type: 'string', description: 'Markdown content.' },
   nodeType: {
     type: 'string',
-    description: 'Node classification (info, record, system, reference, …). Default: record.',
+    description: 'Node classification (info, record, system, reference, …). Default: info.',
   },
   data: { type: 'object', description: 'Structured key-value data.' },
   seq: {
@@ -64,6 +65,16 @@ function pickWriteFields(args: Record<string, unknown>): Record<string, unknown>
     if (args[k] !== undefined) out[k] = args[k];
   }
   return out;
+}
+
+/**
+ * The `data` of a node a run creates: the model's own plain object with the run's id under the stamp that keeps the body literal
+ * (#8314), the stamp the model cannot override. A `data` that is not a plain object is passed on as it came, for the write core to refuse.
+ */
+function runStampedData(data: unknown, runId: string): unknown {
+  if (data === undefined || data === null) return { [RUN_WRITTEN_DATA_KEY]: runId };
+  if (typeof data !== 'object' || Array.isArray(data)) return data;
+  return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
 }
 
 function principalAuth(ctx: RunToolContext): AuthContext {
@@ -141,7 +152,7 @@ export const amalitCreateNode: RunToolDef = {
   description:
     'Create a new Amalit node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
     'Fails if a node already exists there — use amalit_update_node to change one. ' +
-    'Set seq when appending ordered items of an ordinary node type. The default nodeType is record, and a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
+    'Set seq when appending ordered items of an ordinary node type. The default nodeType is info: a node a run creates is its work product, and its text is kept as written (include-shaped text in it is never expanded). To append a chat message to a Channel pass nodeType record; a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
     'When the memory\'s owner has reached its node limit, nothing is written and the result is created: false with an error whose code is OWNER_LIMIT_REACHED.',
   inputSchema: {
     type: 'object',
@@ -162,8 +173,11 @@ export const amalitCreateNode: RunToolDef = {
         {
           memoryId: memory.id,
           loc,
-          nodeType: 'record',
+          // amalit-server#8314 (cor:dmo:020:04): the run's work product is `info`; the run's id in `data` keeps its body literal
+          // (isIncludeLiteralNode), and no argument of the model's overrides it.
+          nodeType: 'info',
           ...pickWriteFields(args),
+          data: runStampedData(args.data, ctx.run.id),
           reason: `run tool amalit_create_node (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
@@ -212,6 +226,10 @@ export const amalitUpdateNode: RunToolDef = {
           ? (node.data as Record<string, unknown>)
           : {};
       fields.data = { ...existing, ...(fields.data as Record<string, unknown>) };
+      // #8314: a node a run wrote stays literal through a later patch: the run's stamp is never patched away.
+      if (typeof existing[RUN_WRITTEN_DATA_KEY] === 'string' && existing[RUN_WRITTEN_DATA_KEY] !== '') {
+        (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY] = existing[RUN_WRITTEN_DATA_KEY];
+      }
     }
     try {
       const written = await writeNodeCore(
