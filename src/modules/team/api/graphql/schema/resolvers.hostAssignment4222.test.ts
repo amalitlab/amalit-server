@@ -7,7 +7,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, buildSchema, type GraphQLObjectType } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
@@ -21,6 +21,9 @@ import { fenceHostDecision } from '../../../lib/hostOperations/launch.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { taskMatcherTick } from '../../../../proj/jobs/taskMatcher.js';
 import { ensureAgentTeamHost, joinHostForKey } from '../../../test/agentTeamHost.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
+import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -363,6 +366,84 @@ describe('registerHost is checked against the assignments once the App opts in',
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).get(kit.id)).toEqual(['claude']);
     await unassign();
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).size).toBe(0);
+  });
+});
+
+describe('registerHost names, per accepted worker, the ref the host sent (#9059; cor:agt:070:01)', () => {
+  const urnOf = (slug: string) => composeWorkerUrn(normalizeUrnForLookup(app.urn), slug);
+  const refs = (r: { workers: any[] }) => r.workers.map((w) => [w.workerId, w.ref]);
+
+  it('the type declares one nullable String `ref`, and no list', () => {
+    const f = (buildSchema(typeDefs).getType('HostRegistrationWorker') as GraphQLObjectType).getFields();
+    expect(String(f.ref?.type)).toBe('String');
+    expect(f.refs).toBeUndefined();
+  });
+
+  it('a registration lists a worker by its id, its URN or its name: each answer holds that ref as written', async () => {
+    for (const ref of [kit.id, urnOf('kit'), 'Kit', 'kit']) {
+      const r = await register(orca1, [{ worker: ref, family: 'claude' }]);
+      expect(refs(r)).toEqual([[kit.id, ref]]);
+    }
+  });
+
+  it('two workers: each carries its own ref', async () => {
+    const r = await register(orca1, [{ worker: 'Kit', family: 'claude' }, { worker: urnOf('ada'), family: 'claude' }]);
+    expect(Object.fromEntries(refs(r))).toEqual({ [kit.id]: 'Kit', [ada.id]: urnOf('ada') });
+  });
+
+  it('a worker listed twice, under any two refs, is still refused, and nothing is stored', async () => {
+    for (const pair of [[kit.id, 'Kit'], ['Kit', urnOf('kit')], ['Kit', 'Kit']]) {
+      expect(await code(register(orca1, pair.map((worker) => ({ worker, family: 'claude' }))))).toBe('BAD_HOST_REGISTRATION');
+    }
+    expect(await db.hostRegistrationWorker.count()).toBe(0);
+  });
+
+  it('an old name that still resolves is that worker\'s ref, as written', async () => {
+    await M.renameWorker({}, { workerRef: kit.id, name: 'Kit Two' }, ctx(manager.id));
+    const r = await register(orca1, [{ worker: 'Kit', family: 'claude' }]);
+    expect(refs(r)).toEqual([[kit.id, 'Kit']]);
+  });
+
+  it('the ref is the text sent, not a normalised one (case and surrounding space kept)', async () => {
+    const r = await register(orca1, [{ worker: 'kIT', family: 'claude' }]);
+    expect(refs(r)).toEqual([[kit.id, 'kIT']]);
+  });
+
+  it('SERVER: a refused ref is absent from `workers` and stays in `refusedWorkers`; only accepted workers carry a ref', async () => {
+    await assign();
+    await setSource('SERVER');
+    const r = await register(orca1, [
+      { worker: urnOf('kit'), family: 'claude', worktrees: ['hadron-server/kit'] },
+      { worker: 'Ada', family: 'claude' },
+      { worker: zed.id, family: 'claude' },
+      { worker: 'Nobody', family: 'claude' },
+    ]);
+    expect(refs(r)).toEqual([[kit.id, urnOf('kit')]]);
+    expect(r.refusedWorkers.map((x: any) => [x.worker, x.code])).toEqual([
+      ['Ada', 'HOST_WORKER_NOT_ASSIGNED'], [zed.id, 'HOST_WORKER_NOT_ASSIGNED'], ['Nobody', 'HOST_WORKER_NOT_ASSIGNED'],
+    ]);
+    // Nothing of the refused refs reaches the accepted worker's field, and no other App's worker is ever listed.
+    expect(JSON.stringify(r.workers)).not.toContain('Ada');
+    expect(JSON.stringify(r.workers)).not.toContain(zed.id);
+  });
+
+  it('HOST: a worker of another App refuses the whole registration, so its id never reaches a ref', async () => {
+    expect(await code(register(orca1, [{ worker: 'Kit', family: 'claude' }, { worker: zed.id, family: 'claude' }]))).toBe('BAD_HOST_REGISTRATION');
+    expect(await db.hostRegistrationWorker.count()).toBe(0);
+  });
+
+  it('a read of the registration (not registerHost\'s answer) has ref null on every worker', async () => {
+    await register(orca1, [{ worker: 'Kit', family: 'claude' }, { worker: 'Ada', family: 'claude' }]);
+    const view = await Q.hostRegistrations({}, { appRef: app.id }, ctx(manager.id));
+    const listed = (view.items ?? view).flatMap((v: any) => v.workers);
+    expect(listed).toHaveLength(2);
+    expect(listed.map((w: any) => w.ref)).toEqual([null, null]);
+  });
+
+  it('a later registration replaces the refs: a worker dropped from the list has none', async () => {
+    await register(orca1, [{ worker: 'Kit', family: 'claude' }, { worker: 'Ada', family: 'claude' }]);
+    const r = await register(orca1, [{ worker: urnOf('ada'), family: 'claude' }]);
+    expect(refs(r)).toEqual([[ada.id, urnOf('ada')]]);
   });
 });
 

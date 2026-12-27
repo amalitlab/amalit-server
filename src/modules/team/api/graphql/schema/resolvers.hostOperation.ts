@@ -271,7 +271,10 @@ export const hostOperationMutations = {
     // #4222: under a server-held setup, the workers this host listed that the platform did not assign to it. One
     // code for every reason (unassigned, another host's, retired, another App's, naming nothing): no oracle.
     const refusedWorkers = notAssigned.map((id) => ({ worker: given.get(id) ?? id, code: HOST_WORKER_NOT_ASSIGNED }));
-    return { ...(await loadRegistrationView(ctx, app.id, host.hostId)), refusedWorkers };
+    // #9059: the ref each ACCEPTED worker was listed by. The stored list is the accepted list (a refused worker was dropped
+    // before the write), so this reads `given` only for those: a refused ref is never copied into `workers`.
+    const view = await loadRegistrationView(ctx, app.id, host.hostId);
+    return { ...view, workers: view.workers.map((w) => ({ ...w, ref: given.get(w.workerId) ?? null })), refusedWorkers };
   }),
 
   /**
@@ -952,7 +955,8 @@ async function loadRegistrationViews(ctx: ContextBase, appId: string, hostId?: s
     refreshedAt: r.refreshedAt,
     live: isRegistrationLive(r, now, checkIns),
     capabilities: r.capabilities,
-    workers: r.workers.map((w) => ({ workerId: w.workerId, family: w.family, worktrees: w.worktrees })),
+    // #9059: no read has a sent ref; only registerHost's own answer fills it, from its accepted list (see there).
+    workers: r.workers.map((w) => ({ workerId: w.workerId, family: w.family, worktrees: w.worktrees, ref: null as string | null })),
     /** #4222: set only on registerHost's own answer. */
     refusedWorkers: [] as { worker: string; code: string }[],
   }));
