@@ -22,6 +22,11 @@ UPDATE apps a SET main_agent_id = first.agent_id
  WHERE first.app_id = a.id AND a.main_agent_id IS NULL
    AND NOT EXISTS (SELECT 1 FROM apps m WHERE m.main_agent_id IS NOT NULL);
 
+-- Limit (#8945): the install trigger is FOR EACH ROW, and each AFTER ROW firing counts the other installation rows of the
+-- App, so ONE statement that inserts several rows into an App with no Agents (an INSERT ... SELECT, a createMany) leaves
+-- `main_agent_id` NULL: each row sees the other. A writer that adds several rows at once must name the main Agent itself
+-- (`UPDATE apps SET main_agent_id = ...` in the same transaction). No writer does this today: the install core inserts one
+-- row, and createApp nests one row into the App it creates. A later migration that re-applies this file carries this text.
 CREATE OR REPLACE FUNCTION hadron_app_main_agent_on_install() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   UPDATE apps SET main_agent_id = NEW.agent_id

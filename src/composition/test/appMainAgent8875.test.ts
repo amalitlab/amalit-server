@@ -329,7 +329,10 @@ describe('the backfill (B5) and its one source', () => {
   const backfill = () => /UPDATE apps a SET main_agent_id = first\.agent_id[\s\S]*?;/.exec(file('app-main-agent-invariants.sql'))![0];
 
   it('the migration ends with the invariants file verbatim, and post-push applies it', () => {
-    expect(file('migrations/20261226230000_app_main_agent_8875/migration.sql').endsWith(file('app-main-agent-invariants.sql'))).toBe(true);
+    // An applied migration is never edited (docs/engineering/check-constraint-locks.md), so a comment added to the file after the
+    // migration shipped (#8945) is not in it: the statements are pinned verbatim, the comment lines and blank lines are not.
+    const statements = (text: string) => text.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('--')).join('\n');
+    expect(statements(file('migrations/20261226230000_app_main_agent_8875/migration.sql')).endsWith(statements(file('app-main-agent-invariants.sql')))).toBe(true);
     expect(file('post-push.sql')).toContain('\\ir app-main-agent-invariants.sql');
   });
 
