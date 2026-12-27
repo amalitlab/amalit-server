@@ -308,3 +308,80 @@ describe('#9023: deadlock probe, 16 rounds each way (as #8920)', () => {
   }
 });
 
+
+/**
+ * #8882 met #9023 (Ruth's merge-order note on #9045): a main-Agent Worker with no memory of its own writes its checkpoint
+ * under `workers:<id>:sheds` in the App's shared memory, so the writer's keys are that loc's ancestors IN the shared
+ * memory. Keys taken on the bare `sheds`, or in another memory, would let it join a delete of the Worker's `sheds` again.
+ */
+describe('#9023 with #8882: a main-Agent Worker\'s checkpoint takes its keys in the App\'s shared memory', () => {
+  let sharedId: string;
+  let shedsLoc: string;
+  beforeEach(async () => {
+    // As checkpointMainAgent8882.test.ts: the installed Agent becomes the App's main Agent and Kit loses its own memory.
+    await db.appAgent.create({ data: { appId: f.app.id, agentId: f.agentId } });
+    const org = await db.organization.findUniqueOrThrow({ where: { id: f.orgId } });
+    sharedId = (await db.memory.create({
+      data: { id: generateId(), organizationId: f.orgId, appId: f.app.id, urn: `${org.urn}:team-shared-9023`, name: 'shared', class: 'app', sharedMemoryOfAgentId: f.agentId },
+    })).id;
+    await db.worker.update({ where: { id: f.kit.id }, data: { memoryId: null } });
+    shedsLoc = `workers:${f.kit.id}:sheds`;
+  });
+  const sharedNode = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: sharedId, loc, name: loc, content: loc }, select: { id: true } });
+
+  it('waits behind a holder of `workers:<id>:sheds` in the shared memory, with the shared memory row still free', async () => {
+    const s = await claimed();
+    const k = holder((tx) => acquireLockSet(tx, [{ memoryId: sharedId, loc: shedsLoc }]));
+    const kPid = await k.pid;
+    const w = writeCheckpoint(s);
+    try {
+      expect(await settlesOrWaitsBehind(w, kPid)).toBe('waiting');
+      const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await c.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(`SELECT id FROM memories WHERE id = '${sharedId}' FOR UPDATE NOWAIT`);
+      } finally {
+        await c.query('ROLLBACK').catch(() => undefined);
+        await c.end();
+      }
+    } finally {
+      k.release();
+      await k.done.catch(() => undefined);
+    }
+    const out = await w;
+    expect(out).toMatchObject({ refused: null, reset: { phase: 'checkpointed' } });
+    const row = await db.node.findUniqueOrThrow({ where: { id: out.reset.recoveryRef.checkpointNodeId }, select: { memoryId: true, loc: true } });
+    expect(row.memoryId).toBe(sharedId);
+    expect(row.loc.startsWith(`${shedsLoc}:auto-`)).toBe(true);
+  });
+
+  for (const hard of [false, true]) {
+    it(`graphql ${hard ? 'hard' : 'soft'}: the writer waits for a recursive delete of the Worker's sheds that has read its scope`, async () => {
+      const s = await claimed();
+      const ids = { sheds: (await sharedNode(shedsLoc)).id, x: (await sharedNode(`${shedsLoc}:x`)).id };
+      const b = holder((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids.x} FOR UPDATE`);
+      const bPid = await b.pid;
+      const a = deleteSheds('graphql', hard, ids.sheds);
+      let w: Promise<any> | undefined;
+      try {
+        await waitForLockWaitersBlockedBy(db, bPid);
+        const [aPid] = [...(await lockWaitersBehind(db, bPid)).keys()];
+        w = writeCheckpoint(s);
+        expect(await settlesOrWaitsBehind(w, aPid!)).toBe('waiting');
+        b.release();
+        await b.done;
+        expect(await a).toBe('deleted');
+        const out = await w;
+        expect(out).toMatchObject({ refused: null, reset: { phase: 'checkpointed' } });
+        for (const id of Object.values(ids)) expect(await state(id)).toBe(hard ? 'gone' : 'deleted');
+        expect(await state(out.reset.recoveryRef.checkpointNodeId)).toBe('live');
+      } finally {
+        b.release();
+        await b.done.catch(() => undefined);
+        await a.catch(() => undefined);
+        await w?.catch(() => undefined);
+      }
+    });
+  }
+});

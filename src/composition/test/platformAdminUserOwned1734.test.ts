@@ -23,6 +23,7 @@ import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { releaseMainAgent } from '../../modules/platform/test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -125,6 +126,7 @@ describe('1. Pat manages a user-owned App', () => {
   it('updates its settings and uninstalls an Agent', async () => {
     await M.updateApp({}, { ref: app.id, name: 'Renamed' }, asPat());
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).name).toBe('Renamed');
+    await releaseMainAgent(db, app.id, agentId); // #9011: the subject is the uninstall, not the main Agent
     await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, asPat());
     expect(await db.appAgent.count({ where: { appId: app.id } })).toBe(0);
   });
@@ -157,6 +159,10 @@ describe('1b. What a change between the first check and the locks, and each door
     await db.agent.update({ where: { id: open.id }, data: { installationPolicy: { memberRoles: ['owner', 'member'], selfJoinRole: 'member' } } });
     await db.appAgent.create({ data: { appId: app.id, agentId, createdAt: new Date(Date.now() - 60_000) } });
     await db.appAgent.create({ data: { appId: app.id, agentId: open.id } });
+    // #9011: the main Agent is not uninstalled while another is installed, so the owner names Open first; the uninstalled
+    // one is still the oldest row, the one self-join reads (QAGN = a).
+    await M.setAppMainAgent({}, { appRef: app.id, agentRef: open.id }, as(lee));
+    await releaseMainAgent(db, app.id, agentId); // #9011: the subject is the uninstall, not the main Agent
     await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, asPat());
     expect(await refusal(M.joinApp({}, { appRef: app.id }, asPat()))).toBe('SelfJoinNotAllowedError');
     expect(await db.appMember.count({ where: { appId: app.id, userId: pat.id } })).toBe(0);

@@ -246,7 +246,7 @@ describe('the owner arm of listableInstallMemoryIds', () => {
     })).id;
     await db.app.update({ where: { id: appId }, data: { deletedAt: new Date() } });
   });
-  const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [] } as never);
+  const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [], workerCredential: null });
 
   it('lists the retained install memory of the deleted App to a live-member owner, and not to a legacy non-member owner or a stranger', async () => {
     expect(await listed(member)).toContain(installId);
@@ -257,6 +257,13 @@ describe('the owner arm of listableInstallMemoryIds', () => {
   it('a member who leaves the organization stops listing it, the owner row left in place', async () => {
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: member } }, data: { deletedAt: new Date() } });
     expect(await roleOf(appId, member)).toBe('owner');
+    expect(await listed(member)).not.toContain(installId);
+  });
+
+  it('only the owner row lists it: the same live member with the owner row deleted stops listing it, so no organization-membership arm admits them', async () => {
+    expect(await listed(member)).toContain(installId);
+    await db.appMember.delete({ where: { appId_userId: { appId, userId: member } } });
+    expect(await db.orgMember.count({ where: { organizationId: orgId, userId: member, deletedAt: null } })).toBe(1);
     expect(await listed(member)).not.toContain(installId);
   });
 });

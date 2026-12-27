@@ -51,6 +51,7 @@ import { grantScopeRow, hostNotFound } from '../../../../platform/api/graphql/sc
 import { asSetupManager } from './resolvers.hostAssignment.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
 import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
+import { endHostLaunchConsentsOfHost } from '../../../../platform/lib/hostLaunchConsent.js';
 
 const appNotFound = () => taskError('APP_NOT_FOUND', 'App not found.');
 const badArgs = (message: string) => taskError('BAD_AGENT_TEAM_HOST_ARGS', message);
@@ -210,6 +211,9 @@ export const agentTeamHostMutations = {
       await lockHostSetup(tx, app.id, 'exclusive');
       const row = await lockTeamHost(tx, app.id, hostId);
       if (!row || row.removedAt !== null) throw hostNotFound();
+      // amalit-server#8996: its host launch permissions end with it (and their credentials), before its operations are
+      // touched: a redemption takes the permission before the operation row.
+      await endHostLaunchConsentsOfHost(tx, app.id, hostId);
       // Every registration of the App, in id order, before the open-session read (sessionRunsOn's requirement).
       await tx.$queryRaw`SELECT id FROM host_registrations WHERE app_id = ${app.id} ORDER BY id FOR SHARE`;
       if (!input.force && (await hostHasOpenSession(tx, { appId: app.id, hostId, now, checkIns }))) throw openSessions();
