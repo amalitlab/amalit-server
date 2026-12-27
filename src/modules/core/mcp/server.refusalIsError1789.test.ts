@@ -72,10 +72,11 @@ describe('#4461 loc write refusals', () => {
     const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'private_marker$legacy', name: 'Source' } });
     const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'target', name: 'Target' } });
     const args = { sourceUrn: source.id, targetUrn: target.id, name: 'edge' };
+    const before = await db.edge.count();
     const refused = await call('amalit_create_edge', { ...args, loc: 'authored$marker' });
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused)).not.toContain('authored$marker');
-    expect(await db.edge.count({ where: { sourceId: source.id } })).toBe(0);
+    expect(await db.edge.count()).toBe(before);
     const derived = await call('amalit_create_edge', args);
     expect(derived.isError, JSON.stringify(derived)).toBeUndefined();
     expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id } })).toMatchObject({ locAuthored: false });

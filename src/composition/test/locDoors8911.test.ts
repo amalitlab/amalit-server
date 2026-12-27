@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { addEdge } from '../mcp/server.js';
+import { addEdge, createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { generateId } from '../../shared/lib/id.js';
 
@@ -39,6 +39,12 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
+/** Spies on every Channel read and on the node lookups that follow it: none may run for an unstorable loc. The first is `channel.findMany`, the lookup that threw. */
+const channelAndNodeLookups = () => [
+  vi.spyOn(db.channel, 'findMany'), vi.spyOn(db.channel, 'findFirst'), vi.spyOn(db.channel, 'findUnique'), vi.spyOn(db.channel, 'count'),
+  vi.spyOn(db.node, 'findUnique'), vi.spyOn(db.node, 'findFirst'),
+];
+
 describe('amalit-server#8911 item 1: the edge loc derived from stored endpoints is carried, not validated', () => {
   it('the MCP door writes an edge between two stored spaced nodes, as GraphQL createEdge does', async () => {
     const viaMcp = await addEdge({ sourceUrn: urnOf(spacedA), targetUrn: urnOf(spacedB), name: 'next', auth: adminAuth() });
@@ -50,10 +56,11 @@ describe('amalit-server#8911 item 1: the edge loc derived from stored endpoints 
     expect(viaGraphql).toBeTruthy();
 
     const edges = await db.edge.findMany({ where: { memoryId: memory.id }, select: { loc: true } });
-    expect(edges.map((e) => e.loc).sort()).toEqual([
-      'old notes:second one:next:old notes:first one',
-      'old notes:first one:next:old notes:second one',
-    ].sort());
+    const stored = new Set(edges.map((e) => e.loc));
+    expect(stored).toEqual(new Set([
+      `${spacedA.loc}:next:${spacedB.loc}`, // written through the MCP door
+      `${spacedB.loc}:next:${spacedA.loc}`, // written through GraphQL createEdge
+    ]));
   });
 
   it('a spaced endpoint on either side alone is carried too', async () => {
@@ -69,20 +76,51 @@ describe('amalit-server#8911 item 1: the edge loc derived from stored endpoints 
   });
 });
 
+describe('amalit-server#8911 item 1: the caller\'s name inside a derived loc stays safe', () => {
+  // The name is slugified to one valid atom when the loc derives (`deriveEdgeLoc`), so nothing the caller types reaches the loc unsanitized.
+  it.each(['a b', 'x$y', 'Ünï cödé'])('a name %j derives a valid loc and writes the edge', async (name) => {
+    const result = await addEdge({ sourceUrn: urnOf(plain), targetUrn: urnOf(spacedA), name, auth: adminAuth() });
+    expect(result, JSON.stringify(result)).not.toHaveProperty('error');
+    const edge = await db.edge.findFirstOrThrow({ where: { memoryId: memory.id } });
+    expect(edge.loc.startsWith('plain:') && edge.loc.endsWith(`:${spacedA.loc}`)).toBe(true);
+    expect(edge.loc.slice('plain:'.length, -`:${spacedA.loc}`.length)).toMatch(/^[a-z0-9][a-z0-9._-]*$/i);
+  });
+
+  it.each([['a NUL byte', 'x\u0000y'], ['a lone surrogate', 'x\ud800y']])('a name holding %s is refused typed, with no edge written', async (_label, name) => {
+    const result = await addEdge({ sourceUrn: urnOf(plain), targetUrn: urnOf(spacedA), name, auth: adminAuth() });
+    expect(result).toHaveProperty('error');
+    expect((result as { error: string }).error).toMatch(/bad_user_input/i);
+    expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
+  });
+});
+
 describe('amalit-server#8911 item 2: an unstorable loc on a node update is refused before the Channel lookup', () => {
   it.each([
     ['a NUL byte', 'notes\u0000x'],
     ['a lone surrogate', 'notes\ud800x'],
   ])('refuses %s as BAD_USER_INPUT and queries no Channel', async (_label, loc) => {
-    const channelRead = vi.spyOn(db.channel, 'findMany');
+    const lookups = channelAndNodeLookups();
     await expect((resolvers.Mutation as any).updateNode({}, { input: { memoryRef: memory.urn, loc, name: 'x' } }, gqlCtx()))
       .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
-    expect(channelRead).not.toHaveBeenCalled();
+    for (const lookup of lookups) expect(lookup).not.toHaveBeenCalled();
   });
 
   it('a well-formed loc still reaches the Channel lookup (the spy is live)', async () => {
-    const channelRead = vi.spyOn(db.channel, 'findMany');
+    const [channelRead] = channelAndNodeLookups();
     await (resolvers.Mutation as any).updateNode({}, { input: { memoryRef: memory.urn, loc: plain.loc, name: 'renamed' } }, gqlCtx());
     expect(channelRead).toHaveBeenCalled();
+  });
+
+  // The MCP update door takes the node as a URN; a loc holding unstorable text answers typed there too, never a database error.
+  it.each([
+    ['a NUL byte', 'notes\u0000x'],
+    ['a lone surrogate', 'notes\ud800x'],
+  ])('the MCP update door refuses %s typed, with no Channel lookup', async (_label, loc) => {
+    const lookups = channelAndNodeLookups();
+    const result = await createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'] })
+      .callTool('amalit_update_node', { urn: `hrn:node:${memory.urn}:${loc}`, name: 'x' }) as { isError?: boolean; content: { text: string }[] };
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).not.toMatch(/prisma|invocation|postgres|request id/i);
+    for (const lookup of lookups) expect(lookup).not.toHaveBeenCalled();
   });
 });
