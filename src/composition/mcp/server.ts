@@ -3284,7 +3284,7 @@ export function createMcpServerInstance(
         const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
         const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
         return textResult(
-          `Worker cast: **${worker.name}**${worker.role ? ` (${worker.role})` : ''}\n` +
+          `Worker cast: **${await resolvers.Worker.displayName(worker, {}, ctx)}**${worker.role ? ` (${worker.role})` : ''}\n` +
             `Worker id: ${worker.id}\n` +
             (placement !== null ? `Team placement: ${placement}\n` : '') +
             (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
@@ -4508,7 +4508,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (seesWorkingState) flags.push(driving ? 'taken' : 'free');
 
         return textResult(
-          `**${worker.name}**${worker.role ? ` (${worker.role})` : ''}${flags.length ? ` — ${flags.join(', ')}` : ''}\n` +
+          `**${await resolvers.Worker.displayName(worker, {}, ctx)}**${worker.role ? ` (${worker.role})` : ''}${flags.length ? ` — ${flags.join(', ')}` : ''}\n` +
             `Worker id: ${worker.id}\n` +
             (workerUrn ? `Worker URN: ${workerUrn}\n` : '') +
             // #1026: THE recovery read is also the read a worker comes to for
@@ -4648,11 +4648,11 @@ function ageOf(at: Date, now: Date = new Date()): string {
         // Echo the RESOLVED prompt: what the worker will be told at its next bind.
         const prompt = await resolvers.Worker.prompt(worker, {}, ctx);
         return textResult(
-          (changing ? `Updated **${worker.name}**.\n` : `**${worker.name}** — no change requested (editable fields omitted).\n`) +
+          (changing ? `Updated **${await resolvers.Worker.displayName(worker, {}, ctx)}**.\n` : `**${await resolvers.Worker.displayName(worker, {}, ctx)}** — no change requested (editable fields omitted).\n`) +
             (signature !== undefined ? `\nSignature template now:\n\n${worker.signature}\n` : '') +
             (trailer !== undefined ? `\nTrailer template now:\n\n${worker.trailer}\n` : '') +
             (prompt
-              ? `\nResolved boot briefing (what ${worker.name} receives at its next bind):\n\n${prompt}`
+              ? `\nResolved boot briefing (what ${await resolvers.Worker.displayName(worker, {}, ctx)} receives at its next bind):\n\n${prompt}`
               : ''),
         );
       } catch (e) {
@@ -4706,7 +4706,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (!target) return refusalResult('Worker not found');
         const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
         return textResult(
-          `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
+          `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
             'It takes effect at the next bind.',
         );
       } catch (e) {
@@ -4754,8 +4754,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const workerId = await resolveRef(trimmed);
         const toId = target ? await resolveRef(target) : null;
         const worker = await resolvers.Mutation.setWorkerReportsTo({}, { workerRef: workerId, reportsTo: toId }, ctx);
-        const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true } }) : null;
-        return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now has explicit no team.`);
+        const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true, slug: true, appId: true } }) : null;
+        return textResult(to ? `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now reports to **${await resolvers.Worker.displayName(to, {}, ctx)}**.` : `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now has explicit no team.`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'amalit_set_worker_reports_to');
       }

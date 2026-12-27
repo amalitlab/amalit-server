@@ -1182,10 +1182,11 @@ export const workerMutations = {
                 // they should never have needed. So a cast worker is born UNHELD
                 // and the first bind claims it.
               },
-              select: { id: true, slug: true },
+              select: { id: true, name: true, slug: true },
             });
             // #8827: a cast always names the Worker (the column may be NULL only for an install-made one, from W3).
-            const castWorkerRow = { ...castRow, name: candidate };
+            if (castRow.name == null) throw new Error(`cast wrote worker ${castRow.id} with no name`);
+            const castWorkerRow = { ...castRow, name: castRow.name };
             await initializeCastChannelHeads(tx, castWorkerRow.id);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
@@ -1701,7 +1702,7 @@ export const workerMutations = {
           {
             appRef: app.id,
             body:
-              `The name **${plainly(workerDisplayName(worker))}** was released by ${plainly(nameOf(actor))}, ` +
+              `The name **${plainly(workerDisplayName(worker, app.urn))}** was released by ${plainly(nameOf(actor))}, ` +
               `and was held by ${plainly(nameOf(holder))}. ` +
               'It is now unheld — the next person to bind it holds it. ' +
               'Nothing about the worker itself changed: its history, worklog and handoffs stay with the name.',
@@ -3227,8 +3228,9 @@ export const workerFieldResolvers = {
       ctx: Context,
       info?: { operation?: { operation?: string } },
     ): Promise<string> => worker.name ?? (await resolveWorkerUrnField(worker, ctx, info)) ?? worker.slug,
-    /** #8827 (#6382 W1): who runs the Worker; every row before W3 reads HOST. */
-    runBy: (worker: { runBy?: WorkerRunner | null }): WorkerRunner => worker.runBy ?? 'HOST',
+    /** #8827 (#6382 W1): who runs the Worker. A parent row selected without it is read again, never assumed. */
+    runBy: async (worker: { id: string; runBy?: WorkerRunner | null }, _: unknown, ctx: Context): Promise<WorkerRunner> =>
+      worker.runBy ?? (await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { runBy: true } })).runBy,
     /**
      * #1026 — the portal link that opens this worker, so a worker signing an
      * artifact under #1008 hands over a URL instead of assembling one.

@@ -79,7 +79,8 @@ export async function warningRecipients(db: Db, app: JudgedApp, owner: { workerI
   const asCtx = (userId: string) => ({ db, userId }) as unknown as Context;
   if (owner.workerId) {
     const w = await db.worker.findFirst({ where: { id: owner.workerId, appId: app.id, retiredAt: null }, select: { id: true, name: true } });
-    // #8827: a nameless Worker has no mention token, so it is warned through nobody here, as an unaddressable name is.
+    // #8827: a nameless Worker has no mention token, so it is not warned by name: like an unaddressable name, it falls
+    // through to the owner's user below.
     if (w?.name && mentionTokenOf(w.name)) return { workerIds: [w.id], userIds: [], names: [w.name] };
   }
   if (owner.userId) {

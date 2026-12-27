@@ -5,6 +5,17 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { COMMENT_NODE_TYPE, parseAuthorKey } from './index.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
+import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
+
+/** #8827: a nameless Worker is shown by its URN (core cannot reach platform's workerDisplayName). */
+function namelessWorkerLabel(w: { id: string; slug: string; app: { urn: string } }): string {
+  try {
+    return composeWorkerUrn(normalizeUrnForLookup(w.app.urn), w.slug);
+  } catch {
+    return w.slug;
+  }
+}
 
 export type CommentHitInfo = {
   targetLoc: string;
@@ -57,13 +68,13 @@ async function authorNames(db: Pick<PrismaClient, 'worker' | 'user' | 'agent' | 
     if (a.kind === 'APP') ids.app.add(a.appId);
   }
   const [workers, users, agents, apps] = await Promise.all([
-    db.worker.findMany({ where: { id: { in: [...ids.worker] } }, select: { id: true, name: true } }),
+    db.worker.findMany({ where: { id: { in: [...ids.worker] } }, select: { id: true, name: true, slug: true, app: { select: { urn: true } } } }),
     db.user.findMany({ where: { id: { in: [...ids.user] } }, select: { id: true, handle: true, name: true } }),
     db.agent.findMany({ where: { id: { in: [...ids.agent] } }, select: { id: true, name: true } }),
     db.app.findMany({ where: { id: { in: [...ids.app] } }, select: { id: true, name: true } }),
   ]);
   const names: Names = new Map();
-  for (const w of workers) names.set(`worker:${w.id}`, w.name ?? w.id); // #8827: a Worker may have no name
+  for (const w of workers) names.set(`worker:${w.id}`, w.name ?? namelessWorkerLabel(w)); // #8827: a Worker may have no name
   for (const u of users) names.set(`user:${u.id}`, u.handle ? `@${u.handle}` : u.name ?? u.id);
   for (const a of agents) names.set(`agent:${a.id}`, a.name);
   for (const a of apps) names.set(`app:${a.id}`, a.name);

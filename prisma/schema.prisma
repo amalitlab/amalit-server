@@ -4212,8 +4212,8 @@ model App {
   /// Display name.
   name                              String
   /// #8827 (#6382 W1, D-2026-12-11-005): the App's main Agent, named once instead of read as the oldest
-  /// installation. Written from W2 on (backfill, createApp, setAppMainAgent); NULL until then and after the main Agent
-  /// is uninstalled. SET NULL: a hard-deleted Agent leaves the App with no main Agent.
+  /// installation. Written from W2 on (backfill, createApp, setAppMainAgent, and W2's uninstall clearing it); NULL until
+  /// then. Nothing here clears it on uninstall. SET NULL: a hard-deleted Agent leaves the App with no main Agent.
   mainAgentId                       String?              @map("main_agent_id")
   mainAgent                         Agent?               @relation("AppMainAgent", fields: [mainAgentId], references: [id], onDelete: SetNull)
   /// App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02) — same allow-list shape

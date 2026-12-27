@@ -156,7 +156,7 @@ export async function loadHostWorkerView(
     const listedTotal = listedRows[0]?.total ?? 0;
     return {
       workerId: w.id,
-      workerName: workerDisplayName(w, appRow?.urn),
+      workerName: workerDisplayName(w, appRow?.urn ?? null),
       workerUrn: workerUrnOf(appRow?.urn, w.slug),
       placedHosts: placedRows.map((p) => {
         const reg = registration.get(p.hostId);

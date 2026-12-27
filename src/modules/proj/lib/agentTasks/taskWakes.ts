@@ -363,7 +363,7 @@ export async function loadDueAlarms(db: Db, appId: string, eventIds: string[]): 
   });
   const subjectIds = events.flatMap((e) => (e.subjectWorkerId ? [e.subjectWorkerId] : []));
   const workers = new Map(
-    (await db.worker.findMany({ where: { id: { in: subjectIds }, appId }, select: { id: true, name: true, slug: true } })).map((w) => [w.id, { id: w.id, name: workerDisplayName(w) }]),
+    (await db.worker.findMany({ where: { id: { in: subjectIds }, appId }, select: { id: true, name: true, slug: true, app: { select: { urn: true } } } })).map((w) => [w.id, { id: w.id, name: workerDisplayName(w, w.app.urn) }]),
   );
   return new Map(events.map((e) => [e.id, { type: e.type, subjectWorker: workers.get(e.subjectWorkerId ?? '') ?? null }]));
 }
