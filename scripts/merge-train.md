@@ -242,8 +242,7 @@ only when the command exited (on 2026-12-14 a retry pass sat at 0% CPU for 37 mi
   `PASS` and nothing the batch left behind is read; no pull request is blamed, dropped or rebuilt for it; `push`
   refuses an `ERROR`. A stalled retry pass keeps its stall in the reason (`failure rerun did not complete: suite stalled ...`).
   There is no way to turn the watchdog off.
-- **Before the reporter's first record** (a slow start, or a copy of the scripts whose reporter is older and writes none) the run gets three times the stall time. With `--test-slot` the clock starts only once the reporter has written its first record, because the slot wrapper
-  may wait for a free slot (it has its own timeout, exit 75). Without a slot it starts with the command. The install,
+- **Before the reporter's first record** (a slow start) the run gets three times the stall time (twelve under `--test-slot`). A copy of the scripts whose reporter is older writes no record, so under it a suite longer than that is stopped: update the three scripts together. The slot wrapper may wait for a free slot (it has its own timeout, exit 75), which is why the allowance is longer; a slot run whose reporter never writes is still stopped, at that limit. Without a slot the clock starts with the command. The install,
   generate and typecheck steps are not watched.
 - **The boundary is unchanged (#5976).** The watchdog signals only the command it started (under the sandbox that is
   bubblewrap, which owns the batch's PID namespace and dies with it) and no other process. The progress file lies in the

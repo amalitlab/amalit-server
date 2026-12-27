@@ -29,7 +29,7 @@ export default class UnhandledErrorReporter {
     this.lastWrite = Date.now();
     try {
       const temporary = `${path}.${process.pid}`;
-      writeFileSync(temporary, JSON.stringify({ version: 1, total: this.total, finished: this.finished, tests: this.tests, open: [...this.open], running: [...this.running] }));
+      writeFileSync(temporary, JSON.stringify({ version: 1, total: this.total, finished: this.finished, tests: this.tests, open: [...this.open], running: [...this.running], updatedAt: this.lastWrite }));
       renameSync(temporary, path);
     } catch { /* progress is for the operator's eyes; a failed write must not fail the run */ }
   }

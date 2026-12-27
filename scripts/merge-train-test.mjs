@@ -456,7 +456,8 @@ export function readProgress(path) {
   if (!p || p.version !== 1 || !Number.isSafeInteger(p.total) || !Number.isSafeInteger(p.finished) || !Number.isSafeInteger(p.tests) || !Array.isArray(p.open)) return undefined;
   if (p.total < 0 || p.finished < 0 || p.tests < 0) return undefined;
   const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 1000) : []);
-  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running) };
+  if (p.finished > p.total) return undefined;
+  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running), updatedAt: Number.isSafeInteger(p.updatedAt) && p.updatedAt > 0 ? p.updatedAt : undefined };
 }
 
 /** A file name from the batch, as printable text for one line: printable ASCII only, and short. */
@@ -505,11 +506,12 @@ export function execSuiteCommandWatched(command, args, { cwd, env, report, unhan
         seen = p;
       }
       const idle = now() - changedAt;
-      // Before the reporter's first record the run may be a slot wait or a slow start, or a copy of the scripts whose reporter
-      // predates this one and writes none: it gets three times the time, so that a healthy suite is never stopped for that.
-      const limit = seen ? stallMs : stallMs * 3;
-      if (!stalled && idle >= limit && (seen || !waitForFirstProgress)) {
-        stalled = { idleSeconds: Math.round(idle / 1000), finished: seen?.finished ?? 0, tests: seen?.tests ?? 0, total: seen?.total ?? 0, open: seen?.open ?? [], running: seen?.running ?? [], started: seen !== undefined };
+      // Before the reporter's first record the run may be a slot wait or a slow start: it gets three times the time (twelve
+      // under a slot wrapper, which may wait for a free slot). A copy of the scripts whose reporter predates this one writes
+      // no record, so under it a suite longer than that limit is stopped: update the scripts together.
+      const limit = seen ? stallMs : stallMs * (waitForFirstProgress ? 12 : 3);
+      if (!stalled && idle >= limit) {
+        stalled = { idleSeconds: Math.round(idle / 1000), limitSeconds: Math.round(limit / 1000), finished: seen?.finished ?? 0, tests: seen?.tests ?? 0, total: seen?.total ?? 0, open: seen?.open ?? [], running: seen?.running ?? [], started: seen !== undefined };
         child.kill('SIGTERM');
         killTimer = setTimeout(() => {
           child.kill('SIGKILL');
@@ -533,7 +535,8 @@ export function execSuiteCommandWatched(command, args, { cwd, env, report, unhan
     };
     child.on('close', finish);
     // A stalled child that has exited is waited for a moment more, not for ever (a descendant may hold its pipes).
-    child.on('exit', () => { if (stalled && !settled) setTimeout(() => finish(child.exitCode, child.signalCode), FORCE_FINISH_MS).unref(); });
+    // The same for a child that ended by itself: its real exit status is returned, not a stall that a leaked descendant's pipes would cause.
+    child.on('exit', (code, signal) => { if (!settled) setTimeout(() => finish(code, signal), FORCE_FINISH_MS).unref(); });
   });
 }
 
@@ -730,7 +733,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // #6482: the pass this is, for the progress lines and for a stall report.
   const pass = files === null ? 'full suite' : 'failure rerun';
   const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath, progressPath, stallMs: (Number.isFinite(stallSeconds) && stallSeconds > 0 ? stallSeconds : DEFAULT_STALL_SECONDS) * 1000, waitForFirstProgress: useTestSlot,
-    onProgress: (p) => log(`merge-train test: ${pass}: ${p.finished} of ${p.total} files finished, ${p.tests} test results, last result ${new Date().toISOString()}`) });
+    onProgress: (p) => log(`merge-train test: ${pass}: ${p.finished} of ${p.total} files finished, ${p.tests} test results, last result ${new Date(p.updatedAt ?? Date.now()).toISOString()}`) });
   if (r.stalled) {
     const st = r.stalled;
     const running = (st.running ?? []).map((n) => shownName(n, batch.worktree));
@@ -738,7 +741,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
     const listed = running.slice(0, 10).join(', ') + (running.length > 10 ? ` (+${running.length - 10} more)` : '');
     const open = running.length ? `running: ${listed}${queued.length ? `; ${queued.length} more not started` : ''}` : `still open: ${queued.slice(0, 10).join(', ') || 'none listed'}${queued.length > 10 ? ` (+${queued.length - 10} more)` : ''}`;
     const where = st.started ? `${st.finished} of ${st.total} files finished, ${st.tests} test results; ${open}` : 'the reporter never wrote a result';
-    return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${pass}): no new result for ${st.idleSeconds}s, so the run was stopped; ${where}. This says nothing about the batch's pull requests` };
+    return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${pass}): no new result for ${st.idleSeconds}s (limit ${st.limitSeconds}s), so the run was stopped; ${where}. This says nothing about the batch's pull requests` };
   }
   if (!Number.isInteger(r.code)) {
     const why = [r.signal && `signal ${r.signal}`, r.error && `error: ${r.error}`].filter(Boolean).join(', ');

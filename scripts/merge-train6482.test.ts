@@ -22,7 +22,7 @@ const passingReport = () => JSON.stringify({ testResults: [{ name: join(dir, 'x.
 const batch = () => ({ repo: 'o/r', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir, historical: false, diagnostic: false, merged: [{ number: 1, head: '1'.repeat(40) }], dropped: [] });
 // The slot wrapper is a host program (it waits for a free slot): the stand-in runs what comes after `run --` and nothing else.
 const unslotted = (c: string, a: string[]): [string, string[]] => (c === 'test-slot' ? [a[a.indexOf('--') + 1]!, a.slice(a.indexOf('--') + 2)] : [c, a]);
-const FAST = { stallSeconds: 0.6, pollMs: 100, killGraceMs: 500 };
+const FAST = { stallSeconds: 1.5, pollMs: 100, killGraceMs: 500 };
 const suite = (isolate: unknown, extra: Record<string, unknown> = {}, files: string[] | null = ['x.test.ts']) => runBuiltSuite(batch(), files, {
   isolate, databaseUrl: CHECKED_DB, tmpdir: dir, reportPath: join(dir, 'vitest.json'), workers: 1,
   // Install, generate and typecheck are stubbed (they carry no report path); only the suite step is real.
@@ -82,12 +82,23 @@ describe('#6482 a stalled run', () => {
   }, 30_000);
 
   it('a slot wrapper that has not started the reporter yet is waiting, not stalled; the run is stalled once the reporter has written', async () => {
-    const slow = standIn(`setTimeout(()=>{w(P,0,0,['a']);setInterval(()=>{},1000);},1200);`);
+    const started = Date.now();
+    const slow = standIn(`setTimeout(()=>{w(P,0,0,['a']);setInterval(()=>{},1000);},3000);`); // later than one stall time, within twelve
     const r = await suite(slow, { stallSeconds: FAST.stallSeconds, useTestSlot: true });
+    expect(Date.now() - started).toBeGreaterThan(3000);
     // with a slot, the wrapper is outside the sandbox: `test-slot run -- ...`; the stand-in ignores its arguments
     expect(r.stalled).toBe(true);
     expect(r.reason).toContain('0 of 3 files finished');
   });
+
+  it('a slot run whose reporter never writes is stopped too, at twelve times the stall time (F1)', async () => {
+    const started = Date.now();
+    const r = await suite(standIn(`setInterval(()=>{},1000);`), { stallSeconds: 0.5, useTestSlot: true });
+    expect(r.stalled).toBe(true);
+    expect(r.reason).toContain('the reporter never wrote a result');
+    expect(r.reason).toContain('(limit 6s)');
+    expect(Date.now() - started).toBeGreaterThan(5500);
+  }, 40_000);
 
   it('without a progress file the clock starts at the start of the run (no slot): a suite that never reports is stalled too', async () => {
     const r = await suite(standIn(`setInterval(()=>{},1000);`), { stallSeconds: FAST.stallSeconds });
@@ -112,12 +123,27 @@ describe('#6482 a stalled run', () => {
 
   it('a descendant that holds the pipes open does not keep a stalled run from returning (F1)', async () => {
     const started = Date.now();
-    const r = await suite((_c: string, _a: string[]) => ['/bin/sh', ['-c', 'echo $$ > "$AMALIT_TRAIN_PROGRESS_FILE.pid"; node -e "setInterval(()=>{},1000)" & printf \'{"version":1,"total":2,"finished":0,"tests":0,"open":[],"running":[]}\' > "$AMALIT_TRAIN_PROGRESS_FILE"; wait']], { stallSeconds: FAST.stallSeconds });
-    expect(r.stalled).toBe(true);
-    expect(Date.now() - started).toBeLessThan(15_000);
-    // the grandchild is not ours to signal (the sandbox's namespace ends it); clean up our stand-in
-    try { process.kill(-Number(readFileSync(`${progressFile()}.pid`, 'utf8')), 'SIGKILL'); } catch { /* gone */ }
-  }, 30_000);
+    const pidFile = join(dir, 'grandchild.pid');
+    const script = `node -e "setInterval(()=>{},1000)" & echo $! > ${pidFile}; printf '{"version":1,"total":2,"finished":0,"tests":0,"open":[],"running":[]}' > "$AMALIT_TRAIN_PROGRESS_FILE"; wait`;
+    try {
+      const r = await suite((_c: string, _a: string[]) => ['/bin/sh', ['-c', script]], { stallSeconds: FAST.stallSeconds });
+      expect(r.stalled).toBe(true);
+      expect(Date.now() - started).toBeLessThan(20_000);
+    } finally {
+      // the grandchild is not ours to signal in the product (the sandbox's namespace ends it); the stand-in is cleaned up here
+      try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* gone */ }
+    }
+  }, 40_000);
+
+  it('a child that ended by itself returns its real exit status even when a leaked descendant holds its pipes', async () => {
+    const pidFile = join(dir, 'leak.pid');
+    const script = `node -e "setInterval(()=>{},1000)" & echo $! > ${pidFile}; printf '{"version":1,"total":1,"finished":1,"tests":2,"open":[],"running":[]}' > "$AMALIT_TRAIN_PROGRESS_FILE"; exit 3`;
+    try {
+      const r = await suite((_c: string, _a: string[]) => ['/bin/sh', ['-c', script]], { stallSeconds: 30 });
+      expect(r.stalled).toBeUndefined();
+      expect(r.reason).toBe('missing or malformed Vitest report'); // exit 3, no report: read as the run it was, not as a stall
+    } finally { try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* gone */ } }
+  }, 40_000);
 
   it('names the files that are running before the ones that were never started (F2)', async () => {
     const queued = Array.from({ length: 12 }, (_, i) => `${dir}/q${i}.test.ts`);
@@ -128,10 +154,10 @@ describe('#6482 a stalled run', () => {
 
   it('before the reporter has written anything the run gets three times the time (a copy without the new reporter is not killed at the limit)', async () => {
     const started = Date.now();
-    const r = await suite(standIn(`setTimeout(()=>{fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');},1100);`), { stallSeconds: FAST.stallSeconds });
+    const r = await suite(standIn(`setTimeout(()=>{fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');},2600);`), { stallSeconds: FAST.stallSeconds });
     expect(r.stalled).toBeUndefined();
     expect(r.status).toBe('PASS');
-    expect(Date.now() - started).toBeGreaterThan(1000);
+    expect(Date.now() - started).toBeGreaterThan(2500);
   });
 
   it('a stallSeconds of zero, a negative or a bad value does not turn the watchdog off', async () => {
@@ -175,22 +201,48 @@ describe('#6482 a stalled suite in the train', () => {
 });
 
 describe('#6482 a stall during bisection (F3)', () => {
-  it('is an ERROR with no culprit and no drop', async () => {
+  it('is an ERROR with the stall as its reason, no culprit and no drop, and the batch intact', async () => {
     const merged = [1, 2, 3, 4].map((n) => ({ number: n, head: String(n).repeat(40) }));
     const b = { ...batch(), merged };
-    let call = 0;
+    const calls: Array<string[] | null> = [];
     const runSuite = async (_b: unknown, files: string[] | null) => {
-      call++;
-      if (call === 1) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }] };
-      if (call === 2) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }], executed: [{ file: 'src/a.test.ts', tests: ['a'] }] }; // the rerun: persistent
-      if (call === 3) return { status: 'FAIL', failures: [] , reason: 'x' }; // unused
-      return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${files ? 'failure rerun' : 'full suite'}): no new result for 900s` };
+      calls.push(files);
+      if (calls.length === 1) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }] }; // the full suite fails
+      if (calls.length === 2) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }], executed: [{ file: 'src/a.test.ts', tests: ['a'] }] }; // the rerun: it persists
+      if (calls.length === 3) return { status: 'PASS', failures: [] }; // the base is green, so the PRs are searched
+      return { status: 'ERROR', failures: [], stalled: true, reason: 'suite stalled (full suite): no new result for 900s (limit 900s)' }; // the first half of the bisection stalls
     };
     const result = await testTrain(b, { runSuite: runSuite as never, rebuild: async () => b });
+    expect(calls).toEqual([null, ['src/a.test.ts'], null, null]);
     expect(result.suite).toBe('ERROR');
+    expect(result.reason).toBe('suite stalled (full suite): no new result for 900s (limit 900s)');
     expect(result.culprit).toBeNull();
     expect(result.dropped).toEqual([]);
-    expect(result.reason).toMatch(/stalled|did not|unreadable/);
+    expect(result.prs.map((p: { number: number }) => p.number)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('#6482 the progress record the batch writes is read strictly', () => {
+  const read = (record: unknown) => { writeFileSync(progressFile(), typeof record === 'string' ? record : JSON.stringify(record)); return readProgress(progressFile()); };
+  const good = { version: 1, total: 3, finished: 1, tests: 4, open: ['a'], running: ['b'], updatedAt: 1_700_000_000_000 };
+  it('takes the exact shape, and nothing else', () => {
+    expect(read(good)).toEqual({ total: 3, finished: 1, tests: 4, open: ['a'], running: ['b'], updatedAt: 1_700_000_000_000 });
+    expect(read({ ...good, running: undefined, updatedAt: undefined })).toEqual({ total: 3, finished: 1, tests: 4, open: ['a'], running: [], updatedAt: undefined });
+    expect(read({ ...good, open: undefined })).toBeUndefined(); // the record of an older reporter shape names its open files
+    for (const bad of [{ ...good, total: -1 }, { ...good, finished: -1 }, { ...good, tests: -1 }, { ...good, finished: 4 }, { ...good, tests: 1.5 }, { ...good, version: 2 }, 'not json', '[]', 'null']) expect(read(bad as never), JSON.stringify(bad)).toBeUndefined();
+    expect(readProgress(join(dir, 'missing.json'))).toBeUndefined();
+  });
+  it('an unspawnable command is an error result, not a stall or a throw', async () => {
+    const r = await execSuiteCommandWatched('/nonexistent/merge-train-6482', [], { cwd: dir, env: process.env, progressPath: progressFile(), stallMs: 60_000 });
+    expect(r.code).not.toBe(0);
+    expect(r.stalled).toBeUndefined();
+    expect(String(r.error)).toMatch(/ENOENT/);
+  });
+  it('shows the time of the last result the reporter wrote, not the time it was read', async () => {
+    const lines: string[] = [];
+    const old = Date.UTC(2026, 11, 14, 16, 40, 0);
+    await suite(standIn(`fs.writeFileSync(P,JSON.stringify({version:1,total:3,finished:1,tests:2,open:[],running:[],updatedAt:${old}}));setTimeout(()=>{fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');},500);`), { stallSeconds: 30, log: (l: string) => lines.push(l) });
+    expect(lines[0]).toContain('last result 2026-12-14T16:40:00.000Z');
   });
 });
 
@@ -201,10 +253,10 @@ describe('#6482 the reporter and the progress record', () => {
     try {
       const rep = new Reporter();
       rep.onTestRunStart([{ moduleId: '/w/a.test.ts' }, { moduleId: '/w/b.test.ts' }]);
-      expect(readProgress(path)).toEqual({ total: 2, finished: 0, tests: 0, open: ['/w/a.test.ts', '/w/b.test.ts'], running: [] });
+      expect(readProgress(path)).toMatchObject({ total: 2, finished: 0, tests: 0, open: ['/w/a.test.ts', '/w/b.test.ts'], running: [] });
       rep.onTestCaseResult();
       rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' });
-      expect(readProgress(path)).toEqual({ total: 2, finished: 1, tests: 1, open: ['/w/b.test.ts'], running: [] });
+      expect(readProgress(path)).toMatchObject({ total: 2, finished: 1, tests: 1, open: ['/w/b.test.ts'], running: [] });
       rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' }); // a file counts once
       expect(readProgress(path)!.finished).toBe(1);
       expect(existsSync(`${path}.${process.pid}`)).toBe(false);
@@ -231,11 +283,11 @@ describe('#6482 the reporter and the progress record', () => {
   it('end to end: a real Vitest with a hung file is reported stalled after the first file finished, with the hung file open', async () => {
     mkdirSync(join(dir, 'src'));
     symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'));
-    writeFileSync(join(dir, 'vitest.config.mjs'), "export default { test: { include: ['src/**/*.test.ts'], testTimeout: 3_600_000 } };\n");
+    writeFileSync(join(dir, 'vitest.config.mjs'), "export default { test: { include: ['src/**/*.test.ts'], testTimeout: 3_600_000, pool: 'threads' } };\n");
     writeFileSync(join(dir, 'src/a.test.ts'), "import { it } from 'vitest';\nit('a', () => {});\n");
     writeFileSync(join(dir, 'src/hung.test.ts'), "import { it } from 'vitest';\nit('hung', async () => { await new Promise(() => setInterval(() => {}, 1000)); });\n");
     const vitest = (_c: string, args: string[]) => [process.execPath, [join(process.cwd(), 'node_modules/vitest/vitest.mjs'), ...args.slice(1)]];
-    const r = await suite(vitest, { stallSeconds: 15 }, null);
+    const r = await suite(vitest, { stallSeconds: 20 }, null);
     expect(r.status).toBe('ERROR');
     expect(r.stalled).toBe(true);
     expect(r.reason).toContain('suite stalled (full suite)');
