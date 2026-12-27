@@ -32,8 +32,8 @@ const allTools = (): RunToolDef[] => {
   return [...byName.values()];
 };
 
-/** A sentence that joins appending and a chat message, in either order. */
-const APPEND_CHAT = /(\bappend\w*\b[^.]*\bchat[- ]messages?\b|\bchat[- ]messages?\b[^.]*\bappend\w*\b)/i;
+/** A clause (up to a full stop or a semicolon) that joins appending and a chat message, in either order. */
+const APPEND_CHAT = /(\bappend\w*\b[^.;]*\bchat[- ]messages?\b|\bchat[- ]messages?\b[^.;]*\bappend\w*\b)/i;
 /** Telling the model a Channel is reached with a node type. */
 const CHANNEL_WITH_TYPE = /\bChannel\b[^.]*\bpass nodeType\b|\bpass nodeType\b[^.]*\bChannel\b/i;
 
