@@ -138,6 +138,24 @@ describe('#8772: one read', () => {
       .toEqual({ orgMember: 1, appMember: 1 });
   });
 
+  it('viewerManageSources asked alone names them, with that pair: the batch holds the Apps of either field', async () => {
+    const ask = async (fields: string) => {
+      const { reads, client } = membershipCounter();
+      const result = await server.executeOperation(
+        { query: `{ apps(limit: 100) { items { id ${fields} } } }` },
+        { contextValue: { db: client, userId: users.orgAdmin, roles: ['READER'] } as never as Context },
+      );
+      const body = (result.body as { singleResult: { errors?: unknown; data?: any } }).singleResult;
+      expect(body.errors).toBeUndefined();
+      return { reads, items: body.data.apps.items as Array<{ viewerManageSources?: unknown }> };
+    };
+    const bare = await ask('');
+    const alone = await ask('viewerManageSources { source }');
+    expect(alone.items.map((a) => a.viewerManageSources)).toEqual([[{ source: 'ORG_ROLE' }]]);
+    expect({ orgMember: alone.reads.orgMember - bare.reads.orgMember, appMember: alone.reads.appMember - bare.reads.appMember })
+      .toEqual({ orgMember: 1, appMember: 1 });
+  });
+
   it('viewerManages alone still asks nothing for an App the identity already settles', async () => {
     const { reads, client } = membershipCounter();
     const rows = (await loadApps()).filter((a) => a.id === apps.person);
