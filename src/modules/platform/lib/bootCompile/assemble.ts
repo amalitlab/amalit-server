@@ -63,7 +63,8 @@ export type BootCompileRefusalCode =
   /**
    * amalit-server#9015 (QAIS = A; the refusal is Proposed in hrn:node:hadronmemory.com:specs:cor:dmo:150:03, for
    * Holger to confirm): an included literal node (`isIncludeLiteralNode`: record, chat-message, run-written) whose
-   * selected text holds `{{`, or starts or ends with `{` (it could join a neighbour's brace). Placed as stored, its tag would resolve when the compiled prompt is read and its variable
+   * selected text holds `{{`, or starts or ends with `{` (it could join a neighbour's brace), or one placed in a compile
+   * whose text changes the Mustache delimiters (`{{=`), at the first literal include. Placed as stored, its tag would resolve when the compiled prompt is read and its variable
    * would be filled at bind, so the text would act after all. Judged on the live node, whatever revision is pinned.
    */
   | 'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'
@@ -351,6 +352,8 @@ export async function assembleBootPrompt(
    * (a character boundary), so the sum of chunk byte lengths IS the final UTF-8 length, and
    * the compile stops at the first chunk that crosses the bound instead of building past it.
    */
+  /** #9015: where the first literal body was placed, for the delimiter check after assembly. */
+  let firstLiteral: { line: number; column: number } | null = null;
   let emitted = 0;
   const emit = (chunk: string): string => {
     emitted += Buffer.byteLength(chunk, 'utf8');
@@ -410,6 +413,7 @@ export async function assembleBootPrompt(
       if (isIncludeLiteralNode(found.node) && (selected.text.includes('{{') || selected.text.startsWith('{') || selected.text.endsWith('{'))) {
         throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', position);
       }
+      if (isIncludeLiteralNode(found.node)) firstLiteral ??= position;
       const order = occurrences.length;
       occurrences.push({
         order, depth: level, parent, kind: found.replacesNodeId ? 'replacement' : 'include',
@@ -445,6 +449,10 @@ export async function assembleBootPrompt(
     hash: sha256Hex(rootText), selection: { ...LATEST },
   });
   const text = await expand(rootText, root.memoryId, 0, 0, new Set([root.id]));
+  // #9015 (Lorenzo, LOCAL F1): the bind renders the compiled text, and a delimiter change ('{{=') anywhere in it
+  // lets text with no '{{' act under the new delimiters. A compile that placed a literal body therefore holds no
+  // delimiter change at all, wherever it comes from (the root, a part, before or after the literal include).
+  if (firstLiteral && text.includes('{{=')) throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', firstLiteral);
 
   const grants = await Promise.all([...grantPlans.keys()].sort().map((id) => grantPlans.get(id)!));
   return { text, contentHash: sha256Hex(text), occurrences, grants };
