@@ -46,6 +46,8 @@ import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './sig
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
+import { withBrandHeader } from './hadron-header.template.js';
+import { brandName } from '../../../shared/lib/brandName.js';
 import { CODE_PAGE_TEMPLATE, CODE_PAGE_WORDS_ADDRESS, CODE_PAGE_WORDS_CODE } from './code-page.template.js';
 import {
   EMAIL_ENTRY_TEMPLATE,
@@ -666,8 +668,10 @@ const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
 export function renderTemplate(template: string, params: Record<string, string>): string {
   // One pass over the template (#1716): a value that holds `{{other}}` is never substituted again, whatever the key
   // order, so no value can pull another value into its own place. A placeholder with no value stays as written.
-  return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
-    Object.prototype.hasOwnProperty.call(params, key) ? escapeHtml(params[key] ?? '') : whole);
+  // amalit-server#8950: the brand header and name come from the deployment's setting (`brandName.ts`), escaped like every value.
+  const values: Record<string, string> = { brandName: brandName(), ...params };
+  return withBrandHeader(template).replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? escapeHtml(values[key] ?? '') : whole);
 }
 
 /** Render the consent HTML (spec 025 Phase 2C). */
@@ -695,13 +699,13 @@ export function renderConsent(params: ConsentParams): string {
     grantProof: params.grantProof,
     grantHeading: accountGrant
       ? 'This token has the same account access you do.'
-      : 'This token is limited to Amalit\'s MCP interface.',
+      : `This token is limited to ${brandName()}'s MCP interface.`,
     grantBody: accountGrant
-      ? 'It can read and change everything in your Amalit account through every interface, and it can create further API keys of its own.'
-      : 'Amalit will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
+      ? `It can read and change everything in your ${brandName()} account through every interface, and it can create further API keys of its own.`
+      : `${brandName()} will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.`,
     grantSub: accountGrant
       ? 'Approve only applications you trust with your whole account. Revoking this token also revokes keys created with it and their descendants. Historical keys with no recorded parent are not included.'
-      : 'Approve only if you want this application to use Amalit\'s MCP tools on your behalf.',
+      : `Approve only if you want this application to use ${brandName()}'s MCP tools on your behalf.`,
   });
 }
 

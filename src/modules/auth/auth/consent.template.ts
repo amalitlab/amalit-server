@@ -25,7 +25,7 @@
  *     variant replaces that line).
  */
 
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER_STYLE } from './hadron-header.template.js';
 export const CONSENT_TEMPLATE = `<!doctype html>
 <html lang="en">
 <head>
@@ -155,10 +155,10 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>Authorize {{clientName}}</h1>
     <p id="signed-in-as">Signed in as <strong>{{account}}</strong> <span class="switch-line">Not you? <button type="submit" form="switch-account" class="switch">Switch account</button></span></p>
-    <p>The application <strong>{{clientName}}</strong> is requesting access to your Amalit account.</p>
+    <p>The application <strong>{{clientName}}</strong> is requesting access to your {{brandName}} account.</p>
     <p>Returns to: <code>{{redirectAnchor}}</code></p>
     <ul>
       <li>Scope: <code>{{scope}}</code></li>

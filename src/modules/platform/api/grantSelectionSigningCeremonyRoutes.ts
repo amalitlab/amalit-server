@@ -25,6 +25,7 @@ import { GRANT_SELECTION_SIGNING_CEREMONY_PATH } from '../../auth/lib/signing/ce
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
 import { ceremonyShell } from '../../auth/api/ceremonyShell.js';
+import { brandNameJs } from '../../../shared/lib/brandName.js';
 import { GRANT_SIGN_TTL_SECONDS } from '../lib/signing/grantCeremony.js';
 import {
   completeGrantSelectionSigning, currentGrantSelectionSigningChallenge, declineGrantSelectionSigning,
@@ -116,7 +117,7 @@ function render(out){
   row(dl,'Ends',it.expiresAt?stamp(new Date(it.expiresAt)):'No end date');
   row(dl,'Uses',it.maxUses===null?'No limit':String(it.maxUses));
   sec.appendChild(dl);
-  sec.appendChild(el('p','The requester\\'s reason, in their own words (Amalit did not write or check it):'));
+  sec.appendChild(el('p','The requester\\'s reason, in their own words (${brandNameJs()} did not write or check it):'));
   sec.appendChild(el('blockquote',it.requesterReason));
   sec.appendChild(el('p',it.reasonAuthor.agent?'Written by the author of the agent '+(it.reasonAuthor.agent.name||'(deleted)')+', which asked for this grant when it was installed in this App.':it.reasonAuthor.run?'Written by an automated run of this App, which asked for this grant.':'Written by '+(it.reasonAuthor.name||'a deleted user')+(it.reasonAuthor.via?' via '+it.reasonAuthor.via:'')+', who asked for this grant.'));
   view.appendChild(sec);label[it.grantId]='Grant '+(k+1);

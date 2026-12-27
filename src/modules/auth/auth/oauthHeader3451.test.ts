@@ -3,7 +3,7 @@ import { parseHTML } from 'linkedom';
 import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { renderConsent } from './oauth.js';
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER, HADRON_HEADER_STYLE, withBrandHeader } from './hadron-header.template.js';
 import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
 import { EMAIL_ENTRY_TEMPLATE, EMAIL_SENT_TEMPLATE, REVIEW_CODE_TEMPLATE } from './email-entry.template.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
@@ -15,7 +15,9 @@ const pages = { signIn: SIGNIN_PROMPT_TEMPLATE, email: EMAIL_ENTRY_TEMPLATE,
   error: LOGIN_ERROR_TEMPLATE, code: CODE_PAGE_TEMPLATE };
 // The header is static: substitution of the existing page placeholders must
 // neither supply nor remove any of its markup.
-const render = (template: string) => template.replace(/{{\w+}}/g, 'Test Client');
+// amalit-server#8950: the header is spliced in by `withBrandHeader` (the default brand's header is exactly HADRON_HEADER)
+// and the brand name is the `{{brandName}}` placeholder; the other page placeholders are still the client's name.
+const render = (template: string) => withBrandHeader(template).replace(/{{brandName}}/g, 'Amalit').replace(/{{\w+}}/g, 'Test Client');
 describe('#3451 shared OAuth branding', () => {
   for (const [name, template] of Object.entries(pages)) {
     it(`${name} renders the same embedded header before its existing heading`, () => {
