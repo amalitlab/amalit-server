@@ -1692,7 +1692,13 @@ async function readChannelRoot(
       const reach = workerId !== null
         ? Prisma.sql`((n.data->'authorWorkerId') IS DISTINCT FROM to_jsonb(${workerId}::text) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`, own!)})`
         : Prisma.sql`(jsonb_typeof(n.data->'mentions') = 'array' AND (n.data->'mentions') ?| ${tokens}::text[])`;
-      const inRange = Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
+      // #8968: the channel's rows are found through the #992 index, as the plain read does (#7158): the chat key and the
+      // index's predicate come from `keyedMessageConditions`, the plain read's own text. `chatIndexKey` refuses a root whose
+      // key could name other rows; then today's prefix predicate is kept, with the same rows.
+      const chatKey = chatIndexKey(root.loc);
+      const inRange = chatKey !== null
+        ? Prisma.sql`${keyedMessageConditions(root, chatKey, { sinceSeq, beforeSeq })} AND ${reach}`
+        : Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
         AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
         ${sinceSeq != null || beforeSeq != null
           ? Prisma.sql`${sinceSeq != null ? Prisma.sql`AND n.seq > ${sinceSeq}` : Prisma.empty} ${beforeSeq != null ? Prisma.sql`AND n.seq < ${beforeSeq}` : Prisma.empty}`
@@ -1863,7 +1869,16 @@ export function chatIndexKey(rootLoc: string): string | null {
  * literals stay in the statement's text, where the planner can match them to the index's expression and predicate.
  */
 export function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
-  return Prisma.sql`WHERE memory_id = ${root.memoryId}
+  return Prisma.sql`WHERE ${keyedMessageConditions(root, key, range)}`;
+}
+
+/**
+ * #8968 — the conditions of {@link keyedMessageWhere} without the `WHERE`, so a statement that adds its own (the SQL mention
+ * count and its id page, which read `FROM nodes n`) carries the SAME key and index predicate from this one place. The
+ * columns are unqualified: they resolve against the one `nodes` in the statement.
+ */
+export function keyedMessageConditions(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
+  return Prisma.sql`memory_id = ${root.memoryId}
     AND split_part(loc, ':messages:', 1) = ${key} AND loc LIKE '%:messages:%'
     AND node_type = 'chat-message' AND seq IS NOT NULL AND deleted_at IS NULL
     AND starts_with(loc, ${`${root.loc}:messages:`})
