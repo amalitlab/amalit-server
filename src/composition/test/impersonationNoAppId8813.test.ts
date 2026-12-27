@@ -13,7 +13,8 @@
  *    The endpoint then runs the session-binding step (`X-Amalit-Session`, a way to name an App's session): a case
  *    through `resolveAuthContextWithStatus` pins that it adds no `appId` either.
  *  - MCP: initialising `/mcp` with an impersonation token is refused (401), and so is a sessionless request (the
- *    second refusal site, `MCP_SERVING_MODE=sessionless`).
+ *    second refusal site, `MCP_SERVING_MODE=sessionless`), and so is an impersonation token presented on a connection
+ *    the target opened with their own credential (the third site, on an open session).
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -33,6 +34,7 @@ let server: Server;
 let base: string;
 let token: string;
 let appId: string;
+let targetToken: string;
 
 const fakeReq = (headers: Record<string, string>, extra: Record<string, unknown> = {}) =>
   ({ headers, ip: '127.0.0.1', ...extra }) as unknown as Request;
@@ -63,6 +65,7 @@ beforeEach(async () => {
     { organizationId: org.id, userId: target.id, role: 'CONTRIBUTOR' },
   ] });
   appId = (await db.app.create({ data: { id: generateId(), name: 'imp-noapp-app', organizationId: org.id, urn: `${org.id}::imp-noapp-app` } })).id;
+  targetToken = await signJwt({ sub: target.id, roles: ['READER'] });
   const adminToken = await signJwt({ sub: admin.id, roles: ['ADMIN'] });
   const started = await gql(`mutation { startImpersonation(orgRef:"${org.id}", userRef:"${target.id}") { token } }`, adminToken);
   expect(started.json.errors).toBeUndefined();
@@ -124,5 +127,20 @@ describe('#8813 MCP: initialising with an impersonation token is refused', () =>
     } finally {
       if (before === undefined) delete process.env.MCP_SERVING_MODE; else process.env.MCP_SERVING_MODE = before;
     }
+  });
+
+  it('an impersonation token on a connection the target opened is refused and runs nothing', async () => {
+    const mcp = (bearer: string, body: unknown, sid?: string) => fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${bearer}`, ...(sid ? { 'mcp-session-id': sid } : {}) },
+      body: JSON.stringify(body),
+    });
+    const opened = await mcp(targetToken, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'imp-noapp-target', version: '1' } } });
+    expect(opened.status).toBe(200);
+    const sid = opened.headers.get('mcp-session-id');
+    expect(sid).toBeTruthy();
+    const continued = await mcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, sid!);
+    expect(continued.status).toBeGreaterThanOrEqual(400);
+    expect(await continued.text()).not.toMatch(/"tools"/);
   });
 });
