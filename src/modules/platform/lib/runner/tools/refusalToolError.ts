@@ -4,6 +4,7 @@
  * `auth/lib/ownerLimits/errors.ts`.
  */
 import { NodeContentTooLargeError } from '../../../../core/lib/nodeContentLimit.js';
+import { isRunIncludeTagRefusal } from '../../../../core/lib/includes/runWriteTags.js';
 import { OwnerLimitReachedError } from '../../../../auth/lib/ownerLimits/errors.js';
 
 /**
@@ -12,6 +13,8 @@ import { OwnerLimitReachedError } from '../../../../auth/lib/ownerLimits/errors.
  * result instead of throwing; #5019's node-size refusal is handed over the same way. The fields are the refusal's own, already in the form for the run's caller.
  */
 export function createRefusalToolError(err: unknown): { error: Record<string, unknown> } | null {
+  // #9012: a run's tag into an existing page is the model's to rewrite, not the end of the run.
+  if (isRunIncludeTagRefusal(err)) return { error: { ...err.extensions, message: err.message } };
   if (!(err instanceof OwnerLimitReachedError || err instanceof NodeContentTooLargeError)) return null;
   return { error: { ...err.extensions, message: err.message } };
 }

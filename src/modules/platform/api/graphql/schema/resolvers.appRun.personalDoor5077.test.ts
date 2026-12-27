@@ -86,7 +86,9 @@ async function importTask(p: Person, ctx: Context) {
   let memoryRef = p.memory.id;
   const uid = (ctx as { userId?: string }).userId;
   if (uid && uid !== p.user.id) {
-    const own = await db.memory.create({ data: { name: `clips ${uid}`, urn: `imp${generateId().slice(0, 8)}:clips`, class: 'knowledge', ownerUserId: uid } });
+    // Made once per caller: a second import by the same caller (a baseline for a missing entry) reuses it.
+    const own = await db.memory.findFirst({ where: { name: `clips ${uid}`, ownerUserId: uid } })
+      ?? await db.memory.create({ data: { name: `clips ${uid}`, urn: `imp${generateId().slice(0, 8)}:clips`, class: 'knowledge', ownerUserId: uid } });
     memoryRef = own.id;
   }
   return M.importNode({}, { input: {
@@ -153,7 +155,14 @@ describe('#5077 acceptance 2: nobody else launches on a person\'s App (FORBIDDEN
         const err = await door(a, ctx).then(() => null, (e: unknown) => e);
         const via = `${label} via ${door === trigger ? 'triggerAppRun' : door === runTask ? 'runTask' : 'importNode'}`;
         if (door === trigger || !cannotReadEntry.has(label)) expect(code(err), via).toBe('FORBIDDEN');
-        else expect((err as Error).message, via).toBe(MISSING);
+        else {
+          expect((err as Error).message, via).toBe(MISSING);
+          // The same answer by code as well as by message: what this caller gets for an entry that does not exist at all.
+          const none = await (door === runTask ? runTask({ ...a, entryUrn: 'hrn:node:nobody5077:nomemory:entry' }, ctx) : importTask({ ...a, entryId: generateId() }, ctx))
+            .then(() => null, (e: unknown) => e);
+          expect(code(err), via).toBe(code(none));
+          expect((err as Error).message, via).toBe((none as Error).message);
+        }
       }
       expect(await db.appRun.count()).toBe(0);
     });
@@ -214,6 +223,28 @@ describe('#5077 acceptance 3: another person\'s memory at the door', () => {
     const b = await person('pe5077');
     for (const door of [() => trigger(a, as(a.user.id), { entryNodeUrn: b.entryUrn }), () => runTask({ ...a, entryUrn: b.entryUrn }, as(a.user.id)), () => importTask({ ...a, entryId: b.entryId }, as(a.user.id))]) {
       expect(((await door().catch((e: unknown) => e)) as Error).message).toBe(MISSING);
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  // Switch off, the door refuses the owner with BAD_USER_INPUT ("Manual runs are not supported ..."): a refusal that gives no run, so
+  // the preflight counts only the owner's own read, as for FORBIDDEN. Switch on, the owner has a run and the run's read counts.
+  for (const switchOn of [false, true]) it(`the owner of a person's App, switch ${switchOn ? 'on' : 'off'}: an entry they cannot read and one that does not exist get one answer, code and message, at all three doors`, async () => {
+    if (!switchOn) delete process.env[ON];
+    const a = await person('pd5077');
+    const b = await person('pe5077');
+    const doors: Array<[string, (entryUrn: string, entryId: string) => Promise<unknown>]> = [
+      ['triggerAppRun', (entryNodeUrn) => trigger(a, as(a.user.id), { entryNodeUrn })],
+      ['runTask', (entryUrn) => runTask({ ...a, entryUrn }, as(a.user.id))],
+      ['importNode', (_u, entryId) => importTask({ ...a, entryId }, as(a.user.id))],
+    ];
+    for (const [door, launch] of doors) {
+      const unreadable = await launch(b.entryUrn, b.entryId).then(() => null, (e: unknown) => e) as Error;
+      const none = await launch('hrn:node:nobody5077:nomemory:entry', generateId()).then(() => null, (e: unknown) => e) as Error;
+      expect(unreadable, door).not.toBeNull();
+      expect(none, door).not.toBeNull();
+      expect(unreadable.message, door).toBe(none.message);
+      expect(code(unreadable), door).toBe(code(none));
     }
     expect(await db.appRun.count()).toBe(0);
   });

@@ -180,6 +180,7 @@ import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
+import { assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
 import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
@@ -431,6 +432,13 @@ async function writeNodeCoreRaw(
       afterCommit: (effect: () => void) => void;
     };
     targetNodeId?: string;
+    /**
+     * #9012 (QAJA = refuse): set by the RUN write paths only (`core` knows no runs). A write into an existing node is then
+     * judged on the locked row by `assertRunIncludePolicy`: no live include tag a run adds to a page that is not literal,
+     * no making a page literal, no turning a literal node non-literal while its text holds a live tag. Absent for every
+     * other writer. Read on an update; a create makes a new node, which a run stamps literal.
+     */
+    includeTagPolicy?: IncludeTagPolicy;
     guardRevSeq?: number;
     /**
      * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
@@ -1625,6 +1633,20 @@ async function writeNodeCoreRaw(
               mintHuman: true, authoredChange: authoredContentChanged(changes),
             }, opts.authoring);
             await recordTaskUsed(tx, current.id);
+
+            // #9012 — a run's write into an existing node, judged on the locked row and before anything is written.
+            if (opts?.includeTagPolicy) {
+              assertRunIncludePolicy(
+                opts.includeTagPolicy,
+                { nodeType: current.nodeType, data: current.data, content: currentForDiff.content },
+                {
+                  nodeType: input.nodeType === undefined ? current.nodeType : input.nodeType,
+                  data: input.data === undefined ? current.data : input.data,
+                  content: input.content === undefined ? currentForDiff.content : input.content,
+                },
+                input.content !== undefined,
+              );
+            }
 
             // #5019 — an edit that leaves the node over the ceiling is refused, whichever field it changes; inline edges
             // are not node content. #5223: after the role and authoring gates — a size refusal counts stored fields, so a

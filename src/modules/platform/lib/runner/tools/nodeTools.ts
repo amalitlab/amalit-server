@@ -207,7 +207,9 @@ export const amalitUpdateNode: RunToolDef = {
   name: 'amalit_update_node',
   description:
     'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
-    'change; `data` merges shallowly into the existing data (your keys win, others stay).',
+    'change; `data` merges shallowly into the existing data (your keys win, others stay). ' +
+    'You cannot write an include tag ({{> …}}) into a page you did not create, and you cannot change a page\'s literal-ness; ' +
+    'such a write returns updated: false with the reason, and you can write the text again without the tag.',
   inputSchema: {
     type: 'object',
     properties: WRITE_ARG_PROPERTIES,
@@ -234,6 +236,9 @@ export const amalitUpdateNode: RunToolDef = {
       // #8314: a node a run wrote stays literal through a later patch: the run's stamp is never patched away.
       if (typeof existing[RUN_WRITTEN_DATA_KEY] === 'string' && existing[RUN_WRITTEN_DATA_KEY] !== '') {
         (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY] = existing[RUN_WRITTEN_DATA_KEY];
+      } else {
+        // #9012: the model cannot stamp a page it did not write: whether a node is literal is the STORED node's, never the call's.
+        delete (fields.data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY];
       }
     }
     try {
@@ -246,7 +251,9 @@ export const amalitUpdateNode: RunToolDef = {
         } as never,
         ctx.principal,
         'update',
-        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id },
+        { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
+          // #9012 (QAJA = refuse): a run's content is a replace; a live include tag is refused unless the node is literal.
+          includeTagPolicy: 'none' },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {
