@@ -27,6 +27,7 @@ import {
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
+import { impersonationReadOnlyError } from '../../../../../shared/lib/refusals.js';
 import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere, userOwnedAppOwnerMemberWhere, orgAppOwnerMemberWhere } from './resolvers.helpers.app.js';
 
 /**
@@ -109,12 +110,10 @@ export function userApiKeyInventoryScope(ctx: Context, includeHidden: boolean | 
   // #876 class sweep: the target's personal API-credential inventory
   // (previews, labels, last-used stamps, active AND revoked) is
   // identity-scoped — never part of a shared-org support view.
-  // #8814 (QAFY = B): answered IMPERSONATION_READ_ONLY, the one code for "an impersonated session was refused", so a client
+  // #8814: answered IMPERSONATION_READ_ONLY, the one code for "an impersonated session was refused", so a client
   // need not guess from its own state. Thrown before any key row or count is read, and it names neither.
   if (ctx.impersonation) {
-    throw new GraphQLError('This is a read-only impersonation session; the target\'s API keys are not part of a support view.', {
-      extensions: { code: 'IMPERSONATION_READ_ONLY', http: { status: 403 } },
-    });
+    throw impersonationReadOnlyError('This is a read-only impersonation session; the target\'s API keys are not part of a support view.');
   }
   return {
     where: { userId: ctx.userId, ...(includeHidden ? {} : { hiddenAt: null }) } satisfies Prisma.UserApiKeyWhereInput,

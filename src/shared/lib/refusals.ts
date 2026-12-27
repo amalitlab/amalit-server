@@ -15,6 +15,15 @@ export function unauthenticatedError(): GraphQLError {
 }
 
 /**
+ * #8903: the one refusal for "an impersonated session may not do this" (code IMPERSONATION_READ_ONLY, HTTP 403 extension). The
+ * mutation plugin and the API-key inventory read build it here, so the code and the status cannot drift between them; each
+ * keeps its own message, and `extra` carries what only one of them says (the plugin's `blockedFields`).
+ */
+export function impersonationReadOnlyError(message: string, extra: Record<string, unknown> = {}): GraphQLError {
+  return new GraphQLError(message, { extensions: { code: 'IMPERSONATION_READ_ONLY', ...extra, http: { status: 403 } } });
+}
+
+/**
  * A typed not-found refusal named for its entity (#4537; hrn:node:hadronmemory.com:specs:cor:api:140:01 fixes the
  * entity-named code, e.g. SESSION_NOT_FOUND). The code is the caller's, so no surface is hard-wired to a bare NOT_FOUND;
  * clients map any `*_NOT_FOUND` to not-found. Use one call, with one message, for every reason a reference does not
