@@ -25,16 +25,21 @@
  *   worker's own working memory) took the per-worker lock and no address key, and joined like the comment door (E004's
  *   probe). Since #9023 it takes its ancestors' address keys after the per-worker lock, so it waits for the delete and
  *   writes after it (`checkpointLockOrder9023.test.ts`).
+ *
+ * This inventory is pinned (#8985 item 5): the last describe of this file fails when a door above stops calling the key helpers
+ * named here, or when the checkpoint writer stops taking its ancestors' keys; change the table there with this header.
  * Probed after a committed recursive delete of the root, soft and hard: a create at `root:x:late`, a create at `root:late2`
  * and a move to `root:x:moved` succeed (the address is free again; the row is a new node written after the delete, not a row
  * the delete left behind), and a restore of a tombstone under the deleted root is refused (`NODE_PARENT_DELETED`, or
  * `NODE_NOT_FOUND` once hard-deleted). Doors that take no address key and join: the comment door (#8905 keeps a late row
  * from being removed unjudged; the row stays live). The question family takes ancestor keys and does not join (#8896 step 1).
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
+import { withUnrelatedWait as sharedUnrelatedWait } from '../../shared/test/unrelatedLockWait.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -76,31 +81,8 @@ const deleteComments = async (door: Door, hard: boolean): Promise<string> => {
 
 const comment = async (body: string): Promise<string> => (await M.createComment(null, { targetRef: ids.target, body }, as())).id;
 
-/**
- * #8906 F2: an unrelated lock wait in this database, parked before the race starts: C holds `other`'s row, D waits for it.
- * `fn` runs while it stands; then C lets go and D finishes. A barrier that counts any lock wait is satisfied by D alone.
- */
-async function withUnrelatedWait<T>(fn: () => Promise<T>): Promise<T> {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => { release = r; });
-  let held!: (pid: number) => void;
-  const heldP = new Promise<number>((r) => { held = r; });
-  const c = db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids.other} FOR UPDATE`;
-    held(await backendPid(tx));
-    await gate;
-  }, { timeout: 60_000 });
-  const cPid = await heldP;
-  const d = db.$executeRaw`UPDATE nodes SET name = name WHERE id = ${ids.other}`.then(() => undefined); // .then starts it: a Prisma raw query is lazy
-  try {
-    await waitForLockWaitersBlockedBy(db, cPid);
-    return await fn();
-  } finally {
-    release();
-    await c;
-    await d;
-  }
-}
+/** #8906 F2: the shared unrelated lock wait (src/shared/test/unrelatedLockWait.ts), parked on `other`'s row. */
+const withUnrelatedWait = <T>(fn: () => Promise<T>): Promise<T> => sharedUnrelatedWait(db, ids.other, fn);
 
 /**
  * B holds `comments:x:y` locked while A (`start`) reads its scope and waits; `meanwhile` runs; then B lets go. `meanwhile`
@@ -120,8 +102,7 @@ async function interleaved<T>(start: () => Promise<string>, meanwhile: () => Pro
   const a = start();
   try {
     await waitForLockWaitersBlockedBy(db, bPid);
-    // The barrier's contract at its use: A's own wait on B stands now (an unrelated wait must not have satisfied it).
-    expect((await lockWaitersBehind(db, bPid)).size).toBeGreaterThanOrEqual(1);
+    // The barrier counts the waiters behind B's backend (A's own wait), so an unrelated wait cannot satisfy it (#8985 item 2).
     const made = await meanwhile();
     release();
     await b;
@@ -175,4 +156,54 @@ describe('#8896: a recursive delete removes only the rows it judged', () => {
       });
     }
   }
+});
+
+/**
+ * #8985 item 5: the lock inventory in the header above is a claim about source files, and nothing failed when a door changed
+ * its keys. Each row names a door's file and the key helpers it must CALL (comments stripped, so a mention is not a call);
+ * the checkpoint writer's row says it takes its ancestors' address keys through `acquireLockSet` (#9023; it took none before).
+ * A door that moves to another file, or drops a key, fails here and sends its author to the header.
+ */
+describe('the lock inventory in the header holds in the doors', () => {
+  /** The helpers a file calls; with `resolver`, only inside that resolver (from its key to the next resolver key in the same map). */
+  const callsIn = (path: string, resolver?: string): Set<string> => {
+    let text = readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    if (resolver) {
+      const start = text.indexOf(`\n    ${resolver}: async`);
+      expect(start, `${path} has no resolver ${resolver}`).toBeGreaterThan(-1);
+      text = text.slice(start + 1);
+      const next = text.slice(1).search(/\n    [A-Za-z]+: async/);
+      if (next > -1) text = text.slice(0, next + 1);
+    }
+    return new Set([...text.matchAll(/\b(lock[A-Za-z]+)\(/g)].map((m) => m[1]!));
+  };
+  const KEY_HELPERS = ['lockMemoryStructure', 'lockMemoryStructures', 'lockNodeForDelete', 'lockAncestorsForCreate', 'lockAncestorsForCreateMany', 'lockPathForCreateUnder'];
+  const DOORS: Array<[string, string, string[], string?]> = [
+    ['recursive delete, GraphQL (structure key, then the root\'s address key)', 'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts', ['lockMemoryStructure', 'lockNodeForDelete'], 'deleteNode'],
+    ['recursive delete, MCP', 'src/modules/core/mcp/nodeDeleteMoveTools.ts', ['lockMemoryStructure', 'lockNodeForDelete']],
+    ['createNode', 'src/modules/core/controller/operations/createNode.ts', ['lockAncestorsForCreate']],
+    ['MCP write tools', 'src/modules/core/mcp/nodeWriteTools.ts', ['lockAncestorsForCreate']],
+    ['MCP parent-node tools', 'src/modules/core/mcp/parentNodeTools.ts', ['lockAncestorsForCreate']],
+    ['team-work writer', 'src/modules/team/api/graphql/schema/resolvers.teamWork.ts', ['lockAncestorsForCreateMany']],
+    ['channel writers', 'src/modules/platform/lib/channels.ts', ['lockAncestorsForCreateMany', 'lockMemoryStructure']],
+    ['move into the subtree', 'src/modules/core/lib/nodeSubtreeMove.ts', ['lockAncestorsForCreate']],
+    ['restore of a tombstone', 'src/modules/core/api/graphql/schema/resolvers.recovery.ts', ['lockMemoryStructure']],
+    ['GitHub sync', 'src/tools/gh/integrations/github/syncGraphFromGithub.ts', ['lockAncestorsForCreateMany', 'lockMemoryStructures']],
+    ['memory merge', 'src/modules/core/controller/operations/mergeMemories.ts', ['lockMemoryStructures']],
+    ['parent-node extract', 'src/modules/core/controller/operations/extractParentNode.ts', ['lockMemoryStructures']],
+    ['memory clone', 'src/modules/core/controller/operations/cloneMemory.ts', ['lockMemoryStructures']],
+  ];
+
+  it.each(DOORS)('%s calls the keys the header names', (_door, path, helpers, resolver) => {
+    const calls = callsIn(path, resolver);
+    for (const h of helpers) expect(calls.has(h), `${path} no longer calls ${h}: the header of this file says it does`).toBe(true);
+  });
+
+  it('the checkpoint writer takes its ancestors\' address keys and no structure key (#9023, the header)', () => {
+    const path = 'src/modules/team/lib/contextReset/contextReset.ts';
+    const text = readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(text, `${path} no longer takes the checkpoint's ancestor keys: the header says it does (#9023)`).toMatch(/\bacquireLockSet\(\s*tx,\s*ancestorLocs\(/);
+    const calls = callsIn(path);
+    expect(KEY_HELPERS.filter((h) => calls.has(h)), 'the header says the writer takes no structure key (#9023); change both together').toEqual([]);
+  });
 });
