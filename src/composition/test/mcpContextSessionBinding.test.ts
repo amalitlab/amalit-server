@@ -9,8 +9,9 @@
  * names session S only on a later request (or only on `initialize`), and the object tool and the scope tool must answer
  * for S's memory alone. The control is the same key with no session at all, which reaches the App's other memory: the
  * confinement is the session's, not a property of the fixture. A later request that names another session is answered for
- * that one; one naming a session that is missing or another App's is refused; and a name given on one request is not kept
- * for the next (cor:acl:010:04).
+ * that one; one naming a session that is missing or another App's is refused, on `initialize` as on a later request, and
+ * a refused request leaves the connection's own binding as it was; and a name given on one request is not kept for the
+ * next (cor:acl:010:04).
  *
  * The three tools called here are one for each builder of `callContext.ts`: `amalit_find_objects` (`mcpObjectCtx`),
  * `amalit_scope_explain` (`mcpScopeCtx`, which `mcpRecoveryCtx` and `mcpValidationReadCtx` extend) and
@@ -53,6 +54,7 @@ const openConnections: string[] = [];
 /** The one object type every memory here declares, so the object tool can read its records. */
 const RECORD_SCHEMA = { objectTypes: { rec: { fields: { label: { type: 'text' } } } } };
 
+/** The MCP transport's own session id (one connection), not an App session: that one is named in `SESSION_HEADER`. */
 const CONNECTION_HEADER = 'mcp-session-id';
 const SESSION_HEADER = 'x-amalit-session';
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -99,15 +101,18 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const connection of openConnections.splice(0)) {
+  // Every connection is closed before anything is asserted, so one failed close neither leaves the others open nor hides
+  // behind them.
+  const closes = await Promise.allSettled(openConnections.splice(0).map(async (connection) => {
     const closed = await fetch(`${base}/mcp`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${world.rawKey}`, [CONNECTION_HEADER]: connection },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     await closed.text();
-    expect(closed.status).toBe(200);
-  }
+    return closed.status;
+  }));
+  expect(closes).toEqual(closes.map(() => ({ status: 'fulfilled', value: 200 })));
 });
 
 const post = (body: unknown, headers: Record<string, string>) => fetch(`${base}/mcp`, {
@@ -127,7 +132,9 @@ interface RpcAnswer {
 async function answerTo(res: Response, id: number): Promise<RpcAnswer> {
   const body = await res.text();
   expect(res.status, body).toBe(200);
-  const frames = body.startsWith('{') ? [body] : body.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+  const frames = res.headers.get('content-type')?.startsWith('application/json')
+    ? [body]
+    : body.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter((data) => data !== '');
   const answer = frames.map((f) => JSON.parse(f) as RpcAnswer).find((f) => f.id === id);
   if (!answer || answer.error) throw new Error(`no result for request ${id}: ${body}`);
   return answer;
@@ -166,14 +173,17 @@ async function call(connection: string, tool: string, args: Record<string, unkno
 const EMPTY_PAGE = { objects: [], total: 0 };
 const NOT_FOUND = 'Memory not found.';
 /** The scope tool's line for one memory it left out (`scopeTools.ts`); it counts and never names. */
-const ONE_DROPPED = /^\s*\(1 memory dropped\b/m;
+const ONE_DROPPED = /^[ \t]*\(1 memory dropped\b/m;
 
 const findObjects = (connection: string, memoryUrn: string, session?: string) => call(connection, 'amalit_find_objects', { memoryUrn, type: 'rec' }, session);
 const createReview = (connection: string, memoryUrn: string, session?: string) =>
   call(connection, 'amalit_create_review', { urn: `hrn:node:${memoryUrn}:review-one`, name: 'binding review' }, session);
 const explain = (connection: string, session?: string) => call(connection, 'amalit_scope_explain', { scope: world.scopeId }, session);
-const expectNoObjects = async (connection: string, memoryUrn: string, session?: string) =>
-  expect(JSON.parse(await findObjects(connection, memoryUrn, session))).toEqual(EMPTY_PAGE);
+const expectNoObjects = async (connection: string, memoryUrn: string, session?: string) => {
+  const text = await findObjects(connection, memoryUrn, session);
+  expect(text).toMatch(/^\{/); // a refusal is plain text: show it, not a `SyntaxError` from the parse below
+  expect(JSON.parse(text)).toEqual(EMPTY_PAGE);
+};
 
 describe('an App key with no session reaches the App\'s shared memory and not the session\'s (the control)', () => {
   it('the object tool answers for the shared memory and the scope tool lists it, with the session\'s memory dropped', async () => {
@@ -209,6 +219,7 @@ describe.each([
 
   it('the governed door\'s resolver sees the session\'s memory (it refuses the write there) and does not see the shared one', async () => {
     const { connection, session } = await open();
+    const nodesBefore = await db.node.count({ where: { memoryId: world.sessionMemory.id } });
     expect(await createReview(connection, world.sharedMemory.urn, session)).toBe(NOT_FOUND);
     // Past the tool's own check, the resolver finds the session's memory because its context carries the session, and answers
     // for the write itself. A context that dropped the session would answer NOT_FOUND here, as for the key with no session.
@@ -217,7 +228,7 @@ describe.each([
     const refusal = await createReview(connection, world.sessionMemory.urn, session);
     expect(refusal).not.toBe(NOT_FOUND);
     expect(refusal).toMatch(/^\[forbidden\] /);
-    expect(await db.node.count({ where: { memoryId: world.sessionMemory.id, loc: 'review-one' } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: world.sessionMemory.id } })).toBe(nodesBefore);
   });
 });
 
@@ -241,20 +252,39 @@ describe('what a later request names decides for that request alone', () => {
     return (await db.session.create({ data: { id: generateId(), appId: app.id, agentId: world.agentId } })).id;
   };
 
-  it.each([
+  /** Every tool, over the session's memory and the shared one, answers the binding refusal. */
+  const expectRefusedOnEveryTool = async (connection: string, session?: string) => {
+    for (const answer of [
+      await findObjects(connection, world.sessionMemory.urn, session),
+      await findObjects(connection, world.sharedMemory.urn, session),
+      await explain(connection, session),
+      await createReview(connection, world.sessionMemory.urn, session),
+    ]) {
+      expect(answer).toMatch(/^\[session_not_bound\] /);
+    }
+  };
+
+  describe.each([
     ['that does not exist', async () => generateId()],
     ['of another App', otherAppsSession],
-  ])('a session %s is refused on every tool, also on a connection that initialize bound', async (_label, sessionId) => {
-    const named = await sessionId();
-    for (const connection of [await connect(), await connect(world.sessionId)]) {
-      for (const answer of [
-        await findObjects(connection, world.sessionMemory.urn, named),
-        await findObjects(connection, world.sharedMemory.urn, named),
-        await explain(connection, named),
-        await createReview(connection, world.sessionMemory.urn, named),
-      ]) {
-        expect(answer).toMatch(/^\[session_not_bound\] /);
+  ])('a session %s', (_label, sessionId) => {
+    it('is refused on every tool, also on a connection that initialize bound', async () => {
+      const named = await sessionId();
+      for (const connection of [await connect(), await connect(world.sessionId)]) {
+        await expectRefusedOnEveryTool(connection, named);
       }
-    }
+    });
+
+    it('named on initialize leaves every later request that names none refused', async () => {
+      const connection = await connect(await sessionId());
+      await expectRefusedOnEveryTool(connection);
+    });
+
+    it('refused on one request leaves the connection bound to the session initialize named', async () => {
+      const connection = await connect(world.sessionId);
+      await expectRefusedOnEveryTool(connection, await sessionId());
+      expect(await findObjects(connection, world.sessionMemory.urn)).toContain('in-session');
+      await expectNoObjects(connection, world.sharedMemory.urn);
+    });
   });
 });
