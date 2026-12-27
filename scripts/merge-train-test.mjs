@@ -447,9 +447,10 @@ const STALL_KILL_GRACE_MS = 10000;
 const FORCE_FINISH_MS = 2000;
 const STDIO_MAX_BYTES = 128 * 1024 * 1024;
 
-/** One progress record of the reporter, or undefined if it is not exactly that shape (a batch wrote it: trust nothing in it). */
 /** The latest time a `Date` holds: past it `toISOString()` throws, so the record's time reads as absent (#9002). */
 const MAX_DATE_MS = 8.64e15;
+
+/** One progress record of the reporter, or undefined if it is not exactly that shape (a batch wrote it: trust nothing in it). */
 export function readProgress(path) {
   const text = readBatchFile(path);
   if (text === undefined) return undefined;
