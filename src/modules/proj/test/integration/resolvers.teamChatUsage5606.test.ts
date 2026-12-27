@@ -27,7 +27,6 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
-import { recordNodeUsage } from '../../../analytics/lib/usageRecorder.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey, getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
@@ -314,15 +313,11 @@ describe('#5606 delivery records no read event (RED on main)', () => {
  */
 describe('#8993 a window that starts after a recorded event does not hold it', () => {
   it('150 recordings, each followed by a window start: the window is empty', async () => {
-    await post(ctx(member.id), { body: 'a node to record against' });
-    await drain();
+    await post(ctx(member.id), { body: 'the first post' });
     const memoryId = await chatMemoryId();
-    const node = await db.node.findFirstOrThrow({ where: { memoryId, deletedAt: null }, select: { id: true, loc: true, memoryId: true } }); // loc-scope-ok: one memory
-    const principal = { userId: member.id, workerCredential: null };
     let held = 0;
     for (let i = 0; i < 150; i++) {
-      recordNodeUsage(db, 'write', node, principal);
-      await drain();
+      await post(ctx(member.id), { body: `post ${i}` }); // each post records one write event, stamped as its recording starts
       const from = await windowStart();
       const buckets = await Q.usageActivity({}, { from: from.toISOString(), to: new Date(from.getTime() + 60_000).toISOString(), memoryRefs: [memoryId] }, ctx(member.id)); // an explicit `to`: a default one can be the start's own millisecond
       if (buckets.length) held += 1;
