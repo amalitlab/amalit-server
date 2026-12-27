@@ -98,9 +98,43 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     // The switch may come from a part, and after the literal include.
     expect(await refusal(assembleBootPrompt(db, await input('A {{> parts:rec}} B\n{{> parts:delims}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:3');
     await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    // Mustache takes whitespace after the opening tag, so a spaced switch is a switch too (Ruth, SECURITY P2-1 at a97ff58c).
+    for (const open of ['{{ =', '{{\n=', '{{\t=']) {
+      expect(await refusal(assembleBootPrompt(db, await input(`${open}<% %>=}}\nA {{> parts:rec}} B`)))).toBe(
+        'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@' + (open.includes('\n') ? '3:3' : '2:3'),
+      );
+      await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    }
     // Control: the same switch with no literal include compiles.
     await put('parts:info', 'hi <%worker.name%>');
     expect((await assembleBootPrompt(db, await input('{{=<% %>=}}\n{{> parts:info}}'))).text).toBe('{{=<% %>=}}\nhi <%worker.name%>');
+  });
+
+  it('the compiled text is judged by the template parser: any delimiter pair, any depth, an include inside a tag (#9015 reviews at a97ff58c)', async () => {
+    const at = async (source: string) => {
+      const code = await refusal(assembleBootPrompt(db, await input(source)));
+      await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+      return code;
+    };
+    await put('parts:rec', 'hi [[worker.name]]', { nodeType: 'record' });
+    await put('parts:plain', 'plain', { nodeType: 'record' });
+    await put('parts:word', 'worker.name', { nodeType: 'record' });
+    await put('parts:delims', '{{=[[ ]]=}}');
+    await put('parts:outer', 'o {{> parts:delims}}');
+    // Another delimiter pair (Lorenzo F3), and a switch two includes deep (Anita F2).
+    expect(await at('{{=[[ ]]=}}\nA {{> parts:rec}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@2:3');
+    expect(await at('A {{> parts:rec}}\n{{> parts:outer}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:3');
+    // The delimiter refusal names the first literal include, not a later one (Anita F1, Lorenzo F3).
+    expect(await at('{{=[[ ]]=}}\nA {{> parts:plain}} {{> parts:rec}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@2:3');
+    // A literal include placed inside a tag, an opening or a closing one, would be read as the tag's name (Lorenzo F2).
+    expect(await at('A {{ {{> parts:word}} }}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:6');
+    expect(await at('{{> parts:plain}} {{#worker.name}}x{{/ {{> parts:word}} }}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:40');
+    // Text that does not parse, beside a literal include, is refused rather than guessed at.
+    expect(await at('{{#worker.name}} {{> parts:plain}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:18');
+    // Control: a literal include between tags and inside a section stays text, and compiles.
+    expect((await assembleBootPrompt(db, await input('{{worker.name}} {{#x}}{{> parts:word}}{{/x}}'))).text).toBe(
+      '{{worker.name}} {{#x}}worker.name{{/x}}',
+    );
   });
 
   it('control: a literal node with no template syntax is placed as stored, and an info part still expands', async () => {
