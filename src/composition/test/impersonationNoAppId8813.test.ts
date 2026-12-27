@@ -10,7 +10,10 @@
  *    token resolution (`resolveJwt` inside it). An impersonation token, with or without a request that names an App
  *    (by an `x-amalit-app` / `x-hadron-app` header, a query string, or an `appId` variable in the body), resolves to
  *    `impersonation` set and `appId` unset.
- *  - MCP: initialising `/mcp` with an impersonation token is refused (401).
+ *    The endpoint then runs the session-binding step (`X-Amalit-Session`, a way to name an App's session): a case
+ *    through `resolveAuthContextWithStatus` pins that it adds no `appId` either.
+ *  - MCP: initialising `/mcp` with an impersonation token is refused (401), and so is a sessionless request (the
+ *    second refusal site, `MCP_SERVING_MODE=sessionless`).
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -21,6 +24,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -85,6 +89,15 @@ describe('#8813 GraphQL: the impersonated context has no appId', () => {
   });
 });
 
+describe('#8813 GraphQL: the session-binding step adds no appId', () => {
+  it.each(['x-amalit-session', 'x-hadron-session'])('%s naming a session leaves appId unset', async (header) => {
+    const { auth } = await resolveAuthContextWithStatus(fakeReq({ authorization: `Bearer ${token}`, [header]: generateId() }), db);
+    expect(auth.impersonation).toBeDefined();
+    expect(auth.appId).toBeUndefined();
+    expect(auth.sessionId).toBeUndefined();
+  });
+});
+
 describe('#8813 MCP: initialising with an impersonation token is refused', () => {
   it('answers 401 and opens no session', async () => {
     const response = await fetch(`${base}/mcp`, {
@@ -95,5 +108,21 @@ describe('#8813 MCP: initialising with an impersonation token is refused', () =>
     expect(response.status).toBe(401);
     expect(response.headers.get('mcp-session-id')).toBeNull();
     expect((await response.json() as { error: string }).error).toMatch(/Impersonation tokens are not accepted/);
+  });
+
+  it('a sessionless request with an impersonation token answers 401 too', async () => {
+    const before = process.env.MCP_SERVING_MODE;
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    try {
+      const response = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, 'x-amalit-app': appId },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+      });
+      expect(response.status).toBe(401);
+      expect((await response.json() as { error: string }).error).toMatch(/Impersonation tokens are not accepted/);
+    } finally {
+      if (before === undefined) delete process.env.MCP_SERVING_MODE; else process.env.MCP_SERVING_MODE = before;
+    }
   });
 });
