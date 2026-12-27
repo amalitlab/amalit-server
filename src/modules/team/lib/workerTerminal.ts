@@ -40,7 +40,10 @@ export type TerminalPrompt = (typeof TERMINAL_PROMPTS)[number];
  * #6402 (hadron-cli#3782): `draft_held` joins — the host holds a chat delivery because the prompt holds a draft. The
  * roster shows the hold. The host reports it with status locked, as it does `no_screen` and `multiple_terminals`;
  * with dark it does not hold back a desired start (#7646). The server still accepts it with `locked` or `dark`. An
- * agent is on the terminal, so it is NOT in `AGENT_ABSENT_REASONS`. The same list lives in the
+ * agent is on the terminal, so it is NOT in `AGENT_ABSENT_REASONS`.
+ * #6513 (hadron-cli#3880): `plan_mode` joins — the host holds delivery to a Claude Code session held in plan mode. The roster
+ * shows why the worker is not getting messages; nothing alarms (QGO = B). An agent is on the terminal, so it is NOT in
+ * `AGENT_ABSENT_REASONS`. The same list lives in the
  * SDL enum `WorkerTerminalReason`, the CHECK on `workers.terminal` (`prisma/host-operation-invariants.sql` and its
  * migration copy) and the CLI contract — all change together.
  */
@@ -59,6 +62,7 @@ export const TERMINAL_REASONS = [
   'no_screen',
   'multiple_terminals',
   'draft_held',
+  'plan_mode',
 ] as const;
 export type TerminalReason = (typeof TERMINAL_REASONS)[number];
 

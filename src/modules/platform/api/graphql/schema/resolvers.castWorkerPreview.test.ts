@@ -143,20 +143,22 @@ describe('#964 — castWorkerPreview', () => {
     );
   });
 
-  it('explicit name: free previews the served prompt with the name bound; taken refuses WORKER_NAME_TAKEN (retired included)', async () => {
+  it('explicit name: free previews the served prompt with the name bound; taken by a live worker refuses WORKER_NAME_TAKEN, and #8884: a retired one\'s is free', async () => {
     const p = await preview(ctx(admin.id), {
       agentRef: roleAgent.id,
       name: 'Zoe',
     });
     expect(p.name).toBe('Zoe');
     expect(p.prompt).toBe('You are Zoe, a backend-engineer.');
-    await db.worker.create({
-      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: roleAgent.id, name: 'zoe', slug: 'zoe', retiredAt: new Date() },
+    const zoe = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: roleAgent.id, name: 'zoe', slug: 'zoe' },
     });
     await expectCode(
       preview(ctx(admin.id), { agentRef: roleAgent.id, name: 'Zoe' }),
       'WORKER_NAME_TAKEN',
     );
+    await db.worker.update({ where: { id: zoe.id }, data: { retiredAt: new Date() } });
+    expect((await preview(ctx(admin.id), { agentRef: roleAgent.id, name: 'Zoe' })).name).toBe('Zoe');
   });
 
   it('binds {{worker.name}} in the preview prompt with the new variable set (#2049)', async () => {

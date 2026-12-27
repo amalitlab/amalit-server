@@ -2686,6 +2686,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "worker_names_app_name_taken_idx",
+      "kind": "index",
+      "file": "worker-name-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "git_mirror_attempt_seq",
       "kind": "sequence",
       "file": "git-mirror-obligation-invariants.sql",
@@ -4498,7 +4504,7 @@
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
-      "name": "worker_names_app_name_uniq",
+      "name": "worker_names_worker_name_uniq",
       "kind": "unique-index",
       "file": "worker-name-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."

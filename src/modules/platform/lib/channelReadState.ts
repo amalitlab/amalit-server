@@ -31,7 +31,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { mentionTokenOf } from './mentionToken.js';
+import { mentionTokensOfWorkersWhere } from './workerMentionTokens.js';
 import { mentionReachSql } from './mentionReach.js';
 import { parseRunRegisterSnapshot, type RegisterAttendee } from './resolveRegister.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
@@ -289,11 +289,14 @@ export async function readStatesFor(db: Db, attendee: RegisterAttendee, channelI
  * server stamped it at post time, which `mentionReach` / `mentionReachSql` decide.
  */
 export async function attendeeMentionTokens(db: Db, attendee: RegisterAttendee): Promise<string[]> {
-  const workers =
+  // #8884: a name a worker gave up still reaches it until another takes it; read with the current names in one query.
+  const tokensOf = await mentionTokensOfWorkersWhere(
+    db,
     'workerId' in attendee
-      ? await db.worker.findMany({ where: { id: attendee.workerId }, select: { name: true } })
-      : await db.worker.findMany({ where: { agentId: attendee.agentId, appId: attendee.appId, retiredAt: null }, select: { name: true } });
-  return [...new Set(workers.map((w) => mentionTokenOf(w.name)).filter((t): t is string => !!t))];
+      ? Prisma.sql`w.id = ${attendee.workerId}`
+      : Prisma.sql`w.agent_id = ${attendee.agentId} AND w.app_id = ${attendee.appId} AND w.retired_at IS NULL`,
+  );
+  return [...new Set([...tokensOf.values()].flat())];
 }
 
 /**

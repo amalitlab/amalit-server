@@ -222,16 +222,17 @@ describe('castWorker — happy path', () => {
 });
 
 describe('castWorker — confusable naming (#1677)', () => {
-  it('preserves display spelling and refuses a confusable with the historical name', async () => {
+  it('preserves display spelling and refuses a confusable with a live worker\'s name; #8884: a retired one\'s is free', async () => {
     const existing = await cast({ agentRef: roleAgent.id, name: 'Ａlice' });
     expect(existing.name).toBe('Ａlice');
-    await db.worker.update({ where: { id: existing.id }, data: { retiredAt: new Date() } });
     for (const operation of [M.castWorker, Q.castWorkerPreview]) {
       await expect(operation({}, { appRef: app.id, agentRef: roleAgent.id, name: 'Alice' }, ctx(admin.id)))
         .rejects.toMatchObject({ extensions: { code: 'WORKER_NAME_CONFUSABLE', collidingName: 'Ａlice', workerId: existing.id } });
     }
     expect(await db.worker.count({ where: { appId: app.id } })).toBe(1);
     await expectCode(cast({ agentRef: roleAgent.id, name: 'ＡLICE' }), 'WORKER_NAME_TAKEN');
+    await db.worker.update({ where: { id: existing.id }, data: { retiredAt: new Date() } });
+    expect((await cast({ agentRef: roleAgent.id, name: 'Alice' })).name).toBe('Alice');
   });
 
   it.each([
@@ -643,13 +644,12 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
     await expectCode(cast({ agentRef: roleAgent.id, name: 'Iris' }), 'WORKER_NAME_TAKEN');
   });
 
-  it('a RETIRED worker keeps its name reserved forever (cor:agt:020:02)', async () => {
+  it('#8884 (QAFO = a): a RETIRED worker\'s name is free again; its slug stays, so the new Iris is iris-2', async () => {
     await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
-    // The invariant the register was often credited with, demonstrated without
-    // one: permanence comes from the constraint, not from a bookkeeping list.
+    // The constraint decides, not a bookkeeping list: workers_app_name_uniq is partial on retired_at IS NULL.
     const iris = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     await M.retireWorker({}, { workerRef: iris.id }, ctx(admin.id));
-    await expectCode(cast({ agentRef: roleAgent.id, name: 'Iris' }), 'WORKER_NAME_TAKEN');
+    expect(await cast({ agentRef: roleAgent.id, name: 'Iris' })).toMatchObject({ name: 'Iris', slug: 'iris-2' });
   });
 
   it('an ENCRYPTED system memory no longer blocks a cast at all', async () => {
@@ -794,11 +794,11 @@ describe('retireWorker', () => {
     expect(again.retiredBy).toBe(admin.id);
   });
 
-  it('the name stays reserved for castWorker after retirement', async () => {
+  it('#8884: the name is free for castWorker after retirement', async () => {
     await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await M.retireWorker({}, { workerRef: worker.id }, ctx(admin.id));
-    await expectCode(cast({ agentRef: roleAgent.id, name: 'Zoe' }), 'WORKER_NAME_TAKEN');
+    expect((await cast({ agentRef: roleAgent.id, name: 'Zoe' })).name).toBe('Zoe');
   });
 
   it("uses the staffing gate — an AppMember with role 'reader' is denied", async () => {

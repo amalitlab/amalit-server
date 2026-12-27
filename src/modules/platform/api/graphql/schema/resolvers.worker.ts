@@ -63,7 +63,8 @@ import { normalizeUrnForLookup, hasSchemePrefix, parseUrnV2 } from '../../../../
 import { RESERVED_WORKER_MENTION_TOKENS, mentionTokenOf } from '../../../lib/mentionToken.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { nextFreeWorkerSlug } from '../../../lib/workerSlug.js';
+import { workerSlugFor } from '../../../lib/workerSlug.js';
+import { resolveWorkerIdByName } from '../../../lib/workerNameLookup.js';
 import {
   resolveWorkerRef as resolveWorkerRefId,
 } from '../../../lib/entityRef/workerRef.js';
@@ -436,11 +437,10 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
  * review, Codex P2: the two diverge under locale-sensitive case folding —
  * dotted capital I and friends — so a JS-folded set can call a name free
  * that the very next cast refuses with WORKER_NAME_TAKEN, no race involved).
- * Returns input spellings → holding worker id; neither retirement nor a rename
- * frees a name, so retired workers and former names count: the read is of
- * `worker_names`, every name a worker of the App ever had (#1077). ONE definition — the preview and the teamRoles
- * free/taken column both consult it, so no verdict can disagree with the
- * constraint.
+ * Returns input spellings → holding worker id. #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): only a LIVE worker's
+ * current name is taken, the rows `workers_app_name_uniq` (partial on `retired_at IS NULL`) indexes; a retired worker's
+ * name and a name given up in a rename are free. ONE definition — the preview and the teamRoles free/taken column both
+ * consult it, so no verdict can disagree with the constraint.
  */
 export async function takenWorkersByName(
   db: Pick<Context['db'], '$queryRaw'>,
@@ -449,64 +449,14 @@ export async function takenWorkersByName(
 ): Promise<Map<string, string>> {
   if (names.length === 0) return new Map();
   const rows = await db.$queryRaw<{ cname: string; wid: string }[]>`
-    SELECT c.name AS cname, w.worker_id AS wid
+    SELECT c.name AS cname, w.id AS wid
     FROM unnest(${names}::text[]) AS c(name)
-    JOIN worker_names w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name)`;
+    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name) AND w.retired_at IS NULL`;
   return new Map(rows.map((r) => [r.cname, r.wid]));
 }
 
-/**
- * Resolve a worker NAME to its id within one App (#990) — the ergonomic handle
- * a human already knows ("Iris"), for surfaces that carry App context.
- *
- * Judged with the DATABASE's `lower()`, the exact expression
- * `workers_app_name_uniq` indexes — never ECMAScript `toLowerCase()`, whose
- * locale-sensitive folding diverges on dotted capital I and friends, so a
- * JS-folded lookup could miss the very row the constraint says owns the name
- * (the `takenWorkersByName` rule, #985 review).
- *
- * Ambiguity is impossible: the name is unique per App, case-insensitively. A
- * RETIRED worker resolves here — its name stays reserved (cor:agt:020:02), so
- * the honest answer for "Iris" is that row; the caller then refuses the
- * BINDING with the specific `WORKER_RETIRED`, which is far more useful than
- * "not found" for a name the user can see in the roster.
- *
- * Identity only. This function answers "does this App have an Iris?", which is
- * a fact about the roster — so every caller MUST apply the staff read gate
- * (`requireWorkerReadAccess`) BEFORE calling it, or it becomes an existence
- * oracle over another tenant's staff.
- */
-export async function resolveWorkerIdByName(
-  db: DbClient,
-  appId: string,
-  name: string,
-): Promise<string | null> {
-  const trimmed = name.trim();
-  if (trimmed === '') return null; // blank is absent (cor:agt:020:02)
-  // #4971: a NUL or lone surrogate names nothing (no stored name holds one); Postgres would reject it as a
-  // query parameter and the lookup would surface as a driver fault instead of the absent answer.
-  if (refHasUnstorableChars(trimmed)) return null;
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT id FROM workers
-    WHERE app_id = ${appId} AND lower(name) = lower(${trimmed})
-    LIMIT 1`;
-  return rows[0]?.id ?? null;
-}
-
-/** #7063 — {@link resolveWorkerIdByName} for many names in one query: the worker of each name that has one, by the name as given. */
-export async function resolveWorkerIdsByName(
-  db: Context['db'],
-  appId: string,
-  names: readonly string[],
-): Promise<Map<string, string>> {
-  const usable = names.filter((n) => n.trim() !== '' && !refHasUnstorableChars(n.trim())); // as the single lookup
-  if (usable.length === 0) return new Map();
-  const rows = await db.$queryRaw<{ i: number; id: string }[]>`
-    SELECT n.i::int AS i, w.id
-    FROM unnest(${usable.map((n) => n.trim())}::text[]) WITH ORDINALITY AS n(name, i)
-    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(n.name)`;
-  return new Map(rows.map((r) => [usable[r.i - 1], r.id]));
-}
+// #8884: the name lookups live in src/modules/platform/lib/workerNameLookup.ts, so the chat's mention filter shares them.
+export { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../lib/workerNameLookup.js';
 
 /** #1597: authorized, live-App NAME discovery for a bind with no App context.
  * Reuses the participation set and point gate (hrn:node:hadronmemory.com:specs:cor:agt:020:00).
@@ -536,11 +486,16 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
   // indistinguishable from an absent name and nothing is capped or sampled.
   const trimmed = name.trim();
   if (trimmed === '' || apps.length === 0) return [];
+  // #8884: a name a worker gave up in a rename still leads to it (resolveWorkerIdByName), so the history narrows too.
   const matched = await ctx.db.$queryRaw<{ app_id: string }[]>`
     SELECT app_id FROM workers
     WHERE app_id = ANY(${apps.map((a) => a.id)}::text[])
       AND lower(name) = lower(${trimmed})
-      AND retired_at IS NULL`;
+      AND retired_at IS NULL
+    UNION
+    SELECT app_id FROM worker_names
+    WHERE app_id = ANY(${apps.map((a) => a.id)}::text[])
+      AND lower(name) = lower(${trimmed})`;
   const matchedAppIds = new Set(matched.map((r) => r.app_id));
   const candidates = [];
   for (const app of apps) {
@@ -729,7 +684,7 @@ const holdStale = (workerId: string, heldByUserId: string | null): GraphQLError 
  *  signal (cor:agt:020:02). */
 function nameTaken(name: string, appId: string): GraphQLError {
   return new GraphQLError(
-    `Worker name ${JSON.stringify(name)} is already taken in this App — a name binds to one casting forever, so pick another.`,
+    `Worker name ${JSON.stringify(name)} is already taken in this App by a live worker, so pick another.`,
     { extensions: { code: 'WORKER_NAME_TAKEN', name, appId } },
   );
 }
@@ -1132,7 +1087,7 @@ export const workerMutations = {
 
     /**
      * One name's cast attempt. Mints the #991 URN atom from the name being
-     * allocated: `nextFreeWorkerSlug` is advisory — `workers_app_slug_uniq`
+     * allocated: `workerSlugFor` (`nextFreeWorkerSlug`) is advisory — `workers_app_slug_uniq`
      * arbitrates — so a lost race retries against a freshly-read taken set.
      *
      * The retry budget is deliberately generous, because a SMALL cap would make
@@ -1206,7 +1161,7 @@ export const workerMutations = {
             // applying the additional DAP naming-equivalence check.
             if ((await takenWorkersByName(tx, appId, [candidate])).has(candidate)) return NAME_TAKEN;
             await assertWorkerNameNotConfusable(tx, appId, candidate);
-            const slug = await nextFreeWorkerSlug(tx, appId, candidate);
+            const slug = await workerSlugFor(tx, appId, plannedWorkerId, candidate); // #8884: the one slug helper
             // #2906 / cor:agt:040:08: provision the missing same-org grants in THIS transaction. Placed after the
             // NAME_TAKEN return, which commits, so a refused name leaves none; any later throw rolls them back.
             await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
@@ -1838,12 +1793,15 @@ export const workerMutations = {
   /**
    * renameWorker — #1077 / hrn:node:hadronmemory.com:specs:cor:agt:020:02: a worker acquires another name. A correction for a
    * badly chosen one, always allowed whatever history the worker has (Holger, QJL); a client shows `workerHistoryCounts`
-   * first. Only `name` changes: the slug and so the URN stay, and posts and work records keep the name they were stamped
-   * with, as do tickers generated and the working memory named before.
+   * first. Posts and work records keep the name they were stamped with, as do tickers generated and the working memory
+   * named before (a memory is renamed by its own act).
    *
-   * The name given up stays this worker's: `worker_names` holds every name a worker had (written by the trigger on `workers`),
-   * so anyone else asking for it gets WORKER_NAME_TAKEN, and this worker may take it back. The refusal is that table's
-   * unique constraint; the reads before the write only order the typed refusals, as the cast does.
+   * #8884 (#6382 W10; QAFO = a, D-2026-12-11-005; QAFR): the slug is re-minted from the new name (`workerSlugFor`), so the
+   * URN changes and the old URN text resolves to nothing (no alias, a hard break); the platform finds a worker by its id
+   * everywhere it stores one. The name given up is free for another worker; until another takes it, it still leads to
+   * this one (`resolveWorkerIdByName`, mentions), and `worker_names` keeps it as history. A nameless worker (W3) gets its
+   * first name here, its id-shaped slug replaced. The refusal for a name a live worker holds is `workers_app_name_uniq`;
+   * the reads before the write only order the typed refusals, as the cast does.
    *
    * Who: the rule for editing a worker (cor:dmo:050:12, as updateWorker's signature edit): whoever manages the App, as
    * themselves, or their held worker with an instruction. Judged before the name, so a refused caller learns nothing of it.
@@ -1880,14 +1838,13 @@ export const workerMutations = {
 
         const before = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!before) throw workerNotFound(args.workerRef);
-        // #8827: naming a Worker that has no name yet is #6382 W10/C3b's (first naming); nothing makes one before W3.
-        if (before.name == null) throw new GraphQLError('This worker has no name yet; naming it is not supported yet.', { extensions: { code: 'WORKER_NAMELESS' } });
         if (before.retiredAt) throw new GraphQLError('This worker is retired.', { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } });
         if (before.name === name) return before;
         const holder = (await takenWorkersByName(tx, app.id, [name])).get(name);
         if (holder !== undefined && holder !== worker.id) throw nameTaken(name, app.id);
-        // A name this worker already had was checked when it took it.
-        if (holder === undefined) await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
+        // #8884: judged against the current names of the other live workers, as the cast is; a name this worker gave up
+        // is free to it only while nothing confusable has been taken since.
+        await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
 
         const nameRowId = async (of: string) => {
           const [row] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1896,8 +1853,10 @@ export const workerMutations = {
           if (!row) throw new Error(`worker_names has no row for the name of worker ${worker.id}`);
           return row.id;
         };
-        const fromNameId = await nameRowId(before.name);
-        const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, updatedBy: ctx.userId ?? null } });
+        // #8884: first naming of a nameless Worker (W3 makes them) has no name to come from.
+        const fromNameId = before.name == null ? null : await nameRowId(before.name);
+        const slug = await workerSlugFor(tx, app.id, worker.id, name);
+        const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, slug, updatedBy: ctx.userId ?? null } });
         await appendWorkerRenamedEvent(tx, {
           appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
           actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),

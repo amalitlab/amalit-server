@@ -363,15 +363,15 @@ ALTER TABLE memory_config_template_rules
   CHECK (char_length(role) BETWEEN 1 AND 64
      AND role ~ '^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$');
 
--- #974 Worker model (cor:dmo:050:11, cor:agt:020:02 v0.0.3): a worker's name
--- is unique per App, case-insensitively — a functional unique, so it lives
--- here and in the 20260814130000_worker_model migration (Prisma cannot
--- express it). Deliberately NOT filtered on retirement: a name binds to one
--- casting forever (PR trailers and chat archives reference it), so a retired
--- worker — and an uninstalled agent's surviving casting — keep the name
--- reserved.
-CREATE UNIQUE INDEX IF NOT EXISTS workers_app_name_uniq
-  ON workers (app_id, lower(name));
+-- #974 Worker model (cor:dmo:050:11, cor:agt:020:02): a worker's name is unique per App, case-insensitively — a
+-- functional unique, so it lives here and in the migrations (Prisma cannot express it).
+-- #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): among LIVE workers only (`retired_at IS NULL`, migration
+-- 20261227010000_worker_names_history_8884): a retired worker's name is free again. Dropped and rebuilt on every push,
+-- so a dev database that still has the full index from before gets the partial one (the manifest parser takes no DO
+-- block; the table is small on a dev database).
+DROP INDEX IF EXISTS workers_app_name_uniq;
+CREATE UNIQUE INDEX workers_app_name_uniq
+  ON workers (app_id, lower(name)) WHERE retired_at IS NULL;
 
 -- The mention-token unique that briefly followed here
 -- (workers_app_mention_token_uniq, PR #978 review) was REMOVED by decision
@@ -1303,8 +1303,9 @@ COMMIT;
 -- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir pii-access-invariants.sql
 
--- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
--- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+-- #1077, #8884: the names a worker has had (their history indexes, the triggers that record them, the backfill and the #1162
+-- fence). One source, shared verbatim with migration 20261227010000_worker_names_history_8884. After
+-- worker-reference-invariants.sql.
 \ir worker-name-invariants.sql
 
 -- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared

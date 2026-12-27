@@ -97,10 +97,10 @@ describe('#8827 a Worker with no name', () => {
 });
 
 describe('#8827 surfaces that meet a nameless Worker', () => {
-  it('renaming it is refused with WORKER_NAMELESS until first naming is built', async () => {
+  it('#8884 (W10) builds first naming: renaming it names it and mints its slug from the name', async () => {
     const w = await namelessWorker();
-    await expect(M.renameWorker({}, { workerRef: w.id, name: 'Juno' }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'WORKER_NAMELESS' } });
-    expect((await db.worker.findUniqueOrThrow({ where: { id: w.id } })).name).toBeNull();
+    await M.renameWorker({}, { workerRef: w.id, name: 'Juno' }, ctx(admin.id));
+    expect(await db.worker.findUniqueOrThrow({ where: { id: w.id } })).toMatchObject({ name: 'Juno', slug: 'juno' });
   });
 
   it('applying ticker templates to it is refused with WORKER_NAMELESS (plan B2: an install-made Worker takes no templates)', async () => {
