@@ -689,7 +689,8 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
         memory: { select: { urn: true } },
         revSeq: true,
     } as const;
-    const { content: _content, ...declaredMetadataSelect } = declaredSelect;
+    // `data` stays out of the metadata passes: they are bounded, and a metadata select still transfers the whole JSON value (#8314).
+    const { content: _content, data: _data, ...declaredMetadataSelect } = declaredSelect;
     const narrowHint = input.intent === 'EXPORT' ? 'Choose a smaller scope' : 'Narrow `memories`';
     const candidateOrder = [{ memoryId: 'asc' }, { loc: 'asc' }] as const;
     const candidates = selectedRefs === undefined
@@ -790,7 +791,8 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
             if (metadata === null) return null;
             const { declaration, malformed } = classifyDeclaration(metadata.properties, host);
             if (declaration === null && malformed.length === 0) {
-              return { ...metadata, content: null };
+              // content is null here, so the row is never resolved: no `data` is read for it (#8314).
+              return { ...metadata, content: null, data: null };
             }
           }
           // Never reconcile a row that left the memory it was discovered in

@@ -310,12 +310,15 @@ describe('a run-written body is exported as written (#8314)', () => {
     await mkNode('policies:conduct', { content: 'Be kind.', isRunnable: false });
     await mkNode('tasks:stamped', { properties: declaration({ name: 'skill-stamped' }), content: '# Body\n\n{{> policies:conduct}}', data: { appRunId: 'run-1' } });
     await mkNode('tasks:plain', { properties: declaration({ name: 'skill-plain' }), content: '# Body\n\n{{> policies:conduct}}' });
+    await mkNode('tasks:rec', { properties: declaration({ name: 'skill-rec' }), content: '# Body\n\n{{> policies:conduct}}', nodeType: 'record' });
     const entries = (await plan({ intent: 'EXPORT', files: [] })).entries as Array<{ renderedBody: string }>;
     const stamped = entries.find((e) => JSON.stringify(e).includes('skill-stamped'))!;
     const plain = entries.find((e) => JSON.stringify(e).includes('skill-plain'))!;
     expect(stamped.renderedBody).toContain('{{> policies:conduct}}');
     expect(stamped.renderedBody).not.toContain('Be kind.');
     expect(plain.renderedBody).toContain('Be kind.');
+    const rec = entries.find((e) => JSON.stringify(e).includes('skill-rec'))!;
+    expect(rec.renderedBody).toContain('{{> policies:conduct}}');
   });
 });
 
