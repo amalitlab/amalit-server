@@ -90,6 +90,20 @@ describe('headless run output', () => {
     expect((await read(w.ctx, 'plain'))?.content).toContain('B-BODY');
   });
 
+  it('a run writing onto an EXISTING plain info node (writeTo) makes that node the run\'s output: info, stamped, literal', async () => {
+    const w = await world();
+    const deps = makeProdRunDeps(db);
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:existing', name: 'existing', nodeType: 'info', content: 'was {{> b}}' } });
+    expect((await read(w.ctx, 'out:existing'))?.content).toContain('B-BODY'); // a template before the run writes it
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:existing' } } } });
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now {{> b}}');
+    const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
+    expect(row.loc).toBe('out:existing');
+    expect(row.nodeType).toBe('info');
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    expect((await read(w.ctx, 'out:existing'))?.content).toBe('now {{> b}}');
+  });
+
   it('a later write of the same target by a run keeps the stamp (the new run\'s)', async () => {
     const w = await world();
     const deps = makeProdRunDeps(db);
@@ -145,6 +159,14 @@ describe('a node a run creates', () => {
     const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'made3', memoryId: w.memory.id } } });
     expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
     expect((await read(w.ctx, 'made3'))?.content).toBe(INCLUDE_SHAPED);
+  });
+
+  it('the default type changes what seq means outside a Channel: info accepts an explicit seq, an explicit record refuses it', async () => {
+    const w = await world();
+    const made = await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:seqinfo', name: 'seqinfo', content: 'x', seq: 3 }) as { created: boolean };
+    expect(made.created).toBe(true);
+    expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'seqinfo', memoryId: w.memory.id } } })).seq).toBe(3);
+    await expect(amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:seqrec', name: 'seqrec', content: 'x', seq: 3, nodeType: 'record' })).rejects.toThrow(/SEQ_PROTECTED|protected/i);
   });
 
   it('the model may still choose another type, and then that type decides', async () => {

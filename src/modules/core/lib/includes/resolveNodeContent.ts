@@ -13,7 +13,7 @@ export interface ResolvableNode {
   id: string;
   memoryId: string;
   content: string | null;
-  data?: unknown;
+  data: unknown;
   nodeType?: string | null;
   role?: string | null;
 }

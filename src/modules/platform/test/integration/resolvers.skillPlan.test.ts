@@ -305,13 +305,13 @@ describe('includes in an exported body (#2041, cor:dmo:150:03 R9)', () => {
   });
 });
 
-describe('a run-written body is exported as written (#8314, SECURITY F1 of #9010)', () => {
+describe('a run-written body is exported as written (#8314)', () => {
   it('a node with a run\'s stamp, or of a literal type, keeps its include tags in the export; a plain node resolves them', async () => {
     await mkNode('policies:conduct', { content: 'Be kind.', isRunnable: false });
     await mkNode('tasks:stamped', { properties: declaration({ name: 'skill-stamped' }), content: '# Body\n\n{{> policies:conduct}}', data: { appRunId: 'run-1' } });
     await mkNode('tasks:plain', { properties: declaration({ name: 'skill-plain' }), content: '# Body\n\n{{> policies:conduct}}' });
     const entries = (await plan({ intent: 'EXPORT', files: [] })).entries as Array<{ renderedBody: string }>;
-    const stamped = entries.find((e) => e.renderedBody.includes('name: skill-stamped') || JSON.stringify(e).includes('skill-stamped'))!;
+    const stamped = entries.find((e) => JSON.stringify(e).includes('skill-stamped'))!;
     const plain = entries.find((e) => JSON.stringify(e).includes('skill-plain'))!;
     expect(stamped.renderedBody).toContain('{{> policies:conduct}}');
     expect(stamped.renderedBody).not.toContain('Be kind.');
