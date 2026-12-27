@@ -406,6 +406,8 @@ describe('#4933: every terminal reason has a decided meaning, so a new one canno
     no_screen: false, multiple_terminals: false,
     // #6402: a delivery held behind a draft means an agent is there.
     draft_held: false,
+    // #6513: a session held in plan mode has an agent on the terminal.
+    plan_mode: false,
   };
   const absent = new Set(Object.entries(table).filter(([, v]) => v).map(([k]) => k));
   it('the table has exactly the reasons that exist', () => {
