@@ -5,6 +5,7 @@
 import type { User } from '../../../../generated/prisma/index.js';
 import { isEmailSenderConfigured } from '../../auth/email.js';
 import { isSignInProviderConfigured } from '../../auth/signInProviders.js';
+import { signingSurfacePolicy } from '../signing/surface.js';
 import { LINK_PROVIDERS, type LinkProvider } from './records.js';
 
 type ProviderColumns = Pick<User, 'appleId' | 'googleId' | 'githubId' | 'githubUsername' | 'email'>;
@@ -32,4 +33,16 @@ export function emailIsAWayIn(user: ProviderColumns): boolean {
 export function anotherWayIn(user: ProviderColumns, removing: LinkProvider): boolean {
   return emailIsAWayIn(user)
     || connectedProviders(user).some((p) => p !== removing && isSignInProviderConfigured(p));
+}
+
+/** The providers that have a link leg. GitHub joins after amalit-server#9058. */
+export const CONNECT_PROVIDERS = ['apple', 'google'] as const;
+
+/**
+ * The providers this server can connect now: configured, and with the fresh sign-in served (the passkey-registration
+ * switch until amalit-server#9063 changes that). The one list behind `mySignIns.connectable` and `serverInfo`.
+ */
+export function connectableProviders(): Array<(typeof CONNECT_PROVIDERS)[number]> {
+  if (!signingSurfacePolicy().registration) return [];
+  return CONNECT_PROVIDERS.filter((p) => isSignInProviderConfigured(p));
 }

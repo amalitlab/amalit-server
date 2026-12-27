@@ -488,6 +488,7 @@ model User {
   passkeyCredentials            PasskeyCredential[]
   freshSignIns                  FreshSignIn[]
   providerSignInRecords         ProviderSignInRecord[]
+  providerLinkLegs              ProviderLinkLeg[]
   passkeyCeremonies             PasskeyCeremony[]
   passkeyRegistrationNotices    PasskeyRegistrationNotice[]
   pendingEmailSignIns           PendingEmailSignIn[]
@@ -5679,6 +5680,38 @@ model ProviderSignInRecord {
 
   @@id([userId, provider])
   @@map("provider_sign_in_records")
+}
+
+/// One started connection of an Apple or Google sign-in: from the step that spent the fresh sign-in, through the
+/// provider's callback, to the confirmation that attaches the id.
+///
+/// Relationships: belongs to the User it will attach to and is deleted with them.
+///
+/// Behaviour:
+/// - The row is found at the callback by the hash of the browser cookie issued at the start, and at the confirmation by
+///   that and the hash of a second secret the callback set. Neither raw value is stored.
+/// - The callback only records the provider account; nothing is attached until `attachedAt` is set by the confirmation.
+/// - Rows older than 24 hours are deleted when a new one is started.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderLinkLeg {
+  id               String    @id
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google'
+  provider         String
+  /// How the fresh sign-in this start spent was made: 'github' | 'google' | 'apple' | 'email'
+  method           String
+  browserNonceHash String    @unique @map("browser_nonce_hash")
+  /// Set by the callback, with `legHash`.
+  subject          String?
+  legHash          String?   @unique @map("leg_hash")
+  createdAt        DateTime  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  expiresAt        DateTime  @map("expires_at")
+  attachedAt       DateTime? @map("attached_at")
+
+  @@index([createdAt])
+  @@map("provider_link_legs")
 }
 
 /// An email sign-in that has been held back until the user's passkey confirms it. While the row is pending nothing is

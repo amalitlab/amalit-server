@@ -463,13 +463,15 @@ function logMagicLinkSend(
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
 /** What a ceremony sign-in link leads to (amalit-server#8429): the step its confirmation is for. */
-export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke';
+export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke' | 'connect' | 'disconnect';
 
 /** What the step after the email is, in the words the email, the confirm page and the register page share. */
 export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string> = {
   register: 'add your passkey',
   window: "end your first passkey's cooling-off window",
   revoke: 'remove a passkey',
+  connect: 'add a sign-in to your account',
+  disconnect: 'remove a sign-in from your account',
 };
 
 /**

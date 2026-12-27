@@ -434,6 +434,7 @@ async function runDeletionTxn(
       await tx.freshSignIn.deleteMany({ where: { userId: targetUserId } });
       // amalit-server#9061: when and how each sign-in came to the account goes with the account.
       await forgetSignIns(tx, targetUserId);
+      await tx.providerLinkLeg.deleteMany({ where: { userId: targetUserId } });
       await tx.passkeyCeremony.deleteMany({ where: { userId: targetUserId } });
       // An unsent notice can no longer be delivered (the address is erased); settle it without its cancel token.
       await tx.passkeyRegistrationNotice.updateMany({

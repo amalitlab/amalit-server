@@ -63,11 +63,20 @@ export const CEREMONY_NEXT_COOKIE = 'amalit_ceremony_next';
 export const CEREMONY_NEXT_PAGES = {
   register: '/passkeys/register', window: '/passkeys/window/end', revoke: '/passkeys/revoke', 'sign-in': '/passkeys/register?next=sign-in',
   'register-account': '/passkeys/register?return=account', 'register-action': '/passkeys/register?return=action',
+  // amalit-server#9061: the pages that connect and remove a provider sign-in (signInLinkRoutes.ts).
+  'connect-apple': '/passkeys/sign-ins/connect/apple?return=account',
+  'connect-google': '/passkeys/sign-ins/connect/google?return=account',
+  'disconnect-apple': '/passkeys/sign-ins/disconnect/apple?return=account',
+  'disconnect-google': '/passkeys/sign-ins/disconnect/google?return=account',
 } as const;
 export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
 export const nextPageOf = (v: unknown): NextPage => (typeof v === 'string' && Object.hasOwn(CEREMONY_NEXT_PAGES, v) ? v as NextPage : 'register');
 /** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
-const purposeOf = (next: NextPage): CeremonyLinkPurpose => (next === 'window' || next === 'revoke' ? next : 'register');
+const purposeOf = (next: NextPage): CeremonyLinkPurpose => {
+  if (next.startsWith('connect-')) return 'connect';
+  if (next.startsWith('disconnect-')) return 'disconnect';
+  return next === 'window' || next === 'revoke' ? next : 'register';
+};
 /**
  * amalit-server#8429: after Confirm the binding lasts the confirmation's 10 minutes (cor:aut:040:09) plus one ceremony
  * opened at their very end, so the browser never loses it while the confirmation or a ceremony bound from it is live.
@@ -95,12 +104,12 @@ function cookieValue(req: Request, name: RenamedCookie = CEREMONY_BROWSER_COOKIE
 }
 
 /** Exact allowlist match on the Origin header; absent, unlisted or an empty allowlist refuses. */
-function originAllowed(req: Request): boolean {
+export function originAllowed(req: Request): boolean {
   const origin = req.headers.origin;
   return typeof origin === 'string' && signingCeremonyOrigins().includes(origin);
 }
 
-const cookieOptions = (req: Request, path = '/passkeys') => ({
+export const cookieOptions = (req: Request, path = '/passkeys') => ({
   httpOnly: true, sameSite: 'strict' as const, path,
   secure: process.env.NODE_ENV === 'production' || req.secure,
 });

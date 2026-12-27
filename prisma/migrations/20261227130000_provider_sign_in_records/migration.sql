@@ -14,11 +14,38 @@ CREATE TABLE "provider_sign_in_records" (
 );
 ALTER TABLE "provider_sign_in_records" ADD CONSTRAINT "provider_sign_in_records_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
+CREATE TABLE "provider_link_legs" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL,
+    "provider" TEXT NOT NULL,
+    "method" TEXT NOT NULL,
+    "browser_nonce_hash" TEXT NOT NULL,
+    "subject" TEXT,
+    "leg_hash" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text),
+    "expires_at" TIMESTAMP(3) NOT NULL,
+    "attached_at" TIMESTAMP(3),
+
+    CONSTRAINT "provider_link_legs_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX "provider_link_legs_browser_nonce_hash_key" ON "provider_link_legs"("browser_nonce_hash");
+CREATE UNIQUE INDEX "provider_link_legs_leg_hash_key" ON "provider_link_legs"("leg_hash");
+CREATE INDEX "provider_link_legs_created_at_idx" ON "provider_link_legs"("created_at");
+ALTER TABLE "provider_link_legs" ADD CONSTRAINT "provider_link_legs_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
 -- amalit-server#9061 (cor:aut:030:01): the closed sets of a provider sign-in's record.
 ALTER TABLE "provider_sign_in_records" DROP CONSTRAINT IF EXISTS "chk_provider_sign_in_record";
 ALTER TABLE "provider_sign_in_records" ADD CONSTRAINT "chk_provider_sign_in_record" CHECK (
   "provider" IN ('apple', 'google', 'github')
   AND "added_via" IN ('signup', 'provider_fresh_sign_in', 'emailed_link', 'merge', 'email_match', 'helped', 'unknown')
+);
+ALTER TABLE "provider_link_legs" DROP CONSTRAINT IF EXISTS "chk_provider_link_leg";
+ALTER TABLE "provider_link_legs" ADD CONSTRAINT "chk_provider_link_leg" CHECK (
+  "provider" IN ('apple', 'google')
+  AND "method" IN ('github', 'google', 'apple', 'email')
+  AND "browser_nonce_hash" ~ '^[0-9a-f]{64}$'
+  AND ("subject" IS NULL) = ("leg_hash" IS NULL)
+  AND ("attached_at" IS NULL OR "subject" IS NOT NULL)
 );
 
 -- #1631 PR1b slice 2 / cor:aut:040:09: fresh-sign-in invariants. One source, shared verbatim with migration

@@ -5,9 +5,11 @@
  *
  * These functions do not decide WHO is asking: a door calls them only for the signed-in person acting as themselves.
  */
+import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { generateId } from '../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
-import { consumeFreshSignIn } from '../passkeys/freshSignIn.js';
+import { consumeFreshSignIn, type FreshSignInMethod } from '../passkeys/freshSignIn.js';
 import { connectedVia, forgetSignIns, recordSignIn, type LinkProvider } from './records.js';
 import { anotherWayIn, connectedProviders } from './waysIn.js';
 
@@ -25,32 +27,90 @@ async function lockedUser(tx: Prisma.TransactionClient, userId: string) {
   return tx.user.findFirst({ where: { id: userId, deletedAt: null } });
 }
 
+const sha256Hex = (v: string) => createHash('sha256').update(v).digest('hex');
+const HEX64 = /^[0-9a-f]{64}$/;
+
+/** A started connection waits this long for its callback and confirmation. */
+export const LINK_LEG_TTL_SECONDS = 15 * 60;
+const LINK_LEG_RETENTION_HOURS = 24;
+
+export type ConnectProvider = Exclude<LinkProvider, 'github'>;
+const COLUMN = { apple: 'appleId', google: 'googleId' } as const;
+
 /**
- * Connect the provider account `subject` (its `sub`, from a verified ID token) to `userId`. A provider account another
- * account holds is refused by the column's unique index alone, so a lost race and a plain conflict are one path with
- * one answer, which names no account. GitHub waits for amalit-server#9058.
+ * Start connecting: spend the fresh sign-in of `userId` made in `browserNonceHash`, and open a leg bound to
+ * `legBrowserNonceHash`, the cookie issued for the provider round trip. GitHub waits for amalit-server#9058.
  */
-export async function connectSignIn(
+export async function beginConnect(
   db: PrismaClient,
-  input: { userId: string; provider: Exclude<LinkProvider, 'github'>; subject: string; browserNonceHash: string },
+  input: { userId: string; provider: ConnectProvider; browserNonceHash: string; legBrowserNonceHash: string },
 ): Promise<SignInLinkResult> {
-  const column = input.provider === 'apple' ? 'appleId' : 'googleId';
+  if (!HEX64.test(input.legBrowserNonceHash)) return refused('FRESH_SIGN_IN_REQUIRED');
+  await db.$executeRaw`DELETE FROM provider_link_legs
+    WHERE created_at < (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - make_interval(hours => ${LINK_LEG_RETENTION_HOURS}::int)`;
+  return db.$transaction(async (tx) => {
+    const user = await lockedUser(tx, input.userId);
+    if (!user) return refused('FRESH_SIGN_IN_REQUIRED');
+    if (user[COLUMN[input.provider]] !== null) return refused('ALREADY_CONNECTED');
+    const fresh = await consumeFreshSignIn(tx, {
+      browserNonceHash: input.browserNonceHash, actingUserId: user.id, purpose: `connect:${input.provider}`,
+      noProviderSignIn: connectedProviders(user).length === 0,
+    });
+    if (!fresh) return refused('FRESH_SIGN_IN_REQUIRED');
+    await tx.$executeRaw`INSERT INTO provider_link_legs (id, user_id, provider, method, browser_nonce_hash, expires_at)
+      VALUES (${generateId()}, ${user.id}, ${input.provider}, ${fresh.method}, ${input.legBrowserNonceHash},
+              (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + make_interval(secs => ${LINK_LEG_TTL_SECONDS}))`;
+    return { ok: true };
+  });
+}
+
+/**
+ * The provider's callback. Attaches nothing: it notes which provider account came back on the leg this browser
+ * started. `NOT_A_LINK` means the browser binding belongs to no connection (a passkey ceremony's sign-in). `refused`
+ * means it does and this callback cannot be used, so it must never be read as a fresh sign-in instead. On success the
+ * returned secret goes only into a cookie of the browser that finished the round trip.
+ */
+export async function recordConnectCallback(
+  db: PrismaClient,
+  input: { legBrowserNonceHash: string; provider: ConnectProvider; subject: string },
+): Promise<'NOT_A_LINK' | 'refused' | { legSecret: string; userId: string }> {
+  const leg = await db.providerLinkLeg.findUnique({ where: { browserNonceHash: input.legBrowserNonceHash } });
+  if (!leg) return 'NOT_A_LINK';
+  if (leg.provider !== input.provider) return 'refused';
+  const legSecret = randomBytes(32).toString('base64url');
+  const rows = await db.$executeRaw`UPDATE provider_link_legs SET subject = ${input.subject}, leg_hash = ${sha256Hex(legSecret)}
+    WHERE id = ${leg.id} AND subject IS NULL AND expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
+  return rows === 1 ? { legSecret, userId: leg.userId } : 'refused';
+}
+
+/**
+ * The person's confirmation, from the browser that started AND finished the round trip: attach the provider account. A
+ * provider account another account holds is refused by the column's unique index alone, so a lost race and a plain
+ * conflict are one path with one answer, which names no account.
+ */
+export async function finishConnect(
+  db: PrismaClient,
+  input: { legSecret: string; legBrowserNonceHash: string; provider: ConnectProvider },
+): Promise<SignInLinkResult> {
+  const where = { legHash: sha256Hex(input.legSecret), browserNonceHash: input.legBrowserNonceHash, provider: input.provider };
+  const found = await db.providerLinkLeg.findFirst({ where, select: { id: true, userId: true } });
+  if (!found) return refused('FRESH_SIGN_IN_REQUIRED');
   try {
     return await db.$transaction(async (tx) => {
-      const user = await lockedUser(tx, input.userId);
-      if (!user) return refused('FRESH_SIGN_IN_REQUIRED');
-      if (user[column] !== null && user[column] !== input.subject) return refused('ALREADY_CONNECTED');
-      const fresh = await consumeFreshSignIn(tx, {
-        browserNonceHash: input.browserNonceHash, actingUserId: user.id, purpose: `connect:${input.provider}`,
-        noProviderSignIn: connectedProviders(user).length === 0,
-      });
-      if (!fresh) return refused('FRESH_SIGN_IN_REQUIRED');
-      if (user[column] === input.subject) return { ok: true };
+      const user = await lockedUser(tx, found.userId);
+      const [leg] = await tx.$queryRaw<Array<{ subject: string; method: FreshSignInMethod }>>`
+        SELECT subject, method FROM provider_link_legs
+         WHERE id = ${found.id} AND attached_at IS NULL AND expires_at > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+         FOR UPDATE`;
+      if (!user || !leg) return refused('FRESH_SIGN_IN_REQUIRED');
+      const column = COLUMN[input.provider];
+      if (user[column] !== null) return refused('ALREADY_CONNECTED');
       // The email address and identityProvider (which provider created the account) are never touched.
-      await tx.user.update({ where: { id: user.id }, data: { [column]: input.subject } });
+      await tx.user.update({ where: { id: user.id }, data: { [column]: leg.subject } });
       await recordSignIn(tx, {
-        userId: user.id, provider: input.provider, via: await connectedVia(tx, { userId: user.id, method: fresh.method }),
+        userId: user.id, provider: input.provider, via: await connectedVia(tx, { userId: user.id, method: leg.method }),
       });
+      await tx.$executeRaw`UPDATE provider_link_legs SET attached_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') WHERE id = ${found.id}`;
       return { ok: true };
     });
   } catch (err) {

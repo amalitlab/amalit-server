@@ -129,6 +129,22 @@ export async function consumeFreshSignIn(
 }
 
 /**
+ * amalit-server#9061: whose ONE confirmed, unspent, fresh sign-in this browser holds, for a page that must name the
+ * account before it changes it. Spends nothing.
+ */
+export async function peekFreshSignInUser(
+  db: PrismaClient,
+  input: { browserNonceHash: string },
+): Promise<{ userId: string; method: FreshSignInMethod } | null> {
+  if (!HEX64.test(input.browserNonceHash)) return null;
+  const rows = await db.$queryRaw<Array<{ user_id: string; method: FreshSignInMethod }>>`
+    SELECT user_id, method FROM fresh_sign_ins
+     WHERE browser_nonce_hash = ${input.browserNonceHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+       AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
+  return rows.length === 1 ? { userId: rows[0].user_id, method: rows[0].method } : null;
+}
+
+/**
  * #1631 PR2 (Uma's UX read): is there ONE confirmed, unspent, fresh sign-in on this browser, and for how much longer?
  * For the register page to show step 1 as done. Spends nothing and names no user.
  */

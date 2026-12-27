@@ -39,7 +39,7 @@ export function brandHeader(): string {
   return isDefaultBrandName() ? BRAND_HEADER : `<header class="brand"><p class="brand-name">${brandNameHtml()}</p></header>`;
 }
 
-const escapeText = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const escapeText = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export interface CeremonyShellOptions {
   title: string;

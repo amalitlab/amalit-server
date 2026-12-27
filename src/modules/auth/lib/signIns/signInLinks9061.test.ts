@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from '../passkeys/freshSignIn.js';
-import { connectSignIn, disconnectSignIn } from './signInLinks.js';
+import { beginConnect, disconnectSignIn, finishConnect, recordConnectCallback } from './signInLinks.js';
 import { readMySignIns } from './mySignIns.js';
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -42,8 +42,15 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-const connect = (userId: string, subject = 'g-1', browserNonceHash = BROWSER) =>
-  connectSignIn(db, { userId, provider: 'google', subject, browserNonceHash });
+/** The whole connection: start, the provider's callback, the confirmation. */
+async function connect(userId: string, subject = 'g-1', browserNonceHash = BROWSER) {
+  const legBrowserNonceHash = h(`leg-${randomBytes(8).toString('hex')}`);
+  const begun = await beginConnect(db, { userId, provider: 'google', browserNonceHash, legBrowserNonceHash });
+  if (!('ok' in begun)) return begun;
+  const back = await recordConnectCallback(db, { legBrowserNonceHash, provider: 'google', subject });
+  if (typeof back === 'string') throw new Error(`callback ${back}`);
+  return finishConnect(db, { legSecret: back.legSecret, legBrowserNonceHash, provider: 'google' });
+}
 const disconnect = (userId: string, provider: 'google' | 'apple' | 'github', browserNonceHash = BROWSER) =>
   disconnectSignIn(db, { userId, provider, browserNonceHash });
 
@@ -55,7 +62,25 @@ describe('connect', () => {
     expect(await row(id)).toMatchObject({ googleId: 'g-1', appleId: 'a-1', email: null, identityProvider: 'APPLE' });
     expect(await spent(id)).toEqual(['connect:google']);
     // It allows one change.
-    expect(await connect(id, 'g-1')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+  });
+
+  it('attaches nothing from the callback alone, from another browser, or twice', async () => {
+    const id = await user({ appleId: 'a-1' });
+    await fresh(id, 'apple');
+    expect(await beginConnect(db, { userId: id, provider: 'google', browserNonceHash: BROWSER, legBrowserNonceHash: h('leg') })).toEqual({ ok: true });
+    expect(await recordConnectCallback(db, { legBrowserNonceHash: h('other'), provider: 'google', subject: 'g-x' })).toBe('NOT_A_LINK');
+    expect(await recordConnectCallback(db, { legBrowserNonceHash: h('leg'), provider: 'apple', subject: 'a-x' })).toBe('refused');
+    const back = await recordConnectCallback(db, { legBrowserNonceHash: h('leg'), provider: 'google', subject: 'g-x' });
+    if (typeof back === 'string') throw new Error(back);
+    expect((await row(id)).googleId).toBeNull();
+    expect(await recordConnectCallback(db, { legBrowserNonceHash: h('leg'), provider: 'google', subject: 'g-y' })).toBe('refused');
+    const finish = (legBrowserNonceHash: string) => finishConnect(db, { legSecret: back.legSecret, legBrowserNonceHash, provider: 'google' });
+    expect(await finish(h('other'))).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect(await finish(h('leg'))).toEqual({ ok: true });
+    await db.user.update({ where: { id }, data: { googleId: null } });
+    expect(await finish(h('leg'))).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect((await row(id)).googleId).toBeNull();
   });
 
   it('refuses without a fresh sign-in, with one from another browser, or with one of another account', async () => {
@@ -97,6 +122,7 @@ describe('connect', () => {
   });
 
   it('holds one sign-in per provider', async () => {
+    // Judged at the start, before the fresh sign-in is spent.
     const id = await user({ googleId: 'g-old', appleId: 'a-1' });
     await fresh(id, 'apple');
     expect(await connect(id, 'g-new')).toEqual({ refused: 'ALREADY_CONNECTED' });

@@ -4,3 +4,11 @@ ALTER TABLE "provider_sign_in_records" ADD CONSTRAINT "chk_provider_sign_in_reco
   "provider" IN ('apple', 'google', 'github')
   AND "added_via" IN ('signup', 'provider_fresh_sign_in', 'emailed_link', 'merge', 'email_match', 'helped', 'unknown')
 );
+ALTER TABLE "provider_link_legs" DROP CONSTRAINT IF EXISTS "chk_provider_link_leg";
+ALTER TABLE "provider_link_legs" ADD CONSTRAINT "chk_provider_link_leg" CHECK (
+  "provider" IN ('apple', 'google')
+  AND "method" IN ('github', 'google', 'apple', 'email')
+  AND "browser_nonce_hash" ~ '^[0-9a-f]{64}$'
+  AND ("subject" IS NULL) = ("leg_hash" IS NULL)
+  AND ("attached_at" IS NULL OR "subject" IS NOT NULL)
+);

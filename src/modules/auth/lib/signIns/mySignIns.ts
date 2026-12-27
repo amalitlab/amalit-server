@@ -3,13 +3,9 @@
  * it, and neither is the email address.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { isSignInProviderConfigured } from '../../auth/signInProviders.js';
-import { signingSurfacePolicy } from '../signing/surface.js';
 import type { LinkProvider } from './records.js';
-import { anotherWayIn, connectedProviders, emailIsAWayIn } from './waysIn.js';
+import { anotherWayIn, connectableProviders, connectedProviders, emailIsAWayIn } from './waysIn.js';
 
-/** The providers that have a link leg. GitHub joins after amalit-server#9058. */
-const CONNECTABLE = ['apple', 'google'] as const;
 const PUBLIC_NAME = { apple: 'APPLE', google: 'GOOGLE', github: 'GITHUB' } as const satisfies Record<LinkProvider, string>;
 
 export const LAST_WAY_IN_REASON = 'This is the only way to sign in to your account. Add another sign-in before you remove it.';
@@ -23,8 +19,6 @@ export async function readMySignIns(db: PrismaClient, userId: string) {
     },
   });
   const addedAt = new Map(user.providerSignInRecords.map((r) => [r.provider, r.addedAt]));
-  // The fresh sign-in a connect needs is served only while this switch is on (amalit-server#9063 changes that).
-  const freshSignInServed = signingSurfacePolicy().registration;
   return {
     signIns: connectedProviders(user).map((p) => {
       const canDisconnect = anotherWayIn(user, p);
@@ -34,6 +28,6 @@ export async function readMySignIns(db: PrismaClient, userId: string) {
       };
     }),
     hasEmail: emailIsAWayIn(user),
-    connectable: CONNECTABLE.filter((p) => freshSignInServed && isSignInProviderConfigured(p)).map((p) => PUBLIC_NAME[p]),
+    connectable: connectableProviders().map((p) => PUBLIC_NAME[p]),
   };
 }

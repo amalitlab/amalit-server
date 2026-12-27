@@ -275,6 +275,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
+  provider_link_legs: 'none',
   // A description of a provider id on `users`: it stays with the people whose own data stays (amalit-server#9061).
   provider_sign_in_records: need({ user_id: 'full_users' }),
   pending_email_sign_ins: 'none',
