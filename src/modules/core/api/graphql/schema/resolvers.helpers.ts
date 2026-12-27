@@ -35,6 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
+import { memberAppSpaceCandidateIds } from '../../../lib/auth/memberAppSpaceCandidates.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -1755,7 +1756,10 @@ async function accessibleMemoryIdsWithin(
     });
     const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }))
       .filter(isAsked);
-    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
+    // #8991 (cor:acl:010:01): the filter above also drops the team space and install memory of a person's App the caller is a
+    // member of; they come back as candidates and the row gate judges them (an admin who is no member gets none).
+    const memberSpaceIds = (await memberAppSpaceCandidateIds(ctx.db, ctx, { onlyIds: asked })).filter(isAsked);
+    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds, ...memberSpaceIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);
     // #6352 (Colin's QA F1 on #6774): the filter above leaves out other people's personal memories, so a share with this
     // caller comes in here exactly as in the branch for every other user (`liveSharesWithCaller`); without it an admin
