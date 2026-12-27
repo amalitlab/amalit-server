@@ -139,7 +139,7 @@ type PlacedLiteral = { start: number; end: number; position: { line: number; col
 /**
  * #9015 (Lorenzo LOCAL F1 and F2, Ruth SECURITY P2-1 at a97ff58c): the bind renders the compiled text as a Mustache
  * template, so a placed literal body must stay plain text to that parser. The compiled text is parsed once with
- * Mustache's own parser, so every spelling it accepts ('{{ =', a tab, a newline) is judged as it reads it. A compile
+ * Mustache's own parser (default tags, no retained parse), so every spelling it accepts ('{{ =', a tab, a newline) is judged as it reads it. A compile
  * that placed a literal body refuses, at the first literal include, when the text holds a delimiter change anywhere
  * (text with no '{{' could act under new delimiters) or does not parse; and, at that body's include, when any tag
  * (a section's closing tag too) overlaps the body: an include placed inside a tag.
@@ -151,7 +151,10 @@ function refuseActingLiteral(text: string, literals: readonly PlacedLiteral[]): 
   };
   let tokens: unknown[];
   try {
-    tokens = Mustache.parse(text);
+    // A writer of its own with no template cache: the shared one would keep every compiled text for good (#40).
+    const writer = new Mustache.Writer();
+    (writer as unknown as { templateCache?: unknown }).templateCache = undefined;
+    tokens = writer.parse(text, ['{{', '}}']);
   } catch {
     return refuse(literals[0]);
   }
