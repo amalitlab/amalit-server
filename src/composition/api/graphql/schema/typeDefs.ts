@@ -9671,7 +9671,8 @@ const restTypeDefs = `#graphql
   "The server pages that connect and remove one provider sign-in."
   type SignInPages {
     provider: SignInProvider!
-    connectUrl: String!
+    "Null when this provider cannot be connected now."
+    connectUrl: String
     disconnectUrl: String!
   }
 
@@ -9688,7 +9689,7 @@ const restTypeDefs = `#graphql
     """
     passkeyRevokeUrl: String!
     """
-    amalit-server#9061 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): the server pages that connect and remove a provider sign-in, one entry for each provider that can be connected now; empty when none can. A client links to them, adding \`account=<the id of the account it shows>\` and \`return=account\`. The person is sent back to the portal's account page with \`signIn=<result>\` and \`provider=<apple|google>\`, where result is one of connected, disconnected, account_mismatch, fresh_sign_in_required, not_connected, last_way_in, already_connected, provider_account_taken or failed. The addresses grant nothing.
+    amalit-server#9061 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): the server pages that connect and remove a provider sign-in: one entry for each provider a sign-in can be removed of (GitHub included), with a connect address only for one that can be connected now; empty while these pages are not served. A client links to them, adding \`account=<the id of the account it shows>\` and \`return=account\`. The person is sent back to the portal's account page with \`signIn=<result>\` and \`provider=<apple|google>\`, where result is one of connected, disconnected, account_mismatch, fresh_sign_in_required, not_connected, last_way_in, already_connected, provider_account_taken or failed. The addresses grant nothing.
     """
     signInPages: [SignInPages!]!
     """

@@ -32,6 +32,8 @@ import {
   beginConnect, disconnectSignIn, finishConnect, recordConnectCallback, type ConnectProvider, type SignInLinkRefusal,
 } from '../lib/signIns/signInLinks.js';
 import { anotherWayIn, connectableProviders, connectedProviders } from '../lib/signIns/waysIn.js';
+import { LINK_PROVIDERS, type LinkProvider } from '../lib/signIns/records.js';
+import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { LAST_WAY_IN_REASON } from '../lib/signIns/mySignIns.js';
 import { send, signInForms } from './ceremonyClientPages.js';
 import { sendPage } from './ceremonyPages.js';
@@ -46,7 +48,7 @@ export const SIGN_IN_PAGES_PATH = '/passkeys/sign-ins';
 const ACCOUNT_COOKIE = 'amalit_sign_in_account';
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const LEG_SECRET = /^[A-Za-z0-9_-]{43}$/;
-const LABEL = { apple: 'Apple', google: 'Google' } as const;
+const LABEL = { apple: 'Apple', google: 'Google', github: 'GitHub' } as const;
 const sha256Hex = (v: string) => createHash('sha256').update(v).digest('hex');
 
 /** The closed set of results the portal's account page is told. */
@@ -59,7 +61,7 @@ const RESULT_OF: Record<SignInLinkRefusal, SignInPageResult> = {
   ALREADY_CONNECTED: 'already_connected', PROVIDER_ACCOUNT_TAKEN: 'provider_account_taken',
 };
 
-function resultText(result: SignInPageResult, provider: ConnectProvider): string {
+function resultText(result: SignInPageResult, provider: LinkProvider): string {
   const name = LABEL[provider];
   const texts: Record<SignInPageResult, string> = {
     connected: `${name} now signs in to your account.`,
@@ -75,14 +77,14 @@ function resultText(result: SignInPageResult, provider: ConnectProvider): string
   return texts[result];
 }
 
-function backLink(result?: SignInPageResult, provider?: ConnectProvider): string {
+function backLink(result?: SignInPageResult, provider?: LinkProvider): string {
   const portal = getPortalBaseUrl();
   if (!portal) return '';
   const query = result ? `?signIn=${result}&amp;provider=${provider}` : '';
   return `<p><a class="button" href="${portal}/app/account${query}">${result ? 'Back to account settings' : 'Cancel'}</a></p>`;
 }
 
-function resultPage(res: Response, result: SignInPageResult, provider: ConnectProvider): void {
+function resultPage(res: Response, result: SignInPageResult, provider: LinkProvider): void {
   const ok = result === 'connected' || result === 'disconnected';
   sendPage(res, ok ? 200 : 403, ok ? 'Done' : 'Not changed',
     `<h1>${ok ? 'Done' : 'Not changed'}</h1><p role="status">${resultText(result, provider)}</p>\n${backLink(result, provider)}`);
@@ -105,7 +107,30 @@ async function accountName(userId: string): Promise<string> {
   return `<strong>@${escapeHtml(user.handle)}</strong>${user.email ? ` (${escapeHtml(user.email)})` : ''}`;
 }
 
-const providerOf = (v: unknown): ConnectProvider | null => connectableProviders().find((p) => p === v) ?? null;
+/**
+ * Which providers each step's page is served for. Connect: those that can be connected now. Disconnect: every provider,
+ * whether or not it can be connected or is configured here, so a sign-in an account holds can always be removed.
+ */
+const SERVED = {
+  connect: (): readonly LinkProvider[] => connectableProviders(),
+  disconnect: (): readonly LinkProvider[] => (signingSurfacePolicy().registration ? LINK_PROVIDERS : []),
+};
+
+/**
+ * After an emailed link on an account that has a provider sign-in (QAJS): only that account's own providers, and whom to
+ * ask if none of them works. Shown only once the person has proved the account, so no id can be asked about.
+ */
+function ownProvidersOnly(res: Response, title: string, next: NextPage, own: readonly LinkProvider[]): void {
+  send(res, title, `<main data-page="sign-ins">
+<h1>${title}</h1>
+<p>An email link isn't enough on this account. Confirm with a sign-in it already has.</p>
+<div class="signin">
+${own.filter(isSignInProviderConfigured).map((p) => `<form method="post" action="/passkeys/sign-in/${p}/start"><input type="hidden" name="next" value="${next}"><button type="submit">Confirm with ${LABEL[p]}</button></form>`).join('\n')}
+</div>
+<p class="hint">If none of these works any more, contact ${brandNameHtml()} support.</p>
+${backLink()}
+</main>`);
+}
 
 const notServed = (res: Response) => sendPage(res, 404, 'Not available',
   `<h1>Not available</h1><p>This sign-in can't be changed here.</p>\n${backLink()}`);
@@ -149,7 +174,7 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
   const form = express.urlencoded({ extended: false, limit: '4kb' });
 
   /** The checks every act shares: the origin, and a fresh sign-in of the account the portal showed. */
-  const actor = async (req: Request, res: Response, provider: ConnectProvider) => {
+  const actor = async (req: Request, res: Response, provider: LinkProvider) => {
     const hash = browserHash(req);
     const live = originAllowed(req) && hash ? await peekFreshSignInUser(db, { browserNonceHash: hash }) : null;
     if (!live || !hash) return void resultPage(res, 'fresh_sign_in_required', provider);
@@ -157,9 +182,11 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
     return { userId: live.userId, hash };
   };
 
-  const handled = (name: string, run: (req: Request, res: Response, provider: ConnectProvider) => Promise<void>) =>
+  const handled = <P extends LinkProvider>(
+    step: keyof typeof SERVED, name: string, run: (req: Request, res: Response, provider: P) => Promise<void>,
+  ) =>
     async (req: Request, res: Response) => {
-      const provider = providerOf(req.params.provider);
+      const provider = SERVED[step]().find((p) => p === req.params.provider) as P | undefined;
       if (!provider) return void notServed(res);
       try {
         await run(req, res, provider);
@@ -171,8 +198,10 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
     };
 
   for (const step of ['connect', 'disconnect'] as const) {
-    app.get(`${SIGN_IN_PAGES_PATH}/${step}/:provider`, limiter, handled(step, async (req, res, provider) => {
+    app.get(`${SIGN_IN_PAGES_PATH}/${step}/:provider`, limiter, handled(step, step, async (req, res, provider) => {
       const asked = typeof req.query.account === 'string' && ACCOUNT_ID.test(req.query.account) ? req.query.account : null;
+      // A missing id is refused like a wrong one. The cookie keeps it across the confirmation's round trip.
+      if (!asked && !accountCookie(req)) return void resultPage(res, 'account_mismatch', provider);
       if (asked) {
         res.cookie(ACCOUNT_COOKIE, asked, { ...cookieOptions(req, SIGN_IN_PAGES_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
       }
@@ -183,7 +212,10 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
       const user = live ? await db.user.findFirst({ where: { id: live.userId, deletedAt: null } }) : null;
       // An emailed link counts only for adding a first provider sign-in (cor:aut:030:01).
       const counts = user && live && (live.method !== 'email' || (step === 'connect' && connectedProviders(user).length === 0));
-      if (!user || !counts) {
+      if (user && !counts) {
+        return void ownProvidersOnly(res, title, `${step}-${provider}` as NextPage, connectedProviders(user));
+      }
+      if (!user) {
         return void send(res, title, `<main data-page="sign-ins">
 <h1>${title}</h1>
 <p>Confirm it's you first. The confirmation lasts 10 minutes and allows one change. An email link counts only if your account has no Google, Apple or GitHub sign-in.</p>
@@ -209,7 +241,7 @@ ${backLink()}
     }));
   }
 
-  app.post(`${SIGN_IN_PAGES_PATH}/disconnect/:provider`, limiter, form, handled('disconnect', async (req, res, provider) => {
+  app.post(`${SIGN_IN_PAGES_PATH}/disconnect/:provider`, limiter, form, handled('disconnect', 'disconnect', async (req, res, provider: LinkProvider) => {
     const who = await actor(req, res, provider);
     if (!who) return;
     const done = await disconnectSignIn(db, { userId: who.userId, provider, browserNonceHash: who.hash });
@@ -218,7 +250,7 @@ ${backLink()}
     resultPage(res, 'disconnected', provider);
   }));
 
-  app.post(`${SIGN_IN_PAGES_PATH}/connect/:provider`, limiter, form, handled('connect', async (req, res, provider) => {
+  app.post(`${SIGN_IN_PAGES_PATH}/connect/:provider`, limiter, form, handled('connect', 'connect', async (req, res, provider: ConnectProvider) => {
     const who = await actor(req, res, provider);
     if (!who) return;
     // A new binding for the provider round trip; the browser gets it only if the start succeeds.
@@ -236,7 +268,7 @@ ${backLink()}
     res.status(303).set('Cache-Control', 'no-store').location(url).end();
   }));
 
-  app.post(`${SIGN_IN_PAGES_PATH}/connect/:provider/confirm`, limiter, form, handled('confirm', async (req, res, provider) => {
+  app.post(`${SIGN_IN_PAGES_PATH}/connect/:provider/confirm`, limiter, form, handled('connect', 'confirm', async (req, res, provider: ConnectProvider) => {
     const legSecret = readRenamedCookie(req, CEREMONY_LEG_COOKIE);
     const legBrowserNonceHash = browserHash(req);
     if (!originAllowed(req) || !legBrowserNonceHash || !legSecret || !LEG_SECRET.test(legSecret)) {
@@ -250,11 +282,12 @@ ${backLink()}
   }));
 }
 
-/** The page addresses `serverInfo` publishes, for the providers that can be connected now. */
+/** The page addresses `serverInfo` publishes: exactly the pages that are served. */
 export function signInPages(baseUrl: string) {
-  return connectableProviders().map((p) => ({
-    provider: p === 'apple' ? 'APPLE' : 'GOOGLE',
-    connectUrl: `${baseUrl}${SIGN_IN_PAGES_PATH}/connect/${p}`,
+  const connectable = SERVED.connect();
+  return SERVED.disconnect().map((p) => ({
+    provider: p.toUpperCase(),
+    connectUrl: connectable.includes(p) ? `${baseUrl}${SIGN_IN_PAGES_PATH}/connect/${p}` : null,
     disconnectUrl: `${baseUrl}${SIGN_IN_PAGES_PATH}/disconnect/${p}`,
   }));
 }

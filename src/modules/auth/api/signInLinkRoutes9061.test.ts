@@ -11,7 +11,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { confirmFreshSignIn, recordIdpSignIn } from '../lib/passkeys/freshSignIn.js';
+import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from '../lib/passkeys/freshSignIn.js';
 import { mountProviderSignInRoutes } from './providerSignInRoutes.js';
 import { mountSignInLinkRoutes, signInPages } from './signInLinkRoutes.js';
 
@@ -136,6 +136,7 @@ describe('connect', () => {
     expect((await me.send('GET', `${CONNECT}?account=${ana}`)).text).toContain('signIn=account_mismatch');
     expect((await me.send('POST', CONNECT)).text).toContain('signIn=account_mismatch');
     const unnamed = await new Browser().confirm(bea);
+    expect((await unnamed.send('GET', CONNECT)).text).toContain('signIn=account_mismatch');
     expect((await unnamed.send('POST', CONNECT)).text).toContain('signIn=account_mismatch');
     expect(await db.freshSignIn.count({ where: { consumedAt: { not: null } } })).toBe(0);
   });
@@ -153,15 +154,40 @@ describe('connect', () => {
 
   it('serves no GitHub page, and publishes only the addresses it serves', async () => {
     expect((await new Browser().send('GET', '/passkeys/sign-ins/connect/github')).status).toBe(404);
-    expect(signInPages('https://api.example.test')).toEqual([{
-      provider: 'GOOGLE',
-      connectUrl: 'https://api.example.test/passkeys/sign-ins/connect/google',
-      disconnectUrl: 'https://api.example.test/passkeys/sign-ins/disconnect/google',
-    }]);
+    const at = 'https://api.example.test/passkeys/sign-ins';
+    expect(signInPages('https://api.example.test')).toEqual([
+      { provider: 'APPLE', connectUrl: null, disconnectUrl: `${at}/disconnect/apple` },
+      { provider: 'GOOGLE', connectUrl: `${at}/connect/google`, disconnectUrl: `${at}/disconnect/google` },
+      { provider: 'GITHUB', connectUrl: null, disconnectUrl: `${at}/disconnect/github` },
+    ]);
   });
 });
 
 describe('disconnect', () => {
+  it('removes GitHub though it cannot be connected here', async () => {
+    const id = await user('ana', { githubId: 9, githubUsername: 'ana-gh', email: 'a@example.test' });
+    vi.stubEnv('RESEND_API_KEY', 'r');
+    vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');
+    const me = await new Browser().confirm(id);
+    await me.send('GET', `/passkeys/sign-ins/disconnect/github?account=${id}`);
+    expect((await me.send('POST', '/passkeys/sign-ins/disconnect/github')).text).toContain('signIn=disconnected');
+    expect((await db.user.findUniqueOrThrow({ where: { id } })).githubId).toBeNull();
+  });
+
+  it('after an emailed link, offers only the account\'s own providers and support', async () => {
+    const id = await user('ana', { googleId: 'g-1', email: 'a@example.test' });
+    const nonce = randomBytes(32).toString('base64url');
+    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce) });
+    expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(nonce), channel: 'email' })).toBe(true);
+    const me = new Browser();
+    me.jar.set('amalit_ceremony_browser', nonce);
+    const { text } = await me.send('GET', `${CONNECT}?account=${id}`);
+    expect(text).toContain('Confirm with Google');
+    expect(text).not.toContain('Confirm with GitHub');
+    expect(text).not.toContain('email-form');
+    expect(text).toContain('support');
+  });
+
   it('removes nothing on the page, and removes on the confirmation', async () => {
     vi.stubEnv('APPLE_CLIENT_ID', 'a');
     vi.stubEnv('APPLE_TEAM_ID', 'a');

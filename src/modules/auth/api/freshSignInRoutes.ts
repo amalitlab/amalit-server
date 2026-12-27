@@ -68,6 +68,7 @@ export const CEREMONY_NEXT_PAGES = {
   'connect-google': '/passkeys/sign-ins/connect/google?return=account',
   'disconnect-apple': '/passkeys/sign-ins/disconnect/apple?return=account',
   'disconnect-google': '/passkeys/sign-ins/disconnect/google?return=account',
+  'disconnect-github': '/passkeys/sign-ins/disconnect/github?return=account',
 } as const;
 export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
 export const nextPageOf = (v: unknown): NextPage => (typeof v === 'string' && Object.hasOwn(CEREMONY_NEXT_PAGES, v) ? v as NextPage : 'register');
