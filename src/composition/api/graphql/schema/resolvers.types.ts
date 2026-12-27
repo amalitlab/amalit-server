@@ -259,18 +259,22 @@ function installationAuditField(field:'createdBy'|'updatedBy'|'updatedAt') {
 }
 
 /**
- * #2640: the App's primary installed Agent as this caller may read it, or null (none installed, or withheld).
- * Every App field that names the primary Agent (`agentId`, `installedAgentUrn`) goes through here so none can
- * disclose what `agent` withholds.
+ * #2640: the App's primary installed Agent as this caller may read it, or null (none, or withheld).
+ * Every App field that names the primary Agent (`agentId`, `installedAgentUrn`, `agent`, `mainAgent`) goes through here so
+ * none can disclose what `agent` withholds. #8875 (#6382 W2, QAFU = a): the primary Agent is the App's main Agent
+ * (`apps.main_agent_id`), on the eager path (its row among `appAgents` from APP_INCLUDE / ORG_INCLUDE) and the lazy one alike; null after
+ * it is uninstalled until `setAppMainAgent` names another. `withItems`: the Agent with AGENT_INCLUDE (`Agent.memoryItems` is
+ * non-null in the schema), for the fields that return the Agent object.
  */
 async function readablePrimaryAgent(
   ctx: Context,
-  a: { id: string; appAgents?: unknown },
-): Promise<(NestedAgentRow & { urn?: string }) | null> {
-  const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & { urn?: string }) | null | undefined;
+  a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
+  withItems = false,
+): Promise<(NestedAgentRow & { urn?: string } & Record<string, unknown>) | null> {
+  const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & { urn?: string } & Record<string, unknown>) | null | undefined;
   if (eager !== undefined) return readableNestedAgent(ctx, eager);
-  const agent = await getPrimaryAgent(ctx.db, a.id);
-  return readableNestedAgent(ctx, agent as (NestedAgentRow & { urn?: string }) | null);
+  const agent = withItems ? await getPrimaryAgent(ctx.db, a.id, { include: AGENT_INCLUDE }) : await getPrimaryAgent(ctx.db, a.id);
+  return readableNestedAgent(ctx, agent as (NestedAgentRow & { urn?: string } & Record<string, unknown>) | null);
 }
 
 /**
@@ -1239,7 +1243,7 @@ export const typeResolvers = {
     // both surface it), with a fallback to `getPrimaryAgent`. Returns
     // null when no Agent is installed.
     installedAgentUrn: async (
-      a: { id: string; urn: string; appAgents?: unknown },
+      a: { id: string; urn: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
@@ -1263,9 +1267,9 @@ export const typeResolvers = {
       }
     },
     // 023-app-shape Phase 2b: `App.agent` and `App.agents` are
-    // soft-deprecated convenience fields that resolve via the AppAgent
-    // join. `App.agent` returns the first installed Agent (orderBy
-    // createdAt asc); `App.agents` returns every installed Agent.
+    // soft-deprecated convenience fields. #8875 (#6382 W2): `App.agent`
+    // returns the App's main Agent (`App.mainAgent`), null when it has none;
+    // `App.agents` returns every installed Agent.
     //
     // Agent.memoryItems is non-null in the schema, so the resolved
     // value must include AGENT_INCLUDE — `appAgents` from APP_INCLUDE /
@@ -1274,7 +1278,7 @@ export const typeResolvers = {
     // #2640: `agentId` names the PRIMARY install's Agent, so it answers as that Agent's own read does: null for an
     // Agent the caller cannot read (never the first READABLE install's id, never the raw id).
     agentId: async (
-      a: { id: string; appAgents?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ): Promise<string | null> => {
@@ -1282,15 +1286,22 @@ export const typeResolvers = {
       return (await readablePrimaryAgent(ctx, a))?.id ?? null;
     },
     agent: async (
-      a: { id: string; appAgents?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
       if (await appRosterWithheld(ctx, a)) return null;
-      const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & Record<string, unknown>) | null | undefined;
-      if (eager !== undefined) return readableNestedAgent(ctx, eager);
-      const agent = await getPrimaryAgent(ctx.db, a.id, { include: AGENT_INCLUDE });
-      return readableNestedAgent(ctx, agent);
+      return readablePrimaryAgent(ctx, a, true);
+    },
+    // #8875 (#6382 W2; plan 4.3, 4.4): the App's main Agent, withheld exactly when `agent` is (cor:acl:110:02): the same
+    // roster gate and the same Agent read gate, one helper.
+    mainAgent: async (
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
+      _: unknown,
+      ctx: Context,
+    ) => {
+      if (await appRosterWithheld(ctx, a)) return null;
+      return readablePrimaryAgent(ctx, a, true);
     },
     agents: async (
       a: { id: string; appAgents?: unknown },

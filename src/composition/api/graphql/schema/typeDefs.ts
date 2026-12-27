@@ -2220,17 +2220,19 @@ const restTypeDefs = `#graphql
     "The owning Organization when the caller may read that Organization; an App read alone does not grant it."
     organization: Organization
     """
-    SOFT-DEPRECATED convenience read: the FIRST installed Agent. An App
+    SOFT-DEPRECATED convenience read: the App's main Agent (\`mainAgent\`). An App
     installs MANY Agents through the \`AppAgent\` join (023-app-shape Phase 2b,
     which DROPPED the direct FK that 008-agent-installation had introduced) —
     see \`appAgents\` below for the real cardinality. Kept so single-Agent
     clients keep working; do not build new multi-Agent logic on it.
 
-    \`agentId\` and \`agent\` name the PRIMARY install's Agent and answer as that
-    Agent's own read does: both are null when the caller may not read it, even
-    when a later install is readable. Null is not proof that nothing is
-    installed; \`appAgents\` lists every install, an entry whose \`agent\` is null
-    being an installed Agent withheld from this caller.
+    \`agentId\` and \`agent\` name the main Agent and answer as that Agent's own
+    read does: both are null when the caller may not read it, even when another
+    install is readable. #8875: they are also null when the App has no main Agent,
+    which happens after the main Agent is uninstalled while other Agents stay
+    installed, until setAppMainAgent names one (no successor is picked). Null is
+    not proof that nothing is installed; \`appAgents\` lists every install, an
+    entry whose \`agent\` is null being an installed Agent withheld from this caller.
 
     null can also mean WITHHELD from this caller (#2089): an impersonated caller, or a
     caller who reaches the App only by another route. A current owner-role member of a
@@ -2239,7 +2241,16 @@ const restTypeDefs = `#graphql
     agentId: ID
     agent: Agent
     """
-    SOFT-DEPRECATED convenience read: the FIRST installed Agent's canonical
+    #8875 (#6382 W2): the App's main Agent, named once on the App: by createApp (the
+    Agent it installs), by the first install into an App with no installed Agent,
+    and by setAppMainAgent. Uninstalling it leaves null until setAppMainAgent names
+    another; nothing picks a successor. Withheld exactly when \`agent\` is: null for a
+    caller who may not read that Agent, and WITHHELD (#2089) as \`agent\` is.
+    Member capacity and self-join do not follow it: they read the oldest installed Agent.
+    """
+    mainAgent: Agent
+    """
+    SOFT-DEPRECATED convenience read: the main Agent's canonical
     URN, matching agentId / agent. Use appAgents for the full install roster.
     null can also mean WITHHELD from this caller (#2089), not only "none".
     An installed agent stays AUTHOR-ROOTED forever, so this is simply that
@@ -2251,7 +2262,7 @@ const restTypeDefs = `#graphql
     The v1 spec-021 install chain
     (hrn:agent:<installing-org>::<app-slug>::<author-org>:<agent-slug>)
     is RETIRED — see #697 Stage 2 / D10 and emitInstalledAgentUrnV2. Returns
-    null when the App has no installed Agent or the selected Agent's stored URN
+    null when the App has no main Agent or the selected Agent's stored URN
     cannot be emitted in grammar v2, or when the caller may not read that Agent
     (it answers as \`agent\` does).
     """
@@ -12464,6 +12475,10 @@ const restTypeDefs = `#graphql
     Rejects with code DUPLICATE_APP_AGENT when the Agent is already
     installed in the App.
 
+    #8875: an install into an App with no installed Agent names the Agent the
+    App's main Agent (\`App.mainAgent\`); into an App with other Agents installed
+    it changes no main Agent, also when the App has none (setAppMainAgent names it).
+
     Authorization: the owner of a user-owned App, or an org member with
     CONTRIBUTOR+ on an org-owned App's org (platform admins included). NOT
     plain AppMembers: installing an existing Agent is itself a read grant on
@@ -13056,12 +13071,29 @@ const restTypeDefs = `#graphql
     updateTeamCollections(appRef: ID!): TeamCollectionsPayload!
 
     """
+    #8875 (#6382 W2): name the App's main Agent (\`App.mainAgent\`, what \`App.agent\`
+    answers). The Agent must be installed in the App by its own installation row
+    (installAgentIntoApp or createApp); an Agent installed only through another
+    Agent's import, or not at all, refuses AGENT_NOT_INSTALLED. An Agent the caller
+    cannot read and that is not installed answers as an absent one.
+
+    Authorization: as installAgentIntoApp (the owner of a user-owned App, or an org
+    member with CONTRIBUTOR+ on an org-owned App's org). An uninstalled App refuses
+    APP_UNINSTALLED. Returns the App.
+
+    Accepts the entity's ID or URN for both appRef and agentRef.
+    """
+    setAppMainAgent(appRef: ID!, agentRef: ID!): App!
+
+    """
     Uninstall an Agent from an App. Deletes the AppAgent row. The Agent's
     per-(App, Agent, *) memories are NOT cascade-deleted (spec 023 FR-005);
     they persist as orphans and become reachable again if the same Agent
     is later reinstalled.
 
     Idempotent — succeeds whether or not the AppAgent row exists.
+    #8875: uninstalling the App's main Agent leaves the App with none
+    (\`App.mainAgent\` and \`App.agent\` null) until setAppMainAgent names one.
 
     Accepts the entity's ID or URN.
     """

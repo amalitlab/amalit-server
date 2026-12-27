@@ -1311,6 +1311,10 @@ COMMIT;
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
 
+-- #8875 (#6382 W2): the App's main Agent, its backfill and the triggers that keep it in step with the installation rows.
+-- One source, shared verbatim with migration 20261226230000_app_main_agent_8875.
+\ir app-main-agent-invariants.sql
+
 -- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
 -- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
 \ir chat-message-mention-key-invariants.sql

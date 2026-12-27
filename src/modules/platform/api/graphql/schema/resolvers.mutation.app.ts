@@ -84,7 +84,7 @@ import { type Context,
   assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
-import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
+import { installAgentIntoAppCore, setAppMainAgentCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
@@ -785,6 +785,8 @@ export const appMutations = {
             anonymousTtlDays: anonymousTtlDays ?? 7,
             createdBy: ctx.userId ?? null,
             appAgents: { create: { agentId: resolvedAgentId, createdBy: ctx.userId ?? null } },
+            // #8875 (#6382 W2): the Agent createApp installs is the App's main Agent (the install trigger agrees).
+            mainAgentId: resolvedAgentId,
           },
           include: APP_INCLUDE,
         });
@@ -1389,6 +1391,16 @@ export const appMutations = {
     ) => {
       const result = await uninstallAgentFromAppCore(ctx, { appRef, agentRef });
       return { appId: result.appId, agentId: result.agentId };
+    },
+
+    // #8875 (#6382 W2; plan 4.3): name the App's main Agent. Gated like install; see setAppMainAgentCore.
+    setAppMainAgent: async (
+      _: unknown,
+      { appRef, agentRef }: { appRef: string; agentRef: string },
+      ctx: Context,
+    ) => {
+      const { appId } = await setAppMainAgentCore(ctx, { appRef, agentRef });
+      return ctx.db.app.findUniqueOrThrow({ where: { id: appId }, include: APP_INCLUDE });
     },
 
     // DEPRECATED — pre-023 callers. Delegates to installAgentIntoAppCore

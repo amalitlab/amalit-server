@@ -643,6 +643,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
+    "App.mainAgent": {
+      "target": "Agent",
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.mainAgent",
+      "gate": "readableNestedAgent"
+    },
     "App.agentInstallation": {
       "target": "AgentInstallationStatus",
       "class": "self-gated",

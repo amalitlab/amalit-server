@@ -292,14 +292,32 @@ export async function isAgentInstalledForAppOperation(db: DbClient, appId: strin
   return install.installationKind==='ROW' || isAgentInstalledAndLicensed(db,appId,agentId);
 }
 
-/** Primary is an audit-order convenience over physical rows, not an installation-membership test. */
+/**
+ * #8875 (#6382 W2, QAFU = a): the App's main Agent, `apps.main_agent_id`, named once (backfill, createApp, the first install
+ * into an App with no Agent, `setAppMainAgent`) and cleared when it is uninstalled; then null, with no successor picked. What
+ * `App.agent`, `App.agentId` and `App.installedAgentUrn` answer. Not an installation-membership test, and not the Agent that
+ * governs member capacity or self-join: that is {@link getOldestInstalledAgentId} (QAGN = a).
+ */
 export async function getPrimaryAgentId(
+  db: Pick<PrismaClient, 'app'>,
+  appId: string,
+): Promise<string | null> {
+  const row = await db.app.findUnique({ where: { id: appId }, select: { mainAgentId: true } });
+  return row?.mainAgentId ?? null;
+}
+
+/**
+ * #8875 (QAGN = a, Holger 2026-12-26): the Agent whose installation policy governs member capacity (`maxMembers`, the orphan
+ * check in `ensureAppMember`): the oldest installation row, ties broken on the Agent id. It does not follow the main Agent, so
+ * uninstalling the main Agent closes no door while another Agent stays installed. Before #8875 this was `getPrimaryAgentId`.
+ */
+export async function getOldestInstalledAgentId(
   db: Pick<PrismaClient, 'appAgent'>,
   appId: string,
 ): Promise<string | null> {
   const row = await db.appAgent.findFirst({
     where: { appId },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { agentId: 'asc' }],
     select: { agentId: true },
   });
   return row?.agentId ?? null;

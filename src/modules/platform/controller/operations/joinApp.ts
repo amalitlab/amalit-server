@@ -120,12 +120,13 @@ export async function joinApp(
  * `App.selfJoin` (#4490), so the two cannot disagree. Throws SelfJoinNotAllowedError when the App is closed.
  */
 export async function resolveSelfJoinRole(db: PrismaClient | Prisma.TransactionClient, appId: string): Promise<string> {
-  // The primary installed Agent's policy, the same Agent ensureAppMember
-  // validates against (getPrimaryAgentId: oldest AppAgent). No installed
+  // The oldest installed Agent's policy, the same Agent ensureAppMember
+  // validates against (getOldestInstalledAgentId; #8875, QAGN = a: not the
+  // App's main Agent). No installed
   // Agent means nothing opted in: refuse rather than reveal the orphan state.
   const appAgent = await db.appAgent.findFirst({
     where: { appId },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { agentId: 'asc' }],
     select: { agent: { select: { installationPolicy: true } } },
   });
   const policy = (appAgent?.agent?.installationPolicy ?? {}) as InstallationPolicyShape;
