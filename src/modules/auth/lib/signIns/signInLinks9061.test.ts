@@ -95,7 +95,7 @@ describe('connect', () => {
   });
 
   it('takes an emailed-link fresh sign-in only when the account has no provider sign-in', async () => {
-    const withApple = await user({ appleId: 'a-1', email: 'w@example.test' });
+    const withApple = await user({ appleId: 'a-1', email: 'w@example.test', identityProvider: 'APPLE' });
     await fresh(withApple, 'email');
     expect(await connect(withApple)).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
     const emailOnly = await user({ email: 'e@example.test', identityProvider: 'EMAIL' });
@@ -137,9 +137,10 @@ describe('connect', () => {
     ['a sign-in added by an emailed link', 'apple', 'emailed_link', 'helped'],
     ['a sign-in that was itself helped', 'apple', 'helped', 'helped'],
     ['the sign-in the account was made with', 'apple', 'signup', 'provider_fresh_sign_in'],
-    ['a sign-in with no record', 'apple', null, 'unknown'],
-  ] as const)('records how it came: with the help of %s', async (_c, method, helperRecord, via) => {
-    const id = await user(method === 'email' ? { email: 'm@example.test' } : { appleId: 'a-1' });
+    ['a sign-in with no record that did not make the account', 'apple', null, 'helped'],
+    ['a sign-in with no record of the provider that made the account', 'apple', null, 'provider_fresh_sign_in', 'APPLE'],
+  ] as const)('records how it came: with the help of %s', async (_c, method, helperRecord, via, createdBy?) => {
+    const id = await user(method === 'email' ? { email: 'm@example.test' } : { appleId: 'a-1', identityProvider: createdBy ?? 'EMAIL' });
     if (helperRecord) await db.providerSignInRecord.create({ data: { userId: id, provider: 'apple', addedVia: helperRecord } });
     await fresh(id, method);
     expect(await connect(id)).toEqual({ ok: true });
@@ -180,7 +181,7 @@ describe('disconnect', () => {
   });
 
   it('refuses an emailed-link fresh sign-in, and a provider that is not connected', async () => {
-    const id = await user({ googleId: 'g-1', email: 'o@example.test' });
+    const id = await user({ googleId: 'g-1', email: 'o@example.test', identityProvider: 'GOOGLE' });
     await fresh(id, 'email');
     expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
     expect(await disconnect(id, 'apple')).toEqual({ refused: 'NOT_CONNECTED' });
@@ -203,6 +204,43 @@ describe('disconnect', () => {
       const left = await row(id);
       expect([left.googleId, left.appleId].filter(Boolean)).toHaveLength(1);
     }
+  });
+});
+
+// QAJX = as-email, QAJV = creating: a change is confirmed only by a sign-in at least as strong as the account's own.
+describe('which fresh sign-in can confirm a change', () => {
+  const record = (userId: string, provider: string, addedVia: string) =>
+    db.providerSignInRecord.create({ data: { userId, provider, addedVia } });
+
+  it.each(['emailed_link', 'email_match', 'merge', 'helped'])('takes an emailed link when the only provider sign-in was added as %s', async (via) => {
+    // The account was made with Google once; the Google id it has now came later, and the record says how.
+    const id = await user({ googleId: 'g-1', email: 'q@example.test', identityProvider: 'GOOGLE' });
+    await record(id, 'google', via);
+    await fresh(id, 'email');
+    expect(await disconnect(id, 'google')).toEqual({ ok: true });
+  });
+
+  it.each(['signup', 'provider_fresh_sign_in'])('takes no emailed link when a sign-in is recorded as %s', async (via) => {
+    const id = await user({ googleId: 'g-1', email: 'r@example.test', identityProvider: 'EMAIL' });
+    await record(id, 'google', via);
+    await fresh(id, 'email');
+    expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+  });
+
+  it('takes only a counting provider while the account has one', async () => {
+    const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 's@example.test', identityProvider: 'GOOGLE' });
+    await record(id, 'apple', 'emailed_link');
+    await fresh(id, 'apple');
+    expect(await disconnect(id, 'apple')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    await fresh(id, 'google', h('counting'));
+    expect(await disconnect(id, 'apple', h('counting'))).toEqual({ ok: true });
+  });
+
+  it('takes the weaker provider itself when the account has no stronger one', async () => {
+    const id = await user({ appleId: 'a-1', identityProvider: 'EMAIL', email: 't@example.test' });
+    await record(id, 'apple', 'emailed_link');
+    await fresh(id, 'apple');
+    expect(await connect(id)).toEqual({ ok: true });
   });
 });
 

@@ -175,7 +175,7 @@ describe('disconnect', () => {
   });
 
   it('after an emailed link, offers only the account\'s own providers and support', async () => {
-    const id = await user('ana', { googleId: 'g-1', email: 'a@example.test' });
+    const id = await user('ana', { googleId: 'g-1', email: 'a@example.test', identityProvider: 'GOOGLE' });
     const nonce = randomBytes(32).toString('base64url');
     const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce) });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(nonce), channel: 'email' })).toBe(true);
@@ -186,6 +186,18 @@ describe('disconnect', () => {
     expect(text).not.toContain('Confirm with GitHub');
     expect(text).not.toContain('email-form');
     expect(text).toContain('support');
+  });
+
+  it('after an emailed link, goes ahead when the provider sign-in was itself added by one', async () => {
+    const id = await user('ana', { googleId: 'g-1', email: 'a@example.test', identityProvider: 'EMAIL' });
+    await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'emailed_link' } });
+    const nonce = randomBytes(32).toString('base64url');
+    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce) });
+    expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(nonce), channel: 'email' })).toBe(true);
+    const me = new Browser();
+    me.jar.set('amalit_ceremony_browser', nonce);
+    expect((await me.send('GET', `/passkeys/sign-ins/disconnect/google?account=${id}`)).text).toContain('Remove the Google sign-in');
+    expect((await me.send('POST', '/passkeys/sign-ins/disconnect/google')).text).toContain('signIn=disconnected');
   });
 
   it('removes nothing on the page, and removes on the confirmation', async () => {
