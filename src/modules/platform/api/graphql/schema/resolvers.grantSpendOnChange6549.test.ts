@@ -38,8 +38,8 @@ const del = (workerId: string, c: Context = bound()) => M.deleteWorker({}, { wor
 
 /** A genuinely signed grant held by the caller's role Agent (#6159), counted when `maxUses` is given. */
 async function grant(action: 'workers.staff' | 'app.members', maxUses: number | null): Promise<string> {
-  const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
-  const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+  const { ensureTestAction } = await import('../../../test/grantFixtures3668.js');
+  const { triggerGrant } = await import('../../../test/triggerGrantFixtures3483.js');
   await ensureTestAction(action);
   return triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
     holder: { kind: 'agent', id: f.agent.id }, action, over: { action_values: {}, max_uses: maxUses },
@@ -208,7 +208,7 @@ describe('#6549 line 8: spent, revoked and expired grants refuse the no-op', () 
   /** A counted Agent grant that is already ended: revoked through the door, or inserted past its expiry (the guards forbid editing it). */
   const ended = async (action: 'workers.staff' | 'app.members', state: 'revoked' | 'expired'): Promise<string> => {
     if (state === 'revoked') { const g = await grant(action, 5); await M.revokeGrant({}, { ref: g }, ctx()); return g; }
-    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
     await ensureTestAction(action);
     return insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
       user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: 5, expires_at: raw(`${DB_NOW} - interval '1 second'`),
@@ -282,7 +282,7 @@ describe('#6549 a worker retiring itself under its own grant', () => {
   });
 
   it('a worker-held grant is spent before the retirement ends it, and the retire commits', async () => {
-    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
     await ensureTestAction('workers.staff');
     const id = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
       user_id: null, worker_id: f.worker.id, action: 'workers.staff', action_values: {}, max_uses: 3,

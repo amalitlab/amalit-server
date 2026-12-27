@@ -739,3 +739,21 @@ describe('#5027 x #5394: the home is a memory of the identified App', () => {
     expect(await footprint(), 'nothing written').toEqual(before);
   });
 });
+
+describe('hadron-internal#272: a start never picks a knowledge holding as the caller\'s home', () => {
+  it('with only an App-bound knowledge holding of the caller, the start provisions a personal home and leaves the knowledge row alone', async () => {
+    const k = await db.memory.create({ data: { id: generateId(), class: 'knowledge', visibility: 'ORGANIZATION', name: 'AppKnow', urn: `${orgUrn}:appknow`, organizationId: orgId, appId, userMemoryOfAgentId: agentId, createdBy: ann } });
+    const started = await start(as(ann));
+    const root = await chatNodeByLocOrThrow(db, started.chatId);
+    expect(root.memoryId).not.toBe(k.id);
+    const home = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+    expect({ class: home.class, userId: home.userId, appId: home.appId }).toEqual({ class: 'personal', userId: ann, appId });
+    expect(await db.node.count({ where: { memoryId: k.id } })).toBe(0);
+  });
+
+  it('CONTROL: the caller\'s personal home is still reused', async () => {
+    const first = await start(as(ann));
+    const second = await start(as(ann));
+    expect((await chatNodeByLocOrThrow(db, second.chatId)).memoryId).toBe((await chatNodeByLocOrThrow(db, first.chatId)).memoryId);
+  });
+});

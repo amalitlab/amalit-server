@@ -339,8 +339,8 @@ export function registerNodeReadTools(
           // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch (hadron-internal#256).
           const movedHit = await movedNodeCandidate(rawUrn, { literalLoc, fragment }, auth);
           if (movedHit) {
-            const { matchedLiteral: matchedMovedLiteral, ...target } = movedHit;
-            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: movedHit.branch });
+            const { matchedLiteral: matchedMovedLiteral, branch: movedBranch, ...target } = movedHit;
+            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, matchedLiteral: matchedMovedLiteral, branch: movedBranch });
           }
           return missing();
         }

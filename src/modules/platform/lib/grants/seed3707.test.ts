@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { dropTestActions, seedWorld, insertGrant, grantValues } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, insertGrant, grantValues } from '../../test/grantFixtures3668.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 
 type Row = {

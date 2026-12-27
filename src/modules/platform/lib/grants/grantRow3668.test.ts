@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'fs';
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, raw, seedWorld, type World, DB_NOW } from './grantFixtures3668.js';
+import { dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, raw, seedWorld, type World, DB_NOW } from '../../test/grantFixtures3668.js';
 
 let w: World;
 beforeEach(async () => { await cleanDb(db); w = await seedWorld(); });

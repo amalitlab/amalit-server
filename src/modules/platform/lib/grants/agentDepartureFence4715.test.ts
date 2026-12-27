@@ -21,7 +21,7 @@ import { upsertPlatformActions } from './actions.js';
 import { endGrantsOfAgentsNoLongerInstalled } from './agentInstallDeparture.js';
 import { sweepLapsedAgentGrants } from './lapseSweep.js';
 import { createPendingGrant, type CreateGrantArgs } from './create.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from './grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../test/grantFixtures3668.js';
 
 const EDIT = 'bootprompt.source.edit';
 // Prisma's default interactive-transaction timeout is 5 s, the same as the budget waitUntilBlockedBy allows a waiter: a transaction that

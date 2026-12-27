@@ -3,14 +3,14 @@
  * grants that are REALLY activated (a completed signing request, the signer's own passkey record, then the guard's activation
  * move), so a pin never depends on a row the guards would refuse.
  */
-import { db } from '../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
-import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
-import { upsertPlatformActions } from './actions.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { newSigningRequestId } from '../../core/lib/signing/requests.js';
+import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { DB_NOW, insertGrant, seedWorld, type World } from './grantFixtures3668.js';
-import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 
 export interface TriggerWorld extends World {
   entryNodeId: string; entryNodeUrn: string; otherEntryNodeId: string; otherEntryNodeUrn: string;

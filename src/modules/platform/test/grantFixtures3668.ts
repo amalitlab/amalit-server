@@ -3,9 +3,9 @@
  * model and can reach the database guards directly. Synthetic rows exist only inside these isolated tests; no shipped
  * code path writes a grant or an action (S1a has no writer).
  */
-import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { generateId } from '../../../shared/lib/id.js';
 
 /** A raw SQL fragment as a column value (a time computed on the database clock, for instance). */
 export class RawSql { constructor(readonly sql: string) {} }

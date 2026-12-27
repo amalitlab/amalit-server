@@ -31,7 +31,7 @@ import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { upsertPlatformActions } from '../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../grantFixtures3668.js';
 import { isConcealedMemoryRefAmbiguity } from '../../../core/lib/entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';

@@ -112,6 +112,8 @@ export type MemoryGateRow = {
   ownerUserId: string | null;
   userMemoryOfAgentId: string | null;
   createdBy: string | null;
+  /** hadron-internal#272: the manage gate asks whether a per-user holding has an App. */
+  appId: string | null;
 };
 
 /**
@@ -135,7 +137,7 @@ export async function canManageMemoryConfig(ctx: ContextBase, memory: MemoryGate
   }
 }
 
-export const MEMORY_GATE_SELECT = { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true } as const;
+export const MEMORY_GATE_SELECT = { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true } as const;
 
 /**
  * #1334 — LOCK authority over a memory's locked rules: the existing

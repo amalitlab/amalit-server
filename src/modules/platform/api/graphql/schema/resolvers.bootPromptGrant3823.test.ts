@@ -28,7 +28,7 @@ import { hasUsableEditGrant, isGrantableEdit, spendEditGrant } from '../../../li
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 
 const EDIT = 'bootprompt.source.edit';
 

@@ -16,7 +16,7 @@ import { getMemoryAccess } from '../../../../core/mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { grantReadReachFor } from '../../../lib/grants/readGrant.js';
 

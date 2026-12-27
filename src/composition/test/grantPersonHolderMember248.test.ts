@@ -82,16 +82,16 @@ afterEach(() => vi.unstubAllEnvs());
 
 /** Mia signs the grant with her passkey; the read client it mints, or null. */
 const signAsManager = (grantId: string) => signAs(mia, grantId);
-async function signAs(mia: Person, grantId: string): Promise<string | null> {
-  const req = await M.requestGrantSignature({}, { grantRef: grantId }, ctx(mia.id));
+async function signAs(person: Person, grantId: string): Promise<string | null> {
+  const req = await M.requestGrantSignature({}, { grantRef: grantId }, ctx(person.id));
   const n = hash(generateId());
   const open = await openGrantProofCeremony(db, { requestId: req.id, browserNonceHash: n });
-  const assert = (challenge: string) => mia.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: ++mia.counter });
-  const proved: any = await proveForGrantSigning(db, { requestId: req.id, ceremonyId: open.ceremonyId, browserNonceHash: n, credentialId: mia.key.credentialId, assertion: assert(open.challenge), rpId: RP, origins: [ORIGIN] });
+  const assert = (challenge: string) => person.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: ++person.counter });
+  const proved: any = await proveForGrantSigning(db, { requestId: req.id, ceremonyId: open.ceremonyId, browserNonceHash: n, credentialId: person.key.credentialId, assertion: assert(open.challenge), rpId: RP, origins: [ORIGIN] });
   if (proved.outcome !== 'open' || !proved.canSign) throw new Error(`fixture: signing refused ${JSON.stringify(proved)}`);
   const nonce = hash(proved.sessionNonce);
   const ch = await currentGrantSigningChallenge(db, { requestId: req.id, browserNonceHash: nonce, rpId: RP });
-  await completeGrantSigning(db, { requestId: req.id, ceremonyId: ch.ceremonyId, browserNonceHash: nonce, credentialId: mia.key.credentialId, assertion: assert(ch.challenge) });
+  await completeGrantSigning(db, { requestId: req.id, ceremonyId: ch.ceremonyId, browserNonceHash: nonce, credentialId: person.key.credentialId, assertion: assert(ch.challenge) });
   return (await db.secretReadClient.findUnique({ where: { grantId } }))?.id ?? null;
 }
 
@@ -311,7 +311,7 @@ describe('hadron-internal#248: a user-owned App (the owner arm of isAppParticipa
     await pending((await create(una.id)).id);
   });
 
-  it('signing and reading: the owner\'s grant is signed and read, and is never reported as outside the App', async () => {
+  it('signing and reading: the owner\'s grant is signed and read', async () => {
     const clientId = await signAs(una, (await create(una.id)).id);
     expect(clientId).not.toBeNull();
     expect(JSON.parse(((await readAs(una, clientId!)) as { value: string }).value)).toBe('OWNCANARY');
