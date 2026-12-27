@@ -48,7 +48,7 @@ const channelAndNodeLookups = () => [
 describe('amalit-server#8911 item 1: the edge loc derived from stored endpoints is carried, not validated', () => {
   it('the MCP door writes an edge between two stored spaced nodes, as GraphQL createEdge does', async () => {
     const viaMcp = await addEdge({ sourceUrn: urnOf(spacedA), targetUrn: urnOf(spacedB), name: 'next', auth: adminAuth() });
-    expect(viaMcp).not.toHaveProperty('error');
+    expect(viaMcp, JSON.stringify(viaMcp)).not.toHaveProperty('error');
 
     const viaGraphql = await (resolvers.Mutation as any).createEdge(
       {}, { sourceRef: urnOf(spacedB), targetRef: urnOf(spacedA), name: 'next' }, gqlCtx(),
@@ -71,7 +71,16 @@ describe('amalit-server#8911 item 1: the edge loc derived from stored endpoints 
   it('a NEW caller-supplied loc with white space is still refused on the MCP door, and writes nothing', async () => {
     const result = await addEdge({ sourceUrn: urnOf(plain), targetUrn: urnOf(spacedA), name: 'next', loc: 'new loc with space', auth: adminAuth() });
     expect(result).toHaveProperty('error');
-    expect((result as { error: string }).error).toMatch(/loc/i);
+    expect((result as { error: string }).error).toMatch(/^each ":"-separated segment|loc/i);
+    expect((result as { error: string }).error).not.toMatch(/derived from the endpoints/i);
+    expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
+  });
+
+  // The same supplied loc is refused on the GraphQL door: the two doors hold a supplied loc to one grammar.
+  it('the same NEW caller-supplied spaced loc is refused on the GraphQL door too, and writes nothing', async () => {
+    await expect((resolvers.Mutation as any).createEdge(
+      {}, { sourceRef: urnOf(plain), targetRef: urnOf(spacedA), name: 'next', loc: 'new loc with space' }, gqlCtx(),
+    )).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'loc' } });
     expect(await db.edge.count({ where: { memoryId: memory.id } })).toBe(0);
   });
 });
@@ -85,6 +94,15 @@ describe('amalit-server#8911 item 1: the caller\'s name inside a derived loc sta
     expect(edge.loc.startsWith('plain:') && edge.loc.endsWith(`:${spacedA.loc}`)).toBe(true);
     expect(edge.loc.slice('plain:'.length, -`:${spacedA.loc}`.length)).toMatch(/^[a-z0-9][a-z0-9._-]*$/i);
   });
+
+  // Nothing to slugify gives the `rel` atom, and a long name is cut to the 64-character atom cap (`sanitizeLocAtom`).
+  it.each([['punctuation only', '!!!', 'rel'], ['non-Latin only', '日本語', 'rel'], ['an empty name', '', 'rel'], ['a 300-character name', 'n'.repeat(300), 'n'.repeat(64)]])(
+    'a name of %s derives the atom %j', async (_label, name, atom) => {
+      const result = await addEdge({ sourceUrn: urnOf(plain), targetUrn: urnOf(spacedA), name, auth: adminAuth() });
+      expect(result, JSON.stringify(result)).not.toHaveProperty('error');
+      expect((await db.edge.findFirstOrThrow({ where: { memoryId: memory.id } })).loc).toBe(`plain:${atom}:${spacedA.loc}`);
+    },
+  );
 
   it.each([['a NUL byte', 'x\u0000y'], ['a lone surrogate', 'x\ud800y']])('a name holding %s is refused typed, with no edge written', async (_label, name) => {
     const result = await addEdge({ sourceUrn: urnOf(plain), targetUrn: urnOf(spacedA), name, auth: adminAuth() });
@@ -115,12 +133,13 @@ describe('amalit-server#8911 item 2: an unstorable loc on a node update is refus
   it.each([
     ['a NUL byte', 'notes\u0000x'],
     ['a lone surrogate', 'notes\ud800x'],
-  ])('the MCP update door refuses %s typed, with no Channel lookup', async (_label, loc) => {
+  ])('the MCP update door refuses %s typed (the URN guard), with no Channel lookup', async (_label, loc) => {
     const lookups = channelAndNodeLookups();
     const result = await createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: ['ADMIN'] })
       .callTool('amalit_update_node', { urn: `hrn:node:${memory.urn}:${loc}`, name: 'x' }) as { isError?: boolean; content: { text: string }[] };
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).not.toMatch(/prisma|invocation|postgres|request id/i);
+    // The URN guard (#7465) answers first on this door, typed and before any read; the Channel-lookup fix is on the shared writer.
+    expect(result.content[0].text).toMatch(/^\[bad_user_input\] .*NUL byte or an unpaired UTF-16 surrogate/);
     for (const lookup of lookups) expect(lookup).not.toHaveBeenCalled();
   });
 });

@@ -304,7 +304,7 @@ export async function addEdge(args: {
   // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
   edgeType = normalizeRoutingEdgeWrite({ name, type: edgeType }).type ?? edgeType;
   const edgeLoc =
-    authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
+    isAuthoredLoc(authoredLoc) ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
   // An absent or empty loc derives from the endpoints. As on GraphQL's createEdge door, only a loc the caller
   // SUPPLIED is held to the grammar and the total cap; a derived loc is carried, not authored (#8911, ruling A on #8898),
   // so an edge between two stored nodes whose locs predate today's grammar is written on both doors.
