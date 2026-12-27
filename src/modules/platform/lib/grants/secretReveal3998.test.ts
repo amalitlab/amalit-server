@@ -9,7 +9,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import { grantTermsBytes } from './terms.js';
-import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 let w: World;
 let secretId: string;

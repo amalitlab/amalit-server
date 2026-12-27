@@ -5,7 +5,7 @@
  * top-level node as depth 1; for a branch-only memory the branch root is that first level.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../branchReadFixtures5982.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 
 const call = (tool: string, args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callToolText(tool, args);

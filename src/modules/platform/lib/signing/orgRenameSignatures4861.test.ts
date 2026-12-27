@@ -22,7 +22,7 @@ import type { Role } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld } from '../grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, seedWorld } from '../../test/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { computeApprovalHash } from '../../../core/lib/approvalHash.js';

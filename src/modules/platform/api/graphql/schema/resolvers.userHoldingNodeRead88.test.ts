@@ -184,7 +184,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     // An ACTIVE memory.read grant given by the creator (who reads both in their own right) opens the plain memory to the App's
     // run, and never the holding.
     const { upsertPlatformActions } = await import('../../../lib/grants/actions.js');
-    const { DB_NOW, raw, insertGrantUnguarded } = await import('../../../lib/grants/grantFixtures3668.js');
+    const { DB_NOW, raw, insertGrantUnguarded } = await import('../../../test/grantFixtures3668.js');
     await upsertPlatformActions(db);
     await insertGrantUnguarded({ appId, userId: u.creator } as never, {
       user_id: null, grantee_app_id: appId, issuer_user_id: u.creator, action: 'memory.read', action_values: { memory: [plainId, holdingId] },

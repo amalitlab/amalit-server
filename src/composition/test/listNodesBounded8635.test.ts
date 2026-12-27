@@ -17,7 +17,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 afterEach(() => { vi.restoreAllMocks(); });

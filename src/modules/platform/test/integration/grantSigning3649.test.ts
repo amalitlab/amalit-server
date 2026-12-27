@@ -12,7 +12,7 @@ import { checkBlocks, pre8231SigningSql, pre8528GrantSigningSql } from '../../..
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../lib/grants/terms.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {

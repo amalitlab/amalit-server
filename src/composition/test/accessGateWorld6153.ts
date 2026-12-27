@@ -18,7 +18,7 @@ import { resolveAppIdentifier } from '../../modules/auth/auth/user-app-resolutio
 import { resolveAuthContext } from '../../modules/platform/lib/requestSessionBinding.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 import {
   canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds as mcpAccessibleMemoryIds, EXPLICIT_REF,
 } from '../../modules/core/mcp/access-control.js';

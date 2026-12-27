@@ -11,7 +11,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { Prisma } from '../../generated/prisma/index.js';
-import { DB_NOW, insertGrant, seedWorld, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrant, seedWorld, type World } from '../../modules/platform/test/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../modules/platform/lib/grants/terms.js';
 import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../modules/platform/lib/signing/grantPayload.js';
 import { newSigningRequestId } from '../../modules/core/lib/signing/requests.js';

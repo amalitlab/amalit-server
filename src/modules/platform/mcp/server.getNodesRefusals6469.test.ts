@@ -8,7 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { BATCH_READ_MAX_NODES } from '../../core/lib/batchRead.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 

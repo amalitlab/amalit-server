@@ -21,7 +21,7 @@ import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, rig } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, rig } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 180_000 });
 
