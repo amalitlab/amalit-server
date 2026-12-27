@@ -70,12 +70,13 @@ function pickWriteFields(args: Record<string, unknown>): Record<string, unknown>
 /**
  * The `data` of a node a run creates: the model's own plain object with the run's id under the stamp that keeps the body literal
  * (#8314), the stamp the model cannot override. The model controls this input, so anything but a plain object is a loud tool error
- * (as `amalit_update_node` does): never passed on unstamped, where the write core would store it and the body would be a template.
+ * (as `amalit_update_node` does, for an object-shaped value): never passed on unstamped, where the write core would store it and the body would be a template.
  */
 function runStampedData(data: unknown, runId: string): Record<string, unknown> {
-  if (data === undefined) return { [RUN_WRITTEN_DATA_KEY]: runId };
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-    throw new Error(`amalit_create_node: "data" must be a plain object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}).`);
+  // A model often sends null for an optional argument it has nothing for: that is no data, as an absent one is (still stamped).
+  if (data === undefined || data === null) return { [RUN_WRITTEN_DATA_KEY]: runId };
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`amalit_create_node: "data" must be a plain object (got ${Array.isArray(data) ? 'array' : typeof data}).`);
   }
   return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
 }

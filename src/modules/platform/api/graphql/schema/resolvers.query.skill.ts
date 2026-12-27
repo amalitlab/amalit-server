@@ -682,6 +682,9 @@ async function planSkills(input: SkillPlanInput, ctx: Context, selectedRefs?: st
         content: true,
         isRunnable: true,
         properties: true,
+        // #8314: the body is resolved through `resolveNodeContent`, which judges literalness by the type and the run's stamp in `data`.
+        nodeType: true,
+        data: true,
         memoryId: true,
         memory: { select: { urn: true } },
         revSeq: true,

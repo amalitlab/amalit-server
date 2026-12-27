@@ -123,12 +123,20 @@ describe('a node a run creates', () => {
     expect(row.data).toEqual({ topic: 'x', appRunId: w.run.id });
   });
 
-  it.each([['a string', 'x {{> b}}'], ['an array', [{ appRunId: 'r' }]], ['a number', 7], ['a boolean', true], ['null', null]])(
+  it.each([['a string', 'x {{> b}}'], ['an array', [{ appRunId: 'r' }]], ['a number', 7], ['a boolean', true]])(
     'data that is %s is refused and nothing is written (never stored unstamped, where its body would be a template)', async (_n, data) => {
       const w = await world();
       await expect(amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:baddata', name: 'baddata', content: INCLUDE_SHAPED, data })).rejects.toThrow(/"data" must be a plain object/);
       expect(await db.node.count({ where: { memoryId: w.memory.id, loc: 'baddata' } })).toBe(0);
     });
+
+  it('data: null is no data, as an absent one is: the node is still stamped and literal', async () => {
+    const w = await world();
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:nulldata', name: 'nulldata', content: INCLUDE_SHAPED, data: null });
+    const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'nulldata', memoryId: w.memory.id } } });
+    expect(row.data).toEqual({ appRunId: w.run.id });
+    expect((await read(w.ctx, 'nulldata'))?.content).toBe(INCLUDE_SHAPED);
+  });
 
   it('a patch of the node\'s data by a later update does not remove the stamp', async () => {
     const w = await world();
