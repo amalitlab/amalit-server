@@ -15,7 +15,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
-import { graphViewCeilings, graphViewOf, GraphViewConfigurationError, requestedLimit, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
+import { graphViewCeilings, graphViewOf, GraphViewConfigurationError, requestedLimit, resetGraphViewAddressLimit, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey, type OAuthScope } from '../../modules/auth/middleware/auth.js';
 import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
@@ -43,6 +43,7 @@ afterAll(async () => { await closeServerIfStarted(http); });
 
 beforeEach(async () => {
   await cleanDb(db);
+  await resetGraphViewAddressLimit();
   process.env.GRAPH_VIEW_ROUTE_ENABLED = 'true';
   delete process.env.GRAPH_VIEW_MAX_NODES;
   delete process.env.GRAPH_VIEW_MAX_EDGES;
@@ -363,6 +364,29 @@ describe('#8912: refusals', () => {
     expect(Number(refused!.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await refused!.text()).toBe('');
     expect((await get(route(otherMemoryId), outsider)).status).toBe(200);
+  });
+
+  it('an address over 120 a minute is refused before its credential is read: a fresh principal, and a bad token, get 429', async () => {
+    const org = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
+    const tokens: string[] = [];
+    for (let u = 0; u < 3; u++) {
+      const user = await db.user.create({ data: { handle: `g8912-addr${u}`, roles: ['READER'] } });
+      await db.orgMember.create({ data: { organizationId: org, userId: user.id, role: 'READER' } });
+      const signIn = await db.$transaction((tx) => createSignIn(tx, { userId: user.id, method: 'email', passkeyId: null }));
+      tokens.push(`Bearer ${await signJwt({ sub: user.id, roles: [], sid: signIn.id })}`);
+    }
+    // 40 each: under the per-principal 60, 120 in all from this address.
+    for (let i = 0; i < 120; i++) {
+      const res = await get(route(memoryId), tokens[i % 3]);
+      expect(res.status, `call ${i}`).toBe(200);
+      await res.arrayBuffer();
+    }
+    const fresh = await get(route(memoryId), reader);
+    expect(fresh.status).toBe(429);
+    expect(fresh.headers.get('retry-after')).toBe('60');
+    expect(await fresh.text()).toBe('');
+    // A bad token would answer 401 if its credential were read; the address limit answers first.
+    expect((await get(route(memoryId), 'Bearer not-a-token')).status).toBe(429);
   });
 
   it('a refused credential is counted too, per client address, before its 401', async () => {

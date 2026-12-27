@@ -21,11 +21,13 @@
  * - **No session.** A request that names a session (the session header) is refused: the step that binds one is the
  *   composition's, so the route never serves a request as if it named none (cor:aut:020:02). A billing-only principal is
  *   refused, as on `/graphql` (cor:api:010:01).
- * - **Rate.** 60 a minute, per principal, else per client address; admitted before any refusal, a refused credential's too.
+ * - **Rate.** First 120 a minute per client address in this process, before the credential is read; then 60 a minute per
+ *   principal (else per address) in the shared limiter, before any refusal, a refused credential's too.
  * - **Refusals** follow cor:api:260:01: the `X-Request-Id` header on every answer, a typed body `{ error, code, requestId }`
  *   with fixed text, and an unexpected fault passed to the server's fault tail (the generic code and the request id).
  */
 import type { Express, NextFunction, Request, Response } from 'express';
+import rateLimit, { ipKeyGenerator, MemoryStore } from 'express-rate-limit';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import {
   oauthSurfaceRefusal, oauthSurfaceRefusalMessage, resolveCredentialContextWithStatus,
@@ -39,6 +41,20 @@ import { readableMemoryIdOrNull, type Context } from './graphql/schema/resolvers
 export const GRAPH_VIEW_ROUTE_PATH = '/core/v1/graph/memories/:memoryId';
 export const GRAPH_VIEW_DEFAULT_MAX_NODES = 5000;
 export const GRAPH_VIEW_DEFAULT_MAX_EDGES = 20000;
+
+/**
+ * Requests a minute per client address, in this process, judged before the credential is read (the issue's "per client IP
+ * before authentication"), so a flood from one address costs no credential lookup and no database admission. Looser than
+ * the per-principal 60, for several people behind one address; the per-principal admission still follows.
+ */
+export const GRAPH_VIEW_ADDRESS_PER_MINUTE = 120;
+const ADDRESS_WINDOW_MS = 60_000;
+const addressStore = new MemoryStore();
+
+/** For tests: forget every address's count in this process. */
+export async function resetGraphViewAddressLimit(): Promise<void> {
+  await addressStore.resetAll();
+}
 
 /** Is the route switched on? Read per call, so a restart turns it off and a test can flip it. */
 export function isGraphViewRouteEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -117,6 +133,16 @@ function refuse(res: Response, status: number, code: string, error: string, extr
 export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
   // A malformed ceiling refuses boot, as the rate limiter's configuration does, rather than serving with a guess.
   graphViewCeilings();
+  const addressLimit = rateLimit({
+    windowMs: ADDRESS_WINDOW_MS,
+    limit: GRAPH_VIEW_ADDRESS_PER_MINUTE,
+    store: addressStore,
+    standardHeaders: false,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(req.ip ?? '', 56),
+    // As `GET /capabilities`: bodiless, and Retry-After is the fixed window, the same for every caller.
+    handler: (_req, res) => { res.set('Retry-After', String(ADDRESS_WINDOW_MS / 1000)).status(429).end(); },
+  });
   app.get(GRAPH_VIEW_ROUTE_PATH, async (req: Request, res: Response, next: NextFunction) => {
     if (!isGraphViewRouteEnabled()) {
       next();
@@ -125,6 +151,12 @@ export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
     // A per-caller answer: no cache keeps it (as the ceremony pages).
     res.set('Cache-Control', 'no-store');
     try {
+      // Before the credential is read: an address over its limit is answered here and costs nothing more.
+      const admitted = await new Promise<boolean>((resolve, reject) => {
+        Promise.resolve(addressLimit(req, res, (error?: unknown) => (error ? reject(error) : resolve(true))))
+          .then(() => { if (res.headersSent) resolve(false); }, reject);
+      });
+      if (!admitted) return;
       const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
       // Admitted before any refusal, so a refused credential is counted too: it has no principal, so its client address
       // is the key (the issue's "per client IP before authentication").
