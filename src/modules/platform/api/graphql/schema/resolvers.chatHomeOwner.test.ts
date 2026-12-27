@@ -11,7 +11,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -51,7 +51,7 @@ beforeEach(async () => {
 afterEach(() => sessionKeyCache.clear());
 
 const start = (ctx: Context) => M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx);
-const homeOf = async (chatId: string) => (await db.node.findFirstOrThrow({ where: { loc: chatId, deletedAt: null }, select: { memoryId: true } })).memoryId;
+const homeOf = async (chatId: string) => (await chatNodeByLocOrThrow(db, chatId)).memoryId as string;
 async function chatWithMessage(memoryId: string, loc: string) {
   const root = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'record', data: { scope: 'shared' } } });
   await db.node.create({ data: { id: generateId(), memoryId, loc: `${loc}:messages:001-u`, name: 'm', nodeType: 'record', content: `hello from ${loc}` } });
