@@ -184,3 +184,98 @@ describe("#9041: the rule's edges (a user's session of App B, App B's call-App r
     expect((await read(ctxOf(appB.id)))?.id).toBe(mem.id);
   });
 });
+
+/** An Agent of the org the owner holds a subscription to: a personal memory made in an App names one. */
+async function subscribedAgent(slug: string) {
+  const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: `org-9041.example:${slug}`, name: slug, type: 'CHATBOT', surfaces: ['api'] } });
+  await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
+  return agent;
+}
+
+/** #9071 item 1: who the rule leaves to their own rules, and the worker-session credential, each over an MCP call. */
+describe('#9071: who the session rule confines', () => {
+  const boundToB = (extra: Partial<AuthContext>) => createTestableMcpServer(userSelecting(appB.id, { sessionId: 'bound-9041', ...extra }));
+
+  /** The session-bound call answers as the same principal with no session does: the rule took nothing from it. */
+  async function keptItsOwnRules(extra: Partial<AuthContext>) {
+    const { objectId } = await ownMemoryWith('other', { appId: appA.id, agentId: (await subscribedAgent('a-9071')).id });
+    const unbound = await createTestableMcpServer(userSelecting(appB.id, extra)).callToolText('amalit_get_object', { ref: objectId });
+    expect(unbound, 'control: this principal reaches it with no session').toContain('other-sentinel');
+    expect(await boundToB(extra).callToolText('amalit_get_object', { ref: objectId })).toBe(unbound);
+  }
+
+  it('an impersonation keeps its own rules', async () => {
+    await keptItsOwnRules({ impersonation: { sessionId: 'imp-9071', actorUserId: 'support-9071', orgId: org.id, expiresAt: new Date(Date.now() + 3_600_000) } });
+  });
+
+  it('a run principal keeps its own rules', async () => {
+    await keptItsOwnRules({ clientId: 'run:run-9071', signInCredential: undefined });
+  });
+
+  it("a worker-session credential's MCP call is confined as its holder's is", async () => {
+    const credential = { workerCredential: { id: 'cred-9071', sessionId: 'bound-9041', workerId: 'worker-9071' }, sessionId: 'bound-9041', signInCredential: undefined, roles: [] };
+    const { objectId } = await ownMemoryWith('other', { appId: appA.id, agentId: (await subscribedAgent('a-9071')).id });
+    const as = (appId: string) => createTestableMcpServer(userSelecting(appId, credential)).callToolText('amalit_get_object', { ref: objectId });
+    expect(await as(appA.id), "control: a session of the memory's own App").toContain('other-sentinel');
+    expect(await as(appB.id)).toContain('Object not found.');
+  });
+});
+
+/** #9071 item 2: the list the rule narrows, row kind by row kind, and what it reads to do it. */
+describe('#9071: the narrowed list', () => {
+  const ctxOf = (sessionId?: string): Context => ({ workerCredential: null, db, userId: owner.id, appId: appB.id, ...(sessionId ? { sessionId } : {}), roles: ['READER'] });
+  const listed = async (ctx: Context) => new Set((await resolvers.Query.memories(null, { limit: 100 } as never, ctx) as { items: Array<{ id: string }> }).items.map((m) => m.id));
+
+  async function rows() {
+    const [installed, absent] = [await subscribedAgent('installed-9071'), await subscribedAgent('absent-9071')];
+    await db.appAgent.create({ data: { appId: appB.id, agentId: installed.id } });
+    return {
+      sameApp: (await ownMemoryWith('same', { appId: appB.id, agentId: installed.id })).mem.id,
+      otherApp: (await ownMemoryWith('other', { appId: appA.id, agentId: installed.id })).mem.id,
+      free: (await ownMemoryWith('free', {})).mem.id,
+      legacyInstalled: (await ownMemoryWith('held', { agentId: installed.id })).mem.id,
+      legacyAbsent: (await ownMemoryWith('gone', { agentId: absent.id })).mem.id,
+    };
+  }
+
+  it('a session of App B lists every row it did before, less the own rows of another App and the legacy rows App B does not hold', async () => {
+    const r = await rows();
+    const unbound = await listed(ctxOf());
+    for (const [kind, id] of Object.entries(r)) if (kind !== 'legacyAbsent') expect(unbound.has(id), `control ${kind}`).toBe(true);
+    const bound = await listed(ctxOf('bound-9041'));
+    expect([...bound].sort()).toEqual([...unbound].filter((id) => id !== r.otherApp && id !== r.legacyAbsent).sort());
+  });
+
+  it('it reads only the candidate rows, and asks the installations once for all the legacy rows', async () => {
+    const r = await rows();
+    const read = vi.spyOn(db.memory, 'findMany');
+    const single = vi.spyOn(db.appAgent, 'findUnique');
+    try {
+      await listed(ctxOf('bound-9041'));
+      const narrowing = read.mock.calls
+        .map(([args]) => args as { where?: { id?: { in?: string[] }; userId?: string; class?: { in?: string[] } }; select?: Record<string, boolean> })
+        .filter((args) => args?.where?.userId === owner.id && args.where.class?.in && args.select?.userMemoryOfAgentId);
+      expect(narrowing).toHaveLength(1);
+      expect(narrowing[0]!.where!.id?.in).toEqual(expect.arrayContaining([r.sameApp, r.otherApp]));
+      expect(single).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      single.mockRestore();
+    }
+  });
+});
+
+/** #9071 item 3: a signing call under an OAuth-scoped credential is confined by the session like any other. */
+describe('#9071: signing under an OAuth-scoped credential', () => {
+  const oauth: Partial<AuthContext> = { oauthScopes: ['mcp'], oauthClientId: 'client-9071', signInCredential: undefined };
+
+  it('requests a signature with no session, and none from a session of another App', async () => {
+    const { urn } = await appAMemory('personal');
+    const refused = await createTestableMcpServer(userSelecting(appB.id, { ...oauth, sessionId: 'bound-9041' })).callToolText('amalit_request_signature', { nodeRef: urn });
+    expect(refused).not.toMatch(/Signing request \S+\nState: open/);
+    expect(await db.signingRequest.count()).toBe(0);
+    const made = await createTestableMcpServer(userSelecting(appA.id, oauth)).callToolText('amalit_request_signature', { nodeRef: urn });
+    expect(made).toMatch(/Signing request \S+/);
+    expect(await db.signingRequest.count()).toBe(1);
+  });
+});
