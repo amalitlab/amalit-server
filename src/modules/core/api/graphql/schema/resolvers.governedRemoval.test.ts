@@ -389,17 +389,15 @@ describe('races: a marker edit against the removal, in both orders', () => {
   it('a marker edit that commits first is seen under the lock, and the delete refuses', async () => {
     await node('r');
     const d = await node('r:d');
-    const holding = deferred();
+    const holding = deferred<number>();
     const release = deferred();
-    let holderPid!: number;
     // An uncommitted marker edit holds the descendant's row.
     const edit = db.$transaction(async (tx) => {
       await tx.node.update({ where: { id: d.id }, data: { role: 'review' } });
-      holderPid = await backendPid(tx);
-      holding.resolve();
+      holding.resolve(await backendPid(tx));
       await release.promise;
     });
-    await holding.promise;
+    const holderPid = await holding.promise;
     const parent = await at('r');
     const op = captured(resolvers.Mutation.deleteNode({}, { nodeRef: parent.id, recursive: true } as never, ctx()));
     await waitForLockWaitersBlockedBy(db, holderPid);
@@ -413,13 +411,12 @@ describe('races: a marker edit against the removal, in both orders', () => {
   it('a marker edit that arrives while the delete holds the rows waits, then meets the finished delete', async () => {
     await node('q');
     await node('q:d');
-    const locked = deferred();
+    const locked = deferred<number>();
     const release = deferred();
-    let holderPid!: number;
-    const paused = pausingAfterRowLock(async (pid) => { holderPid = pid; locked.resolve(); await release.promise; });
+    const paused = pausingAfterRowLock(async (pid) => { locked.resolve(pid); await release.promise; });
     const parent = await at('q');
     const del = captured(resolvers.Mutation.deleteNode({}, { nodeRef: parent.id, recursive: true } as never, { ...ctx(), db: paused }));
-    await locked.promise;
+    const holderPid = await locked.promise;
     let doorDone = false;
     const door = code(M.updateReviewNode({}, { input: { memoryRef: memoryId, loc: 'q:d', role: 'review' } }, ctx())).then((c) => { doorDone = true; return c; });
     await waitForLockWaitersBlockedBy(db, holderPid);
@@ -453,16 +450,14 @@ describe('races: a marker edit against the removal, in both orders', () => {
   it('the MCP delete decides the same way when a marker edit commits first', async () => {
     await node('s');
     const d = await node('s:d');
-    const holding = deferred();
+    const holding = deferred<number>();
     const release = deferred();
-    let holderPid!: number;
     const edit = db.$transaction(async (tx) => {
       await tx.node.update({ where: { id: d.id }, data: { isRunnable: true } });
-      holderPid = await backendPid(tx);
-      holding.resolve();
+      holding.resolve(await backendPid(tx));
       await release.promise;
     });
-    await holding.promise;
+    const holderPid = await holding.promise;
     const op = mcp().callToolText('amalit_delete_node', { urn: nodeUrn('s'), recursive: true });
     await waitForLockWaitersBlockedBy(db, holderPid);
     release.resolve();

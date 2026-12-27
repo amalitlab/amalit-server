@@ -111,19 +111,18 @@ describe('#2871 org-member refusals are typed', () => {
     const userId = await targetId(target);
     const before = await targetRow();
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const locked = new Promise<void>((resolve) => { held = resolve; });
-    let holderPid!: number;
+    const locked = new Promise<number>((resolve) => { held = resolve; });
     const revoker = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
-      holderPid = await backendPid(tx); held();
+      held(await backendPid(tx));
       await gate;
       await tx.orgMember.updateMany({
         where: { organizationId: orgId, userId: adminId }, data: { deletedAt: new Date() },
       });
     }, { timeout: 20_000 });
-    await locked;
+    const holderPid = await locked;
     let outcome: Promise<{ code?: string; message: string }> | undefined;
     try {
       outcome = refusal(() => M[mutation](null, { orgRef: orgId, userRef: userId, role: 'ADMIN' }, ctx(adminId)));

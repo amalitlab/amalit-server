@@ -332,20 +332,19 @@ describe('#1162 never-referenced repair', () => {
   it('rejects a first reference whose Worker was deleted while the writer waited', async () => {
     const worker = await cast();
     let release!: () => void;
-    let locked!: () => void;
-    const ready = new Promise<void>((resolve) => { locked = resolve; });
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => { locked = resolve; });
     const done = new Promise<void>((resolve) => { release = resolve; });
     // Stage the winning delete transaction at the same two locks the resolver
     // takes; actual PostgreSQL triggers and the waiting publisher remain live.
-    let holderPid!: number;
     const deletion = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       await tx.$executeRaw`INSERT INTO worker_reference_fences(subject_id) VALUES (${worker.id})
         ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
-      holderPid = await backendPid(tx); locked(); await done;
+      locked(await backendPid(tx)); await done;
       await tx.worker.delete({ where: { id: worker.id } });
     }, { timeout: 20_000 });
-    await ready;
+    const holderPid = await ready;
     const publication = db.node.create({ data: {
       id: generateId(), memoryId: otherMemoryId, loc: 'late-publication', name: 'Late work', createdByWorkerId: worker.id,
     } }).then(() => null, (error: unknown) => error);
