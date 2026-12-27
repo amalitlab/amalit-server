@@ -4,7 +4,7 @@ import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/ra
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
-import { selectsFieldBelow } from '../../../../../shared/lib/selectsField.js';
+import { selectsFieldBelow, selectsOnlyFields } from '../../../../../shared/lib/selectsField.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
@@ -114,6 +114,13 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
+
+/**
+ * amalit-server#8942: the `Node` fields a `node(ref:)` read may answer from a row without its `content` and `data` columns. Each
+ * is a stored column other than those two, or (`urn`) is resolved from `loc` and `memoryId`; none reads the content (no
+ * abstract falls back to it). A field joins only when its resolver, and every guard on it, reads neither column.
+ */
+export const LIGHT_NODE_FIELDS: ReadonlySet<string> = new Set(['__typename', 'id', 'memoryId', 'loc', 'urn', 'name', 'nodeType', 'abstract']);
 
 /** The scheme and type word of a URN of any scheme the server reads (the type is lower-cased by the caller). */
 const SCHEME_TYPE_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:([a-z][a-z0-9-]*):`, 'i');
@@ -794,12 +801,18 @@ export const nodeQueries = {
       _: unknown,
       { ref, memoryRef, raw }: { ref: string; memoryRef?: string | null; raw?: boolean | null },
       ctx: Context,
+      info?: GraphQLResolveInfo,
     ) => {
       const access = nodeMemoryAccess(ctx);
+      // amalit-server#8942: the row loads only what the query selects. An edge list is read only for a selection that asks for
+      // it (as the list query does, #7093); the edge fields read it themselves when it is absent (#7015), so a caller that selects
+      // none loses nothing. A selection of the light fields only (the graph view's details read) reads no `content` and no `data`
+      // column. Every doubt, a caller without `info` included, reads the row as before.
       const include = {
-        outgoingEdges: outgoingEdgeRows(),
-        incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
+        ...(selectsFieldBelow(info, 'outgoingEdges') ? { outgoingEdges: outgoingEdgeRows() } : {}),
+        ...(selectsFieldBelow(info, 'incomingEdges') ? { incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() } } : {}),
       };
+      const omit = selectsOnlyFields(info, LIGHT_NODE_FIELDS) ? { content: true, data: true } : undefined;
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
       // #4139: the gate is shared with nodeExport (nodeReadMemoryAllowed).
       // #7053: the PUBLIC arm of that gate is for a caller without a user only.
@@ -828,7 +841,7 @@ export const nodeQueries = {
             if (await isMemoryReadableCached(fresh, inheritedFrom?.via ?? selected.memoryId)) return true;
             return !inheritedFrom && branchAdmitsLoc((await nodeBranchScopes(fresh)).get(selected.memoryId), selected.loc);
           },
-          (tx) => tx.node.findUnique({ where: { id: selected.id }, include }),
+          (tx) => tx.node.findUnique({ where: { id: selected.id }, include, omit }),
           { timeoutMs: 5_000, maxWaitMs: 2_000 });
         if (
           !current ||
@@ -869,7 +882,7 @@ export const nodeQueries = {
         // Form 1: primary key. #391: a soft-deleted node must not resolve by PK
         // (findUnique can't carry deletedAt in its where, so guard post-fetch).
         if (isId(address)) {
-          const node = await ctx.db.node.findUnique({ where: { id: address }, include });
+          const node = await ctx.db.node.findUnique({ where: { id: address }, include, omit });
           if (!node || node.deletedAt || !(await admits(node.memoryId, node.loc))) return null;
           return finish(node);
         }
@@ -897,7 +910,7 @@ export const nodeQueries = {
           if (!memory || !(await allowed(memory.id))) return null;
           const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
           if (!effective) return null;
-          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include, omit });
           return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
         };
         const movedUrnRead = async () => {
@@ -908,7 +921,7 @@ export const nodeQueries = {
             if (e instanceof NodeNotFoundError) return inheritedUrnRead();
             throw e;
           }
-          const selected = await ctx.db.node.findUnique({ where: { id }, include });
+          const selected = await ctx.db.node.findUnique({ where: { id }, include, omit });
           return selected && !selected.deletedAt && (await admits(selected.memoryId, selected.loc))
             ? finish(selected)
             : null;
@@ -952,6 +965,7 @@ export const nodeQueries = {
           const node = await ctx.db.node.findFirst({
             where: { loc: value, memoryId: scopedMemoryId, deletedAt: null },
             include,
+            omit,
           });
           if (node) return finish(node);
           if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
@@ -959,7 +973,7 @@ export const nodeQueries = {
           // memory reads through to the nearest base that passes one down.
           const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
           if (!effective) return null;
-          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include, omit });
           return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
         }
 
@@ -986,6 +1000,7 @@ export const nodeQueries = {
               const node = await ctx.db.node.findFirst({
                 where: { loc: urnLoc, memoryId: memory.id, deletedAt: null },
                 include,
+                omit,
               });
               if (node) return finish(node);
             }
@@ -1004,6 +1019,7 @@ export const nodeQueries = {
           // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
           where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
           include,
+          omit,
         });
         if (candidates.length === 0) return null;
 
