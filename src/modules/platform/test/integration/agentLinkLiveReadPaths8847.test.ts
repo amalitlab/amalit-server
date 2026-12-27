@@ -73,4 +73,13 @@ describe('#8847 item 6: the Agent-link read paths leave out a memory of a delete
     await db.agentMemoryItem.create({ data: { agentId, memoryId: perUser, role: 'read' } });
     expect((await sharedChatKnowledgeMemoryIds(db, agentId, appId, caller)).sort()).toEqual([home, foreign].sort());
   });
+
+  it('sharedChatKnowledgeMemoryIds still leaves out a linked memory that is not knowledge (the rewritten filter, QA C1)', async () => {
+    // This App's own app-class memory: it passes every later step of the function, so only the class keeps it out.
+    const appMemory = (await db.memory.create({
+      data: { id: generateId(), organizationId: homeOrg, appId, urn: 'app8847.example:m', name: 'app8847', class: 'app' },
+    })).id;
+    await db.agentMemoryItem.create({ data: { agentId, memoryId: appMemory, role: 'read' } });
+    expect((await sharedChatKnowledgeMemoryIds(db, agentId, appId, caller)).sort()).toEqual([home, foreign].sort());
+  });
 });
