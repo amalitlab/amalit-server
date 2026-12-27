@@ -468,7 +468,7 @@ describe('3-node flow through production deps (§10)', () => {
     });
     expect(node.name).toBe('Standup note');
     expect(node.content).toBe('second');
-    expect(node.data).toEqual({ a: 1, b: 9 });
+    expect(node.data).toEqual({ a: 1, b: 9, appRunId: run.id }); // #8314: the run's stamp rides in data (keeps the body literal)
     expect(node.seq).toBe(7);
 
     // Read round-trips under the principal.
