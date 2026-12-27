@@ -153,14 +153,11 @@ ${HADRON_HEADER_STYLE}
 `;
 
 /**
- * App Review demo bypass (env-gated; see `reviewDemoConfig` in
- * `oauth.ts`): rendered instead of EMAIL_SENT_TEMPLATE when the
- * submitted address IS the configured demo account. The reviewer types
- * the fixed code from the App Review notes; no email is sent. The form
- * POSTs to /oauth/authorize/email/code with the same hidden
- * return_to + email and a fresh CSRF token.
+ * App Review demo access (env-gated; see `reviewDemo.ts`): the page where
+ * the reviewer types the fixed code from the review notes; no email is
+ * sent. `hidden` maps a form field to the placeholder that fills it.
  */
-export const REVIEW_CODE_TEMPLATE = `<!doctype html>
+const reviewCodeTemplate = (action: string, hidden: Record<string, string>) => `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -175,10 +172,8 @@ ${HADRON_HEADER_STYLE}
     {{brandHeader}}
     <h1>Enter access code</h1>
     <p>This account uses a pre-shared access code instead of an emailed link.</p>
-    <form method="post" action="/oauth/authorize/email/code">
-      <input type="hidden" name="_csrf" value="{{csrfToken}}">
-      <input type="hidden" name="return_to" value="{{returnTo}}">
-      <input type="hidden" name="email" value="{{email}}">
+    <form method="post" action="${action}">
+      ${Object.entries({ _csrf: 'csrfToken', ...hidden }).map(([name, value]) => `<input type="hidden" name="${name}" value="{{${value}}}">`).join('\n      ')}
       <label for="code">Access code</label>
       <input type="text" id="code" name="code" required autofocus
              autocomplete="one-time-code" inputmode="numeric" maxlength="64">
@@ -188,3 +183,9 @@ ${HADRON_HEADER_STYLE}
 </body>
 </html>
 `;
+
+/** The apps' sign-in: rendered instead of EMAIL_SENT_TEMPLATE for the demo address, inside /oauth/authorize. */
+export const REVIEW_CODE_TEMPLATE = reviewCodeTemplate('/oauth/authorize/email/code', { return_to: 'returnTo', email: 'email' });
+
+/** The portal's sign-in: carries the portal browser's nonce, which binds the login handoff code (#505). */
+export const PORTAL_REVIEW_CODE_TEMPLATE = reviewCodeTemplate('/auth/email/code', { client_state: 'clientState', redirect: 'redirect' });

@@ -1,11 +1,12 @@
 /**
  * Sign-in by an emailed link: `POST /auth/email` sends it, `GET /auth/email/verify` redeems it (hadron-server#6899).
+ * For the App Review demo address only (`../auth/reviewDemo.ts`), `/auth/email/code` takes a fixed code instead.
  * The handlers stood in `src/composition/server.ts` and moved here unchanged; `auth`'s manifest names the mount
  * (`module.ts`, `routes.emailSignIn`) and the composition calls it where the routes stood.
  */
 import crypto from 'crypto';
 import * as Sentry from '@sentry/node';
-import type { Express } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
@@ -14,13 +15,38 @@ import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { AUTH_COOKIE_NAME } from '../auth/cookieName.js';
 import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
 import { sendMagicLink, signJwt, validateEmailSendRequest, verifyMagicLink } from '../auth/index.js';
+import { PORTAL_REVIEW_CODE_TEMPLATE } from '../auth/email-entry.template.js';
+import { buildAuthorizeCsrfProtection, renderTemplate } from '../auth/oauth.js';
+import { isReviewDemoActive, isReviewDemoEmail, reviewDemoUserForCode } from '../auth/reviewDemo.js';
 import { requireSignupBotCheck } from '../auth/turnstile.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
 import { provisionEmailUser } from '../auth/userProvision.js';
 import type { EmailSendLimits } from './emailSendLimits.js';
 
-export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, emailRecipientRateLimit }: EmailSendLimits): void {
+/**
+ * The App Review demo address gets a code page, not mail. Runs before every limiter and the bot check, as in
+ * `POST /oauth/authorize/email`: nothing is sent, so nobody's send budget may be spent. `accessCode` tells the portal to
+ * send the browser to `GET /auth/email/code`.
+ */
+function answerReviewDemoAddress(req: Request, res: Response, next: NextFunction): void {
+  const { emailSend } = req as Request & { emailSend: { email: string } };
+  if (!isReviewDemoEmail(emailSend.email)) {
+    next();
+    return;
+  }
+  res.json({ ok: true, accessCode: true });
+}
+
+/** The portal origin a finished sign-in returns to. */
+const portalCallbackUrl = () => new URL('/auth/callback', process.env.FRONTEND_URL || 'http://localhost:5173');
+
+const localPathOr = (value: unknown, fallback: string): string => (isServerLocalPath(value) ? value : fallback);
+
+/** #505: the portal's browser nonce, without which no login handoff code may be minted. */
+const clientStateOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
+
+export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, emailRecipientRateLimit, reviewCodeRateLimit }: EmailSendLimits): void {
   // #4675: the verification navigation may answer a refusal with the page; the API routes never do.
   const authRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'none', form: 'page' });
 
@@ -38,6 +64,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
     // actually attempt a send. See validateEmailSendRequest for why this
     // ordering is the fix rather than a style choice.
     validateEmailSendRequest,
+    answerReviewDemoAddress,
     emailSendPerIpRateLimit,
     // #2257: bot check after the no-send validation and before the recipient
     // limiter, so a refused request neither burns a token nor a victim's budget.
@@ -71,6 +98,64 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       }
     },
   );
+
+  // ---------------------------------------------------------------------------
+  // App Review demo code, portal door. The app's door is /oauth/authorize/email/code; without this one a reviewer who
+  // opens the portal from the app, or deletes the account there, waits for a mail they cannot read. While the demo
+  // access is off the page answers 404 and the POST signs nobody in.
+  // ---------------------------------------------------------------------------
+  const csrf = buildAuthorizeCsrfProtection();
+
+  app.get('/auth/email/code', authRate, (req, res) => {
+    if (!isReviewDemoActive()) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const clientState = clientStateOf(req.query.client_state);
+    if (!clientState) {
+      res.status(400).json({ error: 'client_state is required — start the sign-in from the portal.' });
+      return;
+    }
+    // `form-action` names the portal too: Chromium enforces it on the redirect that follows the POST.
+    res.status(200).set({
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self' ${portalCallbackUrl().origin}; frame-ancestors 'none'`,
+    }).type('html').send(renderTemplate(PORTAL_REVIEW_CODE_TEMPLATE, {
+      csrfToken: csrf.generateCsrfToken(req, res),
+      clientState,
+      redirect: localPathOr(req.query.redirect, '/'),
+    }));
+  });
+
+  // Every refusal is one generic 400. Success mints the same single-use handoff code a verified magic link does, bound
+  // to the portal browser's nonce, with the same login evidence: the reviewer has just proved the demo account's only
+  // credential, so account deletion accepts it as a fresh sign-in.
+  app.post('/auth/email/code', reviewCodeRateLimit, express.urlencoded({ extended: false }), csrf.doubleCsrfProtection, async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const clientState = clientStateOf(body.client_state);
+    try {
+      const user = clientState ? await reviewDemoUserForCode(typeof body.code === 'string' ? body.code.trim() : '') : null;
+      if (!user) {
+        res.status(400).json({ error: 'Sign-in failed' });
+        return;
+      }
+      const callbackUrl = portalCallbackUrl();
+      callbackUrl.searchParams.set('code', await issueLoginCode({
+        login: await verifiedLoginEvidence(db, 'email'),
+        userId: user.id,
+        redirect: localPathOr(body.redirect, '/'),
+        isNew: false,
+        clientState,
+      }));
+      res.redirect(303, callbackUrl.toString());
+    } catch (err) {
+      Sentry.captureException(err);
+      respondInternalFault(res, 'auth/email/code', err);
+    }
+  });
 
   app.get('/auth/email/verify', authRate, async (req, res) => {
     const { token, redirect: redirectParam, return_to: returnToRaw } = req.query as {
@@ -194,9 +279,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         isNew,
         clientStateHash: result.clientStateHash,
       });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
+      const callbackUrl = portalCallbackUrl();
       callbackUrl.searchParams.set('code', code);
       res.redirect(callbackUrl.toString());
     } catch (err) {

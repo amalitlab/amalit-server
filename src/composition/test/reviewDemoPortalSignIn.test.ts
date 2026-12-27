@@ -1,0 +1,196 @@
+/**
+ * App Review demo access, portal door (`src/modules/auth/auth/reviewDemo.ts`): a store reviewer opens the portal from the app and
+ * deletes the account there, and can read no mail. The portal's own calls run here for real: `POST /auth/email`, the
+ * browser's `GET`/`POST /auth/email/code`, `POST /auth/session`, and `deleteUser` on the session it returns.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+
+const DEMO_EMAIL = 'review-demo@example.test';
+const DEMO_CODE = '424242424242';
+const NONCE = 'a'.repeat(64);
+const PORTAL = 'https://portal.example.test';
+
+let server: Server;
+let baseUrl: string;
+
+/** The mail provider's API, answered here; every other request goes out as it is. */
+const realFetch = globalThis.fetch;
+const mailSent = vi.fn();
+const fetchWithoutMail: typeof fetch = async (input, init) => {
+  if (new URL(input instanceof Request ? input.url : input).hostname !== 'api.resend.com') return realFetch(input, init);
+  mailSent();
+  return Response.json({ id: 'mail-1' });
+};
+
+/** Each test gets its own server, so one test's code guesses do not spend another's budget. */
+beforeEach(async () => {
+  const app = await createServerOnCleanDb();
+  server = createHttpServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await cleanDb(db);
+  mailSent.mockReset();
+  vi.stubGlobal('fetch', fetchWithoutMail);
+  vi.stubEnv('RESEND_API_KEY', 'test-key');
+  vi.stubEnv('FRONTEND_URL', PORTAL);
+  vi.stubEnv('REVIEW_DEMO_EMAIL', DEMO_EMAIL);
+  vi.stubEnv('REVIEW_DEMO_CODE', DEMO_CODE);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  await closeServerIfStarted(server);
+});
+
+const createDemoUser = () =>
+  db.user.create({ data: { id: generateId(), handle: 'review-demo', email: DEMO_EMAIL, roles: ['READER'] } });
+
+const postEmail = (email: string) => fetch(`${baseUrl}/auth/email`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email, clientState: NONCE, redirect: '/app/account' }),
+});
+
+const getCodePage = (query: Record<string, string> = { client_state: NONCE, redirect: '/app/account?reauth=delete' }) =>
+  fetch(`${baseUrl}/auth/email/code?${new URLSearchParams(query)}`, { redirect: 'manual' });
+
+/** Open the code page like a browser and submit it, with the page's own hidden fields and cookie. */
+async function submitCode(code: string, overrides: Record<string, string> = {}, query?: Record<string, string>) {
+  const page = await getCodePage(query);
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  expect(html).toContain('action="/auth/email/code"');
+  const fields = Object.fromEntries([...html.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const cookie = (page.headers.get('set-cookie') ?? '').match(/_amalit_csrf=[^;]+/)![0];
+  return fetch(`${baseUrl}/auth/email/code`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
+    body: new URLSearchParams({ ...fields, code, ...overrides }).toString(),
+  });
+}
+
+const redeem = (code: string, clientState?: string) => fetch(`${baseUrl}/auth/session`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ code, clientState }),
+});
+
+const handoffCode = (res: Response) => new URL(res.headers.get('location')!).searchParams.get('code')!;
+
+describe('POST /auth/email with the demo address', () => {
+  it('sends no mail and tells the portal to ask for the code, whatever the case of the address', async () => {
+    const res = await postEmail(DEMO_EMAIL.toUpperCase());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, accessCode: true });
+    expect(mailSent).not.toHaveBeenCalled();
+  });
+
+  it('another address gets its mail and no code step', async () => {
+    const res = await postEmail('someone-else@example.test');
+    expect(await res.json()).toEqual({ ok: true });
+    expect(mailSent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['REVIEW_DEMO_EMAIL', 'REVIEW_DEMO_CODE'])('without %s the address is ordinary and the code routes do not exist', async (name) => {
+    vi.stubEnv(name, '');
+    await createDemoUser();
+    expect(await (await postEmail(DEMO_EMAIL)).json()).toEqual({ ok: true });
+    expect(mailSent).toHaveBeenCalledTimes(1);
+    expect((await getCodePage()).status).toBe(404);
+  });
+});
+
+describe('/auth/email/code', () => {
+  it('the right code signs the existing user in to the portal browser that started, and only there', async () => {
+    const user = await createDemoUser();
+    const res = await submitCode(DEMO_CODE);
+    expect(res.status).toBe(303);
+    const location = new URL(res.headers.get('location')!);
+    expect(location.origin + location.pathname).toBe(`${PORTAL}/auth/callback`);
+
+    // A second browser cannot use the code (#505); the attempt spends it.
+    expect((await redeem(handoffCode(res), 'b'.repeat(64))).status).toBe(400);
+
+    const session = await redeem(handoffCode(await submitCode(DEMO_CODE)), NONCE);
+    expect(session.status).toBe(200);
+    const { token, redirect, isNew } = (await session.json()) as { token: string; redirect: string; isNew: boolean };
+    expect({ redirect, isNew }).toEqual({ redirect: '/app/account?reauth=delete', isNew: false });
+    expect(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub).toBe(user.id);
+  });
+
+  it('the session is fresh enough to delete the account', async () => {
+    const user = await createDemoUser();
+    const session = await redeem(handoffCode(await submitCode(DEMO_CODE)), NONCE);
+    const { token } = (await session.json()) as { token: string };
+    const res = await fetch(`${baseUrl}/graphql`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ query: 'mutation($id: ID!) { deleteUser(userRef: $id) }', variables: { id: user.id } }),
+    });
+    expect(await res.json()).toEqual({ data: { deleteUser: true } });
+    // The code signs in to nothing once the account is gone, and creates nothing.
+    expect((await submitCode(DEMO_CODE)).status).toBe(400);
+    expect(await db.user.count({ where: { email: DEMO_EMAIL, deletedAt: null } })).toBe(0);
+  });
+
+  it.each([
+    ['a wrong code', '999999999999', {}],
+    ['an empty code', '', {}],
+    ['no browser nonce', DEMO_CODE, { client_state: '' }],
+  ])('%s is one generic 400 and mints nothing', async (_label, code, overrides) => {
+    await createDemoUser();
+    const res = await submitCode(code, overrides);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Sign-in failed' });
+    expect(await db.authHandoffCode.count()).toBe(0);
+  });
+
+  it('the page needs the portal nonce, is not cached or framed, and allows the return to the portal', async () => {
+    expect((await getCodePage({ redirect: '/app/account' })).status).toBe(400);
+    const page = await getCodePage();
+    expect(page.headers.get('cache-control')).toBe('no-store');
+    expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(page.headers.get('content-security-policy')).toContain(`form-action 'self' ${PORTAL};`);
+    expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  });
+
+  it('a redirect that leaves the portal is dropped, in the link and in the form', async () => {
+    await createDemoUser();
+    const query = { client_state: NONCE, redirect: 'https://evil.example/x' };
+    for (const overrides of [{}, { redirect: '//evil.example' }] as Record<string, string>[]) {
+      const session = await redeem(handoffCode(await submitCode(DEMO_CODE, overrides, query)), NONCE);
+      expect(((await session.json()) as { redirect: string }).redirect).toBe('/');
+    }
+  });
+
+  it('a POST without the page\'s CSRF token is refused', async () => {
+    await createDemoUser();
+    const res = await fetch(`${baseUrl}/auth/email/code`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_state: NONCE, code: DEMO_CODE }).toString(),
+    });
+    expect(res.status).toBe(403);
+    expect(await db.authHandoffCode.count()).toBe(0);
+  });
+
+  it('ten guesses in all, across the portal form and the app form', async () => {
+    await createDemoUser();
+    const guess = (path: string) => fetch(`${baseUrl}${path}`, { method: 'POST', redirect: 'manual' }).then((r) => r.status);
+    for (let i = 0; i < 5; i++) {
+      expect(await guess('/auth/email/code')).toBe(403);
+      expect(await guess('/oauth/authorize/email/code')).toBe(403);
+    }
+    expect(await guess('/auth/email/code')).toBe(429);
+    expect(await guess('/oauth/authorize/email/code')).toBe(429);
+  });
+});
