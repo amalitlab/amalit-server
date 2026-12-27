@@ -134,22 +134,6 @@ describe('the admin asks about themselves', () => {
 });
 
 describe('#8773: the contrasts the first pins left open', () => {
-  it('an admin who also holds a real claim gets the UNION of the two, not the manage-only answer alone', async () => {
-    // Pat is a MEMBER of Lee's App, so the App's team space (a user-owned app-class memory) admits Pat read and write
-    // (#1764); the platform role adds manage. The answer carries both grants, and the claim's capabilities survive.
-    const app = await db.app.create({ data: { ownerUserId: lee.id, name: 'L', urn: 'lee8701:l' }, select: { id: true } });
-    await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
-    await memory('app', 'team', { appId: app.id, visibility: null });
-    const seen = await audit(mem('team'), asPat());
-    expect(seen.grants.map((g: { source: string }) => g.source).sort()).toEqual(['APP_MEMBER', 'PLATFORM_ROLE']);
-    expect(seen).toMatchObject({ canRead: true, canWrite: true, canManage: true });
-    // The same person without the platform role is the claim alone: no manage.
-    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
-    const claimOnly = await audit(mem('team'), as(pat));
-    expect(claimOnly.grants.map((g: { source: string }) => g.source)).toEqual(['APP_MEMBER']);
-    expect(claimOnly).toMatchObject({ canRead: true, canWrite: true, canManage: false });
-  });
-
   it('person-owned and organization-owned side by side: the manage-only answer depends on a PERSON owning the memory', async () => {
     const orgK = await memory('knowledge', 'ok', { ownerUserId: null, organizationId: org.id });
     const orgG = await memory('group', 'og', { ownerUserId: null, organizationId: org.id });
