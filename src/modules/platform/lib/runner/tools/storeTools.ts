@@ -36,6 +36,7 @@ import { runAuthoring } from '../runAuthoring.js';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { logAssetEvent } from '../../../../core/lib/asset/audit.js';
 import { assertMemoryAcceptsUploads } from '../../../../core/lib/asset/gate.js';
+import { sentenceFilename } from '../../../../core/lib/asset/sentenceFilename.js';
 import { getEffectiveLimits } from '../../../../core/lib/asset/limits.js';
 import { buildStorageKey, extractExtension } from '../../../../core/lib/asset/storageKey.js';
 import { putObject, deleteObject } from '../../../../core/integrations/objectstore/index.js';
@@ -235,7 +236,7 @@ export const amalitStoreFile: RunToolDef = {
           nodeType: 'reference',
           description: nodeDescription,
           content:
-            `Stored file **${filename}** (${mimeType}, ${body.byteLength} bytes).\n\n` +
+            `Stored file **${sentenceFilename(filename)}** (${mimeType}, ${body.byteLength} bytes).\n\n` +
             `Asset URN: \`${assetUrn}\``,
           data: {
             asset: { id: assetId, urn: assetUrn, filename, mimeType, sizeBytes: body.byteLength },

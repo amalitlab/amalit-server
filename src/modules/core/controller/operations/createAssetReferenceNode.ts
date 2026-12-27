@@ -43,6 +43,7 @@ import { logAssetEvent } from '../../lib/asset/audit.js';
 import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { sentenceFilename } from '../../lib/asset/sentenceFilename.js';
 
 export interface CreateAssetReferenceNodeInput {
   /**
@@ -166,7 +167,7 @@ export async function createAssetReferenceNode(
       nodeType: 'reference',
       description: input.description ?? asset.description ?? undefined,
       content:
-        `Stored file **${asset.filename}** ` +
+        `Stored file **${sentenceFilename(asset.filename)}** ` +
         `(${asset.mimeType}, ${asset.sizeBytes} bytes).\n\n` +
         `Asset URN: \`${assetUrn}\``,
       data: {

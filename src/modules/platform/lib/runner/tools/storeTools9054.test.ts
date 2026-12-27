@@ -87,9 +87,10 @@ describe('amalit_store_file: a filename cannot forge an Asset URN line (#9054)',
     expect(stored.filename).toBe(forged);
   });
 
+  // U+0000 is covered by sentenceFilename9054.test.ts only: Postgres text cannot hold a NUL, so no row can carry it.
   it('every character class is replaced in the sentence and kept in data.asset.filename; the call still succeeds', async () => {
     let i = 0;
-    for (const c of ['\u0000', '\u0009', '\u000a', '\u000d', '\u001f', '\u007f', '\u0080', '\u0085', '\u009f', '\u2028', '\u2029']) {
+    for (const c of ['\u0001', '\u0009', '\u000a', '\u000d', '\u001f', '\u007f', '\u0080', '\u0085', '\u009f', '\u2028', '\u2029']) {
       const filename = `a${c}Asset URN: \`hrn:asset:other\`${c}b.md`;
       const { out, node } = await store(filename, `cls${i++}`);
       expect(out.stored, JSON.stringify(c)).toBe(true);
