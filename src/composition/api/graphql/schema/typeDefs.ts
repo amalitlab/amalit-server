@@ -3989,6 +3989,12 @@ const restTypeDefs = `#graphql
     total: Int!
   }
 
+  "#8827 (#6382 W1): who runs a Worker. HOST: a person's harness. PLATFORM: the platform itself."
+  enum WorkerRunner {
+    HOST
+    PLATFORM
+  }
+
   """
   A Worker (#974, cor:dmo:050:11) — the named casting of an installed Agent
   into an App: 'Iris', the backend-engineer agent cast into the eng-team App.
@@ -4033,8 +4039,19 @@ const restTypeDefs = `#graphql
     """
     ownerName: String
     agentId: ID!
-    "The worker's name ('Iris') — the identity every surface renders."
+    """
+    The worker's name ('Iris') — the identity every surface renders. #8827 (#6382 W1): a Worker may come to have no
+    name (from W3, an installed Agent's nameless Worker); until W3 makes this field nullable, a nameless Worker answers
+    its displayName here. Clients should read displayName to show a Worker.
+    """
     name: String!
+    """
+    #8827 (#6382 W1): what to show for this Worker. Its name, or for a Worker with no name its URN
+    (hrn:worker:<root>:<app-slug>:<slug>), or its slug when the App's URN cannot carry one. Never null. Ungated, as urn is.
+    """
+    displayName: String!
+    "#8827 (#6382 W1): who runs this Worker. HOST (a person's harness; every Worker cast so far) or PLATFORM."
+    runBy: WorkerRunner!
     """
     The URN atom, derived from the name at cast time and permanent thereafter
     (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated

@@ -37,6 +37,7 @@
 // (tick and dormancy are decided once, in src/modules/team/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
+import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
@@ -770,7 +771,7 @@ async function requireSubscribersCovered(
       target: { id: w.id, heldByUserId: w.heldByUserId },
       hasGrant,
     });
-    if (!d.allow) refused.push(w.name);
+    if (!d.allow) refused.push(workerDisplayName(w, app.urn));
   }
   // The manager arm covers every subscriber, so it is asked only for those no other arm covers: asked last, and once.
   if (refused.length && !(await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed))) {
@@ -959,8 +960,8 @@ type SubscribeOutcome = {
   /** #5899: the worker's live opt-out from this ticker when the call returned (null after any subscribe). */
   exclusion: ExclusionRow | null;
   ticker: TickerRow;
-  worker: { id: string; name: string; heldByUserId: string | null };
-  grantee: { id: string; name: string; heldByUserId: string | null } | null;
+  worker: { id: string; name: string | null; slug: string; heldByUserId: string | null };
+  grantee: { id: string; name: string | null; slug: string; heldByUserId: string | null } | null;
 };
 
 /** End a worker's live subscription row, keeping it as history (reason UNSUBSCRIBED). */
@@ -1006,7 +1007,7 @@ async function changeSubscription(
     const grantId = await liveGrantFor(tx, fresh.id, actor);
     const grantee =
       grantId && actor.kind === 'worker'
-        ? await tx.worker.findUnique({ where: { id: actor.workerId }, select: { id: true, name: true, heldByUserId: true } })
+        ? await tx.worker.findUnique({ where: { id: actor.workerId }, select: { id: true, name: true, slug: true, heldByUserId: true } })
         : null;
     const decide = (manages: boolean) => decideSubscribe({
       actor: toPolicyActor(actor), manages, op,
@@ -1031,7 +1032,7 @@ async function changeSubscription(
     const s = stamp(txCtx);
     const viaGrant = decision.authority === 'grant';
     const person = viaGrant && actor.kind === 'worker' ? actor.userId : null;
-    const worker = { id: w.id, name: w.name, heldByUserId: w.heldByUserId };
+    const worker = { id: w.id, name: w.name, slug: w.slug, heldByUserId: w.heldByUserId };
     // The opt-out is the worker's OWN act (cor:agt:080:20): only a call made as that worker makes one. A holder, a
     // manager or the grant ending the worker's subscription is the other-worker authority, unchanged by this rule.
     const selfAct = actor.kind === 'worker' && actor.workerId === w.id;
@@ -1135,8 +1136,8 @@ async function announceGrantUse(
     // name reaches its holder. An unheld worker (or an unaddressable name) is
     // named and mentions nobody (cor:agt:080:25, Proposed).
     const token = o.worker.heldByUserId ? mentionTokenOf(o.worker.name) : null;
-    const who = token ? `@${token}` : `**${plainly(o.worker.name)}**`;
-    const by = o.grantee ? `**${plainly(o.grantee.name)}**` : 'A worker';
+    const who = token ? `@${token}` : `**${plainly(workerDisplayName(o.worker, app.urn))}**`;
+    const by = o.grantee ? `**${plainly(workerDisplayName(o.grantee, app.urn))}**` : 'A worker';
     const verb = op === 'subscribe' ? 'subscribed' : 'unsubscribed';
     const prep = op === 'subscribe' ? 'to' : 'from';
     const body =
@@ -1205,6 +1206,8 @@ const subscriptionMutations = {
         if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
           throw taskError('FORBIDDEN', 'Only whoever manages this App can apply an Agent\'s ticker templates to a worker.');
         }
+        // #8827: a generated ticker is named after its worker; a nameless Worker (from #6382 W3) gets none (B2).
+        if (w.name == null) throw taskError('WORKER_NAMELESS', 'This worker has no name, so it takes no generated tickers.');
         const r = await applyAgentTickerTemplates(tx, {
           appId: fresh.id, agentId: w.agentId, worker: { id: w.id, name: w.name }, createdBy: txCtx.userId ?? null,
         });

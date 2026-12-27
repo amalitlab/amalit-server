@@ -34,7 +34,7 @@ export async function stopNames(
       return null;
     }
   };
-  const w = new Map(workers.map((x) => [x.id, { name: x.name, urn: urnOf(x.slug) }]));
+  const w = new Map(workers.map((x) => { const urn = urnOf(x.slug); return [x.id, { name: x.name ?? urn ?? x.slug, urn }]; }));
   const u = new Map(users.map((x) => [x.id, x.handle]));
   const h = new Map(hosts.map((x) => [x.id, { hostId: x.hostId, label: x.label }]));
   return {

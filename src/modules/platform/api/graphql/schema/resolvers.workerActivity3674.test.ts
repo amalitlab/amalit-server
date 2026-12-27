@@ -13,7 +13,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => server.stop());
 let appId: string, agentId: string, userId: string, outsiderId: string;
-let workers: Array<{id:string;name:string}>;
+let workers: Array<{id:string;name:string|null}>;
 beforeEach(async () => {
   await cleanDb(db);
   const org = await db.organization.create({data:{name:'Activity scope',urn:`scope-${generateId().toLowerCase()}.example`}});
