@@ -1,0 +1,202 @@
+/**
+ * amalit-server#9061 (cor:aut:030:01, cor:aut:040:09): connecting and removing a provider sign-in, and the record of
+ * how each came to the account. The doors that call these are a separate part of the issue.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from '../passkeys/freshSignIn.js';
+import { connectSignIn, disconnectSignIn } from './signInLinks.js';
+import { readMySignIns } from './mySignIns.js';
+
+const h = (v: string) => createHash('sha256').update(v).digest('hex');
+const BROWSER = h('browser');
+
+/** A confirmed fresh sign-in of `userId` in `browser`, made with `method`. */
+async function fresh(userId: string, method: 'google' | 'apple' | 'github' | 'email' = 'apple', browser = BROWSER) {
+  const secret = method === 'email'
+    ? (await startEmailSignIn(db, { userId, browserNonceHash: browser })).token
+    : (await recordIdpSignIn(db, { userId, method, browserNonceHash: browser })).legId;
+  expect(await confirmFreshSignIn(db, { legSecret: secret, browserNonceHash: browser, channel: method === 'email' ? 'email' : 'idp' })).toBe(true);
+}
+
+const user = async (data: Record<string, unknown> = {}) =>
+  (await db.user.create({ data: { handle: `u-${randomBytes(6).toString('hex')}`, roles: [], ...data } })).id;
+const row = (id: string) => db.user.findUniqueOrThrow({ where: { id } });
+const records = (userId: string) => db.providerSignInRecord.findMany({ where: { userId } });
+const spent = async (userId: string) => (await db.freshSignIn.findMany({ where: { userId, consumedAt: { not: null } } })).map((r) => r.consumedFor);
+
+beforeEach(async () => {
+  await cleanDb(db);
+  vi.stubEnv('GOOGLE_CLIENT_ID', 'g');
+  vi.stubEnv('GOOGLE_CLIENT_SECRET', 'g');
+  vi.stubEnv('APPLE_CLIENT_ID', 'a');
+  vi.stubEnv('APPLE_TEAM_ID', 'a');
+  vi.stubEnv('APPLE_KEY_ID', 'a');
+  vi.stubEnv('APPLE_PRIVATE_KEY', 'a');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh');
+  vi.stubEnv('RESEND_API_KEY', 'r');
+  vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+const connect = (userId: string, subject = 'g-1', browserNonceHash = BROWSER) =>
+  connectSignIn(db, { userId, provider: 'google', subject, browserNonceHash });
+const disconnect = (userId: string, provider: 'google' | 'apple' | 'github', browserNonceHash = BROWSER) =>
+  disconnectSignIn(db, { userId, provider, browserNonceHash });
+
+describe('connect', () => {
+  it('attaches the provider id, spends the fresh sign-in for that provider and leaves email and identityProvider alone', async () => {
+    const id = await user({ appleId: 'a-1', identityProvider: 'APPLE' });
+    await fresh(id, 'apple');
+    expect(await connect(id)).toEqual({ ok: true });
+    expect(await row(id)).toMatchObject({ googleId: 'g-1', appleId: 'a-1', email: null, identityProvider: 'APPLE' });
+    expect(await spent(id)).toEqual(['connect:google']);
+    // It allows one change.
+    expect(await connect(id, 'g-1')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+  });
+
+  it('refuses without a fresh sign-in, with one from another browser, or with one of another account', async () => {
+    const id = await user({ appleId: 'a-1' });
+    const other = await user({ appleId: 'a-2' });
+    expect(await connect(id)).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    await fresh(id, 'apple', h('elsewhere'));
+    await fresh(other, 'apple');
+    expect(await connect(id)).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect((await row(id)).googleId).toBeNull();
+    expect(await spent(other)).toEqual([]);
+  });
+
+  it('takes an emailed-link fresh sign-in only when the account has no provider sign-in', async () => {
+    const withApple = await user({ appleId: 'a-1', email: 'w@example.test' });
+    await fresh(withApple, 'email');
+    expect(await connect(withApple)).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    const emailOnly = await user({ email: 'e@example.test', identityProvider: 'EMAIL' });
+    await fresh(emailOnly, 'email');
+    expect(await connect(emailOnly, 'g-2')).toEqual({ ok: true });
+    expect(await row(emailOnly)).toMatchObject({ googleId: 'g-2', identityProvider: 'EMAIL' });
+  });
+
+  it('refuses a provider account another account holds, identically under a race, and records nothing', async () => {
+    await user({ googleId: 'g-1' });
+    const id = await user({ appleId: 'a-1' });
+    await fresh(id, 'apple');
+    expect(await connect(id)).toEqual({ refused: 'PROVIDER_ACCOUNT_TAKEN' });
+    expect((await row(id)).googleId).toBeNull();
+    expect(await records(id)).toEqual([]);
+
+    const a = await user({ appleId: 'a-3' });
+    const b = await user({ appleId: 'a-4' });
+    await fresh(a, 'apple');
+    await fresh(b, 'apple', h('b'));
+    const results = await Promise.all([connect(a, 'g-race'), connect(b, 'g-race', h('b'))]);
+    expect(results.filter((r) => 'ok' in r)).toHaveLength(1);
+    expect(results.filter((r) => !('ok' in r))).toEqual([{ refused: 'PROVIDER_ACCOUNT_TAKEN' }]);
+  });
+
+  it('holds one sign-in per provider', async () => {
+    const id = await user({ googleId: 'g-old', appleId: 'a-1' });
+    await fresh(id, 'apple');
+    expect(await connect(id, 'g-new')).toEqual({ refused: 'ALREADY_CONNECTED' });
+    expect((await row(id)).googleId).toBe('g-old');
+    expect(await spent(id)).toEqual([]);
+  });
+
+  it.each([
+    ['an emailed link', 'email', null, 'emailed_link'],
+    ['a sign-in that was added by a matching email', 'apple', 'email_match', 'helped'],
+    ['a sign-in that came through a merge', 'apple', 'merge', 'helped'],
+    ['a sign-in added by an emailed link', 'apple', 'emailed_link', 'helped'],
+    ['a sign-in that was itself helped', 'apple', 'helped', 'helped'],
+    ['the sign-in the account was made with', 'apple', 'signup', 'provider_fresh_sign_in'],
+    ['a sign-in with no record', 'apple', null, 'unknown'],
+  ] as const)('records how it came: with the help of %s', async (_c, method, helperRecord, via) => {
+    const id = await user(method === 'email' ? { email: 'm@example.test' } : { appleId: 'a-1' });
+    if (helperRecord) await db.providerSignInRecord.create({ data: { userId: id, provider: 'apple', addedVia: helperRecord } });
+    await fresh(id, method);
+    expect(await connect(id)).toEqual({ ok: true });
+    const [mine] = (await records(id)).filter((r) => r.provider === 'google');
+    expect(mine.addedVia).toBe(via);
+    expect(mine.addedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('disconnect', () => {
+  it('removes the provider and its record, leaving email and identityProvider', async () => {
+    const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
+    await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'signup' } });
+    await fresh(id, 'apple');
+    expect(await disconnect(id, 'google')).toEqual({ ok: true });
+    expect(await row(id)).toMatchObject({ googleId: null, appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
+    expect(await records(id)).toEqual([]);
+    expect(await spent(id)).toEqual(['disconnect:google']);
+  });
+
+  it('removes the last provider only when an email address is a way in; a passkey is not one', async () => {
+    const none = await user({ appleId: 'a-1' });
+    await fresh(none, 'apple');
+    expect(await disconnect(none, 'apple')).toEqual({ refused: 'LAST_WAY_IN' });
+    expect((await row(none)).appleId).toBe('a-1');
+    expect(await spent(none)).toEqual([]);
+    const mail = await user({ appleId: 'a-2', email: 'l@example.test' });
+    await fresh(mail, 'apple', h('m'));
+    expect(await disconnect(mail, 'apple', h('m'))).toEqual({ ok: true });
+  });
+
+  it('does not count a way this deployment does not offer', async () => {
+    vi.stubEnv('RESEND_API_KEY', '');
+    vi.stubEnv('APPLE_PRIVATE_KEY', '');
+    const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'n@example.test' });
+    await fresh(id, 'google');
+    expect(await disconnect(id, 'google')).toEqual({ refused: 'LAST_WAY_IN' });
+  });
+
+  it('refuses an emailed-link fresh sign-in, and a provider that is not connected', async () => {
+    const id = await user({ googleId: 'g-1', email: 'o@example.test' });
+    await fresh(id, 'email');
+    expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect(await disconnect(id, 'apple')).toEqual({ refused: 'NOT_CONNECTED' });
+  });
+
+  it('removes GitHub with its username, which signs in too', async () => {
+    const id = await user({ githubId: 7, githubUsername: 'octo9061', email: 'p@example.test' });
+    await fresh(id, 'github');
+    expect(await disconnect(id, 'github')).toEqual({ ok: true });
+    expect(await row(id)).toMatchObject({ githubId: null, githubUsername: null });
+  });
+
+  it('two concurrent removals never leave the account with no way in', async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await user({ googleId: `g-c${i}`, appleId: `a-c${i}` });
+      await fresh(id, 'apple', h(`x${i}`));
+      await fresh(id, 'apple', h(`y${i}`));
+      const results = await Promise.all([disconnect(id, 'google', h(`x${i}`)), disconnect(id, 'apple', h(`y${i}`))]);
+      expect(results.filter((r) => 'ok' in r)).toHaveLength(1);
+      const left = await row(id);
+      expect([left.googleId, left.appleId].filter(Boolean)).toHaveLength(1);
+    }
+  });
+});
+
+describe('the read', () => {
+  it('names the connected providers, their dates, and whether each can be removed, never how it came', async () => {
+    const id = await user({ googleId: 'g-1', appleId: 'a-1' });
+    await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'merge' } });
+    const read = await readMySignIns(db, id);
+    expect(read.signIns).toEqual([
+      { provider: 'APPLE', addedAt: null, canDisconnect: true, disconnectBlockedReason: null },
+      { provider: 'GOOGLE', addedAt: expect.any(Date), canDisconnect: true, disconnectBlockedReason: null },
+    ]);
+    expect(read.hasEmail).toBe(false);
+    expect(JSON.stringify(read)).not.toContain('merge');
+  });
+
+  it('says why the last way cannot be removed, and never lists GitHub as connectable', async () => {
+    const id = await user({ appleId: 'a-1' });
+    const read = await readMySignIns(db, id);
+    expect(read.signIns[0]).toMatchObject({ canDisconnect: false, disconnectBlockedReason: expect.any(String) });
+    expect(read.connectable).not.toContain('GITHUB');
+  });
+});
