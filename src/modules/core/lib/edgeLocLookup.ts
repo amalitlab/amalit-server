@@ -148,14 +148,13 @@ async function select(
  * #6749 (cor:int:010:01, cor:dmo:010:04): a soft-deleted edge holding `loc` gives up the address. The row moves to its
  * archived loc (`<loc>__deleted-<id>`, the form a deleted node takes) and stays deleted, so the caller's upsert creates
  * the live edge at `loc`. A live occupant, or none, is left as it is: the caller's own occupant check still refuses a
- * live edge of another relationship. Returns whether a row was moved.
+ * live edge of another relationship. Returns nothing: no caller reads whether a row moved (#8994).
  *
  * Call it with the caller's transaction, after the edge-endpoint memory key and the address locks the caller already
  * holds for the write at `loc`, and before the upsert at `loc`.
  */
-export async function archiveDeletedEdgeAt(tx: Pick<Prisma.TransactionClient, 'edge'>, memoryId: string, loc: string): Promise<boolean> {
+export async function archiveDeletedEdgeAt(tx: Pick<Prisma.TransactionClient, 'edge'>, memoryId: string, loc: string): Promise<void> {
   const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId } }, select: { id: true, deletedAt: true } });
-  if (!occupant || occupant.deletedAt === null) return false;
-  const moved = await tx.edge.updateMany({ where: { id: occupant.id, deletedAt: { not: null } }, data: { loc: archivedTombstoneLoc(loc, occupant.id) } });
-  return moved.count > 0;
+  if (!occupant || occupant.deletedAt === null) return;
+  await tx.edge.updateMany({ where: { id: occupant.id, deletedAt: { not: null } }, data: { loc: archivedTombstoneLoc(loc, occupant.id) } });
 }
