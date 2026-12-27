@@ -11064,7 +11064,7 @@ const restTypeDefs = `#graphql
     Lost, not ended: CREDENTIAL_NOT_REISSUED with a reason when the credential ended for good, and the worker binds again:
     holder-may-not-hold (you lost the App, even if access came back, or it was uninstalled), hold-changed (the worker
     changed hands, even back to you), session-ended, session-expired, session-rebound, worker-retired, holder-deleted,
-    issued-before-switch-on; session-dormant (never woken, cor:agt:020:13); host-launched (its relaunch grant asks, not
+    issued-before-switch-on; session-dormant (never woken, hrn:node:hadronmemory.com:specs:cor:agt:020:13); host-launched (its relaunch grant asks, not
     your login); no-credential (nothing to issue again). A credential that ended only because the login it descended from
     was withdrawn is issued again to a login that is good (QMH).
     """
