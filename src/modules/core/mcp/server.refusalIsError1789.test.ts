@@ -82,7 +82,7 @@ describe('#4461 loc write refusals', () => {
     expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id } })).toMatchObject({ locAuthored: false });
     const created = await call('amalit_create_edge', { ...args, name: 'other', loc: 'authored:valid' });
     expect(created.isError, JSON.stringify(created)).toBeUndefined();
-    expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id, loc: 'authored:valid' } })).toMatchObject({ locAuthored: true });
+    expect(await db.edge.findFirst({ where: { memoryId: memory.id, sourceId: source.id, targetId: target.id, loc: 'authored:valid' } })).toMatchObject({ locAuthored: true });
   });
   it.each([undefined, ''])('derives an edge loc over 512 when optional loc is %s', async (loc) => {
     const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
