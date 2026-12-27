@@ -4156,8 +4156,20 @@ const restTypeDefs = `#graphql
     gate as bootPromptRef, WORKING-STATE), which is judged before anything is resolved.
     """
     bootPromptServe: BootPromptServeOutcome
-    "The worker-scoped working memory in the App's container (null until provisioned)."
+    """
+    The worker-scoped working memory in the App's container (null until provisioned). #8882 (#6382 W8): for a Worker of
+    the App's main Agent that has no memory of its own, the App's shared memory, where its notes sit under
+    workers:<worker-id>: (hrn:node:hadronmemory.com:specs:cor:dmo:050:11). Behind the worker read gate, masked to null on
+    deny.
+    """
     memoryId: ID
+    """
+    #8882 (#6382 W8): the node URN of this Worker's state note, whether or not the note exists yet: state in its own
+    working memory, or workers:<worker-id>:state in the App's shared memory for a Worker of the App's main Agent that has
+    no memory of its own (hrn:node:hadronmemory.com:specs:cor:dmo:050:11). Read the note here, not at state in memoryId.
+    Null until the Worker has a working memory, and on deny: the same gate as memoryId.
+    """
+    stateNoteUrn: String
     """
     #1050 — the human HOLDING this name, or null when nobody does.
 

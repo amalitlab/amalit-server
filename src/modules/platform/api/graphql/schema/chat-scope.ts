@@ -297,7 +297,8 @@ export async function findOrCreateAppClassMemory(args: {
    * the shared memory could never be provisioned there at all.
    */
   ownerUserId?: string | null;
-  actingUserId: string;
+  /** Audit only (`createdBy`/`updatedBy`). #8882: null for a principal with no user (an App-key bind). */
+  actingUserId: string | null;
   db: DbClient;
   /** Caller holds an outer transaction; isolate expected unique conflicts with a savepoint. */
   inTransaction?: boolean;
