@@ -22,8 +22,8 @@ async function boot(name: string | undefined) {
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client');
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('GITHUB_ORG', '');
-  const { createServer } = await import('../../../composition/server.js');
-  server = httpServer(await createServer());
+  const { createServerOnCleanDb } = await import('./startServerFixture.js');
+  server = httpServer(await createServerOnCleanDb());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const get = async (path: string) => { const r = await fetch(`${base}${path}`); return { status: r.status, text: await r.text() }; };
@@ -86,14 +86,14 @@ describe('the WebAuthn relying party', () => {
   it('names the configured brand and keeps the id it was given', async () => {
     vi.resetModules();
     vi.stubEnv('AMALIT_BRAND_NAME', 'Acme Memory');
-    const { creationOptions } = await import('./passkeyCeremonyRoutes.js');
+    const { creationOptions } = await import('../../modules/auth/api/passkeyCeremonyRoutes.js');
     expect(creationOptions('c'.repeat(24), binding, 'example.test').rp).toEqual({ id: 'example.test', name: 'Acme Memory' });
   });
 
   it('keeps the same id with the default and names Amalit', async () => {
     vi.resetModules();
     vi.stubEnv('AMALIT_BRAND_NAME', '');
-    const { creationOptions } = await import('./passkeyCeremonyRoutes.js');
+    const { creationOptions } = await import('../../modules/auth/api/passkeyCeremonyRoutes.js');
     expect(creationOptions('c'.repeat(24), binding, 'example.test').rp).toEqual({ id: 'example.test', name: 'Amalit' });
   });
 });

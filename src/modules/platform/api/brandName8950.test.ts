@@ -21,8 +21,8 @@ async function boot(name: string | undefined) {
   vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
   vi.stubEnv('PASSKEY_RP_ID', 'example.test');
   vi.stubEnv('SIGNING_CEREMONY_ORIGINS', 'https://sign.example.test');
-  const { createServer } = await import('../../../composition/server.js');
-  server = httpServer(await createServer());
+  const { createServerOnCleanDb } = await import('../../../composition/test/startServerFixture.js');
+  server = httpServer(await createServerOnCleanDb());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const get = async (path: string) => (await fetch(`${base}${path}`)).text();
