@@ -34,6 +34,21 @@ export async function recordSignIn(
       SET added_via = EXCLUDED.added_via, added_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
 }
 
+/**
+ * For sign-ins that were there before rows were kept, on an account a merge is about to give an `identityProvider`: that
+ * value says nothing about this account, so record them as `merge` (not strong), with no date. A row already there stays.
+ */
+export async function recordUndatedAsMerged(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  providers: readonly LinkProvider[],
+): Promise<void> {
+  for (const provider of providers) {
+    await tx.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_at, added_via)
+      VALUES (${userId}, ${provider}, NULL, 'merge') ON CONFLICT (user_id, provider) DO NOTHING`;
+  }
+}
+
 /** Drop the records of `providers` (all of the account's when not named). */
 export async function forgetSignIns(
   tx: Prisma.TransactionClient,

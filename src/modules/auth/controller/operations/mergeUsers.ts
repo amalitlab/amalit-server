@@ -1,5 +1,5 @@
 import { planUserMerge } from './mergeUsersPlan.js';
-import { forgetSignIns, recordSignIn } from '../../lib/signIns/records.js';
+import { forgetSignIns, recordSignIn, recordUndatedAsMerged } from '../../lib/signIns/records.js';
 import { connectedProviders } from '../../lib/signIns/waysIn.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
@@ -612,6 +612,10 @@ async function runMergeTxn(
     });
 
     // amalit-server#9061: a sign-in the target takes over came through this merge; the source keeps no record.
+    // It may also fill the target's identityProvider, which must not make the target's own unrecorded sign-in strong.
+    if (target.identityProvider == null && source.identityProvider != null) {
+      await recordUndatedAsMerged(tx, targetUserId, connectedProviders(target));
+    }
     for (const provider of connectedProviders(source)) {
       if (!connectedProviders(target).includes(provider)) await recordSignIn(tx, { userId: targetUserId, provider, via: 'merge' });
     }

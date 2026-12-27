@@ -5675,7 +5675,8 @@ model ProviderSignInRecord {
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// 'apple' | 'google' | 'github'
   provider String
-  addedAt  DateTime @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("added_at")
+  /// Null: the sign-in was there before rows were kept.
+  addedAt  DateTime? @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("added_at")
   /// 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown'
   addedVia String   @map("added_via")
 

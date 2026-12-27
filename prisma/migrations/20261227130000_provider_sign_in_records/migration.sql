@@ -7,7 +7,7 @@
 CREATE TABLE "provider_sign_in_records" (
     "user_id" TEXT NOT NULL,
     "provider" TEXT NOT NULL,
-    "added_at" TIMESTAMP(3) NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text),
+    "added_at" TIMESTAMP(3) DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text),
     "added_via" TEXT NOT NULL,
 
     CONSTRAINT "provider_sign_in_records_pkey" PRIMARY KEY ("user_id","provider")
