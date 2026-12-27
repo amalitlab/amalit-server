@@ -92,9 +92,10 @@ describe('#8763 the lock a killed writer claims is one its own, now dead, proces
   }, 20_000);
 
   it.each([
-    ['made just before the writer started', 0],
-    ['with an mtime later than the writer\'s start', -5_000],
-  ])('a config.lock %s is not claimed after the kill, and the next holder leaves it', async (_name, ageMs) => {
+    // The judge's mtime lower bound refuses an older lock; these two mtimes pass it, so only the identity check refuses.
+    ['made within the mtime tick before the writer started', 0],
+    ['whose mtime was set later than the writer\'s start', -5_000],
+  ])('a config.lock that was there before the writer started (%s) is not claimed after the kill, and the next holder leaves it', async (_name, ageMs) => {
     // A lock with no record: whoever left it is unknown, so no holder may ever unlink it.
     writeFileSync(lockPath(), 'not-this-writers-8763');
     const stamp = new Date(Date.now() - ageMs);

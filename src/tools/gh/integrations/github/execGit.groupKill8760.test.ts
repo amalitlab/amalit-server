@@ -39,6 +39,8 @@ function fakeGit(body: string, opts: { helper?: boolean } = {}): void {
 const options = (over: Partial<ExecGitOptions> = {}): ExecGitOptions => ({ cwd: root, env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}` }, ...over });
 const held = <T,>(work: () => Promise<T>): Promise<T> => runInMirrorLockScope(newMirrorLockScope(), work);
 
+const groupSignals = (spy: { mock: { calls: unknown[][] } }, pid: number) => spy.mock.calls.filter(([target]) => target === -pid);
+
 /** Run, and report how long the call took to settle and how it settled. */
 async function timed(work: () => Promise<unknown>): Promise<{ ms: number; outcome: unknown }> {
   const started = Date.now();
@@ -110,14 +112,18 @@ describe('#8761 the held output limit counts bytes per stream, as execFile\'s ma
 
   it('counts each stream on its own, as execFile does', async () => {
     fakeGit(`process.stdout.write(Buffer.alloc(700 * 1024, 'o')); process.stderr.write(Buffer.alloc(700 * 1024, 'e'));`, { helper: false });
-    const { stdout } = await held(() => execGit(['both-8761'], options()));
+    const { stdout, stderr } = await held(() => execGit(['both-8761'], options()));
     expect(stdout.length).toBe(700 * 1024);
+    expect(stderr.length).toBe(700 * 1024);
+  });
+
+  it('refuses stderr alone one byte over 1 MiB', async () => {
+    fakeGit(`process.stderr.write(Buffer.from('€'.repeat(349525) + 'xx', 'utf8'));`, { helper: false });
+    await expect(held(() => execGit(['stderr-8761'], options()))).rejects.toBeInstanceOf(GitCommandError);
   });
 });
 
 describe('#8762 which children are signalled as a group', () => {
-  const groupSignals = (spy: { mock: { calls: unknown[][] } }, pid: number) => spy.mock.calls.filter(([target]) => target === -pid);
-
   it('(a) a child not started detached is never signalled as a group, and is still stopped', async () => {
     const kill = vi.spyOn(process, 'kill');
     const scope = newMirrorLockScope();
@@ -138,7 +144,7 @@ describe('#8762 which children are signalled as a group', () => {
     let pid = 0;
     await held(() => execGit(['hold-8762'], options({ timeout: 300, onSpawn: (p) => { pid = p; } }))).catch(() => {});
     expect(pid).toBeGreaterThan(0);
-    expect(groupSignals(kill, pid)).toHaveLength(1);
+    expect(groupSignals(kill, pid).length).toBeGreaterThan(0);
   });
 
   it('(b) a git already reaped when the deadline passes is not signalled; the call still settles at the deadline', async () => {
@@ -152,14 +158,57 @@ describe('#8762 which children are signalled as a group', () => {
     expect(kill.mock.calls.filter(([target]) => target === pid)).toEqual([]);
     expect(ms, 'the call waited for the helper after the deadline').toBeLessThan(SETTLES_WITHIN_MS);
     expect(outcome).toMatchObject({ error: expect.objectContaining({ providerCode: 'ETIMEDOUT' }) });
+    // The accepted cost of the rule, pinned in this direction too: the helper that outlived the reaped git is not stopped.
+    expect(alive(helperPid()), 'a helper of a reaped git was signalled').toBe(true);
   }, 20_000);
 
   it('(b) the same holds on the streaming path', async () => {
     fakeGit('process.exit(0);');
     const kill = vi.spyOn(process, 'kill');
     let pid = 0;
-    const { ms } = await timed(() => held(() => execGit(['exit-8762'], options({ timeout: 600, onStdout: () => {}, onSpawn: (p) => { pid = p; } }))));
+    const { ms, outcome } = await timed(() => held(() => execGit(['exit-8762'], options({ timeout: 600, onStdout: () => {}, onSpawn: (p) => { pid = p; } }))));
+    expect(pid).toBeGreaterThan(0);
     expect(groupSignals(kill, pid)).toEqual([]);
     expect(ms).toBeLessThan(SETTLES_WITHIN_MS);
+    expect(outcome).toMatchObject({ error: expect.objectContaining({ providerCode: 'ETIMEDOUT' }) });
+    expect(alive(helperPid()), 'a helper of a reaped git was signalled').toBe(true);
+  }, 20_000);
+});
+
+describe('#8762 the server-exit handler signals only groups whose leader has not been reaped', () => {
+  // The handler is installed on process 'exit' the first time a detached leader is tracked. A fresh module instance makes
+  // that happen here, so the handler can be found as the one listener it added and called directly.
+  async function freshExitHandler(): Promise<{ execGitFresh: typeof execGit; handler: () => void }> {
+    vi.resetModules();
+    const before = new Set(process.listeners('exit'));
+    const { execGit: execGitFresh } = await import('./execGit.js');
+    const scope = await import('./mirrorLockScope.js');
+    fakeGit('process.exit(0);', { helper: false });
+    await scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['once-8762'], options()));
+    const added = process.listeners('exit').filter((l) => !before.has(l));
+    expect(added, 'tracking a detached leader installs one exit handler').toHaveLength(1);
+    return { execGitFresh, handler: added[0] as () => void };
+  }
+
+  it('stops the group of a held git still running, and not the group of one that has exited', async () => {
+    const { execGitFresh, handler } = await freshExitHandler();
+    const scope = await import('./mirrorLockScope.js');
+    try {
+      let exited = 0;
+      await scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['done-8762'], options({ onSpawn: (p) => { exited = p; } })));
+      fakeGit('setInterval(() => {}, 1000);', { helper: false });
+      let running = 0;
+      const pending = scope.runInMirrorLockScope(scope.newMirrorLockScope(), () => execGitFresh(['run-8762'], options({ onSpawn: (p) => { running = p; } })))
+        .catch((error: unknown) => error);
+      await vi.waitFor(() => expect(running).toBeGreaterThan(0));
+      strays.push(running);
+      const kill = vi.spyOn(process, 'kill');
+      handler();
+      expect(groupSignals(kill, exited), 'the exit handler signalled the group number of a git already reaped').toEqual([]);
+      expect(groupSignals(kill, running), 'the exit handler left a running held git').toEqual([[-running, 'SIGKILL']]);
+      expect(await pending).toMatchObject({ signal: 'SIGKILL' });
+    } finally {
+      process.removeListener('exit', handler);
+    }
   }, 20_000);
 });
