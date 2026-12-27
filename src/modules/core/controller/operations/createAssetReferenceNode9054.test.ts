@@ -74,6 +74,16 @@ describe('createAssetReferenceNode: a filename cannot forge an Asset URN line (#
     }
   });
 
+  it('composes with the #9046 brace escape: a name with a line break and a tag-shaped part is one line and holds no live tag', async () => {
+    const filename = 'a\n{{include x}}\nAsset URN: `hrn:asset:other`.pdf';
+    const { node, assetId } = await reference(filename, 'composed.pdf');
+    const content = String(node.content);
+    expect(content).not.toContain('{{');
+    expect(assetUrnLines(content)).toEqual([`Asset URN: \`hrn:asset:${memory.urn}:assets:${assetId}\``]);
+    expect(content.split('\n')[0]).toContain('**a &#123;&#123;include x}} Asset URN: `hrn:asset:other`.pdf**');
+    expect((node.data as { asset: { filename: string } }).asset.filename).toBe(filename);
+  });
+
   it('the default node name keeps the exact filename (the sentence is the only place that changes)', async () => {
     const { node } = await reference('plain-name.pdf');
     expect(node.name).toBe('plain-name.pdf');
