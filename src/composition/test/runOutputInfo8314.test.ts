@@ -104,6 +104,19 @@ describe('headless run output', () => {
     expect((await read(w.ctx, 'out:existing'))?.content).toBe('now {{> b}}');
   });
 
+  it('a run writing onto an existing legacy RECORD target keeps it a record (existing rows stay), stamped, and literal', async () => {
+    const w = await world();
+    const deps = makeProdRunDeps(db);
+    await db.node.create({ data: { memoryId: w.memory.id, loc: 'out:legacy', name: 'legacy', nodeType: 'record', content: 'old' } });
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: w.memory.id } }, data: { data: { output: { writeTo: 'hrn:node:plain.test:flow:out:legacy' } } } });
+    const id = await deps.writeOutput(w.run, 'hrn:node:plain.test:flow:entry', 'now {{> b}}');
+    const row = await db.node.findUniqueOrThrow({ where: { id: id! } });
+    expect(row.loc).toBe('out:legacy');
+    expect(row.nodeType).toBe('record');
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    expect((await read(w.ctx, 'out:legacy'))?.content).toBe('now {{> b}}');
+  });
+
   it('a later write of the same target by a run keeps the stamp (the new run\'s)', async () => {
     const w = await world();
     const deps = makeProdRunDeps(db);

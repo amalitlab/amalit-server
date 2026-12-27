@@ -348,7 +348,8 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           name: exists ? (spec.writeTo ? undefined : createName) : createName,
           content,
           // amalit-server#8314 (cor:dmo:020:04): a work product, `info`; `data.appRunId` keeps its body literal (isIncludeLiteralNode).
-          nodeType: 'info',
+          // Only a NEW node: an existing target keeps its type (QYY: existing rows stay, new rows only).
+          nodeType: exists ? undefined : 'info',
           data: { appRunId: run.id, generatedAt: new Date().toISOString() },
           reason: `headless run ${run.id} (${run.triggerKind.toLowerCase()})`,
         } as never,
