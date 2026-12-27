@@ -67,13 +67,11 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // enforced at the query layer (no application-side post-filter).
   const readableMemoryIds: string[] = [];
 
-  // hadron-internal#44 (b): the per-user home is found by who may read it, never by the creator column alone (a creator
-  // is provenance, not a gate: cor:acl:030:01, cor:acl:010:02). Three arms, each a row the caller lawfully lists from:
-  //  - the caller OWNS it (personal/private, `userId`): a row re-owned away from its creator no longer lists for the creator;
-  //  - the no-App knowledge holding its creator reads (the shared read gate's shape: class knowledge, no App, creator,
-  //    and not a run principal carrying the creator's id, hadron-internal#88);
-  //  - the plaintext-claimed session memory (class app, no owner, `created_by` = the claimer): HELD UNCHANGED (QAIR,
-  //    hadron-internal#44), it keeps listing until the ruling says otherwise.
+  // The per-user memories of this Agent that the caller lists chats from, in three arms:
+  //  - a personal or private memory the caller owns (`userId`);
+  //  - the no-App knowledge memory the caller created, as the shared read gate admits it (class knowledge, no App, the
+  //    creator, and not a run principal);
+  //  - the session memory the caller created (class app, no owner).
   const personalMemories = await ctx.db.memory.findMany({
     where: {
       userMemoryOfAgentId: resolvedAgentId,

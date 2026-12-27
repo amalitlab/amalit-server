@@ -320,9 +320,8 @@ describe('#4039 refusals judged before any write', () => {
 
   it('4e (B2): a live home memory the starter cannot read refuses MEMORY_UNREADABLE; nothing is read or written', async () => {
     await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
-    // The home the pick can still reach and its starter cannot read: a session row (class app, no owner) that the starter
-    // created. The pick used to find a personal row owned by Bob through `createdBy` alone; it no longer does (a home is the
-    // owner's, hadron-internal#44), so that fixture would not be picked at all (pinned in resolvers.chatHomeOwner.test.ts).
+    // A home the pick can reach and its starter cannot read: a session row (class app, no owner) that the starter created.
+    // A personal row owned by someone else is not picked at all (resolvers.chatHomeOwner.test.ts).
     const memory = await db.memory.create({ data: {
       id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'app',
       userMemoryOfAgentId: agentId, appId, createdBy: alice.id,

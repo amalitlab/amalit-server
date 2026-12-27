@@ -1,16 +1,13 @@
 /**
- * The per-user chat home is found by who may read it, never by the creator column alone (cor:acl:030:01: a chat's creator is
- * provenance, not a gate; cor:acl:010:02: personal and private are read and written by their owner only). Two lookups keyed on
- * `(userMemoryOfAgentId, createdBy)` without a class: `myChatsScope` (the personal-memory lookup in `resolvers.query.chat.ts`)
- * and the `startChat` per-user memory pick (`resolvers.mutation.chat.ts`).
+ * A person's per-user chat home is found by the user who owns it: the memory lookup in `myChatsScope`
+ * (`resolvers.query.chat.ts`) and the per-user pick in `startChat` (`resolvers.mutation.chat.ts`).
  *
- * Fixture note: a personal row whose owner differs from its creator (an old, re-owned row) cannot be built through a live door
- * since hadron-server#5258 (`attachMemoryToApp` writes only a link row; `transferMemoryOwnership` refuses a memory with an
- * Agent pointer or an App). The cases below INSERT it directly, by moving a real start's home to another owner. The plaintext
- * claim IS driven through its live doors (`startAgentSession` without a user, then `linkMemoryToUser`).
+ * Fixture note: a personal row whose owner differs from its creator is not built by any live door, so those cases move a
+ * real start's home to another owner directly in the database. The session-memory claim is driven through its live doors
+ * (`startAgentSession` without a user, then `linkMemoryToUser`).
  *
- * HELD UNCHANGED (QAIR): the plaintext-claimed session row (class app, no owner, `created_by` = the claimer) is still listed
- * by `myChats` and still picked by `startChat`; the cases pin that it did not move.
+ * The session row (class app, no owner, created by the claimer) is listed by `myChats` and picked by `startChat` as before;
+ * the cases pin that it did not change.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -77,19 +74,19 @@ async function annsHome() {
   expect(row).toMatchObject({ class: 'personal', userId: ann, createdBy: ann, appId, userMemoryOfAgentId: agentId });
   return { id, loc: s.chatId as string };
 }
-/** The old row of the report: the same home, owned by Bob, created by Ann. Inserted directly (see the file header). */
-const reown = (id: string, to = bob) => db.memory.update({ where: { id }, data: { userId: to } });
+/** The same home, owned by Bob and created by Ann. Set directly (see the file header). */
+const moveTo = (id: string, to = bob) => db.memory.update({ where: { id }, data: { userId: to } });
 
-describe('myChats / myChatsPage: the per-user home is listed for its owner, not for a creator it was taken from', () => {
+describe('myChats / myChatsPage: the per-user home is listed for its owner', () => {
   it('lists the owner\'s own home (control)', async () => {
     const { loc } = await annsHome();
     expect(await inventory(as(ann))).toEqual(one(loc));
     expect(await inventory(as(carol))).toEqual(nothing);
   });
 
-  it.each(['personal', 'private'] as const)('a %s home re-owned to Bob lists for Bob and no longer for Ann', async (klass) => {
+  it.each(['personal', 'private'] as const)('a %s home owned by Bob and created by Ann lists for Bob, not for Ann', async (klass) => {
     const { id, loc } = await annsHome();
-    await reown(id);
+    await moveTo(id);
     if (klass === 'private') await db.memory.update({ where: { id }, data: { class: 'private' } });
     expect(await inventory(as(ann))).toEqual(nothing);
     expect(await inventory(as(bob))).toEqual(one(loc));
@@ -109,7 +106,7 @@ describe('myChats / myChatsPage: the per-user home is listed for its owner, not 
     expect(await inventory(as(ann, { clientId: `${RUN_CLIENT_PREFIX}chat-home-owner` } as Partial<Context>))).toEqual(nothing);
   });
 
-  it('HELD UNCHANGED: a plaintext-claimed session row still lists for its claimer (live doors)', async () => {
+  it('unchanged: a claimed session row still lists for its claimer (live doors)', async () => {
     const { app, appKey } = await createDbAppWithKey(db, 'claim-app', orgId);
     await db.appAgent.create({ data: { appId: app.id, agentId } });
     await db.app.update({ where: { id: app.id }, data: { createUserPermission: 'IMPLICIT' } });
@@ -133,9 +130,9 @@ describe('startChat: the per-user pick is the owner\'s home', () => {
     expect(await homeOf((await start(as(ann))).chatId)).toBe(id);
   });
 
-  it('a home re-owned to Bob is not Ann\'s: her start writes nothing there and makes her own home', async () => {
+  it('a home owned by Bob is not Ann\'s: her start writes nothing there and makes her own home', async () => {
     const { id } = await annsHome();
-    await reown(id);
+    await moveTo(id);
     const before = await db.node.count({ where: { memoryId: id } });
     const s = await start(as(ann));
     const chatHome = await homeOf(s.chatId);
@@ -146,7 +143,7 @@ describe('startChat: the per-user pick is the owner\'s home', () => {
 
   it('Bob\'s start picks the home he owns, though Ann created it', async () => {
     const { id } = await annsHome();
-    await reown(id);
+    await moveTo(id);
     expect(await homeOf((await start(as(bob))).chatId)).toBe(id);
   });
 
@@ -157,7 +154,7 @@ describe('startChat: the per-user pick is the owner\'s home', () => {
     expect(await db.node.count({ where: { memoryId: group.id } })).toBe(0);
   });
 
-  it('HELD UNCHANGED: the caller\'s own session row (class app, no owner, created by the caller) is still found', async () => {
+  it('unchanged: the caller\'s own session row (class app, no owner, created by the caller) is still found', async () => {
     const claimed = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `chathomeowner:c-${generateId().slice(-8).toLowerCase()}`, name: 'c', class: 'app', visibility: null, userMemoryOfAgentId: agentId, appId, createdBy: ann } });
     expect(await homeOf((await start(as(ann))).chatId)).toBe(claimed.id);
   });

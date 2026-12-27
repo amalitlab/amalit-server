@@ -650,8 +650,7 @@ export const chatMutations = {
         // never depends on row order.
         // #5394: only a home of the identified App is reused. Another App's home, and the no-App knowledge home the
         // retired manager route wrote (app_id null), are never picked.
-        // hadron-internal#44 (b): the home is the person's own, so the first pick keys on the OWNER (`userId`), not on the
-        // creator column: a personal row re-owned away from its creator is no longer that creator's home (cor:acl:010:02).
+        // The first pick is the caller's own personal home in the identified App: it keys on the owner (`userId`).
         const userHomeWhere = { userMemoryOfAgentId: resolvedAgentId, appId: chatAppId, deletedAt: null };
         const userHomeOrder = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
         const existing =
@@ -659,9 +658,9 @@ export const chatMutations = {
           // hadron-internal#272: never a `knowledge` holding. Its creator reads it only when it has no App (hadron-internal#141,
           // cor:cht:010:02), and this pick is made under an identified App (appId above), so a knowledge row here is one the creator cannot
           // read: a start would write its chat into a memory its caller is then refused. With no other row the start provisions the home below.
-          // hadron-internal#44 (b): and never a `group` row (read through its members) or a personal/private row (the owner's pick is
-          // above): what is left is the session memory the caller created (the plaintext claim, held unchanged under QAIR) and an
-          // Agent's system memory, which the #3301 check below still refuses.
+          // The second pick takes no `group`, `personal` or `private` row (a group is read through its members; the owner's pick is
+          // above). What is left is the session memory the caller created and an Agent's system memory, which the #3301 check
+          // below still refuses.
           await ctx.db.memory.findFirst({ where: { ...userHomeWhere, createdBy: ctx.userId, class: { notIn: ['personal', 'private', 'knowledge', 'group'] } }, select: { id: true }, orderBy: userHomeOrder });
         if (existing) {
           targetMemoryId = existing.id;
