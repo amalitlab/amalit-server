@@ -12,6 +12,7 @@ import { AgentNotFoundError, AmbiguousLegacyUrnError } from '../../../../../shar
 import { type Context, requireReadableAgent } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../../core/lib/agentLinkMemoryLive.js';
 
 /**
  * #1946 — for the agentUrn-addressed asset operations (agentAssets,
@@ -70,7 +71,7 @@ export async function resolveAssetTargetMemoryId(
   const agent = await db.agent.findUnique({ where: { id: agentId }, select: { organizationId: true, ownerUserId: true } });
   const tenant = { organizationId: agent?.organizationId ?? null, ownerUserId: agent?.ownerUserId ?? null, userId };
   const writableLinks = await db.agentMemoryItem.findMany({
-    where: { agentId, deletedAt: null, role: 'read-write', memory: { deletedAt: null } },
+    where: { agentId, deletedAt: null, role: 'read-write', memory: AGENT_LINK_MEMORY_LIVE },
     orderBy: { createdAt: 'asc' },
     select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
   });
