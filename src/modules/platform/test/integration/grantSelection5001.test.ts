@@ -170,7 +170,7 @@ describe('#8231: the amalit form of the selection tag is admitted, and a selecti
     // amalit request, hadron-tagged signature; and the reverse on a hadron selection.
     await refused(insertItemSignature(t, f.r, f.g, { payload_version: SEL }), /must sign exactly what its request pinned/);
     // The selection_signature_id tie: the one-grant tag (hadron or amalit) is refused on a row that names a touch. The
-    // request-pin trigger refuses it first, as the tag differs from the request's; 'P19 per-grant records' pins the CHECK.
+    // request-pin trigger refuses it first, as the tag differs from the request's; 'P19 per-grant records' pins the CHECK's other arm (a selection tag with no touch id), and the one-grant arm is pinned there too (#8537).
     await refused(insertItemSignature(t, f.r, f.g, { payload_version: 'amalit-grant-signature-v1' }), /must sign exactly what its request pinned/);
     expect(await insertItemSignature(t, f.r, f.g, { payload_version: SEL_AMALIT })).toBeTruthy();
     const h = await fixture();
@@ -350,6 +350,10 @@ describe('P19 per-grant records of a selection', () => {
     // A one-grant version cannot name a touch, and a selection version cannot omit it.
     await refused(insertItemSignature(t, f.r1, f.g1, { payload_version: V1 }), /must sign exactly what its request pinned/);
     await refused(insertItemSignature(t, f.r1, f.g1, { selection_signature_id: null }), /chk_grant_signature_shape/);
+    // The CHECK's other arm (#8537): a one-grant tag on a row that names a touch, on a request that itself pins the one-grant
+    // tag, so the request-pin trigger has nothing to refuse and the CHECK is what refuses.
+    const lone = await insertItem(null, f.g1, null);
+    await refused(insertItemSignature(t, lone, f.g1, { payload_version: V1 }), /chk_grant_signature_shape/);
     expect(await insertItemSignature(t, f.r1, f.g1)).toBeTruthy();
   });
   it('another selection\'s touch cannot sign this selection\'s item', async () => {
