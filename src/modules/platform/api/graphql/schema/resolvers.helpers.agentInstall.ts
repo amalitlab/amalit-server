@@ -378,12 +378,14 @@ export async function uninstallAgentFromAppCore(
  * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
  * because deleting the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
  * question on #8875, issuecomment-8105474417). #9011: while other rows remain, uninstalling the main Agent is refused
- * (`uninstallAgentFromAppCore`), so only the App's last row, or a hard delete of the Agent, still clears it. As in uninstall (#1946), an Agent that is not installed here answers as an
- * absent one unless the caller may read it.
+ * (`uninstallAgentFromAppCore`), so only the App's last row, or a hard delete of the Agent, still clears it. As in uninstall
+ * (#1946), an Agent that is not installed here answers as an absent one unless the caller may read it.
  *
- * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE, so a concurrent uninstall of
- * that Agent either commits first (and this refuses) or waits for this write and then reads this Agent as the main one: it is
- * refused while other rows remain (#9011), and otherwise, as the App's last row, its trigger clears it.
+ * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE. The App row's lock is what
+ * orders this write against a concurrent uninstall of that Agent (both take it in `afterLock`): the uninstall either commits
+ * first (and this refuses) or waits for this write and then reads this Agent as the main one: it is refused while other rows
+ * remain (#9011), and otherwise, as the App's last row, its trigger clears the main Agent. The installation row's FOR SHARE is a
+ * second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
  */
 export async function setAppMainAgentCore(
   ctx: Context,
