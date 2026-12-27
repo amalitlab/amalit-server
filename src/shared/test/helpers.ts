@@ -581,18 +581,21 @@ export async function createDbAppMember(
   });
 }
 
+/** An organization role: the `Role` enum without `BILLING`, a platform role that an organization member never holds. */
+export type OrgMemberRole = Exclude<Role, 'BILLING'>;
+
 /**
  * Insert a live OrgMember row (hadron-internal#263: the one fixture line `db.orgMember.create({ data: { organizationId, userId,
- * role } })` that the owner-role pins repeated). `role` is the organization role string (`ADMIN`, `OWNER`, `CONTRIBUTOR`, `READER`).
+ * role } })` that the owner-role pins repeated). `role` is required, so a caller names the role it means and a typo does not compile.
  */
 export async function createDbOrgMember(
   db: PrismaClient,
   organizationId: string,
   userId: string,
-  role: string = 'READER',
+  role: OrgMemberRole,
 ) {
   return db.orgMember.create({
-    data: { organizationId, userId, role } as never,
+    data: { organizationId, userId, role },
   });
 }
 

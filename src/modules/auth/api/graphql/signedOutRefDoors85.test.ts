@@ -69,6 +69,7 @@ const PINNED_DOORS = [
   'endAgentlessSession',
   'ensureAppMember',
   'extractParentNodeToMemory',
+  'giveHostLaunchConsent',
   'grantApp',
   'grantCredits',
   'importNode',

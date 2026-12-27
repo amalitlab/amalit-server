@@ -10,6 +10,7 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { buildSchema, graphql } from 'graphql';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 afterEach(() => vi.restoreAllMocks());
 const M = resolvers.Mutation as any;
@@ -139,7 +140,7 @@ describe('#2661 new free-standing app memory', () => {
   });
   for (const revoker of ['uninstall', 'revoke', 'delete']) it(`real ${revoker} mutation takes the matching exclusive authority anchor`, async () => {
     const locks = vi.spyOn(authorityAnchors, 'lockAuthorityAnchors');
-    if (revoker === 'uninstall') await M.uninstallAgentFromApp({}, {appRef:app.id,agentRef:agent.id}, ctx(owner.id));
+    if (revoker === 'uninstall') { await releaseMainAgent(db, app.id, agent.id); await M.uninstallAgentFromApp({}, {appRef:app.id,agentRef:agent.id}, ctx(owner.id)); }
     else if (revoker === 'revoke') await M.removeOrgMember({}, {orgRef:org.id,userRef:admin.id}, ctx(owner.id));
     else await M.deleteApp({}, {ref:app.id}, ctx(owner.id));
     expect(locks).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([

@@ -101,6 +101,7 @@ import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } 
 import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
+import { hostLaunchConsentMutations, hostLaunchConsentQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostLaunchConsent.js';
 import {
   agentTaskAlarmMutations,
   agentTaskAlarmQueries,
@@ -227,6 +228,7 @@ const ownResolvers = {
     ...hostSweepRunQueries,
     ...hostAssignmentQueries,
     ...agentTeamHostQueries,
+    ...hostLaunchConsentQueries,
     ...agentTaskAlarmQueries,
     ...agentTaskMatchingQueries,
     ...agentTaskMatchPreviewQueries,
@@ -312,6 +314,7 @@ const ownResolvers = {
     ...hostAssignmentMutations,
     ...accountLoginMutations,
     ...agentTeamHostMutations,
+    ...hostLaunchConsentMutations,
     ...agentTaskAlarmMutations,
     ...nodeApprovalMutations,
     ...grantSigningMutations,

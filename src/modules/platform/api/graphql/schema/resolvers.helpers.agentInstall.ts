@@ -289,6 +289,20 @@ export async function installAgentIntoAppCore(
   };
 }
 
+/**
+ * #9011 (QAHN, Holger 2026-12-26 23:21Z; QAIP = a, 2026-12-27 16:18Z): the App's main Agent is never uninstalled, also when it is
+ * the App's only Agent. The way out is the same gate's `setAppMainAgent` naming another Agent installed by its own row (installed
+ * first if there is none), then the uninstall. To drop its last Agent an owner uninstalls or deletes the App.
+ *
+ * The answer carries its code and nothing else: no ref, no id, no name (gate delta 4). That the named Agent is the main one is
+ * all it says, and a caller who may uninstall but cannot read the main Agent learns that much because the door must refuse.
+ * It cannot arise on an uninstalled App (the App anchor refuses that first), where `setAppMainAgent` would refuse too.
+ */
+const mainAgentUninstallRefused = () => new GraphQLError(
+  'That Agent is the App\'s main Agent, and the main Agent is not uninstalled. Name another installed Agent the main Agent with setAppMainAgent (install one first if there is none), then uninstall this one.',
+  { extensions: { code: 'MAIN_AGENT_UNINSTALL_REFUSED' } },
+);
+
 export async function uninstallAgentFromAppCore(
   ctx: Context,
   // #789 / cor:api:140 — refs, not PKs (resolved below).
@@ -330,6 +344,11 @@ export async function uninstallAgentFromAppCore(
       await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
     },
     async (tx) => {
+      // #9011: judged here, on the App row `afterLock` holds FOR NO KEY UPDATE, never on what was read before the transaction:
+      // `setAppMainAgent` takes that row too, so the main Agent is the one this delete meets. Not in the trigger: a hard delete of
+      // an Agent or App deletes these rows as well, and must still succeed.
+      const [current] = await tx.$queryRaw<{ main_agent_id: string | null }[]>`SELECT main_agent_id FROM apps WHERE id = ${resolvedAppId}`;
+      if (current?.main_agent_id === resolvedAgentId) throw mainAgentUninstallRefused();
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
       // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
       // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
@@ -380,14 +399,15 @@ export async function uninstallAgentFromAppCore(
  * Gated like install and uninstall: `requireAppManageAccess(ctx, app, 'CONTRIBUTOR')`, before the Agent ref is resolved, and
  * again on the locked App. An uninstalled App refuses APP_UNINSTALLED (cor:dmo:050:21: it is read-only). The Agent must have
  * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
- * because uninstalling the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
- * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an
- * absent one unless the caller may read it.
+ * because deleting the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
+ * question on #8875, issuecomment-8105474417). #9011: uninstalling the main Agent is refused (`uninstallAgentFromAppCore`), so only
+ * a hard delete of the Agent still clears it. As in uninstall (#1946), an Agent that is not installed here answers as an absent one unless the caller may read it.
  *
  * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE. The App row's lock is what
  * orders this write against a concurrent uninstall of that Agent (both take it in `afterLock`): the uninstall either commits
- * first (and this refuses) or waits for this write (and its trigger then clears the main Agent). The installation row's FOR
- * SHARE is a second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
+ * first (and this refuses) or waits for this write, then reads this Agent as the main one and is refused (#9011). The
+ * installation row's FOR SHARE is a
+ * second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
  */
 export async function setAppMainAgentCore(
   ctx: Context,

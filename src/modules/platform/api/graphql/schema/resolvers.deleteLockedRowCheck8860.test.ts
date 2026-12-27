@@ -10,7 +10,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
+import { withUnrelatedWait as sharedUnrelatedWait } from '../../../../../shared/test/unrelatedLockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
@@ -49,31 +50,8 @@ const run = (door: Door, loc: string, args: { hard: boolean; recursive: boolean 
   }
 };
 
-/**
- * #8906 F2: an unrelated lock wait in this database, parked before the race starts: C holds `solo`'s row, D waits for it.
- * `fn` runs while it stands; then C lets go and D finishes. A barrier that counts any lock wait is satisfied by D alone.
- */
-async function withUnrelatedWait<T>(fn: () => Promise<T>): Promise<T> {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => { release = r; });
-  let held!: (pid: number) => void;
-  const heldP = new Promise<number>((r) => { held = r; });
-  const c = db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids.solo} FOR UPDATE`;
-    held(await backendPid(tx));
-    await gate;
-  }, { timeout: 60_000 });
-  const cPid = await heldP;
-  const d = db.$executeRaw`UPDATE nodes SET name = name WHERE id = ${ids.solo}`.then(() => undefined); // .then starts it: a Prisma raw query is lazy
-  try {
-    await waitForLockWaitersBlockedBy(db, cPid);
-    return await fn();
-  } finally {
-    release();
-    await c;
-    await d;
-  }
-}
+/** #8906 F2: the shared unrelated lock wait (src/shared/test/unrelatedLockWait.ts), parked on `solo`'s row. */
+const withUnrelatedWait = <T>(fn: () => Promise<T>): Promise<T> => sharedUnrelatedWait(db, ids.solo, fn);
 
 /** B holds `updates` uncommitted while A (`start`) runs up to its lock wait; then B commits and A's answer is returned. */
 async function interleaved(updates: Array<{ id: string; role: string }>, start: () => Promise<string>): Promise<string> {
@@ -91,8 +69,7 @@ async function interleaved(updates: Array<{ id: string; role: string }>, start: 
   try {
     // #8906 F2: A's own wait on B's row, not any lock wait in the database.
     await waitForLockWaitersBlockedBy(db, bPid);
-    // The barrier's contract at its use: A's own wait on B stands now (an unrelated wait must not have satisfied it).
-    expect((await lockWaitersBehind(db, bPid)).size).toBeGreaterThanOrEqual(1);
+    // The barrier counts the waiters behind B's backend, so an unrelated wait cannot satisfy it (#8985 item 2).
     release();
     await b;
     return await a;

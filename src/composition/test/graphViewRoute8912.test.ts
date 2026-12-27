@@ -119,6 +119,21 @@ describe('#8912: switch', () => {
 // #8943: the route serves GET and nothing else.
 describe('#8943: HEAD and OPTIONS', () => {
   const unknown = (id: string) => `/core/v1/graph/memoriez/${id}`;
+  const headersOf = (res: Response) => [...res.headers.entries()].filter(([k]) => k !== 'x-request-id' && k !== 'date');
+  /** What the answer says, with the path it may name made equal: status, every header but the request id and the date, the body. */
+  const shown = async (res: Response, path: string) => ({ status: res.status, headers: headersOf(res), body: (await res.text()).replace(path, '<path>') });
+  const send = (method: string, path: string, auth?: string) => fetch(`${base}${path}`, { method, headers: auth ? { authorization: auth } : {} });
+  /** Runs `fn` with the graph read watched: the number of reads of the nodes table it made (the read is the one `n.node_type` query). */
+  const graphReadsDuring = async (fn: () => Promise<void>): Promise<number> => {
+    const original = db.$queryRaw.bind(db);
+    let reads = 0;
+    const spy = vi.spyOn(db, '$queryRaw').mockImplementation(((query: unknown, ...rest: unknown[]) => {
+      if (typeof (query as { sql?: unknown }).sql === 'string' && (query as { sql: string }).sql.includes('n.node_type')) reads++;
+      return (original as (...a: unknown[]) => unknown)(query, ...rest);
+    }) as never);
+    try { await fn(); } finally { spy.mockRestore(); }
+    return reads;
+  };
 
   it('HEAD is answered as an unknown path, and neither the address limit nor the caller limit counts it', async () => {
     // More than the address's 120 a minute: a counted HEAD would leave the GET after them a 429.
@@ -128,8 +143,43 @@ describe('#8943: HEAD and OPTIONS', () => {
     expect((await get(route(memoryId), reader)).status).toBe(200);
   });
 
-  it('while off, HEAD and OPTIONS on the mount alone answer as an unknown path (no Allow naming the route)', async () => {
-    process.env.GRAPH_VIEW_ROUTE_ENABLED = 'false';
+  it('HEAD does not read the graph (the 404 is not the only sign), and a GET does: the watch sees the read', async () => {
+    await seed(2);
+    expect(await graphReadsDuring(async () => { expect((await send('HEAD', route(memoryId), reader)).status).toBe(404); })).toBe(0);
+    expect(await graphReadsDuring(async () => { expect((await send('GET', route(memoryId), reader)).status).toBe(200); })).toBe(1);
+  });
+
+  it('HEAD answers as HEAD on an unknown path, with a credential, a refused one and none', async () => {
+    for (const auth of [reader, 'Bearer not-a-token', undefined]) {
+      const there = await shown(await send('HEAD', route(memoryId), auth), route(memoryId));
+      const nowhere = await shown(await send('HEAD', unknown(memoryId), auth), unknown(memoryId));
+      expect(there, String(auth)).toEqual(nowhere);
+      expect(there.status).toBe(404);
+    }
+  });
+
+  // The route serves GET only: any other method is passed on, as on a path that does not exist. A method that reached the
+  // limit or the read would answer 200/401/429 here, or count against the 120 an address has a minute.
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('%s is answered as an unknown path, reads nothing and counts against no limit', async (method) => {
+    await seed(2);
+    for (const auth of [reader, 'Bearer not-a-token', undefined]) {
+      let there: unknown;
+      let nowhere: unknown;
+      const reads = await graphReadsDuring(async () => {
+        there = await shown(await send(method, route(memoryId), auth), route(memoryId));
+        nowhere = await shown(await send(method, unknown(memoryId), auth), unknown(memoryId));
+      });
+      expect(there, `${method} ${String(auth)}`).toEqual(nowhere);
+      expect((there as { status: number }).status).toBe(404);
+      expect(reads, `${method} ${String(auth)}`).toBe(0);
+    }
+    // More than the address's 120 a minute: a counted call would leave the GET after them a 429.
+    for (let i = 0; i <= GRAPH_VIEW_ADDRESS_PER_MINUTE; i++) expect((await send(method, route(memoryId), reader)).status).toBe(404);
+    expect((await get(route(memoryId), reader)).status).toBe(200);
+  });
+
+  it.each(['true', 'false'])('with the switch %s, HEAD and OPTIONS on the mount alone answer as an unknown path (no Allow naming the route)', async (on) => {
+    process.env.GRAPH_VIEW_ROUTE_ENABLED = on;
     // Without the server's CORS middleware, which answers every OPTIONS before any route: what the route itself adds.
     const app = express();
     mountGraphViewRoute(app, db);
@@ -156,6 +206,8 @@ describe('#8943: HEAD and OPTIONS', () => {
       const [there, nowhere] = [await preflight(route(memoryId)), await preflight(unknown(memoryId))];
       expect([there.status, there.headers.get('access-control-allow-methods')]).toEqual([nowhere.status, nowhere.headers.get('access-control-allow-methods')]);
       expect(there.status).toBe(204);
+      // Two nulls would be equal too: the value is there, and it is the server's own list, which names GET.
+      expect(there.headers.get('access-control-allow-methods'), on).toMatch(/\bGET\b/);
     }
   });
 });
