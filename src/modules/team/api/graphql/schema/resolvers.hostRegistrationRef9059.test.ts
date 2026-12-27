@@ -99,6 +99,13 @@ describe('#9059: the answer says the ref the host sent, as written', () => {
     expect(pairs(a)).toEqual([[ada.id, 'Ada']]);
   });
 
+  it('a later registration replaces the refs: a worker dropped from the list has none', async () => {
+    await register([entry('Kit'), entry('Ada')]);
+    const a = await register([entry(urnOf(ada))]);
+    expect(pairs(a)).toEqual([[ada.id, urnOf(ada)]]);
+    expect(await db.hostRegistrationWorker.count({ where: { workerId: kit.id } })).toBe(0);
+  });
+
   it('the ref keeps the host\'s own spelling: surrounding case and a URN exactly as sent', async () => {
     const a = await register([entry('kit')]);
     expect(pairs(a)).toEqual([[kit.id, 'kit']]);
@@ -108,6 +115,9 @@ describe('#9059: the answer says the ref the host sent, as written', () => {
 describe('#9059: a Worker listed twice is still refused', () => {
   it('two refs for one Worker (id and name) refuse with BAD_HOST_REGISTRATION', async () => {
     expect(await code(register([entry(kit.id), entry('Kit')]))).toBe('BAD_HOST_REGISTRATION');
+  });
+  it('a name and a URN for one Worker refuse too', async () => {
+    expect(await code(register([entry('Kit'), entry(urnOf(kit))]))).toBe('BAD_HOST_REGISTRATION');
   });
   it('the same ref twice refuses too, and nothing is stored', async () => {
     expect(await code(register([entry('Kit'), entry('Kit')]))).toBe('BAD_HOST_REGISTRATION');
