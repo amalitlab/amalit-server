@@ -119,7 +119,8 @@ describe('the guarded write keeps its expiresAt condition (#8824 item 3)', () =>
   // `updateMany` runs inside the resume's transaction.
   it('a session that expires between the decision and the write is refused ENDED and its updatedAt is not touched', async () => {
     const s = await start(holder, ada, { host: 'host-a' });
-    const before = await db.session.findUniqueOrThrow({ where: { id: s.id } });
+    // The expiring update itself moves `updatedAt` (Prisma's `@updatedAt`), so the baseline is the row AS THE RACE LEFT IT.
+    let raced: { updatedAt: Date | null } | null = null;
     const outcome = await db.$transaction(async (tx) => {
       const racy = new Proxy(tx, {
         get(target, prop, receiver) {
@@ -128,7 +129,7 @@ describe('the guarded write keeps its expiresAt condition (#8824 item 3)', () =>
             get(model, method) {
               if (method !== 'updateMany') return Reflect.get(model, method);
               return async (args: never) => {
-                await db.session.update({ where: { id: s.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+                raced = await db.session.update({ where: { id: s.id }, data: { expiresAt: new Date(Date.now() - 1000) }, select: { updatedAt: true } });
                 return model.updateMany(args);
               };
             },
@@ -139,6 +140,7 @@ describe('the guarded write keeps its expiresAt condition (#8824 item 3)', () =>
     });
     expect(outcome.reason).toBe('ENDED');
     const after = await db.session.findUniqueOrThrow({ where: { id: s.id } });
-    expect(after.updatedAt!.getTime()).toBe(before.updatedAt!.getTime());
+    expect(raced).not.toBeNull();
+    expect(after.updatedAt!.getTime()).toBe(raced!.updatedAt!.getTime());
   });
 });
