@@ -51,7 +51,7 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     await put('parts:code', 'eg `{{> parts:b}}`', { nodeType: 'record' });
     for (const loc of ['parts:tag', 'parts:var', 'parts:code']) {
       expect(await refusal(assembleBootPrompt(db, await input(`Hi.\n {{> ${loc}}}`)))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@2:2');
-      await db.node.deleteMany({ where: { loc: 'boot:source' } });
+      await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
     }
   });
 
@@ -59,7 +59,7 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     await put('parts:msg', 'hi {{worker.name}}', { nodeType: 'chat-message' });
     await put('parts:run', 'hi {{worker.name}}', { nodeType: 'info', data: { appRunId: 'run-1' } });
     expect(await refusal(assembleBootPrompt(db, await input('{{> parts:msg}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:1');
-    await db.node.deleteMany({ where: { loc: 'boot:source' } });
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
     expect(await refusal(assembleBootPrompt(db, await input('{{> parts:run}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:1');
   });
 

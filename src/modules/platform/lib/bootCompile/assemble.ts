@@ -43,6 +43,7 @@ import { IncludeSyntaxError, locateIncludeTags, type IncludeTag } from '../../..
 import {
   effectiveIncludeSettings,
   IncludeReadMemo,
+  isIncludeLiteralNode,
   MAX_RESOLVE_DEPTH,
   selectIncludeRevision,
   type IncludeDb,
@@ -59,6 +60,13 @@ export type BootCompileRefusalCode =
   | 'BOOT_PROMPT_INCLUDE_SOURCE_DISALLOWED'
   | 'BOOT_PROMPT_GRANT_REQUIRED'
   | 'BOOT_PROMPT_INCLUDE_MALFORMED'
+  /**
+   * amalit-server#9015 (QAIS = A; the refusal is Proposed in hrn:node:hadronmemory.com:specs:cor:dmo:150:03, for
+   * Holger to confirm): an included literal node (`isIncludeLiteralNode`: record, chat-message, run-written) whose
+   * selected text holds `{{`. Placed as stored, its tag would resolve when the compiled prompt is read and its variable
+   * would be filled at bind, so the text would act after all. Judged on the live node, whatever revision is pinned.
+   */
+  | 'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'
   | 'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED';
 
 /** A typed refusal. `position` is the includer tag's 1-based line/column, never the target's identity. */
@@ -261,7 +269,10 @@ export async function assembleBootPrompt(
     return { memories: [includerMemoryId], installFirst: false, viaTargetChain: false };
   }
 
-  type Found = { node: { id: string; memoryId: string; content: string | null; revSeq: number; role: string | null }; replacesNodeId?: string };
+  type Found = {
+    node: { id: string; memoryId: string; content: string | null; revSeq: number; role: string | null; nodeType: string | null; data: unknown };
+    replacesNodeId?: string;
+  };
 
   /**
    * Nearest live node at `loc` along the chain; RETIRED when only tombstones exist there.
@@ -283,7 +294,7 @@ export async function assembleBootPrompt(
       }
       const rows = await db.node.findMany({
         where: { memoryId, loc },
-        select: { id: true, memoryId: true, content: true, revSeq: true, role: true, deletedAt: true },
+        select: { id: true, memoryId: true, content: true, revSeq: true, role: true, nodeType: true, data: true, deletedAt: true },
       });
       if (!found && rows.some((r) => r.deletedAt)) sawTombstone = true;
       const row = rows.find((r) => !r.deletedAt);
@@ -322,7 +333,7 @@ export async function assembleBootPrompt(
     const row = await db.node.findFirst({
       where: resolved ? { id: resolved.id, memoryId: resolved.memoryId, deletedAt: null, memory: { deletedAt: null } } : { memoryId: memory.id, loc: parts.loc, deletedAt: { not: null } },
       orderBy: { deletedAt: { sort: 'asc', nulls: 'first' } },
-      select: { id: true, memoryId: true, content: true, revSeq: true, role: true, deletedAt: true },
+      select: { id: true, memoryId: true, content: true, revSeq: true, role: true, nodeType: true, data: true, deletedAt: true },
     });
     if (!row) throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_UNAVAILABLE', position);
     if (row.deletedAt) throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_RETIRED', position);
@@ -392,6 +403,11 @@ export async function assembleBootPrompt(
         throw new BootCompileRefusal(
           settings.approved || settings.signed ? 'BOOT_PROMPT_INCLUDE_REVISION_UNAVAILABLE' : 'BOOT_PROMPT_INCLUDE_UNAVAILABLE', position,
         );
+      }
+      // #9015: a literal node is placed as stored, so it may hold no template syntax at all (encrypted memories
+      // never reach assembly, so `data` is plaintext here).
+      if (isIncludeLiteralNode(found.node) && selected.text.includes('{{')) {
+        throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', position);
       }
       const order = occurrences.length;
       occurrences.push({

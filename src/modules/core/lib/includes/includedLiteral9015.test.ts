@@ -5,7 +5,7 @@
  * it. Literal is decided by the LIVE node's type and stamp, also for a `rev=N` pin. The write-time cycle walk stops
  * at a literal node, since no read can follow a tag through one.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -16,6 +16,12 @@ import { assertIncludesWritable } from './writeIncludes.js';
 import { ResolutionBudget, ContentResolutionLimitError } from './resolutionBudget.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { encryptNodeFields } from '../nodeCrypto.js';
+import * as guardModule from './literalGuard.js';
+
+vi.mock('./literalGuard.js', async importOriginal => {
+  const real = await importOriginal<typeof import('./literalGuard.js')>();
+  return { ...real, makeLiteralBodyGuard: vi.fn(real.makeLiteralBodyGuard) };
+});
 
 let orgId: string;
 let memoryId: string;
@@ -88,16 +94,36 @@ describe('#9015 part 2: the includer\'s render does not reach into a literal nod
   });
 
   it('a literal body repeated by a section is charged as rendered output each time it is placed (#40)', async () => {
+    // Two placements write 800 bytes of body (plus, since #9015, two short placeholders the render also pays for);
+    // three write 1,200. Uncharged at the restore, three placements would fit in 1,000 bytes.
     await put('rec', 'L'.repeat(400), { nodeType: 'record' });
     const tpl = '{{#items}}{{> rec}}{{/items}}';
-    expect(await compile(tpl, { items: [1, 2] }, { budget: new ResolutionBudget({ maxBytes: 800 }) })).toBe('L'.repeat(800));
-    await expect(compile(tpl, { items: [1, 2, 3] }, { budget: new ResolutionBudget({ maxBytes: 800 }) }))
+    expect(await compile(tpl, { items: [1, 2] }, { budget: new ResolutionBudget({ maxBytes: 1000 }) })).toBe('L'.repeat(800));
+    await expect(compile(tpl, { items: [1, 2, 3] }, { budget: new ResolutionBudget({ maxBytes: 1000 }) }))
       .rejects.toBeInstanceOf(ContentResolutionLimitError);
   });
 
   it('literal text that looks like the internal placeholder is served as written', async () => {
     await put('rec', '\u0001hrn-lit-0\u0001 {{x}}', { nodeType: 'record' });
     expect(await compile('{{> rec}}', null)).toBe('\u0001hrn-lit-0\u0001 {{x}}');
+  });
+
+  it('a body guard found in the template or in the data is discarded and drawn again; a body may hold it', async () => {
+    const bad = '\u0001hrn-body-collides\u0001';
+    const make = vi.mocked(guardModule.makeLiteralBodyGuard);
+    await put('rec', `r ${bad} {{name}}`, { nodeType: 'record' });
+    try {
+      make.mockClear().mockReturnValueOnce(bad);
+      expect(await compile(`t ${bad} {{> rec}}`, { name: 'N' })).toBe(`t ${bad} r ${bad} {{name}}`);
+      expect(make).toHaveBeenCalledTimes(2);
+      make.mockClear().mockReturnValueOnce(bad);
+      expect(await compile('{{name}} {{> rec}}', { name: bad })).toBe(`${bad} r ${bad} {{name}}`);
+      expect(make).toHaveBeenCalledTimes(2);
+      // Only the body holds it: no redraw is needed, the body goes back after every restore.
+      make.mockClear().mockReturnValueOnce(bad);
+      expect(await compile('{{> rec}}', null)).toBe(`r ${bad} {{name}}`);
+      expect(make).toHaveBeenCalledTimes(1);
+    } finally { make.mockReset().mockImplementation((await vi.importActual<typeof import('./literalGuard.js')>('./literalGuard.js')).makeLiteralBodyGuard); }
   });
 
   it('a stamp is read from the decrypted data of an encrypted memory', async () => {
@@ -155,6 +181,21 @@ describe('#9015 part 3 of the write: the cycle walk stops at a literal node', ()
     const writer = await put('w', 'plain');
     await put('run', 'back {{> w}}', { data: { appRunId: 'run-1' } });
     await expect(writable(writer, 'loop {{> run}}')).resolves.toHaveLength(1);
+  });
+
+  it('a run stamp in an encrypted memory is read from the decrypted data', async () => {
+    const sealed = (await db.memory.create({
+      data: { id: generateId(), class: 'system', name: 'sealed-w', urn: `lit-${n}.example:sealed-w`, organizationId: orgId, isEncrypted: true },
+    })).id;
+    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    try {
+      const fields = encryptNodeFields({ content: 'back {{> w}}', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
+      await put('w', 'plain', {}, sealed);
+      const writer = await db.node.findFirstOrThrow({ where: { memoryId: sealed, loc: 'w' } });
+      await put('run', fields.content as string, { data: fields.data }, sealed);
+      await expect(assertIncludesWritable(db as never, { id: writer.id, memoryId: sealed, loc: 'w' }, 'loop {{> run}}', null))
+        .resolves.toHaveLength(1);
+    } finally { sessionKeyCache.clear(); }
   });
 
   it('control: the same chain through an ordinary info node is refused as a cycle', async () => {
