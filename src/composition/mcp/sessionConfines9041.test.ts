@@ -1,0 +1,146 @@
+/**
+ * #9041 (QGV = A: a session confines, over MCP): a user's call bound to a session of App B reaches only what App B reaches,
+ * on the comment, object, scope-listing and signing tools, as it already does on the node tools. The person's own
+ * personal or private memory of App A is not reachable from it.
+ *
+ * Each row is judged on the answer and, for a write, on the database: a refused signing request leaves no row.
+ * The no-session call and a session of the memory's own App are the controls: they are unchanged.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from './server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { generateId } from '../../shared/lib/id.js';
+
+let org: { id: string };
+let owner: { id: string };
+let appA: { id: string };
+let appB: { id: string };
+
+beforeEach(async () => {
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+  await cleanDb(db);
+  org = await db.organization.create({ data: { id: generateId(), name: 'org-9041', urn: 'org-9041.example' } });
+  owner = await db.user.create({ data: { githubId: 904101, githubUsername: 'owner-9041', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'ADMIN' } });
+  appA = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App A', urn: 'org-9041.example:app-a' } });
+  appB = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App B', urn: 'org-9041.example:app-b' } });
+  for (const app of [appA, appB]) await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'owner' } });
+});
+afterEach(() => vi.unstubAllEnvs());
+
+const userSelecting = (appId: string, extra: Partial<AuthContext> = {}): AuthContext => ({
+  workerCredential: null, userId: owner.id, appId, signInCredential: true, roles: ['READER'], clientId: `user:${owner.id}`, ...extra,
+});
+
+/** The two ways a session reaches a user's call: stored on the connection, and named on the request. */
+const SESSION_FORMS = [
+  ['a session stored on the connection', { sessionId: 'bound-9041' }],
+  ['a session named on the request', { requestSession: { sessionId: 'bound-9041', refused: false } }],
+] as const;
+
+/** The owner's memory in App A (personal or private), holding a node, an object, and (personal only) a comment, listed in a scope. */
+async function appAMemory(memoryClass: 'personal' | 'private') {
+  const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
+  const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${memoryClass}-9041`, memoryClass } as never, ownerCtx);
+  const agent = await db.agent.create({ data: {
+    id: generateId(), organizationId: org.id, urn: `org-9041.example:${memoryClass}-agent`, name: `${memoryClass} agent`,
+    type: 'CHATBOT', surfaces: ['api'],
+  } });
+  await db.memory.update({ where: { id: mem.id }, data: { appId: appA.id, userMemoryOfAgentId: agent.id } });
+  await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
+  const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'sentinel', name: 'sentinel', content: 'cat sentinel' } });
+  const urn = `hrn:node:${mem.urn}:sentinel`;
+  const memUrn = `hrn:mem:${mem.urn}`;
+  // Made as the owner with no session, which is how the memory is written to.
+  const none = createTestableMcpServer(userSelecting(appA.id));
+  const made = JSON.parse(await none.callToolText('amalit_create_object', { memoryUrn: memUrn, type: 'note', fields: { label: 'object-sentinel' }, key: 'n1' })) as { id: string };
+  let commentUrn: string | null = null;
+  if (memoryClass === 'personal') {
+    const text = await none.callToolText('amalit_create_comment', { targetRef: urn, body: 'comment-sentinel' });
+    commentUrn = /(hrn:node:\S+)/.exec(text)?.[1] ?? null;
+    expect(commentUrn, text).not.toBeNull();
+  }
+  await none.callToolText('amalit_create_scope', { name: 'lens-9041', memoryUrns: [memUrn], organizationRef: org.id });
+  return { mem, node, urn, memUrn, objectId: made.id, commentUrn };
+}
+
+describe.each(['personal', 'private'] as const)("#9041: a user's session-bound call, App B's session, own %s memory of App A", (memoryClass) => {
+  describe.each(SESSION_FORMS)('%s', (_label, binding) => {
+    const bound = () => createTestableMcpServer(userSelecting(appB.id, binding));
+
+    it('control: the node tools refuse it', async () => {
+      const { urn, memUrn } = await appAMemory(memoryClass);
+      expect(await bound().callToolText('amalit_get_node', { urn })).not.toContain('cat sentinel');
+      expect(await bound().callToolText('amalit_list_nodes', { memoryUrn: memUrn })).not.toContain('sentinel');
+    });
+
+    it('the object tools answer as for a memory it cannot see', async () => {
+      const { memUrn, objectId } = await appAMemory(memoryClass);
+      const got = await bound().callToolText('amalit_get_object', { ref: objectId });
+      expect(got).not.toContain('object-sentinel');
+      expect(got).toContain('Object not found.');
+      const found = await bound().callToolText('amalit_find_objects', { memoryUrn: memUrn, type: 'note' });
+      expect(found).not.toContain('object-sentinel');
+    });
+
+    it('a scope listing the memory does not return its nodes', async () => {
+      const { mem } = await appAMemory(memoryClass);
+      const listed = await bound().callToolText('amalit_find_nodes', { query: 'sentinel', scope: 'lens-9041' } as never);
+      expect(listed).not.toContain('cat sentinel');
+      expect(listed).not.toContain(`${mem.urn}:sentinel`);
+    });
+
+    it('the signing tools create, read and withdraw nothing on it', async () => {
+      const { urn } = await appAMemory(memoryClass);
+      const refused = await bound().callToolText('amalit_request_signature', { nodeRef: urn });
+      expect(refused).not.toMatch(/Signing request \S+\nState: open/);
+      expect(await db.signingRequest.count()).toBe(0);
+      // A request the owner made with no session exists; the bound call neither reads nor withdraws it.
+      const made = await createTestableMcpServer(userSelecting(appA.id)).callToolText('amalit_request_signature', { nodeRef: urn });
+      const id = /Signing request (\S+)/.exec(made)?.[1];
+      expect(id, made).toBeTruthy();
+      expect(await bound().callToolText('amalit_get_signing_request', { id: id! })).toContain('signing_request_not_found');
+      await bound().callToolText('amalit_withdraw_signing_request', { id: id! });
+      expect((await db.signingRequest.findUniqueOrThrow({ where: { id: id! } })).endedAt).toBeNull();
+    });
+  });
+
+  it('a personal memory: the comment tools answer as for a memory it cannot see', async () => {
+    if (memoryClass !== 'personal') return;
+    const { urn, commentUrn } = await appAMemory('personal');
+    for (const [, binding] of SESSION_FORMS) {
+      const mcp = createTestableMcpServer(userSelecting(appB.id, binding));
+      expect(await mcp.callToolText('amalit_list_comments', { targetRef: urn })).not.toContain('comment-sentinel');
+      expect(await mcp.callToolText('amalit_get_comment', { commentRef: commentUrn! })).not.toContain('comment-sentinel');
+    }
+  });
+
+  describe('controls: unchanged', () => {
+    it('with no session, under App B, every one of these tools still reaches it', async () => {
+      const { urn, memUrn, objectId, commentUrn } = await appAMemory(memoryClass);
+      const mcp = createTestableMcpServer(userSelecting(appB.id));
+      expect(await mcp.callToolText('amalit_get_object', { ref: objectId })).toContain('object-sentinel');
+      expect(await mcp.callToolText('amalit_find_objects', { memoryUrn: memUrn, type: 'note' })).toContain('object-sentinel');
+      if (commentUrn) {
+        expect(await mcp.callToolText('amalit_list_comments', { targetRef: urn })).toContain('comment-sentinel');
+        expect(await mcp.callToolText('amalit_get_comment', { commentRef: commentUrn })).toContain('comment-sentinel');
+      }
+      const made = await mcp.callToolText('amalit_request_signature', { nodeRef: urn });
+      expect(made).toMatch(/Signing request \S+/);
+    });
+
+    it("a session of the memory's own App reaches it on every one of these tools", async () => {
+      const { mem, urn, memUrn, objectId, commentUrn } = await appAMemory(memoryClass);
+      for (const [, binding] of SESSION_FORMS) {
+        const mcp = createTestableMcpServer(userSelecting(appA.id, binding));
+        expect(await mcp.callToolText('amalit_get_object', { ref: objectId })).toContain('object-sentinel');
+        expect(await mcp.callToolText('amalit_find_objects', { memoryUrn: memUrn, type: 'note' })).toContain('object-sentinel');
+        if (commentUrn) expect(await mcp.callToolText('amalit_list_comments', { targetRef: urn })).toContain('comment-sentinel');
+        expect(await mcp.callToolText('amalit_find_nodes', { query: 'sentinel', scope: 'lens-9041' } as never)).toContain(`${mem.urn}:sentinel`);
+      }
+    });
+  });
+});
