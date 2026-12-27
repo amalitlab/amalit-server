@@ -41,15 +41,14 @@ describe('#5094 the anonymous promotion holds the memory FOR UPDATE across its f
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let inserted!: () => void;
-    const insertedP = new Promise<void>((r) => { inserted = r; });
-    let holderPid!: number;
+    let inserted!: (pid: number) => void;
+    const insertedP = new Promise<number>((r) => { inserted = r; });
     const embedTx = db.$transaction(async (tx) => {
       await insertRow(tx as typeof db, generateId(), 'in flight text', 1);
-      holderPid = await backendPid(tx); inserted();
+      inserted(await backendPid(tx));
       await gate;
     }, { timeout: 30_000 });
-    await insertedP;
+    const holderPid = await insertedP;
 
     const appCtx: Context = { workerCredential: null, db, appId: app.id, roles: [] };
     const promote = (async () => withTestOperationKey(dataKey, app.id, () =>

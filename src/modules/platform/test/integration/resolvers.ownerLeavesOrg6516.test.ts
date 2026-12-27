@@ -123,16 +123,15 @@ describe('an owner admission racing the removal (Bianca SEC P2)', () => {
     await db.appAgent.create({ data: { appId: appA, agentId: agent.id } });
     let release!: () => void;
     const hold = new Promise<void>((r) => { release = r; });
-    let admitted!: () => void;
-    const admittedP = new Promise<void>((r) => { admitted = r; });
+    let admitted!: (pid: number) => void;
+    const admittedP = new Promise<number>((r) => { admitted = r; });
     // The admission holds its transaction open after writing the owner row; the removal starts, snapshots, then waits on the org row.
-    let holderPid!: number;
     const admission = db.$transaction(async (tx) => {
       await ensureAppMember(tx, appA, person, 'owner');
-      holderPid = await backendPid(tx); admitted();
+      admitted(await backendPid(tx));
       await hold;
     });
-    await admittedP;
+    const holderPid = await admittedP;
     const removal = remove(person);
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();

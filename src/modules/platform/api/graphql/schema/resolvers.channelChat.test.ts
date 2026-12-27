@@ -432,17 +432,16 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const before = await heartbeat(session.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid!: number;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        holderPid = await backendPid(tx); locked();
+        locked(await backendPid(tx));
         await gate;
         // Raw SQL, so the test's own write does not bump `updatedAt` (Prisma's @updatedAt).
         await tx.$executeRaw`UPDATE sessions SET expires_at = now() WHERE id = ${session.id}`;
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'racing my own deadline').catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid); // the resume is parked on the Worker lock, pre-check already passed
       unblock();
@@ -456,16 +455,15 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const session = await lapsedSession();
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid!: number;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        holderPid = await backendPid(tx); locked();
+        locked(await backendPid(tx));
         await gate;
         await tx.worker.update({ where: { id: workerA.id }, data: { heldByUserId: null, heldAt: null } });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'released under me').catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid);
       unblock();
