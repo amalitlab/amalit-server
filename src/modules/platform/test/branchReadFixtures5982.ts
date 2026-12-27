@@ -4,11 +4,11 @@
  * and a key holding `grant:read`, a user (alice) who owns a memory in an organization of her own, and ACTIVE `memory.read` grants
  * written around the ceremony. Test files are isolated modules, so the state below belongs to one file at a time.
  */
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
-import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { upsertPlatformActions } from './actions.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
 
 /** The rig `seedBranchRig` builds; the fields are filled in before each test and read by the helpers below. */

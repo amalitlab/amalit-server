@@ -25,7 +25,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from './actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 

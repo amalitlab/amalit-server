@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
-import { dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1, GRANT_TERMS_V1_AMALIT, type GrantTerms } from '../../lib/grants/terms.js';
 import { createGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';
 import { createGrantSelectionInTransaction } from '../../lib/signing/grantSelectionRequests.js';

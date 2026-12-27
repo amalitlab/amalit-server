@@ -12,7 +12,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../grantFixtures3668.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../lib/grants/live.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';

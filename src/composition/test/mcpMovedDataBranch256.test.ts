@@ -14,7 +14,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 180_000 });
 

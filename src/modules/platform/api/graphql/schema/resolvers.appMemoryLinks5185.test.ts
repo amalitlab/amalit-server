@@ -20,7 +20,7 @@ import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 
 const M = resolvers.Mutation as any;

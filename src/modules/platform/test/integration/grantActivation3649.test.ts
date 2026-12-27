@@ -17,7 +17,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,

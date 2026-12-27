@@ -3,7 +3,7 @@
  * silently. The worker dedicated to manage agents ends the dark session and starts the worker again, with no person in the loop, under a
  * `worker.session.restart` grant a person who manages the App signed (the grant names its workers, no wildcard): `restartWorkerSession`.
  * A QUIET open session is not dark: an assignment never ends it (S4, #1114, ruling 0265 V16-V19). No role is named anywhere and no table
- * designates anyone: the signed grant is the whole of the authority. Grants are really activated (triggerGrantFixtures3483.ts).
+ * designates anyone: the signed grant is the whole of the authority. Grants are really activated (platform/test/triggerGrantFixtures3483.ts).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { seedTriggerWorld, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from '../../../platform/lib/grants/triggerGrantFixtures3483.js';
+import { seedTriggerWorld, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from '../../../platform/test/triggerGrantFixtures3483.js';
 import { createPendingGrant } from '../../../platform/lib/grants/create.js';
 import { restartDarkSession } from './darkRestart.js';
 import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';

@@ -12,7 +12,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
-import { seedWorld, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { seedWorld, type World } from '../../modules/platform/test/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 

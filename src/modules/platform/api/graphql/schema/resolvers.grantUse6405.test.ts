@@ -16,7 +16,7 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware
 import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

@@ -8,7 +8,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from './branchReadFixtures5982.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { formatGraphQLError } from '../../core/api/graphql/formatError.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';

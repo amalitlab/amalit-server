@@ -14,7 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { AuthRequest } from '../../../auth/lib/auth/authRequest.js';
 import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 const HOUR_AGO = raw(`${DB_NOW} - interval '1 hour'`);
 const as = (userId: string) => ({ db, userId, roles: ['READER'] }) as unknown as AuthRequest;
