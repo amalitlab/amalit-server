@@ -6,6 +6,7 @@
  * edges only between returned nodes), the refusals (400, 429, cor:api:260:01's request id) and that no heavy column is
  * selected.
  */
+import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -15,7 +16,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
-import { graphViewCeilings, graphViewOf, GraphViewConfigurationError, requestedLimit, resetGraphViewAddressLimit, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
+import { GRAPH_VIEW_ADDRESS_PER_MINUTE, graphViewCeilings, graphViewOf, GraphViewConfigurationError, mountGraphViewRoute, requestedLimit, resetGraphViewAddressLimit, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey, type OAuthScope } from '../../modules/auth/middleware/auth.js';
 import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
@@ -112,6 +113,50 @@ describe('#8912: switch', () => {
     expect(Object.keys(body).sort()).toEqual(['edges', 'limits', 'nodes', 'truncated']);
     expect(body.limits).toEqual({ nodes: 5000, edges: 20000 });
     expect(Object.keys(body.nodes[0]).sort()).toEqual(['id', 'kind', 'name']);
+  });
+});
+
+// #8943: the route serves GET and nothing else.
+describe('#8943: HEAD and OPTIONS', () => {
+  const unknown = (id: string) => `/core/v1/graph/memoriez/${id}`;
+
+  it('HEAD is answered as an unknown path, and neither the address limit nor the caller limit counts it', async () => {
+    // More than the address's 120 a minute: a counted HEAD would leave the GET after them a 429.
+    for (let i = 0; i <= GRAPH_VIEW_ADDRESS_PER_MINUTE; i++) {
+      expect((await fetch(`${base}${route(memoryId)}`, { method: 'HEAD', headers: { authorization: reader } })).status).toBe(404);
+    }
+    expect((await get(route(memoryId), reader)).status).toBe(200);
+  });
+
+  it('while off, HEAD and OPTIONS on the mount alone answer as an unknown path (no Allow naming the route)', async () => {
+    process.env.GRAPH_VIEW_ROUTE_ENABLED = 'false';
+    // Without the server's CORS middleware, which answers every OPTIONS before any route: what the route itself adds.
+    const app = express();
+    mountGraphViewRoute(app, db);
+    const bare = app.listen(0, '127.0.0.1');
+    await new Promise<void>((r) => bare.once('listening', r));
+    try {
+      const at = `http://127.0.0.1:${(bare.address() as { port: number }).port}`;
+      const seen = async (method: string, path: string) => {
+        const res = await fetch(`${at}${path}`, { method });
+        return { status: res.status, allow: res.headers.get('allow') };
+      };
+      for (const method of ['HEAD', 'OPTIONS']) {
+        expect(await seen(method, route(memoryId)), method).toEqual(await seen(method, unknown(memoryId)));
+      }
+    } finally {
+      await new Promise((r) => bare.close(r));
+    }
+  });
+
+  it('a CORS preflight is answered the same on the route and on an unknown path, switched on or off', async () => {
+    for (const on of ['true', 'false']) {
+      process.env.GRAPH_VIEW_ROUTE_ENABLED = on;
+      const preflight = (path: string) => fetch(`${base}${path}`, { method: 'OPTIONS', headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'GET' } });
+      const [there, nowhere] = [await preflight(route(memoryId)), await preflight(unknown(memoryId))];
+      expect([there.status, there.headers.get('access-control-allow-methods')]).toEqual([nowhere.status, nowhere.headers.get('access-control-allow-methods')]);
+      expect(there.status).toBe(204);
+    }
   });
 });
 
