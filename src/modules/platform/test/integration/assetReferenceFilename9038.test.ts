@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { getEffectiveLimits, PLATFORM_DEFAULT_ALLOWED_MIMES } from '../../../core/lib/asset/limits.js';
 import { createAssetReferenceNode } from '../../../core/controller/operations/createAssetReferenceNode.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
@@ -56,12 +57,19 @@ const HOSTILE: Array<[string, string]> = [
   ['a lone brace pair', '{{}}.pdf'],
 ];
 
-async function attach(filename: string, n: number) {
+async function attach(filename: string, n: number, over: { mimeType?: string; assetDescription?: string; inputDescription?: string; viaMutation?: boolean } = {}) {
   const asset = await db.asset.create({
-    data: { id: generateId(), memoryId: memory.id, filename, mimeType: MIME, sizeBytes: 2048, storageKey: `key-${generateId()}`, scanStatus: 'CLEAN', uploadedBy: user.id },
+    data: {
+      id: generateId(), memoryId: memory.id, filename, mimeType: over.mimeType ?? MIME, sizeBytes: 2048, storageKey: `key-${generateId()}`,
+      scanStatus: 'CLEAN', uploadedBy: user.id, ...(over.assetDescription !== undefined ? { description: over.assetDescription } : {}),
+    },
   });
   const loc = `files:f${n}`;
-  const node = await createAssetReferenceNode(db, caller(), ctx(), { assetRef: asset.id, nodeUrn: `hrn:node:${org.urn}:docs:${loc}` });
+  const input = { assetRef: asset.id, nodeUrn: `hrn:node:${org.urn}:docs:${loc}`, ...(over.inputDescription !== undefined ? { description: over.inputDescription } : {}) };
+  // The real GraphQL mutation, or the operation under it: the mutation is the only door (no MCP tool attaches), so both write this one sentence.
+  const node = over.viaMutation
+    ? await (resolvers.Mutation as any).createAssetReferenceNode(null, { input }, ctx())
+    : await createAssetReferenceNode(db, caller(), ctx(), input);
   return { asset, loc, node };
 }
 
@@ -84,6 +92,7 @@ describe('#9038 a file name shaped like a tag or a variable stays inert in a per
     expect(compiled).toBe(stored.content);
     expect(compiled).not.toContain(SECRET);
     expect(compiled).not.toContain(`${MIME}.pdf`);
+    expect(read.name).toBe(filename); // the name is served as stored, not compiled
 
     // MCP: the same, on the other read surface.
     const text = await createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` } as never)
@@ -115,6 +124,49 @@ describe('#9038 a file name shaped like a tag or a variable stays inert in a per
     expect(compiled).toContain(`See ${SECRET}.`);
     // ... and only that one tag resolved: the file name's own is still inert.
     expect(compiled.split(SECRET)).toHaveLength(2);
+  });
+
+  it('the real mutation writes the same inert sentence (no door writes its own)', async () => {
+    const { loc, node } = await attach('{{> secret}}.pdf', 5, { viaMutation: true });
+    const stored = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+    expect(stored.content).not.toContain('{{');
+    const read = await Q.node(null, { ref: loc, memoryRef: memory.id }, ctx());
+    expect(await N.content(read, {}, ctx())).toBe(stored.content);
+    expect(String(stored.content)).not.toContain(SECRET);
+  });
+
+  it('literal expected sentences, not the implementation\'s own function', async () => {
+    const { node } = await attach('{{> secret}}.pdf', 6);
+    const { node: second } = await attach('a{{{x}}}b.pdf', 7);
+    const urn = (n: { data: unknown }) => (n.data as { asset: { urn: string } }).asset.urn;
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).content)
+      .toBe(`Stored file **&#123;&#123;> secret}}.pdf** (${MIME}, 2048 bytes).\n\nAsset URN: \`${urn(node)}\``);
+    expect((await db.node.findUniqueOrThrow({ where: { id: second.id } })).content)
+      .toBe(`Stored file **a&#123;&#123;&#123;x}}}b.pdf** (${MIME}, 2048 bytes).\n\nAsset URN: \`${urn(second)}\``);
+  });
+
+  // #9046 BLIND F1: the MIME type is written into the same sentence unescaped, and is not escaped here because it cannot hold a brace:
+  // the one list an upload is judged against is a constant (`getEffectiveLimits` takes no override), and `amalit_store_file`
+  // takes its own closed set of text types. This pins the list, so a type with a brace added to either set fails here.
+  it('no allowed MIME type holds a brace, so the MIME type of the sentence cannot be a tag (the list is a constant)', () => {
+    expect(PLATFORM_DEFAULT_ALLOWED_MIMES.length).toBeGreaterThan(0);
+    for (const mime of PLATFORM_DEFAULT_ALLOWED_MIMES) expect(mime, mime).toMatch(/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/);
+    expect(getEffectiveLimits().allowedMimeTypes).toEqual([...PLATFORM_DEFAULT_ALLOWED_MIMES]);
+  });
+
+  it.each([
+    ['the asset\'s own description', { assetDescription: '{{> secret}} {{asset.mimeType}}' }],
+    ['a description passed to the attach', { inputDescription: '{{> secret}} {{asset.mimeType}}' }],
+  ])('%s is never compiled on read: it is served as stored on GraphQL and MCP', async (_label, over) => {
+    const { loc, node } = await attach('plan.pdf', 9, over);
+    const text = '{{> secret}} {{asset.mimeType}}';
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).description).toBe(text);
+    const read = await Q.node(null, { ref: loc, memoryRef: memory.id }, ctx());
+    expect(read.description).toBe(text);
+    const mcp = await createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` } as never)
+      .callToolText('amalit_get_node', { urn: `hrn:node:${org.urn}:docs:${loc}` });
+    expect(mcp).not.toContain(SECRET);
+    expect(mcp).toContain('{{> secret}}');
   });
 
   it('an ordinary file name leaves the text byte for byte as it was', async () => {
