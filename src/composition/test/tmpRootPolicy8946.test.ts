@@ -14,6 +14,9 @@
  *   - a handle derived from a seed that would start with `tmp-` drops the stem, so a sign-up succeeds (Google pinned), and the
  *     bootstrap service user's claim is refused.
  */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join, relative, sep } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -105,7 +108,7 @@ describe('#8946 the internal seam for the server\'s own temporary handles', () =
     expect(await principalCount('plain-name')).toBe(0);
   });
 
-  it('still refuses a name that is already claimed, an illegal one, and a reserved-word-shaped one', async () => {
+  it('still refuses a name that is already claimed and an illegal one', async () => {
     await mintTemporaryPrincipal(db, { kind: 'user', name: 'tmp-dup-1' });
     await expect(mintTemporaryPrincipal(db, { kind: 'org', name: 'TMP-DUP-1' })).rejects.toBeInstanceOf(RootNameTakenError);
     await expect(mintTemporaryPrincipal(db, { kind: 'user', name: 'tmp-' })).rejects.toBeInstanceOf(RootNameInvalidError);
@@ -272,5 +275,26 @@ describe('#8946 the bootstrap service user passes through the probe', () => {
     expect(await principalCount('tmp-svc')).toBe(0);
     const ok = await mintServiceUser(db, { handle: 'tmpsvc' });
     expect(ok.user.handle).toBe('tmpsvc');
+  });
+});
+
+describe('#8946 who may record a held name', () => {
+  it('only the two ensure* backfills in the pool pass `held: true`; no resolver, sign-up or tool does', () => {
+    const root = fileURLToPath(new URL('../..', import.meta.url));
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (name === 'generated' || name === 'node_modules') continue;
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) { walk(full); continue; }
+        if (!name.endsWith('.ts') || name.endsWith('.test.ts') || full.includes('/test/')) continue;
+        const src = readFileSync(full, 'utf8');
+        const n = (src.match(/\bheld:\s*true/g) ?? []).length;
+        if (n > 0) hits.push(`${relative(root, full).split(sep).join('/')}:${n}`);
+      }
+    };
+    walk(root);
+    // The two recordings in `ensureUserPrincipal` and `ensureOrgPrincipal`, and the doc line that names the option.
+    expect(hits.sort()).toEqual(['modules/auth/lib/principal/mintPrincipal.ts:3']);
   });
 });
