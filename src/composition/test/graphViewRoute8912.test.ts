@@ -15,6 +15,10 @@ import { generateId } from '../../shared/lib/id.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
 import { graphViewOf, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
+import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 let http: Server;
@@ -24,7 +28,7 @@ let outsider: string;
 let memoryId: string;
 let otherMemoryId: string;
 
-const ENV = ['GRAPH_VIEW_ROUTE_ENABLED', 'GRAPH_VIEW_MAX_NODES', 'GRAPH_VIEW_MAX_EDGES'] as const;
+const ENV = ['GRAPH_VIEW_ROUTE_ENABLED', 'GRAPH_VIEW_MAX_NODES', 'GRAPH_VIEW_MAX_EDGES', 'WORKER_SESSION_CREDENTIAL_ENABLED'] as const;
 const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
 
 beforeAll(async () => {
@@ -249,5 +253,45 @@ describe('#8912: no heavy column', () => {
     }
     expect(statements.length).toBe(2);
     for (const sql of statements) expect(sql).not.toMatch(/\b(content|data|properties|description|abstract)\b/);
+  });
+});
+
+/**
+ * #7701 item 7: a worker session's credential reaches this route as it reaches `memoryNodes` (a listed door): the caller's
+ * whole context goes to the shared gate, which narrows it to its App's organization. Its holder's other organization and
+ * its holder's personal memory answer as missing ones.
+ */
+describe('#8912: a worker session credential', () => {
+  it("reads its App's organization's memory, and not its holder's other organization or personal memory", async () => {
+    process.env.WORKER_SESSION_CREDENTIAL_ENABLED = 'true';
+    resetCredentialSwitchOnMemo();
+    const home = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
+    const away = (await db.memory.findUniqueOrThrow({ where: { id: otherMemoryId } })).organizationId!;
+    const holder = (await db.user.create({ data: { handle: 'g8912-holder', roles: ['READER'] } })).id;
+    await db.orgMember.createMany({ data: [
+      { organizationId: home, userId: holder, role: 'ADMIN' },
+      { organizationId: away, userId: holder, role: 'ADMIN' },
+    ] });
+    const personal = (await db.memory.create({ data: { urn: 'graph8912.example:mine', name: 'mine', class: 'personal', organizationId: home, userId: holder } })).id;
+    const appId = (await db.app.create({ data: { organizationId: home, name: 'Team', urn: 'graph8912.example:team' } })).id;
+    await db.appMember.create({ data: { appId, userId: holder, role: 'owner' } });
+    const agent = await db.agent.create({ data: { organizationId: home, name: 'Engineer', urn: 'hrn:agent:graph8912:eng' } });
+    await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const workingMemory = (await db.memory.create({ data: { urn: 'graph8912.example:ann', name: 'ann', class: 'app', organizationId: home, appId } })).id;
+    const workerId = (await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'Ann', slug: 'ann', role: 'engineer', memoryId: workingMemory, heldByUserId: holder },
+    })).id;
+    await recordCredentialSwitchOn(db);
+    const session = await (resolvers.Mutation as any).startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
+    const credential = `Bearer ${(resolvers as any).Session.credential(session) as string}`;
+
+    expect((await get(route(memoryId), credential)).status).toBe(200);
+    const missing = await (await get(route(generateId()), credential)).json() as Record<string, unknown>;
+    for (const id of [otherMemoryId, personal]) {
+      const res = await get(route(id), credential);
+      expect(res.status, id).toBe(404);
+      expect({ ...(await res.json() as Record<string, unknown>), requestId: 0 }).toEqual({ ...missing, requestId: 0 });
+    }
   });
 });
