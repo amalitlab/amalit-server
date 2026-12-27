@@ -35,6 +35,7 @@ let base: string;
 let token: string;
 let appId: string;
 let targetToken: string;
+let targetId: string;
 
 const fakeReq = (headers: Record<string, string>, extra: Record<string, unknown> = {}) =>
   ({ headers, ip: '127.0.0.1', ...extra }) as unknown as Request;
@@ -65,6 +66,7 @@ beforeEach(async () => {
     { organizationId: org.id, userId: target.id, role: 'CONTRIBUTOR' },
   ] });
   appId = (await db.app.create({ data: { id: generateId(), name: 'imp-noapp-app', organizationId: org.id, urn: `${org.id}::imp-noapp-app` } })).id;
+  targetId = target.id;
   targetToken = await signJwt({ sub: target.id, roles: ['READER'] });
   const adminToken = await signJwt({ sub: admin.id, roles: ['ADMIN'] });
   const started = await gql(`mutation { startImpersonation(orgRef:"${org.id}", userRef:"${target.id}") { token } }`, adminToken);
@@ -93,11 +95,16 @@ describe('#8813 GraphQL: the impersonated context has no appId', () => {
 });
 
 describe('#8813 GraphQL: the session-binding step adds no appId', () => {
+  // A REAL open session of the target, in an App: the one a binding that wrongly admitted an impersonated request would
+  // copy the App from. The unknown id is the other shape (a name that binds nothing).
   it.each(['x-amalit-session', 'x-hadron-session'])('%s naming a session leaves appId unset', async (header) => {
-    const { auth } = await resolveAuthContextWithStatus(fakeReq({ authorization: `Bearer ${token}`, [header]: generateId() }), db);
-    expect(auth.impersonation).toBeDefined();
-    expect(auth.appId).toBeUndefined();
-    expect(auth.sessionId).toBeUndefined();
+    const real = await db.session.create({ data: { id: generateId(), appId, userId: targetId } as never });
+    for (const named of [real.id, generateId()]) {
+      const { auth } = await resolveAuthContextWithStatus(fakeReq({ authorization: `Bearer ${token}`, [header]: named }), db);
+      expect(auth.impersonation, named).toBeDefined();
+      expect(auth.appId, named).toBeUndefined();
+      expect(auth.sessionId, named).toBeUndefined();
+    }
   });
 });
 
