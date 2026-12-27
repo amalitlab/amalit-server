@@ -1,5 +1,5 @@
-import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
 import { verifyAutomationPin, checkAutomationRevisions, assertPinnedAiIdentity, type AutomationPreview } from '../lib/automation/pins.js';
+import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
 /**
  * Production RunExecutionDeps (spec 040 plan §6 + plan-multi-node §4) — the
  * seams between the run kernel and the platform:

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbRunConsentPrincipal } from '../../shared/test/helpers.js';
-import { activeMemoryWriteGrant } from '../../modules/platform/test/appGrants5404.js';
+import { activeMemoryReadGrant, activeMemoryWriteGrant } from '../../modules/platform/test/appGrants5404.js';
 import { generateId } from '../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { appRunMutations } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
@@ -22,7 +22,7 @@ vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () =
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const NODE_Q = `query($ref: ID!, $raw: Boolean) { node(ref: $ref, raw: $raw) { nodeType content data } }`;
 
-async function world() {
+async function world(withUser = true) {
   const user = await db.user.create({ data: { handle: 'ro-owner' } });
   const org = await db.organization.create({ data: { name: 'Ro', urn: 'plain.test' } });
   await db.orgMember.create({ data: { userId: user.id, organizationId: org.id, role: 'ADMIN' } });
@@ -31,17 +31,18 @@ async function world() {
   const agent = await db.agent.create({ data: { name: 'Ro agent', urn: 'plain.test:agent', organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'plain.test:flow', class: 'knowledge', organizationId: org.id } });
+  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'plain.test:flow', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
   // The run writes where the App holds a signed memory.write grant (#5404), as the Agent's read-write item reaches it.
   await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
   const grantor = await createDbRunConsentPrincipal(db, org.id, app.id);
   await db.orgMember.update({ where: { organizationId_userId: { organizationId: org.id, userId: grantor.userId } }, data: { role: 'ADMIN' } });
   await activeMemoryWriteGrant(app.id, memory.id, { issuerUserId: grantor.userId });
+  if (!withUser) await activeMemoryReadGrant(app.id, memory.id, { issuerUserId: grantor.userId });
   await db.node.create({ data: { memoryId: memory.id, loc: 'entry', name: 'Entry', isRunnable: true, content: 'approved' } });
   await db.node.create({ data: { memoryId: memory.id, loc: 'b', name: 'b', content: 'B-BODY' } });
   const ctx = { workerCredential: null, db, userId: user.id, roles: [] } as Context;
   const schedule = await appRunMutations.createAgentSchedule({}, { input: { appRef: app.id, name: 'Ro', cron: '* * * * *', entryNodeUrn: 'hrn:node:plain.test:flow:entry', runAsSelf: true } }, ctx);
-  const run = await mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, agentId: agent.id, userId: user.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
+  const run = await mintAppRun(db, { appId: app.id, owner: { organizationId: org.id }, agentId: agent.id, ...(withUser ? { userId: user.id } : {}), triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: schedule.entryNodeUrn });
   return { ctx, run, memory };
 }
 const read = async (ctx: Context, loc: string, raw = false) => {
@@ -67,13 +68,32 @@ beforeEach(async () => { await cleanDb(db); });
 
 describe.each([['with an on-behalf-of user', true], ['without one', false]])('a run writes into an existing page %s (#9012, QAJA = refuse)', (_n, withUser) => {
   const mk = async () => {
-    const w = await world();
-    if (!withUser) await db.appRun.update({ where: { id: w.run.id }, data: { userId: null } }).catch(() => undefined);
+    const w = await world(withUser);
+    expect(w.run.userId ?? null).toBe(withUser ? w.run.userId : null);
+    if (!withUser) expect(w.run.userId).toBeNull();
     return w;
   };
 
+
+  // A userless run's write that carries `{{>` anywhere has no destination for the App's write grant (#2484), so the memory gate
+    // refuses it BEFORE the include rule is asked: no tag gets in by this road either, and nothing is written.
+    it.skipIf(withUser)('a userless run: a write carrying a tag is refused whichever gate answers, a tag-free write is accepted, and the page is not stamped', async () => {
+      const w = await mk();
+      await put(w, 'page', `Hello ${TAG}`);
+      await put(w, 'out:page', 'was', { data: { keep: 1 } });
+      const viaTool = await upd(w, 'page', { content: `new ${TAG}` }).then((o) => !o.updated, () => true);
+      const viaOutput = await output(w, 'out:page', {}, `now ${TAG}`).then(() => false, () => true);
+      expect([viaTool, viaOutput]).toEqual([true, true]);
+      expect(await row(w, 'page')).toMatchObject({ content: `Hello ${TAG}` });
+      expect((await row(w, 'out:page')).content).toBe('was');
+      expect((await upd(w, 'page', { content: 'plain words' })).updated).toBe(true);
+      const id = await output(w, 'out:page', {}, 'now plain');
+      const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
+      expect(r).toMatchObject({ content: 'now plain', nodeType: 'info', data: { keep: 1 } });
+    });
+
   describe('amalit_update_node', () => {
-    it('refuses a live tag, whether the page held that tag or not; nothing is written, and the refusal does not name a target\'s existence', async () => {
+    it.skipIf(!withUser)('refuses a live tag, whether the page held that tag or not; nothing is written, and the refusal does not name a target\'s existence', async () => {
       const w = await mk();
       await put(w, 'page', `Hello ${TAG}`);
       const before = await row(w, 'page');
@@ -88,7 +108,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect(after.revSeq).toBe(before.revSeq);
     });
 
-    it('accepts text without a tag, a tag in code, and a write that leaves the text alone; a person\'s page still resolves its own tag', async () => {
+    it.skipIf(!withUser)('accepts text without a tag, a tag in code, and a write that leaves the text alone; a person\'s page still resolves its own tag', async () => {
       const w = await mk();
       await put(w, 'page', `Hello ${TAG}`);
       expect((await upd(w, 'page', { name: 'renamed' })).updated).toBe(true);
@@ -97,14 +117,14 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((await upd(w, 'page', { content: 'as code `{{> b}}` here\n\n```\n{{> b}}\n```\n' })).updated).toBe(true);
     });
 
-    it('leaves a malformed tag to the writer\'s own INVALID_INCLUDE', async () => {
+    it.skipIf(!withUser)('leaves a malformed tag to the writer\'s own INVALID_INCLUDE', async () => {
       const w = await mk();
       await put(w, 'page', 'x');
       await expect(upd(w, 'page', { content: 'bad {{> }} tag' })).rejects.toThrow(/INVALID_INCLUDE|include/i);
       expect((await row(w, 'page')).content).toBe('x');
     });
 
-    it('accepts a tag where the stored node is already literal (record, chat-message, a run\'s stamp)', async () => {
+    it.skipIf(!withUser)('accepts a tag where the stored node is already literal (record, chat-message, a run\'s stamp)', async () => {
       const w = await mk();
       await put(w, 'rec', 'r', { nodeType: 'record' });
       await put(w, 'stamped', 's', { data: { appRunId: 'run-x' } });
@@ -128,7 +148,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((await row(w, 'page')).nodeType).toBe('info');
     });
 
-    it('refuses turning a literal node non-literal while its text holds a live tag: one call and two calls (delta 6)', async () => {
+    it.skipIf(!withUser)('refuses turning a literal node non-literal while its text holds a live tag: one call and two calls (delta 6)', async () => {
       const w = await mk();
       await put(w, 'rec', 'r', { nodeType: 'record' });
       const one = await upd(w, 'rec', { content: `t ${TAG}`, nodeType: 'info' });
@@ -143,7 +163,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((await upd(w, 'rec', { content: 'no tag now', nodeType: 'info' })).updated).toBe(true); // no live tag: allowed
     });
 
-    it('a node the run created itself is literal and takes a tag (QYZ = A)', async () => {
+    it.skipIf(!withUser)('a node the run created itself is literal and takes a tag (QYZ = A)', async () => {
       const w = await mk();
       await amalitCreateNode.execute(toolCtx(w), { urn: URN('mine'), name: 'mine', content: 'x' });
       expect((await upd(w, 'mine', { content: `y ${TAG}` })).updated).toBe(true);
@@ -152,7 +172,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
   });
 
   describe('headless output (writeTo)', () => {
-    it('into an existing page: text without a tag is accepted and the page is NOT stamped or retyped; a tag is refused and nothing is written (delta 1)', async () => {
+    it.skipIf(!withUser)('into an existing page: text without a tag is accepted and the page is NOT stamped or retyped; a tag is refused and nothing is written (delta 1)', async () => {
       const w = await mk();
       await put(w, 'out:page', 'was', { data: { keep: 1 } });
       await expect(output(w, 'out:page', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
@@ -163,7 +183,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((r.data as Record<string, unknown>).appRunId).toBeUndefined();
     });
 
-    it('append: the page\'s own tags never cause a refusal; a new tag does, also through an open code fence (delta 3)', async () => {
+    it.skipIf(!withUser)('append: the page\'s own tags never cause a refusal; a new tag does, also through an open code fence (delta 3)', async () => {
       const w = await mk();
       await put(w, 'out:log', `Log ${TAG}`);
       await output(w, 'out:log', { mode: 'append' }, 'one more line');
@@ -175,7 +195,25 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((await row(w, 'out:fence')).content).toBe('open\n\n```\ncode');
     });
 
-    it('into an existing literal target (a legacy record) a tag is text, stamped as before', async () => {
+    it.skipIf(!withUser)('append: a second copy of a tag the page already holds is a tag the page did not hold, and is refused', async () => {
+      const w = await mk();
+      await put(w, 'out:twice', `Log ${TAG}`);
+      await expect(output(w, 'out:twice', { mode: 'append' }, `again ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      expect((await row(w, 'out:twice')).content).toBe(`Log ${TAG}`);
+    });
+
+    it.each(['reference', 'system'])('into an existing %s node: it keeps its type and data and is not stamped; a tag is refused (moved from #9016)', async (nodeType) => {
+      const w = await mk();
+      await put(w, 'out:typed', 'was', { nodeType, data: { asset: 'a1' } });
+      if (withUser) await expect(output(w, 'out:typed', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      const id = await output(w, 'out:typed', {}, 'now plain');
+      const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
+      expect(r).toMatchObject({ nodeType, content: 'now plain', data: { asset: 'a1' } });
+      expect((await upd(w, 'out:typed', { content: 'by tool' })).updated).toBe(true);
+      expect((await row(w, 'out:typed')).nodeType).toBe(nodeType);
+    });
+
+    it.skipIf(!withUser)('into an existing literal target (a legacy record) a tag is text, stamped as before', async () => {
       const w = await mk();
       await put(w, 'out:legacy', 'old', { nodeType: 'record' });
       const id = await output(w, 'out:legacy', {}, `now ${TAG}`);
@@ -185,7 +223,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       expect((await read(w.ctx, 'out:legacy'))?.content).toBe(`now ${TAG}`);
     });
 
-    it('into a NEW target the output is info, stamped, literal: a tag in it is text', async () => {
+    it.skipIf(!withUser)('into a NEW target the output is info, stamped, literal: a tag in it is text', async () => {
       const w = await mk();
       const id = await output(w, 'out:fresh', {}, `fresh ${TAG}`);
       const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
