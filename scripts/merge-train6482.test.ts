@@ -240,6 +240,13 @@ describe('#6482 the progress record the batch writes is read strictly', () => {
     for (const bad of [{ ...good, total: -1 }, { ...good, finished: -1 }, { ...good, tests: -1 }, { ...good, finished: 4 }, { ...good, tests: 1.5 }, { ...good, total: 2.5 }, { ...good, total: '3' }, { ...good, version: 2 }, 'not json', '[]', 'null']) expect(read(bad as never), JSON.stringify(bad)).toBeUndefined();
     expect(readProgress(join(dir, 'missing.json'))).toBeUndefined();
   });
+  it('an updatedAt outside the Date range reads as absent, so the printer falls back to the read time (#9002)', () => {
+    for (const updatedAt of [8.64e15 + 1, Number.MAX_SAFE_INTEGER]) {
+      expect(read({ ...good, updatedAt })).toMatchObject({ total: 3, updatedAt: undefined });
+      expect(() => new Date(read({ ...good, updatedAt })!.updatedAt ?? Date.now()).toISOString()).not.toThrow();
+    }
+    expect(read({ ...good, updatedAt: 8.64e15 })).toMatchObject({ updatedAt: 8.64e15 });
+  });
   it('an unspawnable command is an error result, not a stall or a throw', async () => {
     const r = await execSuiteCommandWatched('/nonexistent/merge-train-6482', [], { cwd: dir, env: process.env, progressPath: progressFile(), stallMs: 60_000 });
     expect(r.code).not.toBe(0);
