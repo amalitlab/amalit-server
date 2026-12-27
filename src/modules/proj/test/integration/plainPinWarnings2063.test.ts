@@ -14,6 +14,7 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import * as warnings from '../../../core/lib/includes/plainPinWarnings.js';
+import { remedyOf } from '../../../core/lib/nodeAdviceRemedy.js';
 let userId: string;
 let memoryId: string;
 const ctx = (id = userId): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
@@ -28,7 +29,7 @@ beforeEach(async () => {
 });
 it('warns for a readable plain revision with fixed text and no target details', async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Secret title', content: 'Secret text' } });
-  expect(await check('{{> target rev=1}}')).toEqual([{ code: 'include.pin.unkept', text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.' }]);
+  expect(await check('{{> target rev=1}}')).toEqual([{ code: 'include.pin.unkept', text: 'A pinned include revision carries no recorded approval or signature, so it may be automatically pruned, breaking the include. A pin on a signed or approved revision is not broken by pruning: once a newer revision carries the same text, signatures and approval, the include is served from it.', remedy: remedyOf('include.pin.unkept') }]);
 });
 it('omits warnings for missing or unreadable history uniformly', async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'target', name: 'Target', content: 'text' } });

@@ -32,7 +32,7 @@ export function isUserHolding(row: { class: string; userMemoryOfAgentId: string 
 /**
  * Is this principal the creator of this holding, acting as itself? The creator is the user the row names in `createdBy`; an
  * impersonated session, an App key (no user) and a run principal are never the creator by virtue of carrying its user id. The
- * MANAGE gate asks this: it refuses everybody else and then applies its own role rules to the creator. It says nothing about
+ * MANAGE gate no longer asks this alone: it asks {@link userHoldingCreatorMayManage}, which also asks that the row has no App. It says nothing about
  * where the creator may READ (that is {@link userHoldingCreatorMayRead}, which also asks the shape of the row).
  */
 export function isHoldingCreatorPrincipal(
@@ -56,6 +56,20 @@ export function userHoldingCreatorMayRead(
   // `appId` fails closed instead of reading as "no App".
   if (row.class !== 'knowledge' || row.appId !== null) return false;
   return isHoldingCreatorPrincipal(auth, row);
+}
+
+/**
+ * May this principal MANAGE a holding as its creator (hadron-internal#272)? The App dimension of the read (hadron-internal#141): a
+ * holding with an App is reached through its App (cor:acl:010:01), so its creator holds no management by virtue of having made it,
+ * whatever org role they also hold. The manage gate asks this and then applies its own role rules to the creator. The class is NOT
+ * asked here: the creator of a group-class holding with no App keeps the management they had (a separate question from the read,
+ * which has no creator arm for that class). `=== null`, so a row loaded without its `appId` fails closed.
+ */
+export function userHoldingCreatorMayManage(
+  auth: { userId?: string | null; impersonation?: unknown; clientId?: string | null },
+  row: { createdBy: string | null; appId: string | null },
+): boolean {
+  return row.appId === null && isHoldingCreatorPrincipal(auth, row);
 }
 
 /**

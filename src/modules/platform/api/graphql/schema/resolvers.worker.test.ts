@@ -264,18 +264,16 @@ describe('castWorker — confusable naming (#1677)', () => {
 
   it('serializes concurrent distinct spellings before checking and insertion', async () => {
     let release!: () => void;
-    let acquired!: () => void;
-    const held = new Promise<void>((resolve) => { acquired = resolve; });
+    let acquired!: (pid: number) => void;
+    const held = new Promise<number>((resolve) => { acquired = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const holder = db.$transaction(async (tx) => {
       const pid = await backendPid(tx);
-      holderPid = pid;
       await lockWorkerNames(tx, app.id);
-      acquired();
+      acquired(pid);
       await gate;
     }, { timeout: 20_000 });
-    await held;
+    const holderPid = await held;
     const results = Promise.allSettled([
       cast({ agentRef: roleAgent.id, name: 'Alice' }),
       cast({ agentRef: roleAgent.id, name: 'Ａlice' }),
@@ -1932,20 +1930,18 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid = 0;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         const pid = await backendPid(tx);
-        holderPid = pid;
         // NO KEY UPDATE: it conflicts with the bind's FOR UPDATE but NOT with the
         // KEY SHARE the session insert's foreign key takes, so only the bind's
         // own Worker lock can park it here.
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;
-        locked();
+        locked(pid);
         await gate;
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id);
       await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000); // the bind is parked on the Worker lock
       unblock();
@@ -1957,21 +1953,19 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid = 0;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         const pid = await backendPid(tx);
-        holderPid = pid;
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         // A concurrent bind's row, committed while ours waits.
         await tx.session.create({
           data: { id: generateId(), userId: contrib.id, appId: app.id, workerId: w.id, type: 'DEVELOPER', startedAt: new Date() },
         });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id).catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();
@@ -1983,20 +1977,18 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid = 0;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         const pid = await backendPid(tx);
-        holderPid = pid;
         // NO KEY UPDATE, so only the bind's own Worker lock parks it (see above).
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         // A release and a re-claim by another person, committed while the bind waits.
         await tx.worker.update({ where: { id: w.id }, data: { heldByUserId: appMember.id, heldAt: new Date() } });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id, true).catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();

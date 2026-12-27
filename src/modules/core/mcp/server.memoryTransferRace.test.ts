@@ -35,8 +35,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
       let pending: Promise<string> | undefined;
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+        const holderPid = await backendPid(tx);
         pending = server.callToolText(tool, args);
-        await waitForLockWaitersBlockedBy(db, await backendPid(tx));
+        await waitForLockWaitersBlockedBy(db, holderPid);
         await tx.memory.update({ where: { id: memory.id }, data: {
           ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
         } });
@@ -57,8 +58,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
       let pending: Promise<string> | undefined;
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+        const holderPid = await backendPid(tx);
         pending = server.callToolText(tool, args);
-        await waitForLockWaitersBlockedBy(db, await backendPid(tx));
+        await waitForLockWaitersBlockedBy(db, holderPid);
         await tx.memory.update({ where: { id: memory.id }, data: {
           ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
         } });
@@ -76,8 +78,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
     let pending: Promise<string> | undefined;
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+      const holderPid = await backendPid(tx);
       pending = server.callToolText('amalit_move_node', { urn, targetUrn: urn, renameToLeaf: true });
-      await waitForLockWaitersBlockedBy(db, await backendPid(tx));
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await tx.memory.update({ where: { id: memory.id }, data: {
         ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
       } });

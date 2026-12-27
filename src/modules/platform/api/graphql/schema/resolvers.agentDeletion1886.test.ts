@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { backendPid, waitForLockWaitersBlockedBy, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
+import { pausedWrite } from '../../../../../shared/test/pausedWrite.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -160,35 +161,8 @@ describe('#1886 Agent retirement dependencies', () => {
 
 /** Pause an actual mutation after its write, with the real transaction/locks still open. */
 function pauseWrite(model: 'agent' | 'appAgent' | 'agentImport' | 'app', operation: 'update' | 'create') {
-  let release!: () => void;
-  let signal!: () => void;
-  let pid: number | undefined;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const held = new Promise<void>(resolve => { signal = resolve; });
-  const wrapped = new Proxy(db, { get(target, property) {
-    if (property !== '$transaction') return Reflect.get(target, property);
-    return (callback: (tx: any) => Promise<unknown>, options: any) => target.$transaction(async tx => {
-      const proxied = new Proxy(tx, { get(t, p) {
-        if (p !== model) return Reflect.get(t, p);
-        const delegate = Reflect.get(t, p);
-        return new Proxy(delegate, { get(d, method) {
-          if (method !== operation) return Reflect.get(d, method);
-          return async (args: any) => {
-            const invoke = Reflect.get(d, method) as (args: unknown) => Promise<unknown>;
-            const result = await invoke.call(d, args);
-            pid = await backendPid(t as never);
-            signal();
-            await gate;
-            return result;
-          };
-        } });
-      } });
-      return callback(proxied);
-    }, options);
-  } });
-  /** The backend of the paused transaction: the holder a lock barrier waits behind (#8542). */
-  const holderPid = () => { if (pid === undefined) throw new Error('pauseWrite: nothing is paused yet'); return pid; };
-  return { ctx: { ...ctx(), db: wrapped }, held, release, holderPid };
+  const paused = pausedWrite(db, model, operation);
+  return { ctx: { ...ctx(), db: paused.db }, held: paused.held, release: paused.release, holderPid: paused.holderPid };
 }
 
 /** Capture errors immediately so a controlled competing refusal cannot be unhandled. */

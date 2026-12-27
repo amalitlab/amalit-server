@@ -22,6 +22,7 @@ import { LINK_CAP_MEMORY_SELECT, agentLinkTenant, cappedLinkLevel } from '../../
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../../core/lib/agentLinkMemoryLive.js';
 import { isGrantedAgentMemoryRole } from '../../../lib/appAgent.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../../../../core/lib/auth/appIdTenant.js';
@@ -76,7 +77,8 @@ export async function sharedChatKnowledgeMemoryIds(
       agentId, deletedAt: null,
       // A legacy user holding can be class='knowledge' with ownerUserId NULL.
       // userMemoryOfAgentId still makes it per-user, never shared-chat context.
-      memory: { class: 'knowledge', deletedAt: null, userMemoryOfAgentId: null },
+      // #8847: and not a memory of a soft-deleted organization (AGENT_LINK_MEMORY_LIVE).
+      memory: { AND: [AGENT_LINK_MEMORY_LIVE, { class: 'knowledge', userMemoryOfAgentId: null }] },
     },
     select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
   });

@@ -326,18 +326,17 @@ describe('races (acceptance 3): the write is judged on the committed rulebook an
   it('a write queued behind a rule change ALL->ADMIN is refused when the change commits', async () => {
     const r = await rule('policy', { writers: 'ALL' });
     await node('p1', { role: 'policy' });
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
-    let holderPid!: number;
     const ruleWrite = db.$transaction(async (tx) => {
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
-      holderPid = await backendPid(tx); held();
+      held(await backendPid(tx));
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = code(update(contrib, 'p1', { content: 'late' }));
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();

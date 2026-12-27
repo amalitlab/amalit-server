@@ -655,7 +655,10 @@ export const chatMutations = {
         const userHomeOrder = [{ createdAt: 'asc' as const }, { id: 'asc' as const }];
         const existing =
           await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: 'personal' }, select: { id: true }, orderBy: userHomeOrder }) ??
-          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: { not: 'private' } }, select: { id: true }, orderBy: userHomeOrder });
+          // hadron-internal#272: never a `knowledge` holding. Its creator reads it only when it has no App (hadron-internal#141,
+          // cor:cht:010:02), and this pick is made under an identified App (appId above), so a knowledge row here is one the creator cannot
+          // read: a start would write its chat into a memory its caller is then refused. With no other row the start provisions the home below.
+          await ctx.db.memory.findFirst({ where: { ...userHomeWhere, class: { notIn: ['private', 'knowledge'] } }, select: { id: true }, orderBy: userHomeOrder });
         if (existing) {
           targetMemoryId = existing.id;
         } else {

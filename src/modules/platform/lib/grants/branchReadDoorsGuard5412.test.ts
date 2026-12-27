@@ -25,7 +25,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from './actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../test/grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
@@ -140,7 +140,7 @@ const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: s
   'src/modules/core/mcp/urnResolution.ts': { calls: { mcpBranchPrefixesFor: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: the MCP twin of resolvers.nodeRefAccess.ts (a branch grant containing a moved-node claimant counts as read for the ambiguity refusal). Admits no node and returns no row' },
   'src/modules/core/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, reachDetail: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map (#6153 S5: moved down from platform/mcp/branchRead.ts; the detail asked through the register)' },
   // #7499 PR 2: the four read tools moved, unchanged, from src/composition/mcp/server.ts to core; the calls split, same total.
-  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address), amalit_get_nodes, amalit_list_nodes' },
+  'src/modules/core/mcp/nodeReadTools.ts': { calls: { mcpNodeBranchScopes: 2, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: amalit_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read; #7034: a moved node inside the branch is served by its old address, its candidates judged in `movedNodeCandidate`, which the whole-read path shares), amalit_get_nodes, amalit_list_nodes' },
   'src/modules/core/mcp/nodeFindTools.ts': { calls: { mcpNodeBranchScopes: 1 }, because: 'ADMITTED: amalit_find_nodes' },
   'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };

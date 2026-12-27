@@ -28,7 +28,8 @@ it('cleanDb waits for an in-flight repository-scoped node delete instead of dead
     await gate;
     return tx.node.deleteMany({ where: { memoryId: graph.id, ownerRepo: 'test/repo', nodeType: { not: 'compiled-boot-prompt' } } });
   }, { timeout: 15_000 });
-  const writerPid = await ready;
+  // A `backendPid` or lock that throws ends the writer before `held`: surface that error instead of waiting for a signal that never comes (#8823).
+  const writerPid = await Promise.race([ready, writer.then(() => { throw new Error('the writer ended before it held its lock'); })]);
   const cleaning = cleanDb(db);
   // Wake the writer once the cleaner is demonstrably blocked behind it, or, for
   // a cleaner that waits without taking a lock, after a short beat.

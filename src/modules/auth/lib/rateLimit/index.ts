@@ -153,8 +153,15 @@ export const PII_ACCESS_APPENDS_PER_WINDOW = 600;
 export const PII_ACCESS_APPEND_WINDOW_SECONDS = 60;
 export const PII_ACCESS_APPEND_DAY_CLASS = 'PII_ACCESS_APPEND_DAY' as const;
 export const PII_ACCESS_APPENDS_PER_DAY = 20_000;
+/**
+ * #8912: the bounded graph route (`GET /core/v1/graph/memories/:memoryId`), 60 a minute per caller (the principal, or the
+ * client address before authentication), in the same constant-window buckets (no policy row, for the same reason).
+ */
+export const GRAPH_VIEW_CLASS = 'GRAPH_VIEW' as const;
+export const GRAPH_VIEW_PER_WINDOW = 60;
+export const GRAPH_VIEW_WINDOW_SECONDS = 60;
 type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS
-  | typeof PII_ACCESS_APPEND_DAY_CLASS;
+  | typeof PII_ACCESS_APPEND_DAY_CLASS | typeof GRAPH_VIEW_CLASS;
 export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
@@ -320,6 +327,11 @@ export async function admitChatTurnRate(
 ): Promise<void> {
   const identity: RateIdentity = { principal: `USER:${who.userId}|APP:${who.appId ?? '-'}`, internal: false };
   await admitConstantWindow(db, kind, CHAT_TURN_PER_WINDOW, CHAT_TURN_WINDOW_SECONDS, identity);
+}
+
+/** #8912: admit one read of the bounded graph route for the caller; refused with `RATE_LIMITED` and `retryAfterSeconds`. */
+export async function admitGraphViewRate(db: PrismaClient, identity: RateIdentity): Promise<void> {
+  await admitConstantWindow(db, GRAPH_VIEW_CLASS, GRAPH_VIEW_PER_WINDOW, GRAPH_VIEW_WINDOW_SECONDS, identity);
 }
 
 /**

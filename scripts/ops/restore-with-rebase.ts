@@ -272,10 +272,10 @@ async function terminateBackend(adminUrl: string, pid: number): Promise<void> {
  * answer lower and could turn this run's own CREATE into `mine = false` (`uncertain`, never dropped).
  *
  * A competing creator that took the name first makes this run's CREATE fail with an ERROR reply, which S1 treats as
- * definitive and never reconciles (blind P1 on 338deec1). Named residual: the reply to that refusal is ALSO lost, and the competitor got exactly the random oid
- * this run chose: by the server's own oid counter (accident), or on purpose by a CREATEDB role that read the chosen oid
- * from this run's live S1 `creating` log line before the CREATE and raced it with `OID = n` (that log is the
- * operator's, so keep it where only operators read it).
+ * definitive and never reconciles (blind P1 on 338deec1). Named residual: the reply to that refusal is ALSO lost, and the
+ * competitor got exactly the random oid this run chose: by the server's own oid counter (accident), or on purpose by a
+ * CREATEDB role that read the chosen oid from this run's live S1 `creating` log line before the CREATE and raced it with
+ * `OID = n` (that log is the operator's, so keep it where only operators read it).
  *
  * `OID = n` on CREATE DATABASE is documented from PostgreSQL 15 (the pipeline requires 16+); any role allowed to
  * CREATE DATABASE may name an oid at or above 16384 (FirstNormalObjectId), lower ones being pg_upgrade's.

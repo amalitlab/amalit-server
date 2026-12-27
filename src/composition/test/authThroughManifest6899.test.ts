@@ -120,6 +120,7 @@ POST /signing/:id/proof x4
 POST /signing/:id/challenge x3
 POST /signing/:id/complete x4
 POST /signing/:id/decline x4
+_ALL /core/v1/graph/memories/:memoryId x1
 GET /grant-signing/ceremony.js x2
 GET /grant-signing/:id x2
 POST /grant-signing/:id/proof/challenge x3
@@ -163,10 +164,10 @@ GET /auth/me x2
 `.trim().split('\n');
 
 /**
- * The ceremony pages of `core` (`/signing`) and `platform` (`/grant-signing`, `/grant-selection-signing`, `/secret-changes`,
+ * The ceremony pages of `core` (`/signing`), its graph route (`/core/…`, #8912) and `platform` (`/grant-signing`, `/grant-selection-signing`, `/secret-changes`,
  * `/secret-reveal`) stand between `auth`'s mounts in the list below; they are not `auth`'s routes (#7697).
  */
-const OTHER_MODULES_ROUTE = /^(GET|POST) \/(signing|grant-signing|grant-selection-signing|secret-changes|secret-reveal)\//;
+const OTHER_MODULES_ROUTE = /^(GET|POST) \/(signing|grant-signing|grant-selection-signing|secret-changes|secret-reveal|core)\//;
 
 afterEach(() => { vi.unstubAllEnvs(); });
 

@@ -3,6 +3,7 @@
  * A caller who holds memory.create passes, and any other error (a database fault) is thrown as it came. No database: the
  * caller's `db` answers the two reads the gate makes.
  */
+import { GraphQLError } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import type { OrgActionCaller } from '../../auth/lib/auth/orgAction.js';
 import { MEMORY_NAME_UNAVAILABLE, requireMemoryAddressReclaim } from './memoryNameUnavailable.js';
@@ -28,5 +29,12 @@ describe('hadron-internal#254 requireMemoryAddressReclaim', () => {
   it('a database fault is thrown as it came, not turned into the refusal', async () => {
     const fault = new Error('connection lost');
     await expect(requireMemoryAddressReclaim(caller('CONTRIBUTOR', fault), 'org254')).rejects.toBe(fault);
+  });
+
+  // #8872: only the gate's own typed denial is turned into the refusal. A GraphQLError with another code is not "a GraphQLError":
+  // a check loosened to `instanceof GraphQLError` alone would turn these into MEMORY_NAME_UNAVAILABLE.
+  it.each(['UNAUTHENTICATED', 'INTERNAL_SERVER_ERROR'])('a GraphQLError with code %s from the gate is thrown unchanged, not turned into the refusal', async (code) => {
+    const other = new GraphQLError('not the denial', { extensions: { code } });
+    await expect(requireMemoryAddressReclaim(caller('CONTRIBUTOR', other), 'org254')).rejects.toBe(other);
   });
 });

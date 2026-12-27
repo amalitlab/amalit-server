@@ -700,7 +700,7 @@ describe('#1540 — a mark-read through a live session keeps it live', () => {
       .resolves.toMatchObject({ lastSeenSeq: 1 });
     // #8740: the touch writes the DATABASE clock (only the app clock is faked here): measure it on the database's own clock.
     const [{ d }] = await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) * 1000 AS d FROM sessions WHERE id = ${sessionId}`;
-    expect(Number(d)).toBeLessThan(2000);
+    expect(Math.abs(Number(d))).toBeLessThan(2000); // absolute: a stamp from the faked app clock reads as a large negative age
   });
 
   it('control: a session nobody drove for a whole window still cannot mark read', async () => {

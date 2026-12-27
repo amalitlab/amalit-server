@@ -12,7 +12,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../test/grantFixtures3668.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../../lib/grants/live.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
@@ -326,14 +326,13 @@ describe('expiry while the door waits on the grant row', () => {
   it('a grant expiring while the uninstall waits on its row is not stamped', async () => {
     await install(w.appId, w.agentId);
     const id = await held(w.agentId, w.appId, { activated_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const blocker = db.$transaction(async (tx) => {
-      holderPid = await backendPid(tx);
-      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(); await releaseP;
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(pid); await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const p = uninstall(w.appId, w.agentId);
     try { await waitForLockWaitersBlockedBy(db as any, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await blocker; await p;
@@ -347,14 +346,13 @@ describe('expiry while the door waits on the grant row', () => {
 describe('#4210 interleaves: a move racing an uninstall that is in flight', () => {
   /** Start the uninstall and hold it at its grant lock phase. Returns the door's promise and the release. */
   async function uninstallHeldAtGrantLocks(blockerGrantId: string) {
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const blocker = db.$transaction(async (tx) => {
-      holderPid = await backendPid(tx);
-      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerGrantId} FOR UPDATE`; locked(); await releaseP;
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerGrantId} FOR UPDATE`; locked(pid); await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = uninstall(w.appId, w.agentId);
     const done = async () => { release(); await blocker; return door; };
     // A barrier that fails (a timeout, a database fault) must not leave the blocker holding its row: the afterEach hook would then time out.
@@ -380,15 +378,14 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
   it('USE: a use that holds the grant row first counts, and the uninstall then ends the grant (no lost use, no live grant)', async () => {
     await install(w.appId, w.agentId);
     const g = await held(w.agentId, w.appId, { max_uses: 3 });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const use = db.$transaction(async (tx) => {
-      holderPid = await backendPid(tx);
-      const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
+      const pid = await backendPid(tx);
+      const live = await readGrantForUpdate(tx, g); locked(pid); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = uninstall(w.appId, w.agentId);
     try { await waitForLockWaitersBlockedBy(db as any, holderPid); } finally { release(); }
     expect(await use).toBe(true);

@@ -206,6 +206,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.passkeyCeremony(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
   moduleManifests.core.routes.signingCeremony(app);
+  // amalit-server#8912: the bounded graph route (off by default, GRAPH_VIEW_ROUTE_ENABLED).
+  moduleManifests.core.routes.graphView(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);

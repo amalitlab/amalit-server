@@ -12,7 +12,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { dropTestActions } from './grantFixtures3668.js';
+import { dropTestActions } from '../../test/grantFixtures3668.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
 
 const act = (name: string, over: Partial<ActionDefinition> = {}): ActionDefinition => ({
@@ -127,7 +127,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
     expect(found.sort()).toEqual(BASELINE);
   });
 
-  // A LIMITED regression check (it recognises a few client names and SQL spellings, under src only, and skips src/lib/grants):
+  // A LIMITED regression check (it recognises a few client names and SQL spellings, under src only, and skips src/lib/grants and the grant fixtures in platform/test):
   // the real guarantees are the database permission pins (verify-runtime-role.test.ts, revoke-runtime-migrations.test.ts) and the
   // GraphQL surface pins above.
   it('limited scan: no non-test source outside src/lib/grants names the actions table in a write', () => {
@@ -136,7 +136,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) { if (name !== 'generated' && name !== 'node_modules') walk(p); continue; }
-        if (!/\.(ts|mjs|js)$/.test(name) || /\.test\.ts$/.test(name) || p.includes(join('src', 'modules', 'platform', 'lib', 'grants') + '/')) continue;
+        if (!/\.(ts|mjs|js)$/.test(name) || /\.test\.ts$/.test(name) || p.includes(join('src', 'modules', 'platform', 'lib', 'grants') + '/') || p.endsWith(join('src', 'modules', 'platform', 'test', 'grantFixtures3668.ts'))) continue;
         if (/\b(?:db|tx|prisma|client)\.action\.|\b(?:FROM|INTO|UPDATE|JOIN)\s+"?actions\b/i.test(readFileSync(p, 'utf8'))) offenders.push(p);
       }
     };

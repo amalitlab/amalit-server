@@ -16,7 +16,7 @@ import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { APP_KEY_SCOPES } from '../../../lib/appKeyScopes/scopes.js';
 
 const M = resolvers.Mutation as any;

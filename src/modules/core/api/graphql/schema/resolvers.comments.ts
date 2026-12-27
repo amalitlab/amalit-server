@@ -240,7 +240,7 @@ async function mayComment(ctx: ContextBase, memoryId: string): Promise<void> {
 async function mayModerate(ctx: ContextBase, memoryId: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
-    select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true },
+    select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true },
   });
   try {
     await requireMemoryManageAccess(ctx, memory, 'ADMIN');

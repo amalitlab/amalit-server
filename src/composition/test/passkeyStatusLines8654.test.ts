@@ -147,5 +147,34 @@ describe('#8654 N2 (BLIND P3 a, P3 b): focus stays on the message; the later-pas
     expect(status.textContent).toMatch(/couldn't confirm your passkey was saved/i);
     expect(status.querySelector('button')!.textContent).toBe('Open my passkey list');
     expect(calls.map((c) => c.path)).toEqual(['/passkeys/register/challenge', '/passkeys/register/start', '/passkeys/register/finish']);
+    // A vouched page never had sign-in choices to bring back: showConfirmAgain is for the non-vouched path only (#8831 item 1).
+    expect(document.getElementById('confirm-choices')!.hasAttribute('hidden')).toBe(true);
+  });
+
+  // #8831 item 2: after a finish whose reply was lost, the ceremony is spent (`open = null`): the next opener click starts a
+  // NEW ceremony and finishes it with its own id; nothing from the spent one is reused. Nothing reads `open` between the two
+  // today, so this pins the intent rather than a difference a mutant can show.
+  it('a second click after a lost finish starts a new ceremony and finishes it with its own id', async () => {
+    const fresh = { ok: true };
+    const { document, ev, calls } = await load([
+      { body: { ceremonyId: 'c1', challenge: 'AA' } }, { body: options }, { network: true },
+      { body: { ceremonyId: 'c2', challenge: 'AA' } }, { body: options }, { body: { kind: 'later', fresh } },
+    ]);
+    document.getElementById('add-later')!.dispatchEvent(ev());
+    await flush();
+    document.getElementById('confirm-account')!.dispatchEvent(ev());
+    await flush();
+    expect(document.getElementById('status-later')!.textContent).toMatch(/couldn't confirm your passkey was saved/i);
+    document.getElementById('add-later')!.dispatchEvent(ev());
+    await flush();
+    document.getElementById('confirm-account')!.dispatchEvent(ev());
+    await flush();
+    expect(calls.map((c) => c.path)).toEqual([
+      '/passkeys/register/challenge', '/passkeys/register/start', '/passkeys/register/finish',
+      '/passkeys/register/challenge', '/passkeys/register/start', '/passkeys/register/finish',
+    ]);
+    expect((calls[2].body as { ceremonyId: string }).ceremonyId).toBe('c1');
+    expect((calls[5].body as { ceremonyId: string }).ceremonyId).toBe('c2');
+    expect(document.getElementById('status-later')!.textContent).toMatch(/Passkey added/);
   });
 });

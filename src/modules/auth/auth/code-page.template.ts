@@ -4,7 +4,7 @@
  * request asked for it. Same card and header as the consent page. The one script shows the copy button and
  * copies the field; without it there is no button and the code stays selectable by hand.
  */
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER_STYLE } from './hadron-header.template.js';
 
 /**
  * #8250 — the fixed words around the shown value. The page after "I'm on another computer" shows the whole callback
@@ -84,14 +84,14 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>{{heading}}</h1>
     <p>{{lead}} <strong>{{clientName}}</strong> {{leadEnd}} It works once and expires in 10 minutes.</p>
     <label for="code">{{label}}</label>
     <textarea id="code" rows="{{rows}}" readonly autocomplete="off" spellcheck="false">{{code}}</textarea>
     <button id="copy" type="button" hidden>{{button}}</button>
     <p id="status" role="status" aria-live="polite"></p>
-    <p class="warn"><strong>{{warning}}</strong> Use it only if you started this sign-in yourself. No one from Amalit will ask you for it.</p>
+    <p class="warn"><strong>{{warning}}</strong> Use it only if you started this sign-in yourself. No one from {{brandName}} will ask you for it.</p>
   </main>
   <script nonce="{{nonce}}">
     (function () {

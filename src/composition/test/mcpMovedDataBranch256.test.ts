@@ -9,12 +9,12 @@
  *   - `amalit_get_nodes`, the batch's moved-node fallback (#257): the `#data` note is kept when the PARENT answers, and a
  *     moved node whose current memory the key reads only by its `branch` grant is returned.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../modules/platform/test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 180_000 });
 
@@ -29,6 +29,8 @@ const norm = (text: string, ...refs: string[]) => refs.reduce((t, r) => t.replac
 /** Memory `y`, read by the App key only through a `branch` grant on `docs`, and a memory `hidden` it does not read at all. */
 let y: { id: string; urn: string };
 let hidden: { id: string; urn: string };
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 beforeEach(async () => {
   await seedBranchRig('md256');
@@ -118,7 +120,7 @@ describe('amalit_get_node, an old #data address through a memory read only by a 
 });
 
 describe('amalit_get_nodes, the moved-node fallback (#257)', () => {
-  it('the #data note is kept when the parent answers a #data address whose literal alias it may not read, the #data note is kept', async () => {
+  it('a parent that answers a #data address whose literal alias the caller may not read keeps the #data note', async () => {
     const r = await alicesMemory();
     await activeGrant({ memory: r.id });
     const parent = await mk(r.id, 'now', 'PARENT257');
@@ -142,5 +144,31 @@ describe('amalit_get_nodes, the moved-node fallback (#257)', () => {
     expect(answer).toContain('INSIDE257');
     expect(answer).not.toContain('OUTSIDE257');
     expect(answer).toContain('1 unavailable');
+  });
+});
+
+describe('amalit_get_node, a failure of the moved-node resolver (the helper both read paths share)', () => {
+  /** A memory the key reads only by its branch grant, and one it reads whole: a missing node in each reaches the helper. */
+  const paths = [
+    ['a memory read only by a branch grant', async () => `${emitNodeUrnV2(y.urn, 'docs:gone')}`],
+    ['a memory read whole', async () => { const r = await alicesMemory(); await activeGrant({ memory: r.id }); return `${emitNodeUrnV2(r.urn, 'gone')}`; }],
+  ] as const;
+
+  it.each(paths)('%s: a node nobody has is a miss, answered "Node not found."', async (_name, ref) => {
+    expect(await call('amalit_get_node', { urn: await ref() })).toContain('Node not found.');
+  });
+
+  it.each(paths)('%s: any other failure of the lookup propagates, and is never answered as not found', async (_name, ref) => {
+    const urn = await ref();
+    // The alias lookup of a node address fails; every other alias lookup (memories) is the real one.
+    const real = db.urnAlias.findMany.bind(db.urnAlias) as (args?: { where?: { entityType?: string } }) => Promise<unknown>;
+    const failing = vi.spyOn(db.urnAlias, 'findMany').mockImplementation(((args?: { where?: { entityType?: string } }) =>
+      args?.where?.entityType === 'NODE' ? Promise.reject(new Error('alias lookup down 8812')) : real(args)) as never);
+    const outcome = await call('amalit_get_node', { urn }).then((text) => ({ text }), (error: unknown) => ({ error }));
+    const shown = 'error' in outcome ? String((outcome.error as Error)?.message ?? outcome.error) : outcome.text;
+    expect(failing).toHaveBeenCalled();
+    // The tool boundary hides the failure's text and answers it as an internal error (the cause is logged), never as a miss.
+    expect(shown).toContain('INTERNAL_SERVER_ERROR');
+    expect(shown).not.toContain('Node not found.');
   });
 });
