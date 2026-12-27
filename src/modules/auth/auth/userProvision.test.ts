@@ -123,6 +123,25 @@ describe('provisionEmailUser', () => {
 });
 
 describe('resolveGithubUser', () => {
+  it('#9058: concurrent claims of one no-id row by different ids: the row takes one id, and nobody signs in to a row holding another id', async () => {
+    for (let round = 0; round < 5; round++) {
+      await cleanDb(db);
+      const seeded = await db.user.create({ data: { handle: `seed9058-${round}`, githubUsername: 'seed9058', roles: ['READER'] } });
+      const ids = [905_901 + round * 10, 905_902 + round * 10, 905_903 + round * 10];
+      const settled = await Promise.allSettled(ids.map((id) => resolveGithubUser(db, gh({ id, login: 'seed9058' }))));
+      const claimedBy: number[] = [];
+      for (const [i, r] of settled.entries()) {
+        if (r.status !== 'fulfilled') continue; // a lost githubUsername race between two creates is a 500, never a crossed account
+        const row = await db.user.findUniqueOrThrow({ where: { id: r.value.id } });
+        expect(row.githubId).toBe(ids[i]);
+        if (r.value.id === seeded.id) claimedBy.push(ids[i]);
+      }
+      expect(claimedBy.length).toBeLessThanOrEqual(1);
+      const after = await db.user.findUniqueOrThrow({ where: { id: seeded.id } });
+      expect(after.githubId === null || ids.includes(after.githubId)).toBe(true);
+    }
+  });
+
   it('creates one user and one principal on first contact', async () => {
     const u = await resolveGithubUser(db, gh());
     const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
