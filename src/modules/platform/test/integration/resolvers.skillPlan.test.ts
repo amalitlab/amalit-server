@@ -325,8 +325,8 @@ describe('a run-written body is exported as written (#8314)', () => {
 });
 
 // #9016 item 5: `tsc` was the only guard that `data` stays out of the export's metadata selects (they are bounded, and a metadata
-// select still transfers the whole JSON value). Every node read of an EXPORT plan is seen here: a select without `content` is a
-// metadata pass and must not name `data`; the body read names both (the stamp is judged on it, #8314).
+// select still transfers the whole JSON value). Every node read of an EXPORT plan (both branches: discovery, and selected files) is
+// seen here: a select without `content` is a metadata pass and must not name `data`; the body read names both (#8314).
 describe('the export keeps `data` out of its metadata selects (#8314, #9016)', () => {
   type Sel = Record<string, unknown> | undefined;
   function spied(): { ctx: Ctx; selects: Sel[] } {
@@ -334,7 +334,7 @@ describe('the export keeps `data` out of its metadata selects (#8314, #9016)', (
     const wrapNode = (node: typeof db.node) => new Proxy(node, {
       get(t, prop, r) {
         const v = Reflect.get(t, prop, r);
-        if ((prop === 'findMany' || prop === 'findFirst' || prop === 'findUnique') && typeof v === 'function') {
+        if (['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow'].includes(String(prop)) && typeof v === 'function') {
           return (args?: { select?: Sel }) => { selects.push(args?.select); return (v as (a: unknown) => unknown).call(t, args); };
         }
         return typeof v === 'function' ? v.bind(t) : v;
@@ -356,19 +356,38 @@ describe('the export keeps `data` out of its metadata selects (#8314, #9016)', (
     return { ctx: { db: proxy, roles: ['ADMIN'], userId: admin.id } as Ctx, selects };
   }
 
-  it('no select that leaves `content` out names `data`; the body read names both', async () => {
+  // Every `node` read through the client of the plan (the transactions' too) is in `selects`, a read with no select as `undefined`:
+  // a whole-row read would carry `data` and `content` and is not allowed here. `$queryRaw` reads are not seen.
+  function expectDataOnlyWithContent(selects: Sel[]) {
+    expect(selects.length, 'node reads were seen').toBeGreaterThan(0);
+    for (const s of selects) expect(s, 'every node read names its select').toBeDefined();
+    const named = selects as Record<string, unknown>[];
+    const withoutContent = named.filter((s) => !('content' in s));
+    const withContent = named.filter((s) => 'content' in s);
+    expect(withoutContent.length, 'a metadata pass ran and was seen').toBeGreaterThan(0);
+    for (const s of withoutContent) expect(Object.keys(s)).not.toContain('data');
+    expect(withContent.length, 'the body read ran and was seen').toBeGreaterThan(0);
+    for (const s of withContent) expect(s).toMatchObject({ content: true, data: true });
+  }
+
+  async function seed() {
     await mkNode('policies:conduct', { content: 'Be kind.', isRunnable: false });
-    await mkNode('tasks:stamped', { properties: declaration({ name: 'skill-stamped' }), content: '# Body\n\n{{> policies:conduct}}', data: { appRunId: 'run-1' } });
+    return mkNode('tasks:stamped', { properties: declaration({ name: 'skill-stamped' }), content: '# Body\n\n{{> policies:conduct}}', data: { appRunId: 'run-1' } });
+  }
+
+  it('the discovery export (no files named): no select without `content` names `data`; the body read names both', async () => {
+    await seed();
     const { ctx: spy, selects } = spied();
-    const entries = (await plan({ intent: 'EXPORT', files: [] }, spy)).entries as unknown[];
-    expect(entries).toHaveLength(1);
-    const withProps = selects.filter((s): s is Record<string, unknown> => !!s && 'properties' in s);
-    const metadata = withProps.filter((s) => !('content' in s));
-    const body = withProps.filter((s) => 'content' in s);
-    expect(metadata.length, 'the metadata pass ran and was seen').toBeGreaterThan(0);
-    for (const s of metadata) expect(Object.keys(s)).not.toContain('data');
-    expect(body.length, 'the body read ran and was seen').toBeGreaterThan(0);
-    for (const s of body) expect(s).toMatchObject({ content: true, data: true });
+    expect((await plan({ intent: 'EXPORT', files: [] }, spy)).entries).toHaveLength(1);
+    expectDataOnlyWithContent(selects);
+  });
+
+  it('the selected-files export (nodes named): the same, through the id-only discovery and authorization reads', async () => {
+    const node = await seed();
+    const { ctx: spy, selects } = spied();
+    const got = await selectedPlan({ nodes: [node.id], host: 'claudeSkill' }, spy);
+    expect(got.entries).toHaveLength(1);
+    expectDataOnlyWithContent(selects);
   });
 });
 
