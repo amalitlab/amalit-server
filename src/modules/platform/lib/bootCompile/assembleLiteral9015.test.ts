@@ -6,6 +6,7 @@
  * selected text holds `{{`, with BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE at the includer's tag. Literal is decided by the
  * live node, also for a `rev=N` pin. A literal node with no template syntax is placed as stored.
  */
+import Mustache from 'mustache';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -131,10 +132,30 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     expect(await at('{{> parts:plain}} {{#worker.name}}x{{/ {{> parts:word}} }}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:40');
     // Text that does not parse, beside a literal include, is refused rather than guessed at.
     expect(await at('{{#worker.name}} {{> parts:plain}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:18');
+    // Inside a section the walk goes on: a nested switch, a nested tag over a body (Ruth P3-1, Anita F2 at 5f6e8cae).
+    expect(await at('{{#x}}{{=[[ ]]=}}[[/x]] {{> parts:plain}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:25');
+    expect(await at('{{#x}}{{ {{> parts:word}} }}{{/x}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:10');
+    // A tag that takes a single character of a body's edge (Ruth P3-1).
+    await put('parts:brace', '} tail', { nodeType: 'record' });
+    expect(await at('A {{{worker.name}}{{> parts:brace}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:19');
+    // Control: a body right after a tag and right before one does not overlap it (Anita F3).
+    expect((await assembleBootPrompt(db, await input('{{worker.name}}{{> parts:plain}}{{worker.name}}'))).text).toBe(
+      '{{worker.name}}plain{{worker.name}}',
+    );
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
     // Control: a literal include between tags and inside a section stays text, and compiles.
     expect((await assembleBootPrompt(db, await input('{{worker.name}} {{#x}}{{> parts:word}}{{/x}}'))).text).toBe(
       '{{worker.name}} {{#x}}worker.name{{/x}}',
     );
+  });
+
+  it('the parse keeps nothing: the shared Mustache template cache does not grow (#40; Ruth P2-2, Anita F1 at 5f6e8cae)', async () => {
+    const cache = (Mustache as unknown as { templateCache?: { _cache?: Record<string, unknown> } }).templateCache;
+    cache?._cache && Object.keys(cache._cache).forEach((k) => delete cache._cache![k]);
+    const marker = `marker-${Date.now()}`;
+    await put('parts:plain', 'plain', { nodeType: 'record' });
+    expect((await assembleBootPrompt(db, await input(`${marker} {{worker.name}} {{> parts:plain}}`))).text).toBe(`${marker} {{worker.name}} plain`);
+    expect(Object.keys(cache?._cache ?? {}).filter((k) => k.includes(marker))).toEqual([]);
   });
 
   it('control: a literal node with no template syntax is placed as stored, and an info part still expands', async () => {
