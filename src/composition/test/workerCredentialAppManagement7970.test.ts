@@ -614,9 +614,21 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     callLiterals(text)
       .filter(({ literal, above }) => /\bworkerCredential:\s*null\b/.test(literal) && !/\/\/|\/\*/.test(literal) && above === '')
       .map((c) => c.literal);
-  /** The `judgesAnother` entries whose file no longer has an unexplained null: an allowance nothing needs (it would excuse a new one unseen). */
+  /**
+   * The `judgesAnother` entries whose file no longer has an unexplained null: an allowance nothing needs (it would excuse a new one
+   * unseen). A file that was deleted or renamed (ENOENT) has none, so it is listed too (#8811); any other read fault is rethrown.
+   */
   const staleAllowances = (judgesAnother: Record<string, string>, read: (file: string) => string) =>
-    Object.keys(judgesAnother).filter((file) => unexplainedNull(read(file)).length === 0);
+    Object.keys(judgesAnother).filter((file) => {
+      let text: string;
+      try {
+        text = read(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+        throw error;
+      }
+      return unexplainedNull(text).length === 0;
+    });
 
   it('the scan\'s own rules: a null with no reason is refused, a stated reason or a spread is accepted, a dropped field is found', () => {
     const bare = 'await managesApp({ workerCredential: null, db, userId, roles }, app);';
@@ -633,6 +645,14 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     // An allowance for a file that no longer has an unexplained null is found; one that still needs it is not.
     const files: Record<string, string> = { 'a.ts': 'await managesApp({ workerCredential: ctx.workerCredential, db }, app);', 'b.ts': bare };
     expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'b.ts': 'the issuer is judged here' }, (f) => files[f])).toEqual(['a.ts']);
+    // #8811: a file deleted or renamed (ENOENT) is listed as stale, not thrown on; any other read fault is not swallowed.
+    const read = (f: string): string => {
+      if (f === 'gone.ts') throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      if (f === 'denied.ts') throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return files[f];
+    };
+    expect(staleAllowances({ 'a.ts': 'the caller is not judged here', 'gone.ts': 'the file was deleted', 'b.ts': 'the issuer is judged here' }, read)).toEqual(['a.ts', 'gone.ts']);
+    expect(() => staleAllowances({ 'denied.ts': 'unreadable' }, read)).toThrow(/EACCES/);
   });
 
   it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person and says so', () => {

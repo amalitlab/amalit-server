@@ -13,25 +13,26 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 export { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
-import { appManageSourcesBatch, managesAppBatch, type AppManageSource } from '../../../lib/auth/appManagement.js';
+import { appManageFactsBatch, managesAppBatch, type AppManageSource } from '../../../lib/auth/appManagement.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 const APP_CHUNK = 500;
 
-type Batch = { ids: Set<string>; done: Promise<Map<string, boolean>> };
+/** One same-tick batch: the Apps asked for `viewerManages`, and those asked for `viewerManageSources`. */
+type Batch = { ids: Set<string>; sourceIds: Set<string>; done: Promise<Facts> };
+type Facts = { manages: Map<string, boolean>; grants: Map<string, AppManageGrant[]> };
 
 /** Per request and per caller (the Context is built per request): never module- or user-global. */
 export interface ViewerManagesCache {
   facts: Map<string, Promise<boolean>>;
   batch: Batch | null;
   actor: Promise<{ roles: string[] } | null> | null;
-  /** #8697: `App.viewerManageSources`, same lifetime and the same-tick batch. */
-  sources?: { facts: Map<string, Promise<AppManageGrant[]>>; batch: SourceBatch | null };
+  /** #8697: `App.viewerManageSources`, same lifetime and the same batch as `viewerManages`. */
+  sources?: Map<string, Promise<AppManageGrant[]>>;
 }
 
 /** One `AccessGrant` of `App.viewerManageSources`: the closed `AccessSource` set `Memory.effectiveAccess.grants` uses. */
 export type AppManageGrant = { source: 'PRINCIPAL_GRANT' | 'PLATFORM_ROLE' | 'ORG_ROLE' | 'APP_MEMBER'; role: string; via: string | null };
-type SourceBatch = { ids: Set<string>; done: Promise<Map<string, AppManageGrant[]>> };
 
 /** The request context with the `App.viewerManages` cache (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
 export interface ViewerManagesContext extends Context {
@@ -66,16 +67,6 @@ async function liveApps(ctx: Context, ids: string[], each: (apps: Array<{ id: st
   }
 }
 
-async function evaluate(ctx: Context, cache: ViewerManagesCache, ids: string[]): Promise<Map<string, boolean>> {
-  const result = new Map<string, boolean>(ids.map((id) => [id, false]));
-  const caller = await managerCaller(ctx, cache);
-  if (!caller) return result;
-  await liveApps(ctx, ids, async (apps) => {
-    for (const [id, manages] of await managesAppBatch(caller, apps, 'manage')) result.set(id, manages);
-  });
-  return result;
-}
-
 const GRANT_OF: Record<AppManageSource['kind'], AppManageGrant['source']> = {
   owner: 'PRINCIPAL_GRANT', // as `effectiveAccess` names an App's owner (appGrants)
   'platform-role': 'PLATFORM_ROLE',
@@ -83,41 +74,65 @@ const GRANT_OF: Record<AppManageSource['kind'], AppManageGrant['source']> = {
   'app-member': 'APP_MEMBER',
 };
 
-async function evaluateSources(ctx: Context, cache: ViewerManagesCache, ids: string[]): Promise<Map<string, AppManageGrant[]>> {
-  const result = new Map<string, AppManageGrant[]>(ids.map((id) => [id, []]));
+/**
+ * Both facts for one batch. With no App asked for its sources this is `viewerManages`' own read; otherwise ONE read of the
+ * memberships answers both fields (#8772).
+ */
+async function evaluate(ctx: Context, cache: ViewerManagesCache, ids: string[], sourceIds: ReadonlySet<string>): Promise<Facts> {
+  const facts: Facts = { manages: new Map(), grants: new Map() };
   const caller = await managerCaller(ctx, cache);
-  if (!caller) return result;
+  if (!caller) return facts;
   await liveApps(ctx, ids, async (apps) => {
-    const found = await appManageSourcesBatch(caller, apps);
-    const orgIds = [...new Set([...found.values()].flatMap((list) => list.flatMap((x) => (x.kind === 'org-role' ? [x.organizationId] : []))))];
+    if (sourceIds.size === 0) {
+      for (const [id, manages] of await managesAppBatch(caller, apps, 'manage')) facts.manages.set(id, manages);
+      return;
+    }
+    const { verdict, sources } = await appManageFactsBatch(caller, apps);
+    for (const [id, manages] of verdict) facts.manages.set(id, manages);
+    const wanted = [...sources].filter(([id]) => sourceIds.has(id));
+    const orgIds = [...new Set(wanted.flatMap(([, list]) => list.flatMap((x) => (x.kind === 'org-role' ? [x.organizationId] : []))))];
     const urns = new Map((orgIds.length === 0 ? [] : await ctx.db.organization.findMany({ where: { id: { in: orgIds } }, select: { id: true, urn: true } })).map((o) => [o.id, o.urn]));
-    for (const [id, list] of found) {
-      result.set(id, list.map((x) => ({ source: GRANT_OF[x.kind], role: x.role, via: x.kind === 'org-role' ? (urns.get(x.organizationId) ?? null) : null })));
+    for (const [id, list] of wanted) {
+      facts.grants.set(id, list.map((x) => ({ source: GRANT_OF[x.kind], role: x.role, via: x.kind === 'org-role' ? (urns.get(x.organizationId) ?? null) : null })));
     }
   });
-  return result;
+  return facts;
+}
+
+/**
+ * The batch of the current synchronous resolver pass, so every App a list or nested read selects in that pass, by either
+ * field, shares one set of queries.
+ */
+function currentBatch(ctx: Context, cache: ViewerManagesCache): Batch {
+  if (cache.batch) return cache.batch;
+  const ids = new Set<string>();
+  const sourceIds = new Set<string>();
+  cache.batch = {
+    ids,
+    sourceIds,
+    done: Promise.resolve().then(() => {
+      cache.batch = null;
+      return evaluate(ctx, cache, [...new Set([...ids, ...sourceIds])], sourceIds);
+    }),
+  };
+  return cache.batch;
 }
 
 /**
  * #8697: `App.viewerManageSources`: why the viewer manages the App, as the caller's own `AccessGrant`s; `[]` when they do not.
  * The principal rule is `viewerManages`' (a key, an impersonated session, a run and a worker-bound request read `[]`), and
- * the decision is the shared fold's ({@link appManageSourcesBatch} asks it first).
+ * the decision is the shared fold's ({@link appManageFactsBatch}).
  */
 export function loadViewerManageSources(ctx: ViewerManagesContext, appId: string): Promise<AppManageGrant[]> {
   if (!isDirectUser(ctx)) return Promise.resolve([]);
   const cache: ViewerManagesCache = (ctx.viewerManagesCache ??= { facts: new Map(), batch: null, actor: null });
-  const store = (cache.sources ??= { facts: new Map(), batch: null });
-  const hit = store.facts.get(appId);
+  const store = (cache.sources ??= new Map());
+  const hit = store.get(appId);
   if (hit) return hit;
-  let batch = store.batch;
-  if (!batch) {
-    const ids = new Set<string>();
-    batch = { ids, done: Promise.resolve().then(() => { store.batch = null; return evaluateSources(ctx, cache, [...ids]); }) };
-    store.batch = batch;
-  }
-  batch.ids.add(appId);
-  const pending = batch.done.then((facts) => facts.get(appId) ?? []);
-  store.facts.set(appId, pending);
+  const batch = currentBatch(ctx, cache);
+  batch.sourceIds.add(appId);
+  const pending = batch.done.then((facts) => facts.grants.get(appId) ?? []);
+  store.set(appId, pending);
   return pending;
 }
 
@@ -126,23 +141,9 @@ export function loadViewerManages(ctx: ViewerManagesContext, appId: string): Pro
   const cache = (ctx.viewerManagesCache ??= { facts: new Map(), batch: null, actor: null });
   const hit = cache.facts.get(appId);
   if (hit) return hit;
-  let batch = cache.batch;
-  if (!batch) {
-    const ids = new Set<string>();
-    // Flush after the current synchronous resolver pass, so every App a list
-    // or nested read selects in that pass shares one set of queries.
-    const created: Batch = {
-      ids,
-      done: Promise.resolve().then(() => {
-        cache.batch = null;
-        return evaluate(ctx, cache, [...ids]);
-      }),
-    };
-    cache.batch = created;
-    batch = created;
-  }
+  const batch = currentBatch(ctx, cache);
   batch.ids.add(appId);
-  const pending = batch.done.then((facts) => facts.get(appId) ?? false);
+  const pending = batch.done.then((facts) => facts.manages.get(appId) ?? false);
   cache.facts.set(appId, pending);
   return pending;
 }

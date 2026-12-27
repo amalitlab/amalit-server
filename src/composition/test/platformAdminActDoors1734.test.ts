@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { productionFiles, readCode } from '../../shared/test/sourceScan.js';
 
 /** A call of the manager decision that names an act the table admits, or one of the tenant gate's twins, which always do. */
-const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManager|requireAppKeyManager|platformAdminManagesPersonalApp)\([^;]*?'(?:manage|host-remove|app-lifecycle)'|(?<!function )\brequireApp(?:Manage|Lifecycle)Access\(/g;
+const ADMITTING = /\b(?:managesApp|managesAppBatch|managerRows|actorManagesApp|isAppKeyManager|requireAppKeyManager|platformAdminManagesPersonalApp)\([^;]*?'(?:manage|host-remove|app-lifecycle)'|(?<!function )\brequireApp(?:Manage|Lifecycle)Access\(/g;
 
 /**
  * By file name, not path, so moving a file between modules changes nothing here. #6881: `managerArmAfterOwn`'s one call moved
@@ -19,7 +19,8 @@ const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManag
  * for an App the fold refuses and gives no use, so no door admits anyone it did not. #8700: `platformAdminAppMetadata.ts` 0 → 1,
  * `app(ref)`, the App URN kind and `effectiveAccess` open a person's App to the admin as its METADATA record (QAES = a): every
  * field outside name, class, owner and the caller's own capabilities answers nothing on it (`metadataOnlyRecord.ts`, pinned per
- * field in platformAdminMetadataRecord8700.test.ts), so nothing it returns is refused in the table. #8875:
+ * field in platformAdminMetadataRecord8700.test.ts), so nothing it returns is refused in the table. #8772: `appManagement.ts`'s one call is now
+ * `appManageFactsBatch` asking `managerRows`, the pass `managesAppBatch` is, so the pattern names it too. #8875:
  * `resolvers.helpers.agentInstall.ts` 2 → 4, `setAppMainAgent` asks install's gate before the transaction and again on the locked
  * App: naming which installed Agent is the App's main one is a setting of the App, the `manage` act's kind (as uninstalling one
  * is); it reads no content and returns the App, whose fields keep their own gates.

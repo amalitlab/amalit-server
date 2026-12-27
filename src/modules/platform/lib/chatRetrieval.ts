@@ -15,6 +15,7 @@ import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../core/lib/agentLinkMemoryLive.js';
 import { hasSealedFields, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
@@ -67,7 +68,8 @@ export interface ChatRetrieval {
 export async function retrievalMemoryIds(db: Context['db'], homeMemoryId: string, agentId: string | null): Promise<string[]> {
   const marked = agentId
     ? await db.agentMemoryItem.findMany({
-        where: { agentId, retrieval: true, deletedAt: null, memory: { deletedAt: null } },
+        // #8847: a memory of a soft-deleted organization is not searched either (AGENT_LINK_MEMORY_LIVE).
+        where: { agentId, retrieval: true, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
         select: { memoryId: true },
         orderBy: { createdAt: 'asc' },
       })

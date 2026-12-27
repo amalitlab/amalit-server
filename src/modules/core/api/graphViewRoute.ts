@@ -9,6 +9,8 @@
  *
  * - **Off by default.** While `GRAPH_VIEW_ROUTE_ENABLED` is not `true`, the handler calls `next()` without answering, so
  *   Express answers exactly as for an unknown path.
+ * - **GET only** (#8943). HEAD and every other method pass to `next()` before any limit or read. The route is mounted
+ *   with `route().all` so that Express never writes its own OPTIONS answer for it, which would name the path while it is off.
  * - **Access.** The caller is resolved as `/graphql` resolves it (`resolveCredentialContextWithStatus`, the OAuth surface
  *   refusal). The read gate is the shared `getAccessibleMemoryIds`, through `readableMemoryIdOrNull`. A missing, soft-deleted
  *   or unreadable memory answers one `MEMORY_NOT_FOUND` (cor:api:140:03), whose body names nothing the caller sent. A
@@ -143,8 +145,8 @@ export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
     // As `GET /capabilities`: bodiless, and Retry-After is the fixed window, the same for every caller.
     handler: (_req, res) => { res.set('Retry-After', String(ADDRESS_WINDOW_MS / 1000)).status(429).end(); },
   });
-  app.get(GRAPH_VIEW_ROUTE_PATH, async (req: Request, res: Response, next: NextFunction) => {
-    if (!isGraphViewRouteEnabled()) {
+  app.route(GRAPH_VIEW_ROUTE_PATH).all(async (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET' || !isGraphViewRouteEnabled()) {
       next();
       return;
     }
