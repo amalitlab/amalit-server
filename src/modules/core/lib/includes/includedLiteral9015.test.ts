@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { compileTemplate } from './template.js';
-import { spliceIncludes } from './spliceIncludes.js';
+import { restoreLiteralBodies, spliceIncludes } from './spliceIncludes.js';
 import { assertIncludesWritable } from './writeIncludes.js';
 import { ResolutionBudget, ContentResolutionLimitError } from './resolutionBudget.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
@@ -148,6 +148,16 @@ describe('#9015 part 2: the includer\'s render does not reach into a literal nod
       const out = await compileTemplate('{{> run}}|{{> tpl}}', { name: 'N' }, sealed, db, {});
       expect(out).toBe('r {{name}}|p N');
     } finally { sessionKeyCache.clear(); }
+  });
+});
+
+describe('#9015: restoring held bodies refuses a placeholder it did not place (Anita, BLIND F1)', () => {
+  const held = { guard: '\u0001G\u0001', bodies: ['B0'] };
+  it('places a held body, and throws on an unbalanced or unknown placeholder instead of writing text', () => {
+    expect(restoreLiteralBodies('a \u0001G\u00010\u0001G\u0001 b', held)).toBe('a B0 b');
+    expect(() => restoreLiteralBodies('a \u0001G\u00010 b', held)).toThrow(/unbalanced/);
+    expect(() => restoreLiteralBodies('a \u0001G\u00017\u0001G\u0001 b', held)).toThrow(/names no body/);
+    expect(() => restoreLiteralBodies('a \u0001G\u0001x\u0001G\u0001 b', held)).toThrow(/names no body/);
   });
 });
 
