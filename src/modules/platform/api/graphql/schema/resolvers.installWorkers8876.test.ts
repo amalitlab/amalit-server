@@ -17,7 +17,7 @@ import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { installWorkersHooks } from '../../../lib/installWorkers.js';
 import { publishAgentImport } from '../../../controller/operations/publishAgentImport.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, ensureTestAction, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { grantLiveSql } from '../../../lib/grants/live.js';
 
 const M = resolvers.Mutation as any;
