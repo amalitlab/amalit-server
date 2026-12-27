@@ -114,6 +114,8 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   authModule.routes.devLogin(app);
   authModule.routes.passkeyCeremony(app);
   coreModule.routes.signingCeremony(app);
+  // amalit-server#8912: the bounded graph route (off by default, GRAPH_VIEW_ROUTE_ENABLED).
+  coreModule.routes.graphView(app);
   authModule.routes.actConfirmation(app);
   authModule.routes.passkeySignIn(app);
   authModule.routes.freshSignIn(app);

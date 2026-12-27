@@ -8,7 +8,8 @@
  *    `modules.ts`, so a server of `auth` and `core` alone (pull request 4) can use them;
  * 2. `server.ts` mounts the middleware, every GraphQL endpoint and the fault tail through them, and nowhere by hand;
  * 3. the full server's routes and middleware, in order, are the ones it had before (main `2bddb8e47b`), but for later
- *    deliberate additions: `bindRequestId` on the three logging routes of the grant signing ceremony (#8627);
+ *    deliberate additions: `bindRequestId` on the three logging routes of the grant signing ceremony (#8627); the bounded
+ *    graph route `GET /core/v1/graph/memories/:memoryId` (amalit-server#8912);
  * 4. the plugins and the session step given are the ones that run: a plugin sees each request, a session the step marks
  *    refused reaches the resolvers as refused, a refusal the step throws is answered 409 with its own code, and a fault
  *    responder given is asked before the generic envelope.
