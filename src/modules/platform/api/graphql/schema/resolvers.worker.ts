@@ -866,7 +866,9 @@ export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string):
   // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
   // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
   const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
-  if (w && w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
+  // A Worker gone by now is the bind's own refusal to give, as on main (#8962 blind P2-3).
+  if (!w) return;
+  if (w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
   await ensureWorkerWorkspace(ctx, workerId);
 }
 

@@ -14,6 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
+import { ensureWorkerMemoryForBind } from '../../platform/api/graphql/schema/resolvers.worker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -98,11 +99,14 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
   });
 
   // Green on main too (the Worker had its own memory there); kept as the issue's acceptance line. Pin 5 is the red guard.
-  it('4. deleting a main-Agent Worker leaves the shared memory', async () => {
+  it('4. deleting a main-Agent Worker leaves the shared memory, and its notes there', async () => {
     const ada = await cast('Ada');
+    const note = await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${ada.id}:state`, name: 'state', content: 'ada state' } });
     await del(ada.id);
     expect(await db.worker.findUnique({ where: { id: ada.id } })).toBeNull();
     expect((await db.memory.findUniqueOrThrow({ where: { id: sharedId } })).deletedAt).toBeNull();
+    // The notes are the App's record in its own memory, kept as a departed participant's nodes are (#8962 blind P2-4).
+    expect((await db.node.findUniqueOrThrow({ where: { id: note.id } })).deletedAt).toBeNull();
   });
 
   it('5. deleteWorker never deletes a shared memory, even one a row names by hand in workers.memory_id', async () => {
@@ -193,5 +197,25 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     expect((await row(ada.id)).memoryId).toBeNull();
     const shared = await db.memory.findUniqueOrThrow({ where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: mainAgentId } } });
     expect(await W.memoryId(await row(ada.id), {}, ctx(adminId))).toBe(shared.id);
+  });
+
+  it('11. the bind step for a Worker that no longer exists returns, as on main, and leaves the refusal to the bind', async () => {
+    const before = await memoryCount();
+    await expect(ensureWorkerMemoryForBind(ctx(adminId), generateId())).resolves.toBeUndefined();
+    expect(await memoryCount()).toBe(before);
+  });
+
+  it('12. when the main Agent moves, a former main-Agent Worker gets its own memory at its next bind; its old notes stay', async () => {
+    const ada = await cast('Ada');
+    const note = await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${ada.id}:state`, name: 'state', content: 'ada state' } });
+    await db.app.update({ where: { id: appId }, data: { mainAgentId: otherAgentId } });
+    const s = await start(ada.id);
+    const own = (await row(ada.id)).memoryId;
+    expect(own).not.toBeNull();
+    expect(own).not.toBe(sharedId);
+    const ownUrn = (await db.memory.findUniqueOrThrow({ where: { id: own! } })).urn;
+    expect(await recorded(s.id)).toBe(emitEntityUrnV2('memory', ownUrn));
+    expect(await W.stateNoteUrn(await row(ada.id), {}, ctx(adminId))).toBe(emitNodeUrnV2(ownUrn, 'state'));
+    expect((await db.node.findUniqueOrThrow({ where: { id: note.id } })).deletedAt).toBeNull();
   });
 });
