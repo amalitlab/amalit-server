@@ -9537,7 +9537,8 @@ model WorkerSessionCredential {
   keyHash             String    @unique @map("key_hash")
   /// Last 4 characters of the raw value, for display.
   keyPreview          String    @map("key_preview")
-  /// How it was issued: `bind` (a session bound by hand). Closed set (CHECK).
+  /// How it was issued: `bind` (a session bound by hand) or `reissue` (issued again to its session by a rotation, #8997).
+  /// Closed set (CHECK).
   issuedVia           String    @map("issued_via")
   /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
   /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
@@ -9547,7 +9548,7 @@ model WorkerSessionCredential {
   lineageSignInId     String?   @map("lineage_sign_in_id")
   issuedAt            DateTime  @default(now()) @map("issued_at")
   revokedAt           DateTime? @map("revoked_at")
-  /// Why it ended, set with `revokedAt`. Closed set (CHECK).
+  /// Why it ended, set with `revokedAt`. Closed set (CHECK); `rotated` when a re-issue replaced it (#8997).
   revokedReason       String?   @map("revoked_reason")
 
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)

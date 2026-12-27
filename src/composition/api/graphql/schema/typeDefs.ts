@@ -1021,8 +1021,9 @@ const restTypeDefs = `#graphql
     #1880 — this session's credential, a bearer scoped to this one session (the draft rule
     hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
     Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
-    holds; null on every other read, and for a session with no worker, a host-launched session, or a bind with no person
-    behind it. The server keeps only its hash. Not yet accepted anywhere: no request authenticates with it.
+    holds, or (#8997) of the reissueSessionCredential, or resumeSession with credentialLost, that issued it again; null on
+    every other read, and for a session with no worker, a host-launched session, or a bind with no person behind it. The
+    server keeps only its hash. Accepted only where WORKER_SESSION_CREDENTIAL_ENABLED is exactly true.
     """
     credential: String
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
@@ -1179,6 +1180,16 @@ const restTypeDefs = `#graphql
     rule: BAD_USER_INPUT, before any claim is spent.
     """
     accountLabel: String
+    """
+    #8997 (S6 of #1880; QMF: issued again only if it was lost): the session credential was lost (the answer that carried it
+    never arrived, or the process that kept it no longer has it). On a RESUMED session it is issued again, by a rotation:
+    the old credential is refused from then on, and the new one is answered once on Session.credential. A session this
+    redemption STARTS gets a new credential anyway. Omitted or false: a plain resume, which never touches the credential.
+    A person act, as reissueSessionCredential: a worker session credential, an impersonation or a run is refused FORBIDDEN
+    before any claim is read or spent. A credential that ended for good refuses CREDENTIAL_NOT_REISSUED after the resume,
+    which stands.
+    """
+    credentialLost: Boolean
     """
     #3822 (hrn:node:hadronmemory.com:specs:cor:agt:020:03) — the worker the caller expects to recover, e.g. the
     worker a CLI worktree was last bound to. #5163: a worker reference, its id or its fully qualified worker URN,
@@ -11038,6 +11049,26 @@ const restTypeDefs = `#graphql
     launchHostId.
     """
     resumeSession(input: ResumeSessionInput): ResumeSessionResult!
+
+    """
+    #8997 (S6 of #1880; QMF: "kept across restarts, and issued again only if it was lost"): issue the credential of your
+    own open worker session again, because it was lost (the startSession answer that carried it never arrived, or the
+    process that kept it no longer has it). A rotation in one transaction: the old credential ends (rotated) and is
+    refused from then on; the new one is answered once on Session.credential and descends from the login you ask with, so
+    revoking that login ends it. The session goes on as it was.
+
+    A person act (worker-credential.reissue): asked with your own login. A worker session credential (its own session's or
+    another's), an impersonation, a run or an App key is refused FORBIDDEN: the old credential never earns a new one.
+    Another person's session, and one that does not exist: SESSION_NOT_FOUND.
+
+    Lost, not ended: CREDENTIAL_NOT_REISSUED with a reason when the credential ended for good, and the worker binds again:
+    holder-may-not-hold (you lost the App, even if access came back, or it was uninstalled), hold-changed (the worker
+    changed hands, even back to you), session-ended, session-expired, session-rebound, worker-retired, holder-deleted,
+    issued-before-switch-on; session-dormant (never woken, cor:agt:020:13); host-launched (its relaunch grant asks, not
+    your login); no-credential (nothing to issue again). A credential that ended only because the login it descended from
+    was withdrawn is issued again to a login that is good (QMH).
+    """
+    reissueSessionCredential(sessionId: ID!): Session!
 
     """
     Record a usage event. A supplied session is attributed only when owned

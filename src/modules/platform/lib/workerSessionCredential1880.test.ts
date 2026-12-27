@@ -363,9 +363,12 @@ describe('#1880 S1: resumeSession', () => {
     const first = await bind();
     const credential = await row(first.session.id);
     const asCredential = ctx({ apiKeyId: undefined, signInId: undefined, workerCredential: { id: credential.id, sessionId: first.session.id, workerId } } as Partial<Context>);
+    const touched = async () => (await db.session.findUniqueOrThrow({ where: { id: first.session.id } })).updatedAt;
+    const before = await touched();
     await expect(M.resumeSession({}, { input: { expectedWorkerRef: workerId, credentialLost: true } }, asCredential))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await db.workerSessionCredential.count({ where: { sessionId: first.session.id } })).toBe(1);
+    expect(await touched()).toEqual(before); // refused before the resume, which would have touched the session
   });
 });
 

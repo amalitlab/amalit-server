@@ -204,7 +204,8 @@ describe('#8997 delta 3: a lost credential is issued again; one that ended for g
 describe('#8997 delta 5: a host-launched session', () => {
   it('refuses the holder\'s own token asking for its credential', async () => {
     const first = await bind();
-    await db.session.update({ where: { id: first.session.id }, data: { launchHostId: generateId() } });
+    // The launch columns as a host start writes them (chk_sessions_launch: all three or none).
+    await db.session.update({ where: { id: first.session.id }, data: { launchHostId: generateId(), launchOperationId: generateId(), launchIssuedBy: 'manager' } });
     await expect(reissue(first.session.id)).rejects.toMatchObject(refusedFor('host-launched'));
     expect(await rows(first.session.id)).toHaveLength(1);
   });
@@ -232,8 +233,16 @@ describe('#8997: person-only (QMF: the old credential never earns a new one)', (
     await expect(reissue(a.session.id, asCredential)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     const b = await bind(ctx(), { force: true });
     await expect(reissue(b.session.id, asCredential)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    await expect(reissue(b.session.id, ctx({ impersonation: { adminUserId: other.id } } as Partial<Context>)))
+    await expect(reissue(b.session.id, ctx({ impersonation: { adminUserId: other.id } } as unknown as Partial<Context>)))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await rows(b.session.id)).toHaveLength(1);
+  });
+
+  it('refuses a worker that runs on its holder\'s own token with its session named (the person-only gate, not the lineage)', async () => {
+    // hrn:node:hadronmemory.com:hadron-server:findings:person-only-door-refuses-only-a-bound-worker: the person's own key,
+    // so the request has a lineage; only the worker-bound session row makes it a worker.
+    const a = await bind();
+    await expect(reissue(a.session.id, ctx({ sessionId: a.session.id }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await rows(a.session.id)).toHaveLength(1);
   });
 });
