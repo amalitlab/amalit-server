@@ -2235,9 +2235,13 @@ const restTypeDefs = `#graphql
 
     \`agentId\` and \`agent\` name the main Agent and answer as that Agent's own
     read does: both are null when the caller may not read it, even when another
-    install is readable. #8875: they are also null when the App has no main Agent,
-    which happens after the main Agent is uninstalled while other Agents stay
-    installed, until setAppMainAgent names one (no successor is picked). Null is
+    install is readable. #8875: they are also null when the App has no main Agent:
+    after the main Agent is hard-deleted (its owner's account erased), until
+    setAppMainAgent names another installed Agent (no successor is picked). They are
+    null, too, when the main Agent was deleted while the App was uninstalled: the App
+    still names it after a reinstall. #9011: uninstalling the main Agent is refused,
+    also when it is the App's only Agent, so an uninstall never leaves the App without
+    one. Null is
     not proof that nothing is installed; \`appAgents\` lists every install, an
     entry whose \`agent\` is null being an installed Agent withheld from this caller.
 
@@ -2250,8 +2254,12 @@ const restTypeDefs = `#graphql
     """
     #8875 (#6382 W2): the App's main Agent, named once on the App: by createApp (the
     Agent it installs), by the first install into an App with no installed Agent,
-    and by setAppMainAgent. Uninstalling it leaves null until setAppMainAgent names
-    another; nothing picks a successor. Withheld exactly when \`agent\` is: null for a
+    and by setAppMainAgent. #9011: it is never uninstalled (MAIN_AGENT_UNINSTALL_REFUSED),
+    also when it is the App's only Agent; name another installed Agent with
+    setAppMainAgent first. Null after the main Agent is hard-deleted, until
+    setAppMainAgent names another installed Agent (nothing picks a successor); and when
+    the main Agent was deleted while the App was uninstalled (the App still names it
+    after a reinstall). Withheld exactly when \`agent\` is: null for a
     caller who may not read that Agent, and WITHHELD (#2089) as \`agent\` is.
     Member capacity and self-join do not follow it: they read the oldest installed Agent.
     """
@@ -13140,8 +13148,12 @@ const restTypeDefs = `#graphql
     is later reinstalled.
 
     Idempotent — succeeds whether or not the AppAgent row exists.
-    #8875: uninstalling the App's main Agent leaves the App with none
-    (\`App.mainAgent\` and \`App.agent\` null) until setAppMainAgent names one.
+    #9011: the App's main Agent (\`App.mainAgent\`) is refused with
+    MAIN_AGENT_UNINSTALL_REFUSED and nothing changes, also when it is the App's only
+    Agent. Name another Agent installed by its own row the main Agent with
+    setAppMainAgent (install one first if there is none), then uninstall it; an Agent
+    present only through another Agent's import cannot be named. To drop an App's last
+    Agent, uninstall or delete the App. The refusal carries only its code.
 
     Accepts the entity's ID or URN.
     """
@@ -13167,7 +13179,8 @@ const restTypeDefs = `#graphql
 
     """
     DEPRECATED: use uninstallAgentFromApp. Carried for source-compat
-    with pre-023 portal callers.
+    with pre-023 portal callers. Refuses the App's main Agent as
+    uninstallAgentFromApp does (#9011, MAIN_AGENT_UNINSTALL_REFUSED).
 
     Accepts the entity's ID or URN.
     """
