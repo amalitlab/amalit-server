@@ -406,7 +406,7 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
   if (row.revokedAt) return refused(row.revokedReason ?? 'revoked');
   if (lock) {
     // amalit-server#8996: the permission a launch credential descends from, first: a withdrawal takes it before the rows below.
-    if (row.lineageLaunchConsentId) await hostLaunchConsentLive(tx, row.lineageLaunchConsentId, true);
+    if (row.lineageLaunchConsentId && !(await hostLaunchConsentLive(tx, row.lineageLaunchConsentId, true))) return refused('lineage-withdrawn');
     const originSignInId = row.lineageUserApiKeyId
       ? (await tx.userApiKey.findUnique({ where: { id: row.lineageUserApiKeyId }, select: { originSignInId: true } }))?.originSignInId ?? null
       : null;

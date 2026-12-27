@@ -9,9 +9,12 @@
  * it and their credentials, FIT delta 2), the host leaves the App (`host-removed`), the person may no longer hold the
  * App's workers (`holder-may-not-hold`), the App is uninstalled (`app-uninstalled`).
  *
- * Lock order: the permission row first. A withdrawal takes it FOR UPDATE before the credentials and sessions it ends; a
- * redemption and a credential's in-transaction check take it FOR SHARE before any other row, so either one waits for the
- * other whole.
+ * Lock order: the permission row first, after only the authority anchors. A withdrawal takes it FOR UPDATE, then the
+ * sessions it ends, then their credentials (a session's end revokes its credential under the session's lock, in that
+ * order, `revoke_worker_session_credentials_on_end`). A redemption and a credential's in-transaction check take it FOR
+ * SHARE before any other row, so either one waits for the other whole. The other ends (host removed, access lost, App
+ * uninstalled) write the permission alone: the credential's check reads the permission on every request, so a credential
+ * under it is refused from then on, and is stamped where it is found.
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -70,15 +73,21 @@ export async function withdrawHostLaunchConsent(
   if (!locked) return null;
   const now = new Date();
   const row = await tx.hostLaunchConsent.update({ where: { id: consentId }, data: { withdrawnAt: now, withdrawnReason: 'withdrawn' } });
-  const sessionIds = await endCredentialsOfConsents(tx, [consentId], now);
+  // The sessions first, then their credentials: the order a session's own end takes them in (Diego, second seat F1).
+  const issued = await tx.$queryRaw<Array<{ session_id: string }>>`
+    SELECT DISTINCT session_id FROM worker_session_credentials WHERE lineage_launch_consent_id = ${consentId}`;
+  const sessionIds = issued.map((r) => r.session_id);
+  if (sessionIds.length > 0) await tx.$queryRaw`SELECT id FROM sessions WHERE id = ANY(${sessionIds}) ORDER BY id FOR UPDATE`;
+  await endCredentialsOfConsents(tx, [consentId], now);
   const endedSessionIds = await endSessionsStartedUnder(tx, sessionIds, now);
   return { row, endedSessionIds };
 }
 
 /**
- * Every live permission for this host of this App ends with it (`host-removed`), and so do the credentials issued under
- * them; the sessions are the removal's own business (it refuses while one is open unless forced). Call it right after the
- * host row is locked, before the host's operations are touched: a redemption takes the permission before the operation.
+ * Every live permission for this host of this App ends with it (`host-removed`); a credential issued under one is refused
+ * from then on (its check reads the permission). The sessions are the removal's own business (it refuses while one is
+ * open unless forced). Call it right after the host row is locked, before the host's operations are touched: a redemption
+ * takes the permission before the operation.
  */
 export async function endHostLaunchConsentsOfHost(tx: Prisma.TransactionClient, appId: string, hostId: string): Promise<number> {
   const live = await tx.$queryRaw<Array<{ id: string }>>`
@@ -128,22 +137,20 @@ async function endConsents(tx: Prisma.TransactionClient, ids: string[], reason: 
   if (ids.length === 0) return 0;
   const now = new Date();
   const { count } = await tx.hostLaunchConsent.updateMany({ where: { id: { in: ids }, withdrawnAt: null }, data: { withdrawnAt: now, withdrawnReason: reason } });
-  await endCredentialsOfConsents(tx, ids, now);
   return count;
 }
 
-/** The live credentials issued under these givings end (`lineage-withdrawn`), locked in id order. Returns their sessions. */
-async function endCredentialsOfConsents(tx: Prisma.TransactionClient, consentIds: string[], now: Date): Promise<string[]> {
-  const rows = await tx.$queryRaw<Array<{ id: string; session_id: string }>>`
-    SELECT id, session_id FROM worker_session_credentials
+/** The live credentials issued under these givings end (`lineage-withdrawn`), locked in id order, after their sessions. */
+async function endCredentialsOfConsents(tx: Prisma.TransactionClient, consentIds: string[], now: Date): Promise<void> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM worker_session_credentials
     WHERE lineage_launch_consent_id = ANY(${consentIds}) AND revoked_at IS NULL ORDER BY id FOR UPDATE`;
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return;
   const reason: WorkerSessionCredentialEnd = 'lineage-withdrawn';
   await tx.workerSessionCredential.updateMany({
     where: { id: { in: rows.map((r) => r.id) }, revokedAt: null },
     data: { revokedAt: now, revokedReason: reason },
   });
-  return [...new Set(rows.map((r) => r.session_id))];
 }
 
 /**

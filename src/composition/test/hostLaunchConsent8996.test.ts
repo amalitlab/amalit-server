@@ -227,6 +227,17 @@ describe('redemption with no personal token on the host', () => {
     expect((await redeem(grant)).json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
   });
 
+  it('item 1: a deleted holder with a live permission and grant fails the start (LAUNCH_REFUSED); nothing is bound', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    await db.user.update({ where: { id: holder }, data: { deletedAt: new Date() } });
+    const r = await redeem(grant);
+    expect(codeOf(r)).toBe('LAUNCH_REFUSED');
+    expect(await opStatus(opId)).toBe('failed');
+    expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+    expect(await db.workerSessionCredential.count()).toBe(0);
+  });
+
   it('item 1: a changed hold still fails the start with its reason (LAUNCH_REFUSED)', async () => {
     await give(holderKey);
     const { opId, grant } = await collectedStart();
@@ -238,9 +249,9 @@ describe('redemption with no personal token on the host', () => {
 });
 
 describe('items 2 and 3: taking the permission back', () => {
-  async function launched() {
+  async function launched(worker = kit) {
     const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
-    const { grant } = await collectedStart();
+    const { grant } = await collectedStart(worker);
     const s = (await redeem(grant)).json.data.redeemLaunchGrant;
     return { consentId, sessionId: s.id as string, raw: s.credential as string };
   }
@@ -287,6 +298,18 @@ describe('items 2 and 3: taking the permission back', () => {
       expect(await db.workerSessionCredential.count({ where: { lineageLaunchConsentId: consentId, revokedAt: null } })).toBe(0);
       const sessions = await db.workerSessionCredential.findMany({ where: { lineageLaunchConsentId: consentId }, select: { sessionId: true } });
       expect(await db.session.count({ where: { id: { in: sessions.map((c) => c.sessionId) }, endedAt: null } })).toBe(0);
+    }
+  });
+
+  it('raced with the session\'s own end, both commit (no deadlock): the session ended, its credential revoked', async () => {
+    for (const worker of [kit, ada]) {
+      const { consentId, sessionId } = await launched(worker);
+      const end = gql(holderKey, 'mutation($id: ID!) { endSession(id: $id) { id } }', { id: sessionId });
+      const [w, e] = await Promise.all([withdraw(holderKey, consentId), end]);
+      expect(w.json.errors, JSON.stringify(w.json.errors)).toBeUndefined();
+      expect(e.json.errors, JSON.stringify(e.json.errors)).toBeUndefined();
+      expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
+      expect((await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } })).revokedAt).not.toBeNull();
     }
   });
 

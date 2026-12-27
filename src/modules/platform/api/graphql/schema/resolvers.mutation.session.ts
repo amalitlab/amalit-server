@@ -1720,8 +1720,9 @@ export const sessionMutations = {
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
         issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
-        // amalit-server#8996: a redemption holds the permission it is redeemed under FOR SHARE before any row, as a withdrawal
-        // takes it FOR UPDATE before the credentials and sessions it ends: one commits wholly before the other.
+        // amalit-server#8996: a redemption holds the permission it is redeemed under FOR SHARE right after the anchors, before
+        // any row, as a withdrawal takes it FOR UPDATE before the sessions and credentials it ends: one commits wholly before
+        // the other.
         if (launch?.consentId && !(await hostLaunchConsentLive(tx, launch.consentId, true))) throw noHostPermission();
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily

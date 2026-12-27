@@ -10898,7 +10898,9 @@ const restTypeDefs = `#graphql
     the holder's own token instead), and REDEEM_TAKES_NO_BEARER whenever any bearer is presented (a host key never
     redeems). LAUNCH_GRANT_INVALID, one answer, for a grant that is unknown, used, expired, or for another host or worker.
     A valid grant whose holder gave no permission for the host, or took it back (NO_HOST_PERMISSION), and a changed hold,
-    a holder who may no longer hold the worker or a worker already live, fail the start with the reason: LAUNCH_REFUSED.
+    a holder who may no longer hold the worker (a deleted holder among them) or a worker already live, fail the start with
+    the reason: LAUNCH_REFUSED. A failed start revokes its grant: the host does not retry with it; a new start is issued
+    (after the permission is given, for NO_HOST_PERMISSION).
     """
     redeemLaunchGrant(input: RedeemLaunchGrantInput!): Session!
     """
@@ -15741,7 +15743,7 @@ const restTypeDefs = `#graphql
   type HostLaunchConsent {
     id: ID!
     appId: ID!
-    "The App's URN; null if the App is gone."
+    "The App's URN; null if the App is gone. Shown on the person's own record even after they lost access to the App."
     appUrn: String
     hostId: String!
     givenAt: DateTime!
