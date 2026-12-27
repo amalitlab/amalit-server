@@ -115,12 +115,12 @@ async function select(
   const rows = await db.edge.findMany({
     where: {
       memoryId: edge.memoryId,
+      deletedAt: null, // #6749: a deleted edge is not-found; it neither wins a spelling nor is picked
       OR: [{ loc: { in: [primary, ...alternates] } }, ...alternates.map((a) => ({ loc: { startsWith: escapePrismaLikePattern(`${a}:`) } }))],
     },
-    select: { id: true, loc: true, name: true, sourceId: true, targetId: true, deletedAt: true },
+    select: { id: true, loc: true, name: true, sourceId: true, targetId: true },
   });
-  const isThisEdge = (r: { name: string | null; sourceId: string; targetId: string; deletedAt: Date | null }) =>
-    r.deletedAt === null &&
+  const isThisEdge = (r: { name: string | null; sourceId: string; targetId: string }) =>
     r.name === (edge.name ?? null) && r.sourceId === edge.sourceId && r.targetId === edge.targetId;
   // The runtime loc wins when it IS this edge (what main already did for it). When a DIFFERENT edge owns it, that must
   // not hide a same-edge migrated row: the caller's occupant check would refuse although the right edge exists.
