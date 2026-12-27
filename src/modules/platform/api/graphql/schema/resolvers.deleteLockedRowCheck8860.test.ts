@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
@@ -48,33 +49,58 @@ const run = (door: Door, loc: string, args: { hard: boolean; recursive: boolean 
   }
 };
 
-/** Wait until some other connection is blocked on a lock (A, waiting for B's row). */
-async function someoneWaitsOnALock(): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-    if (n > 0) return;
-    await new Promise((r) => setTimeout(r, 50));
+/**
+ * #8906 F2: an unrelated lock wait in this database, parked before the race starts: C holds `solo`'s row, D waits for it.
+ * `fn` runs while it stands; then C lets go and D finishes. A barrier that counts any lock wait is satisfied by D alone.
+ */
+async function withUnrelatedWait<T>(fn: () => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let held!: (pid: number) => void;
+  const heldP = new Promise<number>((r) => { held = r; });
+  const c = db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${ids.solo} FOR UPDATE`;
+    held(await backendPid(tx));
+    await gate;
+  }, { timeout: 60_000 });
+  const cPid = await heldP;
+  const d = db.$executeRaw`UPDATE nodes SET name = name WHERE id = ${ids.solo}`.then(() => undefined); // .then starts it: a Prisma raw query is lazy
+  try {
+    await waitForLockWaitersBlockedBy(db, cPid);
+    return await fn();
+  } finally {
+    release();
+    await c;
+    await d;
   }
-  throw new Error('the delete never waited for the row lock');
 }
 
 /** B holds `updates` uncommitted while A (`start`) runs up to its lock wait; then B commits and A's answer is returned. */
 async function interleaved(updates: Array<{ id: string; role: string }>, start: () => Promise<string>): Promise<string> {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
-  let held!: () => void;
-  const heldP = new Promise<void>((r) => { held = r; });
+  let held!: (pid: number) => void;
+  const heldP = new Promise<number>((r) => { held = r; });
   const b = db.$transaction(async (tx) => {
     for (const u of updates) await tx.node.update({ where: { id: u.id }, data: { role: u.role } });
-    held();
+    held(await backendPid(tx));
     await gate;
   }, { timeout: 60_000 });
-  await heldP;
+  const bPid = await heldP;
   const a = start();
-  await someoneWaitsOnALock();
-  release();
-  await b;
-  return a;
+  try {
+    // #8906 F2: A's own wait on B's row, not any lock wait in the database.
+    await waitForLockWaitersBlockedBy(db, bPid);
+    // The barrier's contract at its use: A's own wait on B stands now (an unrelated wait must not have satisfied it).
+    expect((await lockWaitersBehind(db, bPid)).size).toBeGreaterThanOrEqual(1);
+    release();
+    await b;
+    return await a;
+  } finally {
+    release(); // a failed check must not leave B holding the row for the next cell
+    await b.catch(() => undefined);
+    await a.catch(() => undefined);
+  }
 }
 
 const live = (loc: string) => db.node.count({ where: { id: ids[loc], deletedAt: null } });
@@ -88,6 +114,13 @@ describe.each(['graphql', 'mcp'] as const)('%s door', (door) => {
       expect(answer).toMatch(/BOOT_PROMPT_COMPILED_WRITE|compiled/i);
       for (const loc of ['p', 'p:d', 'p:d:x', 'p:e']) expect(await present(loc), loc).toBe(1);
       for (const loc of ['p', 'p:d', 'p:d:x', 'p:e']) expect(await live(loc), loc).toBe(1);
+    });
+
+    it('an unrelated lock wait does not release the barrier before the delete has read its scope: the same refusal, nothing removed', async () => {
+      const answer = await withUnrelatedWait(() => interleaved([{ id: ids['p:d'], role: BOOT_PROMPT_COMPILED_ROLE }], run(door, 'p', { hard, recursive: true })));
+      expect(answer).toMatch(/^refused/);
+      expect(answer).toMatch(/BOOT_PROMPT_COMPILED_WRITE|compiled/i);
+      for (const loc of ['p', 'p:d', 'p:d:x', 'p:e']) expect(await present(loc), loc).toBe(1);
     });
 
     it('a recursive delete with nothing concurrent still refuses a compiled descendant at the early read, with the same refusal', async () => {
