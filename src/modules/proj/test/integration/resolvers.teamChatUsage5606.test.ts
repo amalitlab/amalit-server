@@ -315,7 +315,7 @@ describe('#8993 a window that starts after a recorded event does not hold it', (
   it('windowStart() returns an instant strictly after the newest event, whose stamp is the very millisecond or just ahead of the clock', async () => {
     await post(ctx(member.id), { body: 'the first post' });
     await drain();
-    const { id: _id, createdAt: _at, ...template } = await db.usageEvent.findFirstOrThrow({ where: { type: 'write' } });
+    const { id: _id, createdAt: _at, actionArgs: _args, ...template } = await db.usageEvent.findFirstOrThrow({ where: { type: 'write' } });
     let tied = 0;
     for (let i = 0; i < 20; i++) {
       const stamp = new Date(Date.now() + 3); // ahead of the clock: only the wait puts the start past it, and only `<=` puts it past the stamp's own millisecond
@@ -331,7 +331,7 @@ describe('#8993 a window that starts after a recorded event does not hold it', (
     const memoryId = await chatMemoryId();
     // A copy of the post's own event, inserted the way the recorder does: stamped `new Date()` BEFORE the insert, so the stamp
     // and the window start that follows can share a millisecond (a real post stamps many ms before, and could not).
-    const { id: _id, createdAt: _at, ...template } = await db.usageEvent.findFirstOrThrow({ where: { memoryId, type: 'write' } });
+    const { id: _id, createdAt: _at, actionArgs: _args, ...template } = await db.usageEvent.findFirstOrThrow({ where: { memoryId, type: 'write' } });
     let held = 0;
     for (let i = 0; i < 150; i++) {
       await db.usageEvent.create({ data: { ...template, createdAt: new Date() } });
