@@ -146,8 +146,16 @@ describe('#8884 names: free on retirement, freed by a rename once another takes 
     const ada = await cast('Iris');
     await rename(ada, 'Ada');
     expect((await tokens(ada)).sort()).toEqual(['ada', 'iris']);
-    await cast('Iris');
+    const bea = await cast('Iris');
     expect(await tokens(ada)).toEqual(['ada']);
+    // The live holder wins even if its history row were older (a guard the clock alone never needs, kept as the lookup's).
+    await db.$executeRaw`UPDATE worker_names SET taken_at = taken_at - interval '1 day' WHERE worker_id = ${bea.id}`;
+    expect(await tokens(ada)).toEqual(['ada']);
+    await db.$executeRaw`UPDATE worker_names SET taken_at = taken_at + interval '1 day' WHERE worker_id = ${bea.id}`;
+    // Bea leaves it: the name now leads to Bea, its latest holder (QAHK), not back to Ada.
+    await rename(bea, 'Bea');
+    expect(await tokens(ada)).toEqual(['ada']);
+    expect((await tokens(bea)).sort()).toEqual(['bea', 'iris']);
   });
 
   it('the confusable check reads current names of live Workers only', async () => {
