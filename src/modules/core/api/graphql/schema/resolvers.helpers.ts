@@ -2338,8 +2338,8 @@ export const ORG_INCLUDE = {
   // AppAgent N:M join. Eager-load the AppAgent rows (with each Agent's
   // memoryItems) so the GraphQL `App.agent` / `App.agents` /
   // `App.installedAgentUrn` field resolvers can compute their result
-  // without re-querying. The first AppAgent row (orderBy createdAt asc)
-  // is treated as the "primary" agent for legacy single-Agent reads.
+  // without re-querying. #8875: the primary Agent of the legacy
+  // single-Agent reads is the row of the App's main Agent (`mainAgentId`), not the first row.
   apps: {
     where: { deletedAt: null },
     include: {
@@ -2363,9 +2363,10 @@ export const ORG_INCLUDE = {
 // (with each Agent's memoryItems) so the GraphQL `App.agent` /
 // `App.agents` / `App.installedAgentUrn` field resolvers can compute
 // their result without re-querying. The legacy `agent: { ... }` key
-// is gone because the direct FK was dropped; consumers that need the
-// "primary" Agent read it via the first appAgents row (orderBy
-// createdAt asc) or via `getPrimaryAgent` / `getPrimaryAgentId`.
+// is gone because the direct FK was dropped. #8875 (#6382 W2): consumers
+// that need the "primary" Agent read the App's main Agent: the row of
+// `mainAgentId` among the eager appAgents (readPrimaryAppAgent) or
+// `getPrimaryAgent` / `getPrimaryAgentId`, never the first appAgents row.
 export const APP_INCLUDE = {
   keys: { where: { revokedAt: null }, orderBy: { createdAt: 'desc' as const } },
   appAgents: {
@@ -2376,20 +2377,29 @@ export const APP_INCLUDE = {
 
 // ─── 023-app-shape Phase 2b — App field-resolver helpers ────────────────
 //
-// `App.agent` / `App.agentId` / `App.installedAgentUrn` / `App.agents`
-// are soft-deprecated convenience reads. They first try the eager-loaded
-// `appAgents` collection (populated by APP_INCLUDE / ORG_INCLUDE) and
-// fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
+// `App.agent` / `App.agentId` / `App.installedAgentUrn` / `App.mainAgent`
+// are soft-deprecated convenience reads of the App's main Agent. They first
+// try the main Agent's row among the eager-loaded `appAgents` (populated by
+// APP_INCLUDE / ORG_INCLUDE) and fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
 // the field-resolver is invoked on a parent that wasn't loaded with the
 // include.
 
 export type EagerAppAgentRow = { agent: { id: string; urn?: string } & Record<string, unknown> };
 
-export function readPrimaryAppAgent(parent: { appAgents?: unknown }): EagerAppAgentRow | undefined {
+/**
+ * #8875 (#6382 W2, QAFU = a): the App's main Agent from an eagerly loaded parent: the `appAgents` row of `mainAgentId`, `null`
+ * when the App has none, `undefined` when the parent does not carry both (the caller re-reads `apps.main_agent_id`). Never the
+ * first `appAgents` row: the main Agent is named on the App, and after it is uninstalled the App has none until
+ * `setAppMainAgent` names one. The main Agent always has its own row (the uninstall trigger clears it with the row, and
+ * `setAppMainAgent` names only a row install), so it is found among the rows the include already loads, at no statement of
+ * its own (#6293's budget); a row that is not there falls back to the re-read rather than answer from a guess.
+ */
+export function readPrimaryAppAgent(parent: { appAgents?: unknown; mainAgentId?: unknown }): EagerAppAgentRow['agent'] | null | undefined {
   const rows = parent.appAgents;
-  if (!Array.isArray(rows)) return undefined;
-  // APP_INCLUDE / ORG_INCLUDE order by createdAt asc; [0] is the primary.
-  return rows[0] as EagerAppAgentRow | undefined;
+  if (!Array.isArray(rows) || parent.mainAgentId === undefined) return undefined;
+  if (parent.mainAgentId === null) return null;
+  const row = (rows as Array<EagerAppAgentRow & { agentId?: string }>).find((r) => (r.agentId ?? r.agent?.id) === parent.mainAgentId);
+  return row ? row.agent : undefined;
 }
 
 // ─── 023-app-shape US3 — MemoryShare caller-authority guard ────────────

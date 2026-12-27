@@ -19,14 +19,17 @@ const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManag
  * for an App the fold refuses and gives no use, so no door admits anyone it did not. #8700: `platformAdminAppMetadata.ts` 0 → 1,
  * `app(ref)`, the App URN kind and `effectiveAccess` open a person's App to the admin as its METADATA record (QAES = a): every
  * field outside name, class, owner and the caller's own capabilities answers nothing on it (`metadataOnlyRecord.ts`, pinned per
- * field in platformAdminMetadataRecord8700.test.ts), so nothing it returns is refused in the table.
+ * field in platformAdminMetadataRecord8700.test.ts), so nothing it returns is refused in the table. #8875:
+ * `resolvers.helpers.agentInstall.ts` 2 → 4, `setAppMainAgent` asks install's gate before the transaction and again on the locked
+ * App: naming which installed Agent is the App's main one is a setting of the App, the `manage` act's kind (as uninstalling one
+ * is); it reads no content and returns the App, whose fields keep their own gates.
  */
 const DOORS: Record<string, number> = {
   'appAccessGate.ts': 1, 'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appManagement.ts': 1, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
   'platformAdminAppMetadata.ts': 1,
   'resolvers.agentTask.ts': 1, 'resolvers.agentTaskAlarms.ts': 8, 'resolvers.appKeyScope.ts': 2, 'resolvers.appProperties.ts': 1,
   'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 5,
-  'resolvers.helpers.agentInstall.ts': 2, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
+  'resolvers.helpers.agentInstall.ts': 4, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
   'resolvers.mutation.app.ts': 4, 'resolvers.mutation.appMemory.ts': 1, 'resolvers.prProtocol.ts': 2, 'resolvers.query.session.ts': 1,
   'resolvers.registerRolePick.ts': 1, 'resolvers.stopSignal.ts': 2, 'resolvers.ticker.ts': 5,
 };

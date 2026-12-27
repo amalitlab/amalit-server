@@ -1426,6 +1426,18 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_app_main_agent_on_install",
+      "kind": "function",
+      "file": "app-main-agent-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_app_main_agent_on_uninstall",
+      "kind": "function",
+      "file": "app-main-agent-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_append_only_agent_team_event",
       "kind": "function",
       "file": "agent-task-invariants.sql",
@@ -2929,6 +2941,18 @@
       "name": "alarm_escalation_ends.alarm_escalation_end_write_once",
       "kind": "trigger",
       "file": "alarm-escalation-end-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "app_agents.app_main_agent_on_install",
+      "kind": "trigger",
+      "file": "app-main-agent-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "app_agents.app_main_agent_on_uninstall",
+      "kind": "trigger",
+      "file": "app-main-agent-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
