@@ -565,6 +565,14 @@ async function writeNodeCoreRaw(
         }
       };
       await authorizeWrite({ ...ctx, installWritePreflight: true });
+      // Validate loc shape at the GraphQL boundary so any caller — portal,
+      // MCP, tests, future — gets the same typed answer instead of a downstream
+      // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
+      // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
+      // #8911: BEFORE the Channel lookup below, which throws a database error for a loc holding a NUL or a lone
+      // surrogate; the check reads no row.
+      validateLocOrThrow(input.loc, 'loc');
+
       // Spec 049 S4 / #1180: a protected address is written by its owning
       // operation only. Since #1201 the ONLY source is the Channel table, and
       // only a Channel's own operations pass the bypass; every node-authoring
@@ -585,12 +593,6 @@ async function writeNodeCoreRaw(
         mode === 'update' ? 'update' : 'create',
         opts?.owns,
       );
-
-      // Validate loc shape at the GraphQL boundary so any caller — portal,
-      // MCP, tests, future — gets the same typed answer instead of a downstream
-      // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
-      // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
-      validateLocOrThrow(input.loc, 'loc');
 
       // #4096: caller text a NUL or unpaired surrogate would fail the write (Postgres 22021 / encoding) is a typed BAD_USER_INPUT naming the field, here at the one
       // writer every node door shares, after authorization and before any write. NOT in `mapChatSeqConflict` (see unstorableTextInput.ts).
