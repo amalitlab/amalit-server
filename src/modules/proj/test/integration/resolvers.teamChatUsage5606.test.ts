@@ -27,6 +27,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
+import { recordNodeUsage } from '../../../analytics/lib/usageRecorder.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey, getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
@@ -293,6 +294,32 @@ describe('#5606 delivery records no read event (RED on main)', () => {
     await drain();
     expect(await readEvents()).toEqual([]);
   });
+});
+
+/**
+ * #8993: the two `usageActivity` cases below took the window's start as `new Date()` right after `drain()`. A usage event is
+ * stamped with the instant its recording STARTED (`usageRecorder`'s `at`, taken before the activity check and the insert),
+ * and the window's start is INCLUSIVE; the recording and the drain can finish inside one millisecond, so `from` could be
+ * the event's own millisecond and the post's write counted in the window ("writes: 1", in about one run in eight; never
+ * a read, never a later instant). Nothing records a write on a read; the test's two clocks were never one instant apart.
+ */
+describe('#8993 a window that starts after a recorded event does not hold it', () => {
+  it('200 recordings, each followed by a window start taken as these cases take it: the window is empty', async () => {
+    await post(ctx(member.id), { body: 'a node to record against' });
+    await drain();
+    const memoryId = await chatMemoryId();
+    const node = await db.node.findFirstOrThrow({ where: { memoryId, deletedAt: null }, select: { id: true, loc: true, memoryId: true } }); // loc-scope-ok: one memory
+    const principal = { userId: member.id, workerCredential: null };
+    let held = 0;
+    for (let i = 0; i < 200; i++) {
+      recordNodeUsage(db, 'write', node, principal);
+      await drain();
+      const from = new Date();
+      const buckets = await Q.usageActivity({}, { from: from.toISOString(), to: new Date(from.getTime() + 60_000).toISOString(), memoryRefs: [memoryId] }, ctx(member.id)); // an explicit `to`: a default one can be the start's own millisecond
+      if (buckets.length) held += 1;
+    }
+    expect(held, 'windows that held an event recorded before their start').toBe(0);
+  }, 60_000);
 });
 
 describe('#5606 what must NOT move (guards; green on main except the RED-marked heartbeat pins)', () => {
