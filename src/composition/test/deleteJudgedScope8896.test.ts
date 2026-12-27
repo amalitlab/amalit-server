@@ -21,11 +21,16 @@
  *   writes. The memory merge, the parent-node extract and the memory clone take `lockMemoryStructures` of both memories.
  * - The doors that add no row (the bulk node edit, `compileBootPrompt`, `retireSpec`, an update of an existing node) take only
  *   the node's own key or none: they change a row that exists. The delete judges that row under its row lock (#8860).
+ * - The context-reset checkpoint writer (`registerContextResetRecovery`, `contextReset.ts`, loc `sheds:auto-<stamp>` in the
+ *   worker's own working memory) takes the per-worker lock and no structure or address key, and joins like the comment door.
+ *   Probed by E004: it committed while another transaction held the delete's keys on `sheds`. Like a late comment, its row
+ *   stays live under the deleted root (a delete removes only the ids it judged). Whether it should take its ancestors' keys
+ *   is a lock-order decision under the per-worker lock, not made here.
  * Probed after a committed recursive delete of the root, soft and hard: a create at `root:x:late`, a create at `root:late2`
  * and a move to `root:x:moved` succeed (the address is free again; the row is a new node written after the delete, not a row
  * the delete left behind), and a restore of a tombstone under the deleted root is refused (`NODE_PARENT_DELETED`, or
- * `NODE_NOT_FOUND` once hard-deleted). Only the comment door (no address key, joins) and the question family (ancestor keys,
- * does not join) were open before; #8905 makes the first harmless, #8896 step 1 settled the second.
+ * `NODE_NOT_FOUND` once hard-deleted). Doors that take no address key and join: the comment door and the checkpoint writer (#8905 keeps a late row
+ * from being removed unjudged; the row stays live). The question family takes ancestor keys and does not join (#8896 step 1).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
