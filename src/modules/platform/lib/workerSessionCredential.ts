@@ -28,6 +28,7 @@ import type { WorkerSessionCredentialAnswer } from '../../auth/needs.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
+import { endHostLaunchConsentsHolderMayNotHold, endHostLaunchConsentsOfApp, hostLaunchConsentLive } from './hostLaunchConsent.js';
 import { managesApp } from './auth/appManagement.js';
 import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
 
@@ -39,7 +40,9 @@ import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js
 export type WorkerSessionCredentialLineage =
   | { kind: 'user-api-key'; userApiKeyId: string; signInId: string | null }
   | { kind: 'sign-in'; signInId: string }
-  | { kind: 'token' };
+  | { kind: 'token' }
+  /** amalit-server#8996: a launch redeemed under a host launch permission; that giving is what can be withdrawn. */
+  | { kind: 'launch-consent'; consentId: string };
 
 /** Why a credential is not live. Closed set, the same as `chk_worker_session_credential_shape`'s. */
 export type WorkerSessionCredentialEnd =
@@ -88,8 +91,9 @@ export async function issueWorkerSessionCredential(tx: Prisma.TransactionClient,
       holdAt: args.holdAt,
       keyHash: hashWorkerSessionCredential(raw),
       keyPreview: raw.slice(-4),
-      issuedVia: 'bind',
+      issuedVia: lineage.kind === 'launch-consent' ? 'launch' : 'bind',
       lineageKind: lineage.kind,
+      lineageLaunchConsentId: lineage.kind === 'launch-consent' ? lineage.consentId : null,
       lineageUserApiKeyId: lineage.kind === 'user-api-key' ? lineage.userApiKeyId : null,
       lineageSignInId: lineage.kind === 'user-api-key' ? lineage.signInId : lineage.kind === 'sign-in' ? lineage.signInId : null,
     },
@@ -160,6 +164,8 @@ export async function endCredentialsHolderMayNotHold(
   holderUserId: string,
   scope: { appId?: string; organizationId?: string } = {},
 ): Promise<number> {
+  // amalit-server#8996: the person's host launch permissions of such an App end with their standing, first (their lock order).
+  await endHostLaunchConsentsHolderMayNotHold(tx, holderUserId, scope);
   const live = await tx.workerSessionCredential.findMany({
     where: { holderUserId, revokedAt: null, ...(scope.appId ? { appId: scope.appId } : {}) },
     select: { id: true, appId: true },
@@ -208,6 +214,8 @@ async function assertHolderSnapshotFresh(tx: Prisma.TransactionClient, db: Prism
 
 /** The App was just uninstalled in this transaction: nobody may hold its workers, so every live credential ends (#1880 S2b). */
 export async function endCredentialsOfApp(tx: Prisma.TransactionClient, appId: string): Promise<number> {
+  // amalit-server#8996: and every host launch permission of it.
+  await endHostLaunchConsentsOfApp(tx, appId);
   const live = await tx.workerSessionCredential.findMany({ where: { appId, revokedAt: null }, select: { id: true } });
   return stampMayNotHold(tx, live.map((c) => c.id));
 }
@@ -386,6 +394,8 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
   if (!row) return refused('unknown');
   if (row.revokedAt) return refused(row.revokedReason ?? 'revoked');
   if (lock) {
+    // amalit-server#8996: the permission a launch credential descends from, first: a withdrawal takes it before the rows below.
+    if (row.lineageLaunchConsentId) await hostLaunchConsentLive(tx, row.lineageLaunchConsentId, true);
     const originSignInId = row.lineageUserApiKeyId
       ? (await tx.userApiKey.findUnique({ where: { id: row.lineageUserApiKeyId }, select: { originSignInId: true } }))?.originSignInId ?? null
       : null;
@@ -409,7 +419,7 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
 
 type CredentialRow = {
   sessionId: string; workerId: string; appId: string; holderUserId: string; holdAt: Date | null;
-  lineageUserApiKeyId: string | null; lineageSignInId: string | null;
+  lineageUserApiKeyId: string | null; lineageSignInId: string | null; lineageLaunchConsentId: string | null;
 };
 
 /** The first end condition that holds now (QMH), or null while the credential is live. Reads only; stamps nothing. */
@@ -455,6 +465,9 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<Wor
     const signIn = await db.signIn.findUnique({ where: { id: row.lineageSignInId }, select: { userId: true, endedAt: true } });
     if (!signIn || signIn.userId !== row.holderUserId || signIn.endedAt) return 'lineage-withdrawn';
   }
+  // amalit-server#8996: a launch credential lives only while the giving it was redeemed under does. A permission given
+  // again is another row, so it never revives this one (FIT delta 3).
+  if (row.lineageLaunchConsentId && !(await hostLaunchConsentLive(db, row.lineageLaunchConsentId, false))) return 'lineage-withdrawn';
   return null;
 }
 

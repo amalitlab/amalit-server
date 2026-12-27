@@ -4431,6 +4431,7 @@ model App {
   stopSignals             TeamStopSignal[]
   stopConsumerDeclarations StopConsumerDeclaration[]
   launchGrants            LaunchGrant[]
+  hostLaunchConsents      HostLaunchConsent[]
   /// #1956 — resume claims written before a deliberate context reset (hrn:node:hadronmemory.com:specs:cor:agt:020:03).
   resumeClaims            ResumeClaim[]
   sessionEndRequests      TaskSessionEndRequest[]
@@ -9537,14 +9538,19 @@ model WorkerSessionCredential {
   keyHash             String    @unique @map("key_hash")
   /// Last 4 characters of the raw value, for display.
   keyPreview          String    @map("key_preview")
-  /// How it was issued: `bind` (a session bound by hand). Closed set (CHECK).
+  /// How it was issued: `bind` (a session bound by hand) or `launch` (a host's start, redeemed with
+  /// `redeemLaunchGrant` under a HostLaunchConsent; amalit-server#8996). Closed set (CHECK), tied to `lineageKind`.
   issuedVia           String    @map("issued_via")
   /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
   /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
-  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn). Closed set (CHECK).
+  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn); for a `launch`,
+  /// `launch-consent` (the HostLaunchConsent it was redeemed under, `lineageLaunchConsentId`). Closed set (CHECK).
   lineageKind         String    @map("lineage_kind")
   lineageUserApiKeyId String?   @map("lineage_user_api_key_id")
   lineageSignInId     String?   @map("lineage_sign_in_id")
+  /// amalit-server#8996: the giving of the host permission a `launch` credential was redeemed under. One giving per row,
+  /// so a permission given again never revives a credential of an earlier giving. Written once.
+  lineageLaunchConsentId String? @map("lineage_launch_consent_id")
   issuedAt            DateTime  @default(now()) @map("issued_at")
   revokedAt           DateTime? @map("revoked_at")
   /// Why it ended, set with `revokedAt`. Closed set (CHECK).
@@ -9554,6 +9560,7 @@ model WorkerSessionCredential {
 
   @@index([sessionId])
   @@index([workerId])
+  @@index([lineageLaunchConsentId])
   @@map("worker_session_credentials")
 }
 
@@ -9612,6 +9619,43 @@ model LaunchGrant {
 
   @@index([operationId])
   @@map("launch_grants")
+}
+
+/// A person's standing permission for one host of one App to start the workers they hold, with no personal token on
+/// that host (amalit-server#8996, S5 of #1880; Holger, QME A: "the one-time ticket, plus a standing permission the
+/// holder gave that computer").
+///
+/// Relationships: belongs to an App and is deleted with it. `hostId` is the host's id within the App
+/// (AgentTeamHost.hostId), and `holderUserId` the person who gave it; both plain ids. A WorkerSessionCredential issued
+/// at a launch names the giving it was redeemed under (`lineageLaunchConsentId`).
+///
+/// Behaviour:
+/// - Given and withdrawn only by the person, as themselves (`host-launch-consent.give`, `.withdraw` are person-only
+///   acts): never a worker session, an App key, a run or an impersonation.
+/// - One giving per row: at most one live (`withdrawnAt` null) per (App, host, person). Giving it again after a
+///   withdrawal is a new row; a withdrawal is final and never revives a credential of an earlier giving.
+/// - A launch grant is redeemed (`redeemLaunchGrant`) only under a live permission of the grant's holder for the
+///   grant's host, and the credential it yields ends when the permission does.
+/// - Withdrawn by the person (`withdrawn`, which also ends the sessions started under it), when the host is removed
+///   from the App (`host-removed`), when the person may no longer hold the App's workers (`holder-may-not-hold`), or
+///   when the App is uninstalled (`app-uninstalled`). Written once; only the withdrawal is ever set, once (trigger).
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:020:03. Background: #1880, #8996.
+model HostLaunchConsent {
+  id               String    @id @default(cuid())
+  appId            String    @map("app_id")
+  hostId           String    @map("host_id")
+  holderUserId     String    @map("holder_user_id")
+  givenAt          DateTime  @default(now()) @map("given_at")
+  withdrawnAt      DateTime? @map("withdrawn_at")
+  /// Why it was withdrawn, set with `withdrawnAt`. Closed set (CHECK).
+  withdrawnReason  String?   @map("withdrawn_reason")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@index([holderUserId])
+  @@index([appId, hostId])
+  @@map("host_launch_consents")
 }
 
 /// One reset of a worker's context: the worker's agent is stopped and started again by its host so that it
