@@ -69,11 +69,14 @@ function pickWriteFields(args: Record<string, unknown>): Record<string, unknown>
 
 /**
  * The `data` of a node a run creates: the model's own plain object with the run's id under the stamp that keeps the body literal
- * (#8314), the stamp the model cannot override. A `data` that is not a plain object is passed on as it came, for the write core to refuse.
+ * (#8314), the stamp the model cannot override. The model controls this input, so anything but a plain object is a loud tool error
+ * (as `amalit_update_node` does): never passed on unstamped, where the write core would store it and the body would be a template.
  */
-function runStampedData(data: unknown, runId: string): unknown {
-  if (data === undefined || data === null) return { [RUN_WRITTEN_DATA_KEY]: runId };
-  if (typeof data !== 'object' || Array.isArray(data)) return data;
+function runStampedData(data: unknown, runId: string): Record<string, unknown> {
+  if (data === undefined) return { [RUN_WRITTEN_DATA_KEY]: runId };
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`amalit_create_node: "data" must be a plain object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}).`);
+  }
   return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
 }
 
@@ -163,6 +166,7 @@ export const amalitCreateNode: RunToolDef = {
   execute: async (ctx, args) => {
     const urn = String(args.urn ?? '');
     const { memoryUrn, loc } = splitNodeUrn(urn);
+    const data = runStampedData(args.data, ctx.run.id);
     const memory = await resolveFlowMemory(ctx.db, memoryUrn, requireOwnerRefOf(ctx.run), urn);
     // No pre-existence probe (PR-545 review, Copilot): writeNodeCore's own
     // create gate rejects live-loc collisions (NodeLocConflictError) and
@@ -177,7 +181,7 @@ export const amalitCreateNode: RunToolDef = {
           // (isIncludeLiteralNode), and no argument of the model's overrides it.
           nodeType: 'info',
           ...pickWriteFields(args),
-          data: runStampedData(args.data, ctx.run.id),
+          data,
           reason: `run tool amalit_create_node (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
