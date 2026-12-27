@@ -6,7 +6,8 @@
  * edges only between returned nodes), the refusals (400, 429, cor:api:260:01's request id) and that no heavy column is
  * selected.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
 import { PrismaClient } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
@@ -14,7 +15,8 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
-import { graphViewOf, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
+import { graphViewCeilings, graphViewOf, GraphViewConfigurationError, requestedLimit, type GraphViewAnswer } from '../../modules/core/api/graphViewRoute.js';
+import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey, type OAuthScope } from '../../modules/auth/middleware/auth.js';
 import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
@@ -65,7 +67,7 @@ afterEach(() => {
   for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
 });
 
-const get = (path: string, auth?: string) => fetch(`${base}${path}`, { headers: auth ? { authorization: auth } : {} });
+const get = (path: string, auth?: string, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { headers: { ...(auth ? { authorization: auth } : {}), ...headers } });
 const route = (id: string, query = '') => `/core/v1/graph/memories/${id}${query}`;
 /** A 200 answer, typed as the route's own answer. */
 const answer = async (path: string, auth?: string): Promise<GraphViewAnswer> => (await get(path, auth)).json() as Promise<GraphViewAnswer>;
@@ -83,13 +85,22 @@ const edge = (memory: string, sourceId: string, targetId: string, loc = `e-${gen
   db.edge.create({ data: { memoryId: memory, sourceId, targetId, loc } });
 
 describe('#8912: switch', () => {
-  it('off: the answer equals an unknown path (status, body, content type)', async () => {
+  it('off: the answer equals an unknown path (status, body, every header but the request id and the date)', async () => {
     process.env.GRAPH_VIEW_ROUTE_ENABLED = 'false';
+    // An unknown path of the same length, so a body that names the path has the same length too.
+    const unknownPath = route(memoryId).replace('/memories/', '/memoriez/');
+    expect(unknownPath.length).toBe(route(memoryId).length);
+    const headersOf = (res: Response) => [...res.headers.entries()].filter(([k]) => k !== 'x-request-id' && k !== 'date');
     const off = await get(route(memoryId), reader);
-    const unknown = await get(`/core/v1/graph/nothing-here/${memoryId}`, reader);
+    const unknown = await get(unknownPath, reader);
     expect(off.status).toBe(unknown.status);
-    expect(off.headers.get('content-type')).toBe(unknown.headers.get('content-type'));
-    expect((await off.text()).replace(route(memoryId), '<path>')).toBe((await unknown.text()).replace(`/core/v1/graph/nothing-here/${memoryId}`, '<path>'));
+    expect(headersOf(off)).toEqual(headersOf(unknown));
+    expect((await off.text()).replace(route(memoryId), '<path>')).toBe((await unknown.text()).replace(unknownPath, '<path>'));
+  });
+
+  it('on: the answer is never cached (Cache-Control: no-store), a refusal included', async () => {
+    expect((await get(route(memoryId), reader)).headers.get('cache-control')).toBe('no-store');
+    expect((await get(route(generateId()), reader)).headers.get('cache-control')).toBe('no-store');
   });
 
   it('on: a readable memory answers 200 with the envelope', async () => {
@@ -142,6 +153,30 @@ describe('#8912: order and caps', () => {
     const ids = body.nodes.map((n: { id: string }) => n.id);
     expect(ids).toEqual([c, b]);
     expect(body.edges).toEqual([[0, 1]]);
+  });
+
+  it('nodes with the same content time come in id order, the larger id first', async () => {
+    const at = new Date(Date.UTC(2026, 0, 2));
+    const ids = [];
+    for (let i = 0; i < 4; i++) ids.push((await db.node.create({ data: { memoryId, loc: `tie${i}`, name: `tie${i}`, createdAt: at } })).id);
+    const body = await answer(route(memoryId), reader);
+    expect(body.nodes.map((n) => n.id)).toEqual([...ids].sort().reverse());
+  });
+
+  it('a request past any ceiling is clamped, however many digits it has', async () => {
+    expect(requestedLimit('1' + '0'.repeat(40), 5000)).toBe(5000);
+    expect(requestedLimit('10000000000', 20000)).toBe(20000);
+    const body = await answer(route(memoryId, '?nodes=99999999999999999999&edges=99999999999999999999'), reader);
+    expect(body.limits).toEqual({ nodes: 5000, edges: 20000 });
+  });
+
+  it('a malformed ceiling refuses (at mount, so boot refuses); an unset or empty one is the default', () => {
+    for (const bad of ['0', '-1', '1.5', 'abc', ' 12', '12345678901']) {
+      expect(() => graphViewCeilings({ GRAPH_VIEW_MAX_NODES: bad }), bad).toThrow(GraphViewConfigurationError);
+      expect(() => graphViewCeilings({ GRAPH_VIEW_MAX_EDGES: bad }), bad).toThrow(GraphViewConfigurationError);
+    }
+    expect(graphViewCeilings({ GRAPH_VIEW_MAX_NODES: '', GRAPH_VIEW_MAX_EDGES: '' })).toEqual({ nodes: 5000, edges: 20000 });
+    expect(graphViewCeilings({ GRAPH_VIEW_MAX_NODES: '7' })).toEqual({ nodes: 7, edges: 20000 });
   });
 
   it('the ceilings come from the environment and a larger request is clamped to them', async () => {
@@ -211,6 +246,91 @@ describe('#8912: access', () => {
     expect(body.code).toBe('UNAUTHENTICATED');
     expect(body.requestId).toBe(res.headers.get('x-request-id'));
   });
+
+  it('no credential reads as an anonymous caller: an organization memory answers as missing', async () => {
+    expect(await notFoundBody(await get(route(memoryId)))).toEqual(await notFoundBody(await get(route(generateId()), reader)));
+  });
+
+  it('an OAuth credential limited to the MCP surface answers 403 FORBIDDEN, its reason after the fixed keys', async () => {
+    const member = (await db.orgMember.findFirstOrThrow({ where: { role: 'READER' } })).userId;
+    const key = (await mintUserApiKey(db, { userId: member, label: 'mcp', createdBy: member, issuedVia: 'test', oauthScopes: ['mcp'] as OAuthScope[] })).rawKey;
+    const res = await get(route(memoryId), `Bearer ${key}`);
+    expect(res.status).toBe(403);
+    const body = await res.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ code: 'FORBIDDEN', reason: 'OAUTH_SCOPE_INSUFFICIENT', requestId: res.headers.get('x-request-id') });
+  });
+
+  it('a billing-only principal answers 403 FORBIDDEN (cor:api:010:01), as on /graphql', async () => {
+    const billing = await db.user.create({ data: { handle: 'g8912-billing', roles: ['BILLING'] } });
+    const org = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
+    await db.orgMember.create({ data: { organizationId: org, userId: billing.id, role: 'READER' } });
+    const signIn = await db.$transaction((tx) => createSignIn(tx, { userId: billing.id, method: 'email', passkeyId: null }));
+    const res = await get(route(memoryId), `Bearer ${await signJwt({ sub: billing.id, roles: ['BILLING'], sid: signIn.id })}`);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'Forbidden', code: 'FORBIDDEN', requestId: res.headers.get('x-request-id') });
+  });
+});
+
+/**
+ * cor:aut:020:02: the session step that binds a named session is the composition's; this route does not run it, so a
+ * request that names a session is refused outright and never served as if it named none (security seat F2 at e89d12b6).
+ */
+describe('#8912: a request that names a session', () => {
+  let appKey: string;
+  let shared: string;
+  let sessionId: string;
+  beforeEach(async () => {
+    const org = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
+    const agent = await db.agent.create({ data: { organizationId: org, urn: 'graph8912.example:sb-agent', name: 'sb agent' } });
+    const app = await db.app.create({ data: { organizationId: org, urn: 'graph8912.example:sb-app', name: 'sb app', appAgents: { create: { agentId: agent.id } } } });
+    const sessionMemory = (await db.memory.create({ data: { organizationId: org, urn: 'graph8912.example:sb-session', name: 's', class: 'knowledge', appId: app.id } })).id;
+    shared = (await db.memory.create({ data: { organizationId: org, urn: 'graph8912.example:sb-shared', name: 'sh', class: 'app', appId: app.id } })).id;
+    sessionId = (await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, memoryId: sessionMemory } })).id;
+    appKey = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+    await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(appKey), keyPreview: appKey.slice(-4) } });
+    await seed(1, shared, 'sh');
+  });
+  const refused = async (res: Response) => {
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'This route does not take a session.', code: 'SESSION_NOT_ACCEPTED', requestId: res.headers.get('x-request-id') });
+  };
+
+  it("control: the App key with no session reads its App's shared memory", async () => {
+    expect((await answer(route(shared), `Bearer ${appKey}`)).nodes).toHaveLength(1);
+  });
+
+  it("is refused with the key's own open session, on the shared memory and on the session's memory", async () => {
+    await refused(await get(route(shared), `Bearer ${appKey}`, { 'x-amalit-session': sessionId }));
+    const sessionMemory = (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).memoryId!;
+    await refused(await get(route(sessionMemory), `Bearer ${appKey}`, { 'x-amalit-session': sessionId }));
+  });
+
+  it('is refused with an unknown session, and under the old header name', async () => {
+    await refused(await get(route(shared), `Bearer ${appKey}`, { 'x-amalit-session': generateId() }));
+    await refused(await get(route(shared), `Bearer ${appKey}`, { 'x-hadron-session': sessionId }));
+    await refused(await get(route(memoryId), reader, { 'x-amalit-session': generateId() }));
+  });
+});
+
+describe('#8912: an unexpected fault', () => {
+  it('answers 500 through the fault tail: the generic code, the request id, no detail', async () => {
+    const original = db.$queryRaw.bind(db);
+    const spy = vi.spyOn(db, '$queryRaw').mockImplementation(((query: unknown, ...rest: unknown[]) => {
+      if (typeof (query as { sql?: unknown }).sql === 'string' && (query as { sql: string }).sql.includes('n.node_type')) {
+        return Promise.reject(new Error('graph8912 secret detail'));
+      }
+      return (original as (...a: unknown[]) => unknown)(query, ...rest);
+    }) as never);
+    try {
+      const res = await get(route(memoryId), reader);
+      expect(res.status).toBe(500);
+      const text = await res.text();
+      expect(text).not.toContain('graph8912 secret detail');
+      expect(JSON.parse(text)).toMatchObject({ code: 'INTERNAL_SERVER_ERROR', requestId: res.headers.get('x-request-id') });
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('#8912: refusals', () => {
@@ -223,17 +343,36 @@ describe('#8912: refusals', () => {
     }
   });
 
-  it('over the rate: a bodiless 429 with Retry-After', async () => {
-    let refused: Response | undefined;
-    // 60 a minute; two windows admit at most 120, so a 429 comes within 121 calls even across a window boundary.
-    for (let i = 0; i < 121 && !refused; i++) {
-      const res = await get(route(memoryId), reader);
-      if (res.status === 429) refused = res;
-      else await res.arrayBuffer();
+  /** Calls until a 429, at most 121 (two windows admit at most 120); the statuses before it. */
+  const untilRefused = async (auth: string): Promise<{ before: number[]; refused?: Response }> => {
+    const before: number[] = [];
+    for (let i = 0; i < 121; i++) {
+      const res = await get(route(memoryId), auth);
+      if (res.status === 429) return { before, refused: res };
+      before.push(res.status);
+      await res.arrayBuffer();
     }
+    return { before };
+  };
+
+  it('over the rate: the first 60 are served, then a bodiless 429 with Retry-After; another caller is unaffected', async () => {
+    const { before, refused } = await untilRefused(reader);
+    expect(before.length).toBeGreaterThanOrEqual(60);
+    expect(before.every((status) => status === 200)).toBe(true);
     expect(refused).toBeDefined();
     expect(Number(refused!.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await refused!.text()).toBe('');
+    expect((await get(route(otherMemoryId), outsider)).status).toBe(200);
+  });
+
+  it('a refused credential is counted too, per client address, before its 401', async () => {
+    const { before, refused } = await untilRefused('Bearer not-a-token');
+    expect(before.length).toBeGreaterThanOrEqual(60);
+    expect(before.every((status) => status === 401)).toBe(true);
+    expect(refused).toBeDefined();
+    expect(await refused!.text()).toBe('');
+    // A signed-in caller from the same address is counted by its principal, not the address.
+    expect((await get(route(memoryId), reader)).status).toBe(200);
   });
 });
 
@@ -245,9 +384,9 @@ describe('#8912: no heavy column', () => {
     const statements: string[] = [];
     logged.$on('query', (event) => { statements.push(event.query); });
     try {
-      const answer = await graphViewOf(logged, memoryId, { nodes: 10, edges: 10 });
-      expect(answer.nodes).toHaveLength(2);
-      expect(answer.edges).toHaveLength(1);
+      const read = await graphViewOf(logged, memoryId, { nodes: 10, edges: 10 });
+      expect(read.nodes).toHaveLength(2);
+      expect(read.edges).toHaveLength(1);
     } finally {
       await logged.$disconnect();
     }

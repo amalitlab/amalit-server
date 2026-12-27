@@ -18,6 +18,10 @@
  *   among the nodes sent, so an edge into another memory never appears and nothing about an unreadable node is returned.
  * - **No heavy column.** Both reads name their columns; `content`, `data`, `properties`, `description` and `abstract` are
  *   never selected (cor:api:110:01).
+ * - **No session.** A request that names a session (the session header) is refused: the step that binds one is the
+ *   composition's, so the route never serves a request as if it named none (cor:aut:020:02). A billing-only principal is
+ *   refused, as on `/graphql` (cor:api:010:01).
+ * - **Rate.** 60 a minute, per principal, else per client address; admitted before any refusal, a refused credential's too.
  * - **Refusals** follow cor:api:260:01: the `X-Request-Id` header on every answer, a typed body `{ error, code, requestId }`
  *   with fixed text, and an unexpected fault passed to the server's fault tail (the generic code and the request id).
  */
@@ -28,6 +32,8 @@ import {
 } from '../../auth/middleware/auth.js';
 import { RateLimited, admitGraphViewRate } from '../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../auth/lib/rateLimit/identity.js';
+import { isBillingOnlyPrincipal } from '../../auth/lib/auth/billingRole.js';
+import { readRenamedHeader } from '../../../shared/lib/renamedRequestNames.js';
 import { readableMemoryIdOrNull, type Context } from './graphql/schema/resolvers.helpers.js';
 
 export const GRAPH_VIEW_ROUTE_PATH = '/core/v1/graph/memories/:memoryId';
@@ -39,8 +45,10 @@ export function isGraphViewRouteEnabled(env: NodeJS.ProcessEnv = process.env): b
   return env.GRAPH_VIEW_ROUTE_ENABLED === 'true';
 }
 
-/** A positive whole number in decimal, at most ten digits, nothing else (no sign, no exponent, no spaces). */
+/** A ceiling: a positive whole number in decimal, at most ten digits, nothing else (no sign, no exponent, no spaces). */
 const POSITIVE_INT = /^[1-9][0-9]{0,9}$/;
+/** A request parameter: any positive whole number in decimal, however long; one past a ceiling is clamped to it. */
+const POSITIVE_DIGITS = /^[1-9][0-9]*$/;
 
 /** Fixed text: names the variable and the expected shape, never the value it holds. */
 export class GraphViewConfigurationError extends Error {
@@ -58,10 +66,10 @@ export function graphViewCeilings(env: NodeJS.ProcessEnv = process.env): { nodes
   return { nodes: read('GRAPH_VIEW_MAX_NODES', GRAPH_VIEW_DEFAULT_MAX_NODES), edges: read('GRAPH_VIEW_MAX_EDGES', GRAPH_VIEW_DEFAULT_MAX_EDGES) };
 }
 
-/** One request parameter: absent → the ceiling; a positive whole number → clamped to the ceiling; anything else → null. */
+/** One request parameter: absent → the ceiling; a positive whole number of any length → clamped to the ceiling; anything else → null. */
 export function requestedLimit(raw: unknown, ceiling: number): number | null {
   if (raw === undefined) return ceiling;
-  if (typeof raw !== 'string' || !POSITIVE_INT.test(raw)) return null;
+  if (typeof raw !== 'string' || !POSITIVE_DIGITS.test(raw)) return null;
   return Math.min(Number(raw), ceiling);
 }
 
@@ -103,7 +111,7 @@ const requestIdOf = (res: Response): string | undefined => (typeof res.locals?.r
 
 /** A typed refusal (cor:api:260:01): fixed text, the code, the request id; nothing the caller sent. */
 function refuse(res: Response, status: number, code: string, error: string, extra: Record<string, unknown> = {}): void {
-  res.status(status).json({ error, code, ...extra, requestId: requestIdOf(res) });
+  res.status(status).json({ ...extra, error, code, requestId: requestIdOf(res) });
 }
 
 export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
@@ -114,8 +122,19 @@ export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
       next();
       return;
     }
+    // A per-caller answer: no cache keeps it (as the ceremony pages).
+    res.set('Cache-Control', 'no-store');
     try {
       const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+      // Admitted before any refusal, so a refused credential is counted too: it has no principal, so its client address
+      // is the key (the issue's "per client IP before authentication").
+      try {
+        await admitGraphViewRate(db, auth.limiterIdentity ?? transportRateIdentity(auth, req.ip));
+      } catch (error) {
+        if (!(error instanceof RateLimited)) throw error;
+        res.set('Retry-After', String(error.extensions.retryAfterSeconds ?? 60)).status(429).end();
+        return;
+      }
       if (credentialStatus === 'refused') {
         refuse(res, 401, 'UNAUTHENTICATED', 'A valid credential is required.');
         return;
@@ -125,11 +144,16 @@ export function mountGraphViewRoute(app: Express, db: PrismaClient): void {
         refuse(res, 403, 'FORBIDDEN', oauthSurfaceRefusalMessage(surface, 'This OAuth credential is limited to the MCP surface.'), { ...surface });
         return;
       }
-      try {
-        await admitGraphViewRate(db, auth.limiterIdentity ?? transportRateIdentity(auth, req.ip));
-      } catch (error) {
-        if (!(error instanceof RateLimited)) throw error;
-        res.set('Retry-After', String(error.extensions.retryAfterSeconds ?? 60)).status(429).end();
+      // #5097 (cor:api:010:01): a billing-only principal reaches no surface that checks no role; `/graphql` refuses it too.
+      if (isBillingOnlyPrincipal(auth)) {
+        refuse(res, 403, 'FORBIDDEN', 'Forbidden');
+        return;
+      }
+      // cor:aut:020:02: a session the request names would confine the caller (or, unbound, reach nothing). The session step
+      // that binds one is the composition's (`bindPresentedSession`, `platform`), which this route does not run; so a
+      // request that names a session is refused outright, never served as if it named none. The portal names none.
+      if (readRenamedHeader(req, 'session') !== undefined) {
+        refuse(res, 400, 'SESSION_NOT_ACCEPTED', 'This route does not take a session.');
         return;
       }
       const ceilings = graphViewCeilings();
