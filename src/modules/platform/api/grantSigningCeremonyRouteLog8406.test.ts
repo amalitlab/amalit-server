@@ -15,6 +15,7 @@
  * A line is read from both the server logger and the console, so these pins hold whichever sink the line uses.
  */
 import { createServer as httpServer, type Server } from 'node:http';
+import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createServer } from '../../../composition/server.js';
@@ -24,7 +25,8 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { CeremonyRefused } from '../lib/signing/grantCeremony.js';
 import { SignatureVerificationError, verifyAssertionOverChallenge } from '../../auth/lib/signing/verify.js';
 import { GrantSigningRefusal } from '../lib/signing/grantRequests.js';
-import { CEREMONY_ROUTE_FAILED } from './grantSigningCeremonyRoutes.js';
+import { bindRequestId } from '../../../shared/lib/requestContext.js';
+import { CEREMONY_ROUTE_FAILED, mountGrantSigningCeremonyRoutes } from './grantSigningCeremonyRoutes.js';
 
 const ORIGIN = 'https://sign.example.test';
 const LINE = CEREMONY_ROUTE_FAILED;
@@ -300,4 +302,73 @@ describe('#8406 item 5: /complete and /decline are deliberately unchanged', () =
     }
     expect(failureLines()).toEqual([]);
   });
+});
+
+describe('#8822 item 1: bindRequestId is the last middleware before the handler on the three logging routes', () => {
+  // The route-order pins elsewhere count handlers per route, so moving bindRequestId ahead of a limiter would still pass them.
+  // Ahead of a limiter it would mint and bind an id for a request the limiter then refuses; the code comment says "last
+  // before the handler", so the pin reads the mounted stack: the handler is last, bindRequestId directly before it.
+  type Layer = { route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } };
+  function handlersByRoute(): Map<string, unknown[]> {
+    const app = express();
+    mountGrantSigningCeremonyRoutes(app, { PASSKEY_SIGNING_ENABLED: 'true', PASSKEY_RP_ID: 'example.test', SIGNING_CEREMONY_ORIGINS: ORIGIN } as NodeJS.ProcessEnv);
+    const stack = (app as unknown as { _router: { stack: Layer[] } })._router.stack;
+    const out = new Map<string, unknown[]>();
+    for (const l of stack) if (l.route) for (const m of Object.keys(l.route.methods)) out.set(`${m.toUpperCase()} ${l.route.path}`, l.route.stack.map((x) => x.handle));
+    return out;
+  }
+  const PREFIX = '/grant-signing/:id';
+
+  for (const { route } of LOGGING_ROUTES) {
+    it(`POST ${route}: the handler is last, bindRequestId is directly before it, and at least one limiter runs before both`, () => {
+      const handlers = handlersByRoute().get(`POST ${PREFIX}/${route}`);
+      expect(handlers, 'the route is mounted').toBeDefined();
+      const at = handlers!.indexOf(bindRequestId);
+      expect(at, 'bindRequestId is on the route').toBeGreaterThan(-1);
+      expect(at, 'bindRequestId is the last middleware before the handler').toBe(handlers!.length - 2);
+      expect(handlers!.filter((h) => h === bindRequestId)).toHaveLength(1);
+      // The limiters (and the body parser) come first: the id is only bound for a request that got past them.
+      expect(at).toBeGreaterThanOrEqual(2);
+    });
+  }
+
+  it('/complete, /decline and the pages do not bind an id (they write no failure line)', () => {
+    const all = handlersByRoute();
+    for (const key of [`POST ${PREFIX}/complete`, `POST ${PREFIX}/decline`, `GET ${PREFIX}`, 'GET /grant-signing/ceremony.js']) {
+      expect(all.get(key), key).toBeDefined();
+      expect(all.get(key)).not.toContain(bindRequestId);
+    }
+  });
+});
+
+describe('#8822 item 2: every line written while a logging route\'s handler runs carries the request id', () => {
+  class DriverDown extends Error {}
+  const PROBE = 'ceremony_probe_8822';
+  for (const { route, body, cookie } of LOGGING_ROUTES) {
+    it(`${route}: a line written before and after an await inside the handler has the response's X-Request-Id, as the failure line does`, async () => {
+      const writeProbe = async () => {
+        log.info({ event: PROBE, at: 'before-hop' }, 'probe');
+        // Cross real async hops (a timer, a microtask) the way a database call does, then write again.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await Promise.resolve();
+        log.info({ event: PROBE, at: 'after-hop' }, 'probe');
+        throw new DriverDown('connection refused');
+      };
+      const spies = [
+        vi.spyOn(db, '$transaction').mockImplementation(writeProbe as never),
+        vi.spyOn(db, '$executeRaw').mockImplementation(writeProbe as never),
+        vi.spyOn(db, '$queryRaw').mockImplementation(writeProbe as never),
+        vi.spyOn(db.grantSigningRequest, 'findUnique').mockImplementation(writeProbe as never),
+      ];
+      const res = await post(route, body, cookie);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe(FORBIDDEN);
+      expect(reached(spies)).toBeGreaterThan(0);
+      const id = res.headers.get('x-request-id')!;
+      expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      const probes = logged.filter((l) => l.event === PROBE);
+      expect(probes.map((l) => l.at), 'both probe lines were written').toEqual(expect.arrayContaining(['before-hop', 'after-hop']));
+      for (const l of [...probes, ...logged.filter((l) => l.event === LINE)]) expect(l.requestId, `${String(l.event)}/${String(l.at)}`).toBe(id);
+    });
+  }
 });
