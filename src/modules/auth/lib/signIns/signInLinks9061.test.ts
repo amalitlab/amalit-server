@@ -246,6 +246,30 @@ describe('which fresh sign-in can confirm a change', () => {
   });
 });
 
+// A past merge may have filled identityProvider. Where that cannot be told, a new sign-in never takes strength from it.
+describe('a sign-in added with the help of one a merge may have made look original', () => {
+  it.each([
+    ['the merged account had the same kind', 'GOOGLE', 'helped'],
+    ['the merged account says nothing any more (erased)', null, 'helped'],
+    ['the merged account had another kind', 'APPLE', 'provider_fresh_sign_in'],
+  ] as const)('%s', async (_c, sourceKind, via) => {
+    const id = await user({ appleId: 'a-1', identityProvider: 'GOOGLE', googleId: 'g-own', email: 'u@example.test' });
+    await db.user.update({ where: { id }, data: { appleId: null } });
+    const source = await user({ identityProvider: sourceKind, deletedAt: new Date() });
+    await db.userMerge.create({ data: { sourceUserId: source, targetUserId: id } });
+    // For a change to the sign-ins it is still strong: an emailed link is not enough.
+    await fresh(id, 'email', h('mail'));
+    expect(await disconnect(id, 'google', h('mail'))).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    await fresh(id, 'google');
+    const legBrowserNonceHash = h('leg-unclear');
+    expect(await beginConnect(db, { userId: id, provider: 'apple', browserNonceHash: BROWSER, legBrowserNonceHash })).toEqual({ ok: true });
+    const back = await recordConnectCallback(db, { legBrowserNonceHash, provider: 'apple', subject: 'a-new' });
+    if (typeof back === 'string') throw new Error(back);
+    expect(await finishConnect(db, { legSecret: back.legSecret, legBrowserNonceHash, provider: 'apple' })).toEqual({ ok: true });
+    expect((await records(id)).map((r) => [r.provider, r.addedVia])).toEqual([['apple', via]]);
+  });
+});
+
 describe('the read', () => {
   it('names the connected providers, their dates, and whether each can be removed, never how it came', async () => {
     const id = await user({ googleId: 'g-1', appleId: 'a-1' });
