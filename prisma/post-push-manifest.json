@@ -568,6 +568,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_host_launch_consent_shape",
+      "kind": "check-constraint",
+      "file": "host-launch-consent-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_host_operations_hold",
       "kind": "check-constraint",
       "file": "host-launch-invariants.sql",
@@ -1393,6 +1399,12 @@
       "name": "guard_agent_task_role_task_refs",
       "kind": "function",
       "file": "agent-task-role-task-refs-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "guard_host_launch_consent",
+      "kind": "function",
+      "file": "host-launch-consent-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3268,6 +3280,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "host_launch_consents.host_launch_consent_immutable",
+      "kind": "trigger",
+      "file": "host-launch-consent-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "host_operations.trg_host_operations_forward_only",
       "kind": "trigger",
       "file": "host-operation-invariants.sql",
@@ -4213,6 +4231,12 @@
       "name": "host_lapsed_episodes_one_open_uniq",
       "kind": "unique-index",
       "file": "host-lapsed-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "host_launch_consents_live_uniq",
+      "kind": "unique-index",
+      "file": "host-launch-consent-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

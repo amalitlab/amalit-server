@@ -5,7 +5,8 @@
  * - `App.agent`, `agentId`, `installedAgentUrn` and the new `App.mainAgent` read it, on the eager path (APP_INCLUDE /
  *   ORG_INCLUDE) and the lazy one (`getPrimaryAgentId`) alike.
  * - createApp names the Agent it installs; an install names its Agent only into an App with no installed Agent at all;
- *   uninstalling the main Agent clears it and nothing picks a successor (QAFU = a).
+ *   a hard delete of the main Agent clears it and nothing picks a successor (QAFU = a). #9011 (QAHN): while other Agents are
+ *   installed the main Agent is not uninstalled (`mainAgentUninstall9011.test.ts`), so these pins reach the null that way.
  * - `setAppMainAgent` names one, gated like install, and refuses an Agent with no installation row (AGENT_NOT_INSTALLED).
  * - Member capacity and self-join keep reading the oldest installed Agent (QAGN = a).
  * - A stranded Worker (a non-retired Worker whose Agent has no installation left) installs nothing (item 5).
@@ -27,6 +28,7 @@ import { ensureAppMember, OrphanAppError } from '../../modules/platform/controll
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../modules/platform/controller/operations/joinApp.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
+import { releaseMainAgent } from '../../modules/platform/test/releaseMainAgent.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const M = resolvers.Mutation as any;
@@ -55,6 +57,8 @@ async function bareApp(name = 'App') {
 const main = async (appId: string) => (await db.app.findUniqueOrThrow({ where: { id: appId }, select: { mainAgentId: true } })).mainAgentId;
 const install = (appId: string, agentId: string) => M.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx(admin.id));
 const uninstall = (appId: string, agentId: string) => M.uninstallAgentFromApp({}, { appRef: appId, agentRef: agentId }, ctx(admin.id));
+/** #9011: the main Agent is no longer uninstalled while others stay, so a null is reached the way that is left: a hard delete. */
+const hardDelete = (agentId: string) => db.agent.delete({ where: { id: agentId } });
 const setMain = (appId: string, agentRef: string, userId = admin.id) => M.setAppMainAgent({}, { appRef: appId, agentRef }, ctx(userId));
 async function code(p: Promise<unknown>): Promise<string | undefined> {
   try { await p; } catch (e) { return e instanceof GraphQLError ? String(e.extensions.code) : `THROWN:${(e as Error).name}`; }
@@ -144,12 +148,12 @@ describe('App.agent reads the main Agent on the eager and the lazy path', () => 
   });
 });
 
-describe('uninstalling the main Agent (QAFU = a), capacity and self-join (QAGN = a)', () => {
-  it('App.agent and App.mainAgent are null after the main Agent is uninstalled; B stays installed', async () => {
+describe('no main Agent left (QAFU = a), capacity and self-join (QAGN = a)', () => {
+  it('App.agent and App.mainAgent are null after the main Agent is hard-deleted; B stays installed', async () => {
     const app = await bareApp();
     const [a, b] = [await agent('A'), await agent('B')];
     await install(app.id, a.id); await install(app.id, b.id);
-    await uninstall(app.id, a.id);
+    await hardDelete(a.id);
     expect(await main(app.id)).toBeNull();
     const { data } = await gql(app.id);
     expect(data).toEqual({ agentId: null, agent: null, mainAgent: null, installedAgentUrn: null, agents: [{ id: b.id }] });
@@ -161,7 +165,7 @@ describe('uninstalling the main Agent (QAFU = a), capacity and self-join (QAGN =
     const a = await agent('A', org, { installationPolicy: POLICY('viewer') });
     const b = await agent('B', org, { installationPolicy: POLICY('member') });
     await install(app.id, a.id); await install(app.id, b.id);
-    await uninstall(app.id, a.id);
+    await hardDelete(a.id);
     expect(await resolveSelfJoinRole(db, app.id)).toBe('member');
     expect((await ensureAppMember(db, app.id, joiner.id, 'member', { actorId: admin.id, createOnly: true })).role).toBe('member');
   });
@@ -170,7 +174,7 @@ describe('uninstalling the main Agent (QAFU = a), capacity and self-join (QAGN =
     const app = await bareApp();
     const [a, b, c] = [await agent('A'), await agent('B'), await agent('C')];
     await install(app.id, a.id); await install(app.id, b.id);
-    await uninstall(app.id, a.id);
+    await hardDelete(a.id);
     await install(app.id, c.id);
     expect(await main(app.id)).toBeNull();
     expect((await gql(app.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null });
@@ -200,6 +204,7 @@ describe('a stranded Worker installs nothing (item 5)', () => {
     await install(app.id, x.id);
     const id = generateId();
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: x.id, name: 'Iris', slug: 'iris' } });
+    await releaseMainAgent(db, app.id, x.id); // #9011: the main Agent is never uninstalled; the subject is the stranded Worker
     await uninstall(app.id, x.id); // the Worker stays, not retired: stranded
     expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredAt: true } })).toEqual({ retiredAt: null });
     expect((await gql(app.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null, agents: [] });
@@ -221,11 +226,11 @@ describe('setAppMainAgent', () => {
     expect(await main(app.id)).toBe(b.id);
   });
 
-  it('names one again after the main Agent was uninstalled', async () => {
+  it('names one again after the main Agent was hard-deleted', async () => {
     const app = await bareApp();
     const [a, b] = [await agent('A'), await agent('B')];
     await install(app.id, a.id); await install(app.id, b.id);
-    await uninstall(app.id, a.id);
+    await hardDelete(a.id);
     await setMain(app.id, b.id);
     expect((await gql(app.id)).data).toMatchObject({ agentId: b.id, mainAgent: { id: b.id } });
   });

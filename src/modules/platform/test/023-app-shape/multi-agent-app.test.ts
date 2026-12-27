@@ -33,6 +33,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { releaseMainAgent } from '../releaseMainAgent.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Fixture
@@ -232,7 +233,8 @@ describe('US1: install Agents into an App via AppAgent', () => {
       },
     });
 
-    // Uninstall A.
+    // Uninstall A. #9011: A is the App's main Agent and B is installed, so B is named first.
+    await resolvers.Mutation.setAppMainAgent({}, { appRef: fx.appId, agentRef: fx.agentBId }, adminCtx(fx.adminUserId));
     const payload = await resolvers.Mutation.uninstallAgentFromApp(
       {},
       { appRef: fx.appId, agentRef: fx.agentAId },
@@ -277,6 +279,7 @@ describe('US1: install Agents into an App via AppAgent', () => {
         userMemoryOfAgentId: fx.agentAId,
       },
     });
+    await releaseMainAgent(db, fx.appId, fx.agentAId); // #9011: the subject is the uninstall, not the main Agent
     await resolvers.Mutation.uninstallAgentFromApp(
       {},
       { appRef: fx.appId, agentRef: fx.agentAId },

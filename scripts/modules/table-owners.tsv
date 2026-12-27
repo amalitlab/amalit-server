@@ -66,6 +66,7 @@ Worker	workers	platform	listed
 WorkerName	worker_names	platform	follows	written by the triggers on workers (platform); read by the cast, its preview and the rename
 WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
 WorkerSessionCredentialSwitchOn	worker_session_credential_switch_on	platform	follows	written once by the credential's first switch-on (platform)
+HostLaunchConsent	host_launch_consents	platform	follows	given and withdrawn by a person; read by the launch-grant redemption (platform)
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
 MemoryMember	memory_members	core	listed	

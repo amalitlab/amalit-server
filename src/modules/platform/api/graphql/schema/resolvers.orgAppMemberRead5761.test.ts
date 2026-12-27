@@ -324,10 +324,10 @@ describe('#5761 (viii) the owner role gives the manager\'s view to a live member
     expect((await (resolvers as any).Agent.apps({ id: agentId }, {}, as(liveBoss.id))).map((a: any) => a.id)).toContain(app.id);
     expect((await (resolvers as any).Agent.appAgents({ id: agentId }, {}, as(liveBoss.id))).map((r: any) => r.appId)).toContain(app.id);
   });
-  it('a demotion committed before the read takes the manager\'s view away: the live member reads as the organization READER does', async () => {
+  it('a demotion committed before the read takes the manager\'s view away: the live member reads as an organization READER with a plain App row does', async () => {
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: liveBoss.id } }, data: { role: 'cook' } });
     const sel = 'id viewerManages sessionTimeoutSeconds aiProvider memberCount';
-    const [mine, theirs] = await Promise.all([readApp(sel, as(liveBoss.id)), readApp(sel, as(reader.id))]);
+    const [mine, theirs] = await Promise.all([readApp(sel, as(liveBoss.id)), readApp(sel, as(readerCook.id))]);
     expect(mine.errors?.map((e) => e.message)).toBeUndefined();
     expect((mine.data as any).app.viewerManages).toBe(false);
     expect(mine.data).toEqual(theirs.data);

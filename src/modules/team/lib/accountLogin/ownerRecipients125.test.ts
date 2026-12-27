@@ -31,9 +31,11 @@ describe('warningRecipients on an organization\'s App', () => {
 /**
  * hadron-internal#263: the user-owned case. This states what the code does today (the App's user-owner and its owner-role members
  * are the candidates; a platform admin is never mentioned; a non-owner role is not a candidate), not a decided rule: the account-use
- * attribution rule it follows is still a draft. A user-owned App has no organization, so no membership is asked of an owner-role holder.
+ * attribution rule it follows is still a draft that has no citation yet
+ * (hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:agt:account-use-attribution, proposed cor:agt:140:06), so this block is
+ * PROVISIONAL: change it with the rule. A user-owned App has no organization, so no membership is asked of an owner-role holder.
  */
-describe('warningRecipients on a user-owned App', () => {
+describe('warningRecipients on a user-owned App (provisional: the attribution rule is an unminted draft)', () => {
   let userApp: { id: string; organizationId: string | null; ownerUserId: string | null };
   let userOwner: string, ownerRoleMember: string, plainMember: string, platformAdminOwnerRole: string;
 

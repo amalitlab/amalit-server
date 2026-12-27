@@ -24,7 +24,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (p: string): string => readFileSync(resolve(HERE, p), 'utf8');
 
 type Via = 'server.tool' | 'off';
-type Family = { register: string; tools: Record<string, Via> };
+type Family = { register: string | string[]; tools: Record<string, Via> };
 
 /** Each family module (relative to src/composition/mcp): its registration function and its tools by mechanism. */
 const FAMILIES: Record<string, Family> = {
@@ -76,6 +76,20 @@ const FAMILIES: Record<string, Family> = {
   'syncGraphTool.ts': {
     register: 'registerSyncGraphTool',
     tools: { amalit_sync_graph: 'server.tool' },
+  },
+  // Slice 1 (#46): the selection and identity tools. Registration order is part of the tool surface, so one module holds four
+  // register functions, each called where its tools were registered.
+  'selectionTools.ts': {
+    register: ['registerActiveMemoryTool', 'registerServerAppOrgTools', 'registerActiveScopeTool', 'registerWhoamiTool'],
+    tools: {
+      amalit_set_active_memory: 'server.tool',
+      amalit_server_info: 'server.tool',
+      amalit_list_apps: 'server.tool',
+      amalit_set_active_app: 'server.tool',
+      amalit_set_active_org: 'server.tool',
+      amalit_set_active_scope: 'server.tool',
+      amalit_whoami: 'server.tool',
+    },
   },
   '../../modules/core/mcp/edgeTools.ts': {
     register: 'registerEdgeTools',
@@ -193,10 +207,12 @@ describe('hadron-server#46 seam B', () => {
   });
 
   it('each family registration function is called exactly once: in server.ts, or in core\'s list of groups', () => {
-    for (const [file, { register }] of Object.entries(FAMILIES)) {
+    for (const [file, { register: registers }] of Object.entries(FAMILIES)) {
       const [registrar, other] = registrarOf(file) === CORE_TOOLS ? [CORE_TOOLS, 'server.ts'] : ['server.ts', CORE_TOOLS];
-      expect(callsOf(registrar, register), `${register} calls in ${registrar}`).toBe(1);
-      expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
+      for (const register of [registers].flat()) {
+        expect(callsOf(registrar, register), `${register} calls in ${registrar}`).toBe(1);
+        expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
+      }
     }
   });
 });

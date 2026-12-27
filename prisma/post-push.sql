@@ -1297,6 +1297,10 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir worker-session-credential-invariants.sql
 
+-- amalit-server#8996 (S5 of #1880): a person's host launch permission (its CHECK, one live per App, host and person, the
+-- write-once guard). One source, shared verbatim with migration 20261227120000_host_launch_consent.
+\ir host-launch-consent-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql

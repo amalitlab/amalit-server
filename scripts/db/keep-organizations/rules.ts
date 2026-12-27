@@ -268,6 +268,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // own first switch-on, which then has nothing older to end.
   worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
+  // A person's standing permission for a host to start their workers (amalit-server#8996): a credential's root, so it goes
+  // with the credentials; whoever keeps working on the copy gives it again.
+  host_launch_consents: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
   // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the
