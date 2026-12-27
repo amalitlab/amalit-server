@@ -4064,8 +4064,9 @@ const restTypeDefs = `#graphql
     "#8827 (#6382 W1): who runs this Worker. HOST (a person's harness; every Worker cast so far) or PLATFORM."
     runBy: WorkerRunner!
     """
-    The URN atom, derived from the name at cast time and permanent thereafter
-    (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated
+    The URN atom, derived from the name (#991). #8884 (#6382 W10): re-minted from the new name by every renameWorker, so
+    the URN changes and the old URN resolves to nothing (no alias); store the id, not the URN, to find a worker again. A
+    worker with no name has its id as its slug. Retirement keeps it. Lowercased, sanitized to the URN slug charset, and iterated
     ('iris', 'iris-2', …) until free within the App — so deriving it NEVER
     refuses a cast, and the name collision stays the only allocation failure a
     caller sees (cor:agt:020:02).
@@ -12525,13 +12526,14 @@ const restTypeDefs = `#graphql
     name stays bound to its worker within the App, so it is chosen and never
     derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
     an identifier nobody picked. The database's unique constraints ARE the
-    arbiter. Names are unique per App, case-insensitively, FOREVER (two Apps
-    may each have an Iris; retirement, uninstall and renameWorker never free a
-    name).
+    arbiter. Names are unique per App among live workers, case-insensitively
+    (two Apps may each have an Iris). #8884 (#6382 W10): a retired worker's
+    name is free again, and a name given up in a rename is free for another
+    worker; a retired worker keeps its slug, so a new Iris may be iris-2.
     Names whose mention token is a broadcast word are refused
     WORKER_NAME_RESERVED; choose a name whose token does not broadcast.
     #1677: NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and
-    caseless) must also be distinct within the App, including retired workers. A collision refuses
+    caseless) must also be distinct from the current names of the App's live workers (#8884). A collision refuses
     WORKER_NAME_CONFUSABLE and names the existing worker; the chosen display
     spelling is preserved. Existing workers are not renamed or invalidated.
 
@@ -12679,11 +12681,14 @@ const restTypeDefs = `#graphql
 
     """
     #1077 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): give a worker another name, to correct a badly chosen one. Always
-    allowed, whatever history the worker has; show the person workerHistoryCounts first. Only the name changes: the slug
-    and the URN stay, so every published link keeps working, and messages and work records already written keep the old name.
+    allowed, whatever history the worker has; show the person workerHistoryCounts first. Messages and work records
+    already written keep the old name.
 
-    The old name is not freed. It stays bound to this worker: anyone else who casts or renames to it is refused
-    WORKER_NAME_TAKEN, and this worker may take it back. The name is trimmed and otherwise kept as typed.
+    #8884 (#6382 W10): the slug is re-minted from the new name, so the worker's URN changes and the old URN resolves to
+    nothing (no alias; a slug freed so may later name another worker). Bound sessions, tasks and every other record
+    that holds the worker's id keep working. The old name is free for another worker to cast or rename to; until one
+    does, a lookup or a mention of it still reaches this worker, and this worker may take it back. A worker with no name
+    gets its first one here. The name is trimmed and otherwise kept as typed.
 
     Who: whoever manages the App, as themselves, or their held worker with an instruction
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A host-launched or uninstructed worker, an App key, an impersonation

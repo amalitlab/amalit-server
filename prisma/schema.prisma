@@ -4862,14 +4862,17 @@ enum WorkerRunner {
 /// Behaviour:
 /// - Casting is opt-in: an installed Agent with no Worker row is just an Agent. The Agent must be installed in the
 ///   App at cast time, and several Workers may cast the same Agent in one App.
-/// - `name` is unique per App, case-insensitively: the functional unique index `workers_app_name_uniq` on `(app_id,
-///   lower(name))` in prisma/post-push.sql, which Prisma cannot express. The index is not filtered on retirement. A
-///   name binds to one casting forever, because commit trailers and chat archives refer to it and a reused name would
-///   attribute old work to someone else. `renameWorker` changes the name; the names the worker had stay taken
-///   (`WorkerName`), and records stamped with an old name keep it.
-/// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). It is derived from the name
-///   at cast and never changes. It is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so
-///   on instead of refusing, so the name stays the only collision a caller can see.
+/// - `name` is unique per App among LIVE workers, case-insensitively: the functional unique index
+///   `workers_app_name_uniq` on `(app_id, lower(name)) WHERE retired_at IS NULL` in prisma/post-push.sql, which Prisma
+///   cannot express. #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): a retired worker's name is free again, and a name
+///   given up in a rename is free for another worker; until another takes it, the old name still leads to the worker
+///   that held it last (`WorkerName`, the name history). Records stamped with an old name keep it.
+/// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). #8884 (QAFR): it is
+///   re-minted from the name on every rename, first naming included, by `workerSlugFor` (src/modules/platform/lib/
+///   workerSlug.ts); a nameless worker's slug is its id. The old URN does not resolve any more (no alias), and a slug
+///   freed so may be taken by another worker. Retirement keeps the slug, so a retired worker's URN keeps resolving. It
+///   is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so on instead of refusing, so the
+///   name stays the only collision a caller can see.
 /// - A name is held by a person (`heldByUserId`, `heldAt`) until it is released. A session that ends or expires never
 ///   frees it, and the next bind of an unheld worker holds it (hrn:node:hadronmemory.com:specs:cor:agt:020:09).
 /// - Workers retire (`retiredAt`); there is no soft delete. A retired worker cannot author and refuses new session
@@ -4914,9 +4917,9 @@ model Worker {
   /// install), NULL for a direct install. A record, like `retiredBy`: no foreign key. Written from W3/W5 on.
   viaImportOfAgentId String?  @map("via_import_of_agent_id")
   /// #991 — the URN atom: `hrn:worker:<root>:<app-slug>:<slug>`. DERIVED from
-  /// `name` at cast time (`deriveSlugFromName`, then `-2`/`-3`… until free in
-  /// the App) and permanent thereafter: a rename (#1077) changes `name` only, so
-  /// a published URN keeps resolving (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// `name` (`deriveSlugFromName`, then `-2`/`-3`… until free in the App). #8884 (#6382 W10, QAFR): re-minted on
+  /// every rename, so the old URN stops resolving (a hard break, no alias); the id, never the URN, is what the
+  /// platform stores to find a worker.
   ///
   /// This is a SECOND stored uniqueness (`workers_app_slug_uniq`), which
   /// hrn:node:hadronmemory.com:specs:cor:agt:020:02 otherwise forbids — the distinction that makes it legal is
@@ -5082,8 +5085,8 @@ model Worker {
   /// #2022 — worker- and team-scope stop signals naming this worker as target.
   stopSignalsTargeting TeamStopSignal[]
 
-  /// The URN atom's uniqueness. Unfiltered on retirement, like
-  /// `workers_app_name_uniq`: a retired worker's URN must keep resolving.
+  /// The URN atom's uniqueness. Unfiltered on retirement: a retired worker's URN must keep resolving
+  /// (hrn:node:hadronmemory.com:specs:cor:urn:010:01), so its slug stays reserved even though its name is free (#8884).
   @@unique([appId, slug], map: "workers_app_slug_uniq")
   /// #4222: the target of host_worker_assignments' (worker_id, app_id) key; unique trivially (id is the key).
   @@unique([id, appId], map: "workers_host_assignment_owner_uniq")
@@ -5096,17 +5099,18 @@ model Worker {
   @@map("workers")
 }
 
-/// One name a Worker has had in its App: its current name, or one it gave up in a rename. A name binds to one casting
-/// forever, so a former name stays taken for every other worker, and the worker itself may take it back
-/// (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+/// One name a Worker has had in its App: its current name, or one it gave up in a rename. #8884 (#6382 W10; QAFO = a,
+/// D-2026-12-11-005): the history of names, not a reservation. A name is taken only while a live Worker holds it
+/// (`workers_app_name_uniq`); a former name leads, on name lookups and mentions, to the Worker that took it last
+/// (`takenAt`) until another takes it (QAHK, Proposed).
 ///
 /// Relationships: belongs to a Worker, with the App it was cast in (one composite key, so the App is always the worker's
 /// own). Deleted with the worker, which happens only when a casting that did nothing is removed, or with its App.
 ///
 /// Behaviour: written only by the triggers on `workers` (prisma/worker-name-invariants.sql), in the statement that sets
-/// the name, so a writer that knows nothing of this table still records it. Unique per App, case-insensitively
-/// (`worker_names_app_name_uniq`, a functional index Prisma cannot express); not filtered on retirement. One row per
-/// name: a change of case alone, or a return to an earlier name, updates the spelling of the row that is there.
+/// the name, so a writer that knows nothing of this table still records it. One row per name per Worker
+/// (`worker_names_worker_name_uniq`, a functional index Prisma cannot express): a change of case alone, or a return to
+/// an earlier name, updates the spelling and `takenAt` of the row that is there.
 ///
 /// Background: #1077.
 model WorkerName {
@@ -5115,6 +5119,8 @@ model WorkerName {
   workerId  String   @map("worker_id")
   name      String
   createdAt DateTime @default(now()) @map("created_at")
+  /// #8884: when the Worker last took this name (set by the trigger, from the clock at the write).
+  takenAt   DateTime @default(now()) @map("taken_at") @db.Timestamp(6)
 
   worker Worker @relation(fields: [workerId, appId], references: [id, appId], onDelete: Cascade)
 

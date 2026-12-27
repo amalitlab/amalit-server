@@ -157,10 +157,10 @@ export type HostDesiredState = {
  *
  * `selector` (#4260), when a non-empty string, narrows the rows RETURNED to the workers of this host it names —
  * a worker id or an exact name — matched ONLY against the rows this host itself runs, never a worker lookup. The
- * ID FORM is the exactly-one path (ids are unique); the name form answers at most one row too, because a worker's
- * name is unique per App, case-insensitively (`workers_app_name_uniq` — a functional unique on
- * (app_id, lower(name)) that Prisma's schema cannot express; prisma/post-push.sql and migration 20260814130000),
- * and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
+ * ID FORM is the exactly-one path (ids are unique); the name form answers at most one LIVE row, because a worker's
+ * name is unique per App among live workers, case-insensitively (`workers_app_name_uniq`, partial on
+ * `retired_at IS NULL` since #8884: a retired worker the host still lists may share its name with a live one, and
+ * both rows come back), and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
  * wins over a name match, so a worker whose name equals another listed worker's id yields the id's row alone.
  * Names are stored trimmed (a cast and a rename both trim a name before storing it), and a
  * non-empty selector is trimmed the same way, so an exact name comparison always reaches a stored name. A worker
