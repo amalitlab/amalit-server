@@ -358,8 +358,10 @@ export async function uninstallAgentFromAppCore(
  * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an
  * absent one unless the caller may read it.
  *
- * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE, so a concurrent uninstall of
- * that Agent either commits first (and this refuses) or waits for this write (and its trigger then clears it).
+ * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE. The App row's lock is what
+ * orders this write against a concurrent uninstall of that Agent (both take it in `afterLock`): the uninstall either commits
+ * first (and this refuses) or waits for this write (and its trigger then clears the main Agent). The installation row's FOR
+ * SHARE is a second guard: removing it changes no pin in appMainAgent8875.test.ts (#8944).
  */
 export async function setAppMainAgentCore(
   ctx: Context,
