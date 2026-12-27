@@ -1,6 +1,4 @@
 /** amalit-server#9061: the sign-in paths that already connect or erase a provider keep the record. */
-import type { User } from '../../../../generated/prisma/index.js';
-import { planUserMerge } from './mergeUsersPlan.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -53,11 +51,21 @@ describe('merge and erasure', () => {
   });
 
   // An older sign-in with no record is strong only if its kind made the account. A merge must not supply that kind.
-  it('a merge gives no identityProvider to an account that already has a provider sign-in of its own', () => {
-    const blank = { handle: 'b', githubId: null, githubUsername: null, googleId: null, appleId: null, identityProvider: null } as unknown as User;
-    const source = { ...blank, identityProvider: 'APPLE' as const };
-    expect(planUserMerge(source, { ...blank, appleId: 'a-own' }).targetData.identityProvider).toBeNull();
-    expect(planUserMerge(source, blank).targetData.identityProvider).toBe('APPLE');
+  it('a merge that fills identityProvider leaves the account\'s own older sign-in not strong, with no date', async () => {
+    const source = (await db.user.create({ data: { handle: 'src9061b', roles: [], googleId: 'g-b', identityProvider: 'APPLE' } })).id;
+    const target = (await db.user.create({ data: { handle: 'tgt9061b', roles: [], appleId: 'a-b' } })).id;
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target });
+    // The fill itself is unchanged.
+    expect((await db.user.findUniqueOrThrow({ where: { id: target } })).identityProvider).toBe('APPLE');
+    expect(await via(target)).toEqual([['apple', 'merge'], ['google', 'merge']]);
+    expect((await db.providerSignInRecord.findFirstOrThrow({ where: { userId: target, provider: 'apple' } })).addedAt).toBeNull();
+  });
+
+  it('a merge leaves an account that says what made it as it was', async () => {
+    const source = (await db.user.create({ data: { handle: 'src9061c', roles: [], identityProvider: 'GOOGLE' } })).id;
+    const target = (await db.user.create({ data: { handle: 'tgt9061c', roles: [], appleId: 'a-c', identityProvider: 'APPLE' } })).id;
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target });
+    expect(await via(target)).toEqual([]);
   });
 
   it('erasing the account erases its records', async () => {

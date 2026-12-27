@@ -153,11 +153,13 @@ describe('connect', () => {
 describe('disconnect', () => {
   it('removes the provider and its record, leaving email and identityProvider', async () => {
     const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
-    await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'signup' } });
+    await db.providerSignInRecord.createMany({ data: [
+      { userId: id, provider: 'google', addedVia: 'signup' }, { userId: id, provider: 'apple', addedVia: 'provider_fresh_sign_in' },
+    ] });
     await fresh(id, 'apple');
     expect(await disconnect(id, 'google')).toEqual({ ok: true });
     expect(await row(id)).toMatchObject({ googleId: null, appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
-    expect(await records(id)).toEqual([]);
+    expect((await records(id)).map((r) => r.provider)).toEqual(['apple']);
     expect(await spent(id)).toEqual(['disconnect:google']);
   });
 

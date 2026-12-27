@@ -189,6 +189,8 @@ describe('disconnect', () => {
   });
 
   it('after an emailed link, goes ahead when the provider sign-in was itself added by one', async () => {
+    vi.stubEnv('RESEND_API_KEY', 'r');
+    vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');
     const id = await user('ana', { googleId: 'g-1', email: 'a@example.test', identityProvider: 'EMAIL' });
     await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'emailed_link' } });
     const nonce = randomBytes(32).toString('base64url');
