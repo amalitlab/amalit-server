@@ -13159,13 +13159,16 @@ const restTypeDefs = `#graphql
     they persist as orphans and become reachable again if the same Agent
     is later reinstalled.
 
-    Idempotent — succeeds whether or not the AppAgent row exists.
+    Idempotent: succeeds whether or not the AppAgent row exists, except for the App's
+    main Agent.
+
     #9011: the App's main Agent (\`App.mainAgent\`) is refused with
     MAIN_AGENT_UNINSTALL_REFUSED and nothing changes, also when it is the App's only
-    Agent. Name another Agent installed by its own row the main Agent with
-    setAppMainAgent (install one first if there is none), then uninstall it; an Agent
-    present only through another Agent's import cannot be named. To drop an App's last
-    Agent, uninstall or delete the App. The refusal carries only its code.
+    Agent. To uninstall it, name another Agent the main Agent with setAppMainAgent
+    (install one first if there is none), then uninstall the former main Agent. Only an
+    Agent installed by its own row can be named: one present only through another
+    Agent's import cannot. To drop an App's last Agent, uninstall or delete the App.
+    The refusal carries only its code.
 
     Accepts the entity's ID or URN.
     """
