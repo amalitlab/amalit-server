@@ -165,6 +165,17 @@ describe('#8882 the main Agent\'s Workers use the App\'s shared memory', () => {
     expect(await M.takeSessionCheckpoint({}, { sessionId: s.id }, ctx(adminId))).toBe(emitNodeUrnV2(sharedUrn, `workers:${ada.id}:sheds:one`));
   });
 
+  it('8b. a registered checkpoint moved out of the Worker\'s prefix before the take is not handed over', async () => {
+    const ada = await cast('Ada');
+    const bea = await cast('Bea');
+    const s = await start(ada.id);
+    const mine = await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${ada.id}:sheds:one`, name: 'cp', content: 'cp' } });
+    expect(await M.registerSessionCheckpoint({}, { sessionId: s.id, checkpointNodeId: mine.id }, ctx(adminId))).toBe(true);
+    // Renamed under another Worker's prefix after registration: the take judges the node again, as it stands.
+    await db.node.update({ where: { id: mine.id }, data: { loc: `workers:${bea.id}:sheds:one` } });
+    expect(await M.takeSessionCheckpoint({}, { sessionId: s.id }, ctx(adminId))).toBeNull();
+  });
+
   it('9. QAHJ = A: an App participant reads a main-Agent Worker\'s note; a non-participant reads neither it nor its address', async () => {
     const ada = await cast('Ada');
     await db.node.create({ data: { id: generateId(), memoryId: sharedId, loc: `workers:${ada.id}:state`, name: 'state', content: 'ada state' } });
