@@ -6,7 +6,8 @@
  * - a witness is what `resolveAppInstallation` counts today, read licence-free (B3: the licence stays a read filter): the
  *   pair's `app_agents` row, else an import edge from an Agent installed by row in a live organization App;
  * - an install makes a nameless PLATFORM Worker, or revives the Workers the platform retired at an uninstall (reason UNINSTALL
- *   only: QAFW = a narrowed by QAGK = a), never one a person retired (MANUAL) or one whose Agent was deleted;
+ *   only: QAFW = a narrowed by QAGK = a), never one a person retired (MANUAL) or one whose Agent was deleted; a revived Worker
+ *   whose name a live Worker took meanwhile comes back nameless (QAHH);
  * - some witness remains: no Worker is retired, each non-retired Worker's `viaImportOfAgentId` names the importer (NULL when
  *   the row remains), and a stranded mark is cleared;
  * - no witness remains: a direct uninstall retires every non-retired Worker with reason UNINSTALL, with the side effects of
@@ -27,6 +28,7 @@ import type { ActInstruction } from '../../core/lib/auth/actInstruction.js';
 import { endHeldGrants } from './grants/departure.js';
 import { writeReportsTo } from './workerReportsTo.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { findConfusableWorker } from './workerName.js';
 import { endGeneratedTickersForWorker, reconcileStopCoverage } from './workerWriteNeeds.js';
 
 type Tx = Prisma.TransactionClient;
@@ -44,6 +46,31 @@ export const installWorkersHooks: { beforeWorkerWrite?: (pair: { appId: string; 
  */
 export async function lockInstallWorkers(tx: Tx, appId: string, agentId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`install-workers:${appId}:${agentId}`}, 0))`;
+}
+
+/**
+ * QAHH (#8876, after #8884 freed retired names): which of the Workers a reinstall revives must come back nameless, because a
+ * live Worker of the App now holds their name or one confusable with it (the cast's rule, `findConfusableWorker`). Taken in id
+ * order, so of two revived Workers with one name the first keeps it.
+ *
+ * The caller holds the App row FOR SHARE (every install does), which conflicts with the name lock (`lockWorkerNames`, FOR NO
+ * KEY UPDATE), so no cast or rename commits a name meanwhile. Two reinstalls in one App both hold it FOR SHARE; this advisory
+ * lock, taken after the pair lock and held by nothing else, serializes their name checks, and each statement reads what the
+ * other committed.
+ */
+async function revivedNamesTaken(tx: Tx, appId: string, revived: ReadonlyArray<{ id: string; name: string | null }>): Promise<string[]> {
+  const named = revived.filter((w): w is { id: string; name: string } => w.name !== null);
+  if (!named.length) return [];
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`install-workers-revive-names:${appId}`}, 0))`;
+  const held = (await tx.worker.findMany({
+    where: { appId, retiredAt: null, name: { not: null } }, orderBy: [{ id: 'asc' }], select: { name: true },
+  })).map((w) => ({ name: w.name! }));
+  const unnamed: string[] = [];
+  for (const w of [...named].sort((x, y) => x.id.localeCompare(y.id))) {
+    if (findConfusableWorker(w.name, held)) unnamed.push(w.id);
+    else held.push({ name: w.name });
+  }
+  return unnamed;
 }
 
 /** The importer a Worker of this installation records: NULL for a row install, the importing Agent for a derived one. */
@@ -104,8 +131,8 @@ export async function reconcileInstallWorkers(
   await lockAppInstallation(tx, appId, agentId);
   const witness = await resolveUnfilteredAppInstallation(tx, appId, agentId);
   await lockInstallWorkers(tx, appId, agentId);
-  const workers = await tx.$queryRaw<Array<{ id: string; retired_at: Date | null; retired_reason: string | null; stranded_at: Date | null; via_import_of_agent_id: string | null }>>`
-    SELECT id, retired_at, retired_reason::text AS retired_reason, stranded_at, via_import_of_agent_id
+  const workers = await tx.$queryRaw<Array<{ id: string; name: string | null; retired_at: Date | null; retired_reason: string | null; stranded_at: Date | null; via_import_of_agent_id: string | null }>>`
+    SELECT id, name, retired_at, retired_reason::text AS retired_reason, stranded_at, via_import_of_agent_id
       FROM workers WHERE app_id = ${appId} AND agent_id = ${agentId} ORDER BY id FOR UPDATE`;
   const live = workers.filter((w) => w.retired_at === null);
   const now = new Date();
@@ -121,6 +148,10 @@ export async function reconcileInstallWorkers(
     out.revived = workers.filter((w) => w.retired_at !== null && w.retired_reason === 'UNINSTALL').map((w) => w.id);
     if (out.revived.length || live.length === 0) await installWorkersHooks.beforeWorkerWrite?.({ appId, agentId });
     if (out.revived.length) {
+      // QAHH: since #8884 a retired Worker's name is free, so a live Worker may hold it now; such a Worker comes back nameless,
+      // its slug (and URN) kept. Cleared before the revive, which the partial workers_app_name_uniq would refuse otherwise.
+      const unnamed = await revivedNamesTaken(tx, appId, workers.filter((w) => out.revived.includes(w.id)));
+      if (unnamed.length) await tx.worker.updateMany({ where: { id: { in: unnamed } }, data: { name: null, updatedBy: args.byUserId } });
       await tx.worker.updateMany({
         where: { id: { in: out.revived } }, // the rows read above, locked FOR UPDATE
         data: { retiredAt: null, retiredBy: null, retiredReason: null, strandedAt: null, viaImportOfAgentId: marker, updatedBy: args.byUserId },
