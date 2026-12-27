@@ -17,6 +17,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resumeOwnSessionFromHostInTx } from '../../../lib/ownWorkerSessions.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
@@ -39,7 +40,11 @@ let ada: string;
 const start = (userId: string, workerRef: string, extra: Record<string, unknown> = {}) =>
   M.startSession({}, { input: { id: generateId(), tool: 'claude-code', appRef: app.id, workerRef, plan: 'work', ...extra } }, ctx(userId));
 const resume = (c: Context, input?: Record<string, unknown>) => M.resumeSession({}, { input: input ?? null }, c);
-/** Seconds the database clock is ahead of the session's stored `updated_at` (both UTC), read in the database. */
+/**
+ * Seconds the database clock is ahead of the session's stored `updated_at` (both UTC), read in the database. Subtracting
+ * `clock_timestamp() AT TIME ZONE 'UTC'` is right only because `sessions.updated_at` is a `timestamp without time zone`
+ * (it holds UTC wall-clock time): on a `timestamptz` column the two would differ by the session's time zone offset.
+ */
 const ageSeconds = async (id: string): Promise<number> =>
   Number((await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) AS d FROM sessions WHERE id = ${id}`)[0]!.d);
 
@@ -97,9 +102,43 @@ describe('the resume touch writes the database clock (#8740)', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 25 * HOUR });
     await resume(ctx(holder), { host: 'host-a' });
     vi.useRealTimers();
+    // #8824: the stored `updated_at` before the refused call, so "wrote nothing" is "unchanged", not "still recent" (a refused
+    // call that stamped the real app clock would also read as recent).
+    const stamped = async () => (await db.$queryRaw<Array<{ t: string }>>`SELECT updated_at::text AS t FROM sessions WHERE id = ${s.id}`)[0]!.t;
+    const before = await stamped();
     const e = await refusal(resume(ctx(holder), { host: 'host-b' }));
     expect(e.extensions.code).toBe('SESSION_DRIVEN_ELSEWHERE');
     expect(e.extensions.drivenFrom).toBe('host-a');
-    expect(await ageSeconds(s.id)).toBeLessThan(2); // the refusal wrote nothing
+    expect(await stamped()).toBe(before); // the refusal wrote nothing
+  });
+});
+
+describe('the guarded write keeps its expiresAt condition (#8824 item 3)', () => {
+  // The decision step refuses an expired session before the write, so only a race between the decision and the write reaches the
+  // condition on the write itself. The race is made here: the session expires on another connection just before the guarded
+  // `updateMany` runs inside the resume's transaction.
+  it('a session that expires between the decision and the write is refused ENDED and its updatedAt is not touched', async () => {
+    const s = await start(holder, ada, { host: 'host-a' });
+    const before = await db.session.findUniqueOrThrow({ where: { id: s.id } });
+    const outcome = await db.$transaction(async (tx) => {
+      const racy = new Proxy(tx, {
+        get(target, prop, receiver) {
+          if (prop !== 'session') return Reflect.get(target, prop, receiver);
+          return new Proxy(target.session, {
+            get(model, method) {
+              if (method !== 'updateMany') return Reflect.get(model, method);
+              return async (args: never) => {
+                await db.session.update({ where: { id: s.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+                return model.updateMany(args);
+              };
+            },
+          });
+        },
+      });
+      return resumeOwnSessionFromHostInTx(ctx(holder), racy as never, s.id);
+    });
+    expect(outcome.reason).toBe('ENDED');
+    const after = await db.session.findUniqueOrThrow({ where: { id: s.id } });
+    expect(after.updatedAt!.getTime()).toBe(before.updatedAt!.getTime());
   });
 });

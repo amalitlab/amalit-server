@@ -371,7 +371,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await expect(post(session.id, 'back after a quiet night')).resolves.toBeTruthy();
-      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
+      expect(Math.abs(await heartbeatAgeMs(session.id))).toBeLessThan(2000); // absolute: a stamp from the app clock (30 h ahead) reads as a large negative age
       await expect(post(session.id, 'and again')).resolves.toBeTruthy();
     });
 
@@ -379,7 +379,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await Q.channelMessages({}, { channelRef: release.id, sinceSeq: 0 }, { ...ctx(admin.id), sessionId: session.id });
-      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
+      expect(Math.abs(await heartbeatAgeMs(session.id))).toBeLessThan(2000); // absolute: a stamp from the app clock (30 h ahead) reads as a large negative age
     });
 
     it('is refused when the caller does not hold the name', async () => {
