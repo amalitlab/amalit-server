@@ -35,8 +35,8 @@ let org: { id: string; urn: string };
 let app: { id: string; urn: string };
 let agentId: string;
 let manager: { id: string };
-let kit: { id: string; name: string };
-let rook: { id: string; name: string };
+let kit: { id: string; name: string | null };
+let rook: { id: string; name: string | null };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 async function say(body: string, data: Record<string, unknown> = {}) {
   const enc = await getMemoryEncryptionInfo(db, channel.memoryId);

@@ -169,7 +169,7 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
       apps[0] as { id: string; appAgents?: unknown },
       {},
       ctx(user.id),
-    )) as { id: string; memoryItems: unknown[] };
+    )) as unknown as { id: string; memoryItems: unknown[] };
     expect(linkedAgent.id).toBe(agent.id);
     expect(linkedAgent.memoryItems).toHaveLength(1);
   });

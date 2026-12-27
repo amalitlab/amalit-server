@@ -18,7 +18,7 @@
  *      row). An orphan App (no installed Agents) cannot accept members —
  *      throws `OrphanAppError`. Pre-023-Phase-2b this was a `App.agent_id`
  *      check; the column was dropped, so the predicate now consults the
- *      `AppAgent` join via `getPrimaryAgentId`.
+ *      `AppAgent` join via `getOldestInstalledAgentId` (#8875, QAGN = a).
  *   4. #6154 (cor:dmo:050:12, Holger's QCS ruling 2026-12-04): on an
  *      organization's App an `owner`-role member must be a live member of
  *      that organization. Judged here, the one door for new members and role
@@ -34,7 +34,7 @@
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { getPrimaryAgentId } from '../../lib/appAgent.js';
+import { getOldestInstalledAgentId } from '../../lib/appAgent.js';
 import { lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
 import { endCredentialsHolderMayNotHold } from '../../lib/workerSessionCredential.js';
 
@@ -125,10 +125,11 @@ export async function ensureAppMember(
     select: { id: true },
   });
   // 023-app-shape Phase 2b: App→Agent goes through AppAgent (N:M).
-  // The primary installed Agent governs capacity (maxMembers); roles are the
+  // The oldest installed Agent governs capacity (maxMembers); roles are the
   // union over every installed Agent (#2171), read below inside the
-  // transaction.
-  const primaryAgentId = await getPrimaryAgentId(db, appId);
+  // transaction. #8875 (QAGN = a): the oldest installed Agent, not the App's
+  // main Agent, so uninstalling the main Agent closes no door.
+  const primaryAgentId = await getOldestInstalledAgentId(db, appId);
   if (primaryAgentId === null) throw new OrphanAppError(appId);
 
   const agent = await db.agent.findUniqueOrThrow({

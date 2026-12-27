@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import { renderGrantSummary, GrantSummaryError } from './summary.js';
-import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { summaryFor, type GrantRow } from '../signing/grantCeremony.js';
 
 const ENTRY = 'hrn:node:example.com:m:flows:entry';

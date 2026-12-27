@@ -22,7 +22,7 @@ vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(asyn
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 
 let org: { id: string; urn: string };
 let manager: { id: string };

@@ -42,7 +42,7 @@ beforeEach(async () => {
 
 const refusedSentence = { code: 'FORBIDDEN', message: SENTENCE };
 const giveGrant = async (overrides: Record<string, unknown> = {}) => {
- const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+ const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
  await ensureTestAction('app.members');
  await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
   user_id: null, agent_id: f.agent.id, action: 'app.members', action_values: {}, max_uses: null,
@@ -66,7 +66,7 @@ describe('#6602 leaveApp worker-admission refusal text', () => {
  });
  for (const cause of ['expired', 'revoked', 'not-yet-active', 'erased-signer', 'signer-lost-management', 'other-agent'] as const) {
   it(`${cause} grant: byte-identical sentence, nothing written`, async () => {
-   const { raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    const overrides: Record<string, unknown> = {};
    if (cause === 'expired') overrides.expires_at = raw(`${DB_NOW} - interval '1 second'`);
    if (cause === 'revoked') { overrides.revoked_at = raw(DB_NOW); overrides.revoked_by = f.other.id; }

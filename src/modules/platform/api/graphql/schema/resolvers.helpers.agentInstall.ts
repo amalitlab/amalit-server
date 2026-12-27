@@ -258,7 +258,14 @@ export async function installAgentIntoAppCore(
       await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, fullReport);
       return installed;
     },
-    { afterLock: async (tx) => {
+    { // #8875 (#6382 W2): an install into an App with no main Agent may name it (app-main-agent-invariants.sql), an UPDATE
+      // of this App row, which every install holds FOR SHARE (the App anchor): two such installs taking the anchors shared
+      // would deadlock on that UPDATE. While the App has no main Agent they take them exclusive, as uninstall always does, so
+      // they queue; the second's trigger then finds a named main Agent and writes nothing. Judged on the row read above: an
+      // App whose main Agent goes between that read and the lock is the one window left, and two installs meeting in it fail
+      // one of them with a deadlock error (40P01), rolled back whole.
+      lockMode: app.mainAgentId === null ? 'exclusive' : 'shared',
+      afterLock: async (tx) => {
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ${resolvedAgentId} FOR SHARE`;
     } },
@@ -337,4 +344,69 @@ export async function uninstallAgentFromAppCore(
     } },
   );
   return { appId: resolvedAppId, agentId: resolvedAgentId };
+}
+
+/**
+ * #8875 (#6382 W2; plan hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge 4.2, 4.3): name the
+ * App's main Agent (`apps.main_agent_id`). Besides the backfill, createApp and the first install into an App with no Agent
+ * (app-main-agent-invariants.sql), the only writer.
+ *
+ * Gated like install and uninstall: `requireAppManageAccess(ctx, app, 'CONTRIBUTOR')`, before the Agent ref is resolved, and
+ * again on the locked App. An uninstalled App refuses APP_UNINSTALLED (cor:dmo:050:21: it is read-only). The Agent must have
+ * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
+ * because uninstalling the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
+ * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an
+ * absent one unless the caller may read it.
+ *
+ * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE, so a concurrent uninstall of
+ * that Agent either commits first (and this refuses) or waits for this write (and its trigger then clears it).
+ */
+export async function setAppMainAgentCore(
+  ctx: Context,
+  args: { appRef: string; agentRef: string },
+): Promise<{ appId: string; agentId: string }> {
+  const { id: appId } = await resolveAppRef(ctx.db, args.appRef);
+  const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
+  await requireAppManageAccess(ctx, app, 'CONTRIBUTOR');
+  const uninstalled = () => new GraphQLError('Cannot update an uninstalled App.', { extensions: { code: 'APP_UNINSTALLED', appId } });
+  if (app.uninstalledAt) throw uninstalled();
+  const { id: agentId } = await resolveAgentRef(ctx.db, args.agentRef);
+  const notInstalled = () => new GraphQLError('That Agent has no installation of its own in this App, so it cannot be its main Agent.', {
+    extensions: { code: 'AGENT_NOT_INSTALLED', appId, agentId },
+  });
+  const row = await ctx.db.appAgent.findUnique({ where: { appId_agentId: { appId, agentId } }, select: { agentId: true } });
+  if (!row) {
+    await requireReadableAgent(ctx, await ctx.db.agent.findUnique({ where: { id: agentId } }), args.agentRef);
+    throw notInstalled();
+  }
+  await withAuthorizedTx(
+    ctx,
+    [
+      { kind: 'app', id: appId },
+      { kind: 'agent', id: agentId },
+      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    ],
+    async (txCtx) => {
+      const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: appId } });
+      if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
+        throw new Error('App ownership changed; retry setting the main Agent');
+      }
+      await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
+      if (current.uninstalledAt) throw uninstalled();
+    },
+    async (tx) => {
+      const held = await tx.$queryRaw<{ agent_id: string }[]>`
+        SELECT agent_id FROM app_agents WHERE app_id = ${appId} AND agent_id = ${agentId} FOR SHARE`;
+      if (held.length === 0) throw notInstalled();
+      await tx.app.update({
+        where: { id: appId },
+        data: { mainAgentId: agentId, updatedBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null },
+      });
+    },
+    { lockMode: 'exclusive', afterLock: async (tx) => {
+      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${appId} FOR NO KEY UPDATE`;
+    } },
+  );
+  return { appId, agentId };
 }

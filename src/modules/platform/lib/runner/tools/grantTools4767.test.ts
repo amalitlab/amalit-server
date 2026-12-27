@@ -20,7 +20,7 @@ import { runContext } from '../../../jobs/appRunDeps.js';
 import { upsertPlatformActions } from '../../grants/actions.js';
 import { isGrantLive } from '../../grants/live.js';
 import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { amalitCreateGrant, amalitListGrants, amalitWithdrawGrant, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';

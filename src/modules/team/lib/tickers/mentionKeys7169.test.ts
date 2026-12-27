@@ -366,6 +366,15 @@ describe('#7169 — the mention search', () => {
     expect(large.rows).toBeLessThan(50);
   }, 60_000);
 
+  it('#8827: a nameless worker is never woken by a name mention; a named one beside it still is', async () => {
+    const { app, ids, channel } = await chat(2);
+    const nameless = ids[0]!;
+    await db.worker.update({ where: { id: nameless }, data: { name: null } });
+    const slug = (await db.worker.findUniqueOrThrow({ where: { id: nameless }, select: { slug: true } })).slug;
+    await post(channel, { mentions: ['w0', slug, nameless.toLowerCase(), 'w1'] });
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[1]]);
+  });
+
   it('finds the mention of a worker whose token is longer than a key holds, through the keys', async () => {
     const { app, ids, channel } = await chat(1);
     // Over the 512 bytes a key holds as it is, under the btree limit that keeps a worker's name (workers_app_name_uniq).

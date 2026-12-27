@@ -34,6 +34,7 @@
  * writes the alarm; `acknowledgeAlarm` stays the only way to stop a climb.
  */
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
@@ -362,7 +363,7 @@ export async function loadDueAlarms(db: Db, appId: string, eventIds: string[]): 
   });
   const subjectIds = events.flatMap((e) => (e.subjectWorkerId ? [e.subjectWorkerId] : []));
   const workers = new Map(
-    (await db.worker.findMany({ where: { id: { in: subjectIds }, appId }, select: { id: true, name: true } })).map((w) => [w.id, w]),
+    (await db.worker.findMany({ where: { id: { in: subjectIds }, appId }, select: { id: true, name: true, slug: true, app: { select: { urn: true } } } })).map((w) => [w.id, { id: w.id, name: workerDisplayName(w, w.app.urn) }]),
   );
   return new Map(events.map((e) => [e.id, { type: e.type, subjectWorker: workers.get(e.subjectWorkerId ?? '') ?? null }]));
 }

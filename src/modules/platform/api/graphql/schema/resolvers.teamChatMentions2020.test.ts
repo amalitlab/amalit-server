@@ -28,7 +28,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 const Q = resolvers.Query as any;
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 
 let org: { id: string; urn: string };
 let manager: { id: string };

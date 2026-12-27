@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
@@ -567,8 +568,9 @@ export async function writeSessionHandoff(
   try {
     const worker = await ctx.db.worker.findUniqueOrThrow({
       where: { id: workerId },
-      select: { id: true, name: true, slug: true, memoryId: true, appId: true },
+      select: { id: true, name: true, slug: true, memoryId: true, appId: true, app: { select: { urn: true } } },
     });
+    const shown = workerDisplayName(worker, worker.app.urn); // #8827: a nameless Worker is named by its URN
 
     // AUTHORITY. The caller has already cleared `requireSessionWriteAccess` on
     // the session being ended, and the target memory is DERIVED from the worker
@@ -624,9 +626,9 @@ export async function writeSessionHandoff(
           loc: HANDOFFS_PARENT_LOC,
           name: 'handoffs',
           nodeType: 'record',
-          description: `Handoff records for ${worker.name}, newest last — one per closed worker session.`,
+          description: `Handoff records for ${shown}, newest last — one per closed worker session.`,
           content:
-            `# Handoffs — ${worker.name}\n\n` +
+            `# Handoffs — ${shown}\n\n` +
             'One child per closed worker session, newest last, written by ' +
             '`endSession(handoff:)`.\n\n' +
             'Starting a session as this worker returns the newest child ' +
@@ -652,7 +654,7 @@ export async function writeSessionHandoff(
         loc,
         name: loc.slice(HANDOFFS_PARENT_LOC.length + 1),
         nodeType: 'record',
-        description: `Handoff from ${worker.name}'s session ${sessionId.slice(0, 8)}.`,
+        description: `Handoff from ${shown}'s session ${sessionId.slice(0, 8)}.`,
         content: body,
         // The writing session, which is what lets a later bind tell a CURRENT
         // handoff from a stale one it never replaced.
@@ -1419,7 +1421,7 @@ export const sessionMutations = {
           });
           const who = holder?.handle ?? holder?.githubUsername ?? worker.heldByUserId;
           throw new GraphQLError(
-            `The name "${worker.name}" is held by ${who}. A held name is not freed by a worker session ending, ` +
+            `The name "${workerDisplayName(worker, null)}" is held by ${who}. A held name is not freed by a worker session ending, ` +
               'and this cannot be forced — cast your own worker instead ' +
               '(the holder, or an App/org admin, can release it).',
             {

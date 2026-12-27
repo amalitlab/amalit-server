@@ -1,4 +1,5 @@
 /** #2608 experimental register role picking; a read only, never assignment or routing. */
+import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type Agent } from '../../../../../generated/prisma/index.js';
 import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -169,7 +170,7 @@ export async function loadRoleCandidates(tx: Prisma.TransactionClient, c: Contex
       const match = await roleTask(w.agentId, agentRows, chainOf);
       if (!match) continue;
       candidates.push({
-        worker: { kind: 'WORKER', id: w.id, name: w.name, urn: composeWorkerUrn(app.urn, w.slug) },
+        worker: { kind: 'WORKER', id: w.id, name: workerDisplayName(w, app.urn), urn: composeWorkerUrn(app.urn, w.slug) },
         role: w.role, ...match
       });
     }

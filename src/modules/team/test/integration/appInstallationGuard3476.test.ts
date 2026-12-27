@@ -56,7 +56,7 @@ it.each(['ROW', 'DERIVED'] as const)('c5 template instantiation itself fences th
   await db.agentTickerTemplate.create({ data: { agentId: f.target.id, name: 'Guard', cadenceSeconds: 600, reasons: ['read-team-channel'] } });
   let removal = '';
   await db.$transaction(async tx => {
-    const created = await instantiateAgentTickerTemplates(tx, { appId: f.app.id, agentId: f.target.id, worker, createdBy: null });
+    const created = await instantiateAgentTickerTemplates(tx, { appId: f.app.id, agentId: f.target.id, worker: { id: worker.id, name: worker.name! }, createdBy: null });
     expect(created).toHaveLength(1);
     removal = await db.$transaction(async other => {
       await other.$executeRaw`SET LOCAL lock_timeout = '150ms'`;

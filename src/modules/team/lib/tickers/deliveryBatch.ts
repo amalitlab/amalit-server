@@ -11,6 +11,7 @@
 // message is eligible when it REACHES the worker (src/modules/platform/lib/mentionReach.ts, the one S4 predicate) and lies above both the
 // read position and the delivered-through mark of the channel's current incarnation.
 
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
@@ -99,12 +100,13 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
     },
     orderBy: { id: 'asc' },
     take: first + 1,
-    select: { id: true, name: true, heldByUserId: true },
+    select: { id: true, name: true, slug: true, heldByUserId: true },
   });
   const hasMore = workers.length > first;
   const page = workers.slice(0, first);
   const nextAfter = hasMore ? page[page.length - 1]!.id : null;
   if (page.length === 0) return { workers: [], nextAfter };
+  const appUrn = await appUrnIfNameless(db, app.id, page); // #8827: a nameless Worker shows its URN
 
   // #7106: everything below is read once for the page, not once per worker: the caller's reading right and each holder's
   // (as before), the registers, the channels, the read positions and the delivered marks. Each worker then takes its own
@@ -143,7 +145,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
           AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    selected.push({ workerId: w.id, workerName: w.name, token, channels: eligibleChannels });
+    selected.push({ workerId: w.id, workerName: workerDisplayName(w, appUrn), token, channels: eligibleChannels });
   }
   return { workers: selected, nextAfter };
 }

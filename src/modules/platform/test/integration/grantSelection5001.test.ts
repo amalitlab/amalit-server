@@ -8,7 +8,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
 import { checkBlocks, pre8231SigningSql, pre8528GrantSigningSql, tagTieBlock } from '../../../../shared/test/pre8231SigningSql.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';

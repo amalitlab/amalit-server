@@ -196,7 +196,9 @@ it('registers one cost-zero snapshot tool with no caller-App or credential argum
   const tool = snapshotTool();
   expect(tool.cost).toBe(0);
   expect(tool.policyAction ?? `tool.${tool.name}`).toBe('tool.amalit_team_snapshot');
-  expect(Object.keys((tool.inputSchema as any).properties).sort()).toEqual(['cursor', 'limit', 'since', 'until']);
+  // #6695 added status, finishedOnly, countsOnly and startedOlderThanSeconds: read selectors, never an App or a credential.
+  expect(Object.keys((tool.inputSchema as any).properties).sort())
+    .toEqual(['countsOnly', 'cursor', 'finishedOnly', 'limit', 'since', 'startedOlderThanSeconds', 'status', 'until']);
   expect(tool.description).toMatch(/untrusted/i);
 });
 it('a userless run snapshots only its enabled App, never an App supplied as data', async () => {

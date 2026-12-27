@@ -13,7 +13,7 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { upsertPlatformActions } from './actions.js';
 import { requireActionIssuer } from './issuers.js';
-import { seedWorld, type World } from './grantFixtures3668.js';
+import { seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 let w: World;
 let admin: string;

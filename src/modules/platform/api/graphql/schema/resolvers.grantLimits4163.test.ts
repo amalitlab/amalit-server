@@ -19,7 +19,7 @@ import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { getGrantForWorker } from '../../../lib/grants/read.js';
 import { isGrantLive, readGrantForUpdate } from '../../../lib/grants/live.js';
 import { readFileSync } from 'node:fs';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 import { spendEditGrant } from '../../../lib/grants/bootPromptGrant.js';
 
 const EDIT = 'bootprompt.source.edit';

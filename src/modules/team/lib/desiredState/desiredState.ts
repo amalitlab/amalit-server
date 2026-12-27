@@ -31,6 +31,7 @@
  * Pure reads. Nothing here starts, stops or changes anything.
  */
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
 import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
@@ -182,7 +183,7 @@ export async function loadHostDesiredState(
 ): Promise<HostDesiredState | null> {
   const listed = await hostWorkers(db, appId, hostId);
   if (listed === null) return null;
-  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true } });
+  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true, urn: true } });
   if (!app) return null;
   const { hostAlarmWindowSeconds } = await loadDeliverySettings(db, appId);
   const ids = listed.map((w) => w.workerId);
@@ -230,7 +231,7 @@ export async function loadHostDesiredState(
     const lifecycle = effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle);
     return {
       workerId: w.id,
-      name: w.name,
+      name: workerDisplayName(w, app?.urn ?? null),
       lifecycle,
       ...decideDesiredState({
         sweepMode: app.sweepMode,

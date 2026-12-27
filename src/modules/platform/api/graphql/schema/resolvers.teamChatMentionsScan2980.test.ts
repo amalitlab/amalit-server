@@ -47,7 +47,7 @@ const ITEMS_ONLY = infoFor('{ channelMessages(channelRef: "x") { items { seq } }
 const tuning = (teamChat as unknown as { CHAT_FILTER_SCAN?: { batch: number; maxBatch: number } }).CHAT_FILTER_SCAN;
 const defaults = tuning ? { ...tuning } : undefined;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 let org: { id: string; urn: string };
 let manager: { id: string };
 let holderA: { id: string };

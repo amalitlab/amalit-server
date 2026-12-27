@@ -2521,6 +2521,8 @@ model UsageReadFoldState {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:01.
 model Agent {
+  /// #8827 (#6382 W1): the Apps whose main Agent this is (`App.mainAgentId`).
+  mainOfApps App[] @relation("AppMainAgent")
   chatTurnLimits Json? @map("chat_turn_limits")
   id                    String          @id @default(cuid())
   /// #2138 §3.5 — false: every worker cast from this Agent counts as HAVING a task (coordinators, the
@@ -4209,6 +4211,11 @@ model App {
   securityReviewers                 AppSecurityReviewer[]
   /// Display name.
   name                              String
+  /// #8827 (#6382 W1, D-2026-12-11-005): the App's main Agent, named once instead of read as the oldest
+  /// installation. Written from W2 on (backfill, createApp, setAppMainAgent, and W2's uninstall clearing it); NULL until
+  /// then. Nothing here clears it on uninstall. SET NULL: a hard-deleted Agent leaves the App with no main Agent.
+  mainAgentId                       String?              @map("main_agent_id")
+  mainAgent                         Agent?               @relation("AppMainAgent", fields: [mainAgentId], references: [id], onDelete: SetNull)
   /// App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02) — same allow-list shape
   /// as Organization.policy; NULL = no restriction. Org-admin-authored
   /// (updateApp). Snapshotted into AppRun.policy at mint.
@@ -4461,6 +4468,7 @@ model App {
   telegramConnections     TelegramConnection[]
   memoryConfigTemplates   MemoryConfigTemplate[]
 
+  @@index([mainAgentId])
   @@index([organizationId])
   // Spec 021 FR-027: keep `urn` lookups index-served. The DB-level
   // partial unique index `apps_urn_active_uniq` already covers active-row
@@ -4831,6 +4839,12 @@ model AppAgent {
   @@map("app_agents")
 }
 
+/// #8827 (#6382 W1): who runs a Worker (`Worker.runBy`).
+enum WorkerRunner {
+  HOST
+  PLATFORM
+}
+
 /// A named member of a team: one Agent that is installed in an App, cast under a name of its own (for example
 /// "Iris"). The Agent carries the reusable part, its persona role and compiled boot prompt. The Worker is the local
 /// identity that work is attributed to: sessions, chat posts, agent tasks and commit trailers name the Worker.
@@ -4887,8 +4901,17 @@ model Worker {
   relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
   agentId           String    @map("agent_id")
-  /// The worker's name ("Iris") — the identity every surface renders.
-  name              String
+  /// The worker's name ("Iris") — the identity every surface renders when it has one.
+  /// #8827 (#6382 W1, D-2026-12-11-005): optional. Nothing writes a NULL yet; from W3 an install makes a nameless
+  /// Worker (capacity). A nameless Worker has no mention token and is shown by its URN (`Worker.displayName`).
+  /// NULL is distinct in both name uniques, and the `worker_names` triggers skip it.
+  name              String?
+  /// #8827 (#6382 W1): who runs this Worker. HOST: a person's harness (casting, today's every row). PLATFORM: the
+  /// platform itself (the nameless Worker an install makes, from W3).
+  runBy             WorkerRunner @default(HOST) @map("run_by")
+  /// #8827 (#6382 W1): the importing Agent when this Worker exists only through an import of `agentId` (a derived
+  /// install), NULL for a direct install. A record, like `retiredBy`: no foreign key. Written from W3/W5 on.
+  viaImportOfAgentId String?  @map("via_import_of_agent_id")
   /// #991 — the URN atom: `hrn:worker:<root>:<app-slug>:<slug>`. DERIVED from
   /// `name` at cast time (`deriveSlugFromName`, then `-2`/`-3`… until free in
   /// the App) and permanent thereafter: a rename (#1077) changes `name` only, so

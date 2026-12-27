@@ -1,4 +1,5 @@
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { lockTaskGraph } from './blockers.js';
 import { WEIGHT_SCALE, weighTask, weighingRuleOf, ruleReadsOpenChildren, type TaskWeighing, type TaskWeightFacts, type WeighingRule } from '../../../platform/lib/agentTasks/taskWeight.js';
@@ -659,6 +660,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     },
     orderBy: { id: 'asc' },
   });
+  const appUrn = await appUrnIfNameless(db, appId, workers); // #8827: a nameless Worker shows its URN
   if (workers.length === 0) return [];
   const ids = workers.map((w) => w.id);
   // #2458: a worker with an open session is matched on that session's agent and role, not the live worker row.
@@ -709,7 +711,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     const ruleAgent = sessionPlaced.get(w.id) ?? { agentId: w.agentId, ...w.agent };
     const { openTaskLimit: workerOpenTaskLimit, ...worker } = w;
     return {
-      ...worker, lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
+      ...worker, name: workerDisplayName(worker, appUrn), lastUsed, role: placed.get(w.id)?.role ?? w.role, usesTasks: placed.get(w.id)?.usesTasks ?? w.agent.usesTasks,
       openTaskLimit: effectiveOpenTaskLimit(ruleAgent.openTaskLimit, workerOpenTaskLimit), agentOpenTaskLimit: ruleAgent.openTaskLimit, workerOpenTaskLimit,
       weighing: weighingRuleOf(ruleAgent), weighingAgentId: ruleAgent.agentId,
       waitingTaskWeightHundredths: ruleAgent.waitingTaskWeightHundredths, holdsSessionEndingTask: sessionEndingBy.has(w.id), bound, live, openSession, bindingFamily,

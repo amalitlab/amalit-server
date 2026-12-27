@@ -1004,11 +1004,38 @@ export function createMcpServerInstance(
     const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
+    // #6858 F1: the SDK checks a `tools/call` envelope (a missing `params` or `name`, a `name` that is no string, `arguments`
+    // that are no object) in the wrapper it puts around every registered handler, before `serveCallByName` runs. A host key's
+    // malformed call must still get the typed refusal and its one use row (cor:agt:070:07: calls the platform refuses), so the
+    // guard below sits in front of that wrapper. A call that reaches `serveCallByName` is refused there, once; the guard acts
+    // only when the SDK threw before that (an envelope it would not take). Plain App keys and user keys keep the SDK's `-32602`.
+    const callIdOf = (ctx: unknown) => (ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id;
+    const reachedCallIds = new Set<unknown>();
+    const sdkServer = mcp.server as unknown as { _wrapHandler?: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => (request: unknown, ctx: unknown) => Promise<unknown> };
+    if (typeof sdkServer._wrapHandler !== 'function') throw new Error('#6858: the MCP SDK no longer has _wrapHandler; the host-key refusal of a malformed tools/call must be re-pointed');
+    const sdkWrap = sdkServer._wrapHandler.bind(sdkServer);
+    sdkServer._wrapHandler = (method, handler) => {
+      const wrapped = sdkWrap(method, handler);
+      if (method !== 'tools/call') return wrapped;
+      return async (request, ctx) => {
+        const id = callIdOf(ctx);
+        try {
+          return await wrapped(request, ctx);
+        } catch (e) {
+          if (!reachedCallIds.has(id) && auth.appKeyId && auth.appId) {
+            await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
+          }
+          throw e;
+        } finally {
+          reachedCallIds.delete(id);
+        }
+      };
+    };
     const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
       // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
       // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
-      // refusal and one use row. Read per call: `auth` is refreshed per request, and a scope granted on an open
-      // connection refuses its next call. tools/list is not wrapped.
+      // refusal and one use row. The check is fresh because `refuseHostKeyOnMcp` reads the key's scopes from the database on
+      // every call (not from `auth`), so a scope granted on an open connection refuses its next call. tools/list is not wrapped.
       if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
       try {
         return await handler(request, ctx);
@@ -1042,6 +1069,7 @@ export function createMcpServerInstance(
       // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
       if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
+      reachedCallIds.add(callIdOf(ctx));
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
         const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
@@ -3170,7 +3198,7 @@ export function createMcpServerInstance(
           // The un-bound case is the one worth calling out: it is the shape in
           // which a team-chat post silently lands under the human's name.
           (worker
-            ? `    working as: ${oneLineText(worker.name)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
+            ? `    working as: ${oneLineText(worker.name ?? urn ?? worker.id)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
             : s.agent
               ? `    working as: Agent ${oneLineText(s.agent.name)}, with no worker (agent id: ${s.agent.id})\n    ${safeEntityUrnV2('agent', s.agent.urn)}\n`
               : '    working as: nobody — this session is NOT bound to a worker, so anything it posts is attributed to you, not a teammate.\n') +
@@ -3284,7 +3312,7 @@ export function createMcpServerInstance(
         const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
         const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
         return textResult(
-          `Worker cast: **${worker.name}**${worker.role ? ` (${worker.role})` : ''}\n` +
+          `Worker cast: **${await resolvers.Worker.displayName(worker, {}, ctx)}**${worker.role ? ` (${worker.role})` : ''}\n` +
             `Worker id: ${worker.id}\n` +
             (placement !== null ? `Team placement: ${placement}\n` : '') +
             (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
@@ -4244,7 +4272,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
 
         const lines = await Promise.all(
           page.items.map(async (w: {
-            id: string; name: string; slug: string; role: string | null;
+            id: string; name: string | null; slug: string; role: string | null;
             agentId: string; retiredAt: Date | null;
             heldByUserId: string | null; appId: string; reportsToWorkerId: string | null; explicitNoTeam: boolean;
           }) => {
@@ -4297,7 +4325,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             // the App URN out of the per-item path in the first place).
             const url = workerPortalUrl(urn);
             return (
-              `- ${w.name}${w.role ? ` (${w.role})` : ''} — ${flags.join(', ')}` +
+              `- ${w.name ?? urn ?? w.slug}${w.role ? ` (${w.role})` : ''} — ${flags.join(', ')}` +
               (agentName ? `\n    agent: ${agentName}` : '') +
               (urn ? `\n    ${urn}` : '') +
               (url ? `\n    URL: ${url}` : '')
@@ -4508,7 +4536,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (seesWorkingState) flags.push(driving ? 'taken' : 'free');
 
         return textResult(
-          `**${worker.name}**${worker.role ? ` (${worker.role})` : ''}${flags.length ? ` — ${flags.join(', ')}` : ''}\n` +
+          `**${await resolvers.Worker.displayName(worker, {}, ctx)}**${worker.role ? ` (${worker.role})` : ''}${flags.length ? ` — ${flags.join(', ')}` : ''}\n` +
             `Worker id: ${worker.id}\n` +
             (workerUrn ? `Worker URN: ${workerUrn}\n` : '') +
             // #1026: THE recovery read is also the read a worker comes to for
@@ -4648,11 +4676,11 @@ function ageOf(at: Date, now: Date = new Date()): string {
         // Echo the RESOLVED prompt: what the worker will be told at its next bind.
         const prompt = await resolvers.Worker.prompt(worker, {}, ctx);
         return textResult(
-          (changing ? `Updated **${worker.name}**.\n` : `**${worker.name}** — no change requested (editable fields omitted).\n`) +
+          (changing ? `Updated **${await resolvers.Worker.displayName(worker, {}, ctx)}**.\n` : `**${await resolvers.Worker.displayName(worker, {}, ctx)}** — no change requested (editable fields omitted).\n`) +
             (signature !== undefined ? `\nSignature template now:\n\n${worker.signature}\n` : '') +
             (trailer !== undefined ? `\nTrailer template now:\n\n${worker.trailer}\n` : '') +
             (prompt
-              ? `\nResolved boot briefing (what ${worker.name} receives at its next bind):\n\n${prompt}`
+              ? `\nResolved boot briefing (what ${await resolvers.Worker.displayName(worker, {}, ctx)} receives at its next bind):\n\n${prompt}`
               : ''),
         );
       } catch (e) {
@@ -4706,7 +4734,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         if (!target) return refusalResult('Worker not found');
         const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
         return textResult(
-          `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
+          `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
             'It takes effect at the next bind.',
         );
       } catch (e) {
@@ -4754,8 +4782,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const workerId = await resolveRef(trimmed);
         const toId = target ? await resolveRef(target) : null;
         const worker = await resolvers.Mutation.setWorkerReportsTo({}, { workerRef: workerId, reportsTo: toId }, ctx);
-        const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true } }) : null;
-        return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now has explicit no team.`);
+        const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true, slug: true, appId: true } }) : null;
+        return textResult(to ? `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now reports to **${await resolvers.Worker.displayName(to, {}, ctx)}**.` : `**${await resolvers.Worker.displayName(worker, {}, ctx)}** now has explicit no team.`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'amalit_set_worker_reports_to');
       }

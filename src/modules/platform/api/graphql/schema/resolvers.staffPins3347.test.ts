@@ -70,7 +70,7 @@ const createdSince = <T extends { id: string }>(before: T[], after: T[]): T[] =>
 /** The signed Grant action a door needs (#6242: these names are Grant actions only; they are no longer AppGrant names). */
 const storedName = (door: Door) => (door === 'add' || door === 'remove' || door === 'leave' ? 'app.members' : 'workers.staff');
 const give = async (door: Door, workerId = f.worker.id, action = storedName(door)) => {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
   await ensureTestAction(action);
   const id = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,

@@ -121,7 +121,7 @@ describe('#3308 red-first staffing/member narrowing', () => {
 /** The signed Grant action a door needs (#6242: these names are Grant actions only; they are no longer AppGrant names). */
 const actionOf = (door: string) => door === 'add' || door === 'remove' ? 'app.members' : 'workers.staff';
 const give = async (door: string, workerId = f.worker.id, action = actionOf(door), appId = f.app.id) => {
- const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+ const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
  await ensureTestAction(action);
  const id = await insertGrantUnguarded({ appId, userId: f.holder.id } as never, {
   user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
@@ -438,8 +438,8 @@ it('#3308 leaveApp person cleanup adds no second App existence probe', async () 
 describe('#6159 role-Agent action grants', () => {
  for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members'], ['remove', 'app.members']] as const) {
   it(`${door}: a genuinely signed Agent grant is spent once`, async () => {
-   const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
-   const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+   const { ensureTestAction } = await import('../../../test/grantFixtures3668.js');
+   const { triggerGrant } = await import('../../../test/triggerGrantFixtures3483.js');
    await ensureTestAction(action);
    const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
     holder: { kind: 'agent', id: f.agent.id }, action, over: { action_values: {}, max_uses: 1 },
@@ -449,7 +449,7 @@ describe('#6159 role-Agent action grants', () => {
    expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(1);
   });
   it(`${door}: an active Agent grant admits the live worker`, async () => {
-   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    await ensureTestAction(action);
    await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
@@ -458,7 +458,7 @@ describe('#6159 role-Agent action grants', () => {
    expect((await answer(calls[door]())).code).toBe('RESOLVED');
   });
   it(`${door}: a worker-held active grant survives issuer erasure`, async () => {
-   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    await ensureTestAction(action);
    const issuer = await db.user.create({ data: { handle: 'erased-staff-issuer', roles: ['READER'] } });
    await db.orgMember.create({ data: { organizationId: f.org.id, userId: issuer.id, role: 'ADMIN' } });
@@ -471,7 +471,7 @@ describe('#6159 role-Agent action grants', () => {
    expect((await answer(calls[door]())).code).toBe('RESOLVED');
   });
   it(`${door}: a worker-held grant survives issuer demotion`, async () => {
-   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    await ensureTestAction(action);
    await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, worker_id: f.worker.id, action, action_values: {}, max_uses: null,
@@ -481,7 +481,7 @@ describe('#6159 role-Agent action grants', () => {
    expect((await answer(calls[door]())).code).toBe('RESOLVED');
   });
   it(`${door}: signer demotion in the act transaction is checked before the write`, async () => {
-   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    await ensureTestAction(action);
    await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
@@ -508,7 +508,7 @@ describe('#6159 role-Agent action grants', () => {
    expect(await snapshot()).toEqual(before);
   });
   it(`${door}: a signer change after the signer fence fails closed`, async () => {
-   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
    await ensureTestAction(action);
    await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
     user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
@@ -545,7 +545,7 @@ describe('#6159 role-Agent action grants', () => {
   });
   for (const state of ['revoked', 'expired', 'erased-issuer', 'lost-issuer', 'other-agent', 'other-app', 'run'] as const) {
    it(`${door}: ${state} refuses without writes`, async () => {
-    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
     await ensureTestAction(action);
     const overrides: Record<string, unknown> = {};
     if (state === 'revoked') { overrides.revoked_at = raw(DB_NOW); overrides.revoked_by = f.other.id; }
@@ -573,8 +573,8 @@ describe('#6159 role-Agent action grants', () => {
 
 for (const [door, action] of [['retire', 'workers.staff'], ['delete', 'workers.staff'], ['leave', 'app.members'], ['remove-self', 'app.members']] as const) {
  it(`#6159 ${door} spends one signed Agent grant use`, async () => {
-  const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
-  const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+  const { ensureTestAction } = await import('../../../test/grantFixtures3668.js');
+  const { triggerGrant } = await import('../../../test/triggerGrantFixtures3483.js');
   await ensureTestAction(action);
   const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
    holder: { kind: 'agent', id: f.agent.id }, action, over: { action_values: {}, max_uses: 1 },
@@ -596,7 +596,7 @@ const SIGNER_KINDS = {
 } as const;
 for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']] as const) for (const [kind, signerKind] of Object.entries(SIGNER_KINDS)) {
  it(`#6159 ${door}: both signer locks block concurrent authority changes (${kind} signer, #6604)`, async () => {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
   await ensureTestAction(action);
   const signer = await db.user.create({ data: { handle: `lock-signer-${door}-${kind}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: f.org.id, userId: signer.id, role: signerKind.orgRole } });
@@ -647,8 +647,8 @@ for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']]
 }
 
 it('#6159 an exhausted single-use grant refuses the next distinct staffing act without writes', async () => {
- const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
- const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+ const { ensureTestAction } = await import('../../../test/grantFixtures3668.js');
+ const { triggerGrant } = await import('../../../test/triggerGrantFixtures3483.js');
  await ensureTestAction('workers.staff');
  const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
   holder: { kind: 'agent', id: f.agent.id }, action: 'workers.staff', over: { action_values: {}, max_uses: 1 },
@@ -662,8 +662,8 @@ it('#6159 an exhausted single-use grant refuses the next distinct staffing act w
 });
 
 it('#6159 preview does not spend a single-use staffing grant', async () => {
- const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
- const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+ const { ensureTestAction } = await import('../../../test/grantFixtures3668.js');
+ const { triggerGrant } = await import('../../../test/triggerGrantFixtures3483.js');
  await ensureTestAction('workers.staff');
  const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
   holder: { kind: 'agent', id: f.agent.id }, action: 'workers.staff', over: { action_values: {}, max_uses: 1 },

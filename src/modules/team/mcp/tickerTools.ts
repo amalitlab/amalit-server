@@ -17,6 +17,11 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  * to set reads them.
  */
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
+import { appUrnIfNameless, workerDisplayName } from '../../platform/lib/workerDisplayName.js';
+import { workerFieldResolvers } from '../../platform/api/graphql/schema/resolvers.worker.js';
+
+/** #8827: a Worker as the tools show it: its name, or for a nameless one its URN (the Worker.displayName field). */
+const shownWorker = (w: Row, ctx: Context): Promise<string> => workerFieldResolvers.Worker.displayName(w as never, {}, ctx);
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
@@ -157,10 +162,11 @@ export async function renderTicker(t: Row, ctx: Context): Promise<string> {
     FT.registerTaskLoc(t as never, {}, ctx),
   ]);
   const names: string[] = [];
-  for (const s of subs.items) {
-    const w = await tickerFieldResolvers.TickerSubscription.worker(s, {}, ctx);
-    names.push(w ? w.name : s.workerId);
-  }
+  // #8827: a nameless Worker is shown by its URN.
+  const subscribers = [];
+  for (const s of subs.items) subscribers.push({ s, w: await tickerFieldResolvers.TickerSubscription.worker(s, {}, ctx) });
+  const appUrn = await appUrnIfNameless(ctx.db, t.appId, subscribers.flatMap(({ w }) => (w ? [w] : [])));
+  for (const { s, w } of subscribers) names.push(w ? workerDisplayName(w, appUrn) : s.workerId);
   const quiet = t.quietHours ? `quiet hours ${t.quietHours.timezone} (${t.quietHours.windows.length} window${t.quietHours.windows.length === 1 ? '' : 's'})` : null;
   return [
     `- ${t.name} · ${urn ?? t.id} · every ${t.cadenceSeconds}s · ${t.enabled ? 'enabled' : 'disabled'} · relevance ${t.relevance}· reasons ${(t.reasons as string[]).map((x) => x.toLowerCase().replace(/_/g, '-')).join('+')}`,
@@ -383,7 +389,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
           names.push(t ? t.name : sub.tickerId);
         }
         return [
-          `${verb ? `${verb}.\n` : ''}${worker ? worker.name : s.workerId}: mentions ${s.mentions}` +
+          `${verb ? `${verb}.\n` : ''}${worker ? await shownWorker(worker, ctx) : s.workerId}: mentions ${s.mentions}` +
             `${s.pausedUntil ? `, paused until ${iso(s.pausedUntil)}` : ', not paused'}`,
           `subscriptions: ${names.length ? names.join(', ') : 'none'} · effective cadence ${cadence ? `${cadence}s` : 'none'}`,
         ].join('\n');
@@ -418,11 +424,12 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
             .map(r => `tick ${r.ticker?.name ?? ''} tickDueAt ${iso(r.tickDueAt)}`).join(' · ') : '';
           const ch = (w.channels as Row[]).map((c) => `${collapseLineBreaks(c.channel.name)} ${c.fromSeq}-${c.throughSeq}`).join(', ');
           lines.push(
-            `- ${w.worker.name}: ${why} · ${w.unread} unread (${w.unreadMentions} mention${w.unreadMentions === 1 ? '' : 's'}) · ${ch}` +
+            `- ${await shownWorker(w.worker, ctx)}: ${why} · ${w.unread} unread (${w.unreadMentions} mention${w.unreadMentions === 1 ? '' : 's'}) · ${ch}` +
               `${w.availability ? ` · ${w.availability.state}${w.availability.reason ? ` (${w.availability.reason})` : ''}` : ''}${tickTimes ? '\n  ' + tickTimes : ''}\n  anchor ${iso(w.anchorAt)} · deliverAfter ${iso(w.deliverAfter)} · busyDeadline ${iso(w.busyDeadline)}\n  proof: ${w.proof}`,
           );
         }
-        const dormant = (page.dormant as Row[]).map((d) => `${d.worker.name} (${d.mentions})`);
+        const dormant: string[] = [];
+        for (const d of page.dormant as Row[]) dormant.push(`${await shownWorker(d.worker, ctx)} (${d.mentions})`);
         return [
           page.wakes.length ? `${page.wakes.length} due:\n${lines.join('\n')}` : 'Nothing is due.',
           page.status === 'WAKE_BUDGET_EXHAUSTED'

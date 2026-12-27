@@ -9,6 +9,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { remedyOf } from '../../modules/core/lib/nodeAdviceRemedy.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 
@@ -59,8 +60,11 @@ describe('#378 reciprocal edge warnings', () => {
     const result = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(result).toContain('Edge saved:');
     expect(result).toContain('Warning [edge.create.reverse-exists]');
+    // #8910: the single-edge door prints the remedy too (it once rendered the warning by hand, without it).
+    expect(result).toContain(`\nRemedy: ${remedyOf('edge.create.reverse-exists')}`);
     const replay = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(replay).toContain('Warning [edge.create.reverse-exists]');
+    expect(replay).toContain(`\nRemedy: ${remedyOf('edge.create.reverse-exists')}`);
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId } })).toBe(1);
   });
 });

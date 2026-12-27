@@ -33,6 +33,7 @@
  *   NOT_LAUNCHABLE        current emitted spelling for the UNBOUND fallback
  */
 
+import { appUrnIfNameless, workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
 import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
@@ -183,9 +184,10 @@ async function readTeamRoster(db: Db, appId: string, now: Date): Promise<RosterE
     db.worker.findMany({ where: { appId }, select: { id: true, name: true, slug: true, retiredAt: true, reportsToWorkerId: true, explicitNoTeam: true } }),
   ]);
   const byId = new Map(structure.map((w) => [w.id, w]));
+  const appUrn = await appUrnIfNameless(db, appId, structure); // #8827: a nameless Worker shows its URN
   const reportsToOf = (workerId: string): RosterEntry['reportsTo'] => {
     const to = byId.get(byId.get(workerId)?.reportsToWorkerId ?? '');
-    return to ? { workerId: to.id, name: to.name, slug: to.slug, retired: to.retiredAt !== null } : null;
+    return to ? { workerId: to.id, name: workerDisplayName(to, appUrn), slug: to.slug, retired: to.retiredAt !== null } : null;
   };
   const started = inputs.filter((i) => i.task.status === 'started');
   const children = started.length

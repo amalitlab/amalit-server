@@ -52,3 +52,17 @@ it('does not forge tags from literal tag text, import foreign authors, or climb 
   expect(buildTeamSnapshot(retiredHead,'child',[]).teamTags).toEqual([]);
   expect(buildTeamSnapshot(workers,'child',['retired']).teamHeadIds).toEqual(['head']);
 });
+
+describe('#8827 a nameless head', () => {
+  const nameless = workers.map((w) => (w.id === 'head' ? { ...w, name: null } : w));
+  it('is never tagged, but its team.all still reaches its reports', () => {
+    const snap = buildTeamSnapshot(nameless, 'child', ['team.all']);
+    expect(snap.teamTags).toEqual([]);
+    expect(snap.teamHeadIds).toEqual([]);
+    expect(snap.teamBroadcastWorkerIds).toEqual(['child', 'head', 'leaf', 'nested']);
+  });
+  it('cannot be addressed as team.<name>.all, and a mention of another worker still tags its own team', () => {
+    expect(() => buildTeamSnapshot(nameless, 'solo', ['team.head.all'])).toThrow();
+    expect(buildTeamSnapshot(nameless, 'solo', ['leaf']).teamTags).toEqual([{ headId: 'nested', label: '@team.nested' }]);
+  });
+});
