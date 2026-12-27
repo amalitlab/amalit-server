@@ -11,7 +11,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { consumeFreshSignIn, type FreshSignInMethod } from '../passkeys/freshSignIn.js';
 import { connectedVia, forgetSignIns, recordSignIn, type LinkProvider } from './records.js';
-import { anotherWayIn, connectedProviders } from './waysIn.js';
+import { anotherWayIn, connectedProviders, countingProviders } from './waysIn.js';
 
 export type SignInLinkRefusal =
   | 'FRESH_SIGN_IN_REQUIRED'
@@ -54,7 +54,7 @@ export async function beginConnect(
     if (user[COLUMN[input.provider]] !== null) return refused('ALREADY_CONNECTED');
     const fresh = await consumeFreshSignIn(tx, {
       browserNonceHash: input.browserNonceHash, actingUserId: user.id, purpose: `connect:${input.provider}`,
-      noProviderSignIn: connectedProviders(user).length === 0,
+      counting: await countingProviders(tx, user),
     });
     if (!fresh) return refused('FRESH_SIGN_IN_REQUIRED');
     await tx.$executeRaw`INSERT INTO provider_link_legs (id, user_id, provider, method, browser_nonce_hash, expires_at)
@@ -129,9 +129,9 @@ export async function disconnectSignIn(
     if (!user) return refused('FRESH_SIGN_IN_REQUIRED');
     if (!connectedProviders(user).includes(input.provider)) return refused('NOT_CONNECTED');
     if (!anotherWayIn(user, input.provider)) return refused('LAST_WAY_IN');
-    // The account has a provider sign-in, so an emailed link never counts here.
     const fresh = await consumeFreshSignIn(tx, {
       browserNonceHash: input.browserNonceHash, actingUserId: user.id, purpose: `disconnect:${input.provider}`,
+      counting: await countingProviders(tx, user),
     });
     if (!fresh) return refused('FRESH_SIGN_IN_REQUIRED');
     const data = input.provider === 'apple' ? { appleId: null }

@@ -31,7 +31,7 @@ import { signingSurfacePolicy } from '../lib/signing/surface.js';
 import {
   beginConnect, disconnectSignIn, finishConnect, recordConnectCallback, type ConnectProvider, type SignInLinkRefusal,
 } from '../lib/signIns/signInLinks.js';
-import { anotherWayIn, connectableProviders, connectedProviders } from '../lib/signIns/waysIn.js';
+import { countingProviders, anotherWayIn, connectableProviders, connectedProviders } from '../lib/signIns/waysIn.js';
 import { LINK_PROVIDERS, type LinkProvider } from '../lib/signIns/records.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { LAST_WAY_IN_REASON } from '../lib/signIns/mySignIns.js';
@@ -116,13 +116,13 @@ const SERVED = {
 };
 
 /**
- * After an emailed link on an account that has a provider sign-in (QAJS): only that account's own providers, and whom to
- * ask if none of them works. Shown only once the person has proved the account, so no id can be asked about.
+ * After a fresh sign-in that is not strong enough (QAJS): only the account's providers that are, and whom to ask if none
+ * of them works. Shown only once the person has proved the account, so no id can be asked about.
  */
 function ownProvidersOnly(res: Response, title: string, next: NextPage, own: readonly LinkProvider[]): void {
   send(res, title, `<main data-page="sign-ins">
 <h1>${title}</h1>
-<p>An email link isn't enough on this account. Confirm with a sign-in it already has.</p>
+<p>That sign-in isn't enough to change this account. Confirm with one of these.</p>
 <div class="signin">
 ${own.filter(isSignInProviderConfigured).map((p) => `<form method="post" action="/passkeys/sign-in/${p}/start"><input type="hidden" name="next" value="${next}"><button type="submit">Confirm with ${LABEL[p]}</button></form>`).join('\n')}
 </div>
@@ -209,15 +209,15 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
       const hash = browserHash(req);
       const live = hash ? await peekFreshSignInUser(db, { browserNonceHash: hash }) : null;
       const user = live ? await db.user.findFirst({ where: { id: live.userId, deletedAt: null } }) : null;
-      // An emailed link counts only for adding a first provider sign-in (cor:aut:030:01).
-      const counts = user && live && (live.method !== 'email' || (step === 'connect' && connectedProviders(user).length === 0));
-      if (user && !counts) {
-        return void ownProvidersOnly(res, title, `${step}-${provider}` as NextPage, connectedProviders(user));
+      // While the account has a sign-in that counts, only one of those confirms a change (cor:aut:030:01).
+      const counting = user ? await countingProviders(db, user) : [];
+      if (user && live && counting.length > 0 && !(counting as readonly string[]).includes(live.method)) {
+        return void ownProvidersOnly(res, title, `${step}-${provider}` as NextPage, counting);
       }
       if (!user) {
         return void send(res, title, `<main data-page="sign-ins">
 <h1>${title}</h1>
-<p>Confirm it's you first. The confirmation lasts 10 minutes and allows one change. An email link counts only if your account has no Google, Apple or GitHub sign-in.</p>
+<p>Confirm it's you first. The confirmation lasts 10 minutes and allows one change. An email link may not be enough if your account has a Google, Apple or GitHub sign-in.</p>
 ${signInForms(`${step}-${provider}` as NextPage)}
 ${backLink()}
 </main>`);

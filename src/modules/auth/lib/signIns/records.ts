@@ -12,8 +12,16 @@ export type LinkProvider = (typeof LINK_PROVIDERS)[number];
 
 export type SignInVia = 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown';
 
-/** A sign-in added with the help of one of these is itself recorded as helped. */
-const PASSES_ON: ReadonlySet<string> = new Set<SignInVia>(['emailed_link', 'merge', 'email_match', 'helped']);
+/**
+ * Whether a provider sign-in is as strong as a provider check (QAJX = as-email, QAJV = creating): it made the account,
+ * or was connected after a sign-in that counts. The record decides. With no record ('unknown'), only the kind of
+ * provider that made the account counts. One that does not count still signs in; it confirms no more than an emailed
+ * link does.
+ */
+export function signInCounts(addedVia: string | undefined, provider: LinkProvider, identityProvider: string | null): boolean {
+  if (addedVia === undefined || addedVia === 'unknown') return identityProvider === provider.toUpperCase();
+  return addedVia === 'signup' || addedVia === 'provider_fresh_sign_in';
+}
 
 /** Record that `provider` came to the account now, replacing what an earlier stay of the same provider left. */
 export async function recordSignIn(
@@ -35,19 +43,16 @@ export async function forgetSignIns(
   await tx.providerSignInRecord.deleteMany({ where: { userId, provider: { in: [...providers] } } });
 }
 
-/**
- * How a sign-in connected with this fresh sign-in came to the account. When the helping provider has no record, or one
- * that says 'unknown', nobody knows whether it was one of the kinds that are passed on, so the answer is 'unknown'.
- */
+/** How a sign-in connected with this fresh sign-in came to the account. */
 export async function connectedVia(
   tx: Prisma.TransactionClient,
   input: { userId: string; method: FreshSignInMethod },
 ): Promise<SignInVia> {
   if (input.method === 'email') return 'emailed_link';
+  const { identityProvider } = await tx.user.findUniqueOrThrow({ where: { id: input.userId }, select: { identityProvider: true } });
   const helper = await tx.providerSignInRecord.findUnique({
     where: { userId_provider: { userId: input.userId, provider: input.method } },
     select: { addedVia: true },
   });
-  if (!helper || helper.addedVia === 'unknown') return 'unknown';
-  return PASSES_ON.has(helper.addedVia) ? 'helped' : 'provider_fresh_sign_in';
+  return signInCounts(helper?.addedVia, input.method, identityProvider) ? 'provider_fresh_sign_in' : 'helped';
 }
