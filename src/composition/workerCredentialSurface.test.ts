@@ -50,7 +50,7 @@ describe('#1880 S3: the closed table', () => {
       'createUserApiKey', 'revokeUserApiKey', 'createAppKey', 'regenerateAppKey', 'grantAppKeyScope', 'createGrant', 'updateMemory', 'transferMemoryOwnership',
       'createMemoryShare', 'updateMemoryShareRole', 'deleteMemoryShare', 'addMemoryMember', 'updateMemoryMemberRole', 'removeMemoryMember',
       'addOrgMember', 'updateOrgMember', 'removeOrgMember', 'updateUserRoles', 'createSecret', 'updateSecret', 'deleteSecret', 'revealSecret', 'issueSecretReadClient',
-      'startImpersonation', 'mergeUsers', 'deleteUser', 'startSession', 'resumeSession', 'createResumeClaim', 'answerQuestion', 'updateMyProfile', 'rotateAgentWebhook',
+      'startImpersonation', 'mergeUsers', 'deleteUser', 'startSession', 'resumeSession', 'createResumeClaim', 'reissueSessionCredential', 'answerQuestion', 'updateMyProfile', 'rotateAgentWebhook',
     ];
     expect(never.filter((f) => !(f in roots.mutation))).toEqual([]);
     expect(never.filter((f) => f in table.mutation)).toEqual([]);
