@@ -120,8 +120,10 @@ export async function resolveGrantManager(
   if (!userId) return null;
   // #8369: a door that opts in (appGrants, the manager arm of createGrant) refuses an ambiguous legacy URN for a caller who
   // manages at least one claimant. The other callers of this function keep the missing answer.
-  const app = await resolveLiveApp(ctx, appRef, options.refuseAmbiguity ? (claimant) => managesApp(ctx, claimant, 'manage') : undefined);
-  if (!app || !(await managesApp(ctx, app, 'manage'))) return null;
+  // ONE manager judgment, asked of each claimant and of the resolved App alike: no second admitting call (platformAdminActDoors1734).
+  const manages = (candidate: TaskApp) => managesApp(ctx, candidate, 'manage');
+  const app = await resolveLiveApp(ctx, appRef, options.refuseAmbiguity ? manages : undefined);
+  if (!app || !(await manages(app))) return null;
   return { userId, app };
 }
 
