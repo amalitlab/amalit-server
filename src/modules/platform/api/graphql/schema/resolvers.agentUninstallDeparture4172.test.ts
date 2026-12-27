@@ -17,6 +17,7 @@ import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../../lib/grants/live.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 const HOUR_AGO = raw(`${DB_NOW} - interval '1 hour'`);
@@ -43,7 +44,11 @@ const importEdge = async (p: string, c: string) => {
   await license(c);
   return db.agentImport.create({ data: { parentAgentId: p, importedAgentId: c, position: edgePos++, required: true, agentOrgGrantOrgId: w.orgId, agentOrgGrantAgentId: c } });
 };
-const uninstall = (appId: string, agentId: string, op = 'uninstallAgentFromApp') => M[op]({}, { appRef: appId, agentRef: agentId }, ctx());
+// #9011: the subject here is what an uninstall ends, not the main Agent, which is never uninstalled; the App is left with none first.
+const uninstall = async (appId: string, agentId: string, op = 'uninstallAgentFromApp') => {
+  await releaseMainAgent(db, appId, agentId);
+  return M[op]({}, { appRef: appId, agentRef: agentId }, ctx());
+};
 
 beforeEach(async () => {
   await cleanDb(db);

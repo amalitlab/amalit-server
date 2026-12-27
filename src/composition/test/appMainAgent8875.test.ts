@@ -28,6 +28,7 @@ import { ensureAppMember, OrphanAppError } from '../../modules/platform/controll
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../modules/platform/controller/operations/joinApp.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
+import { releaseMainAgent } from '../../modules/platform/test/releaseMainAgent.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const M = resolvers.Mutation as any;
@@ -203,6 +204,7 @@ describe('a stranded Worker installs nothing (item 5)', () => {
     await install(app.id, x.id);
     const id = generateId();
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: x.id, name: 'Iris', slug: 'iris' } });
+    await releaseMainAgent(db, app.id, x.id); // #9011: the main Agent is never uninstalled; the subject is the stranded Worker
     await uninstall(app.id, x.id); // the Worker stays, not retired: stranded
     expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredAt: true } })).toEqual({ retiredAt: null });
     expect((await gql(app.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null, agents: [] });

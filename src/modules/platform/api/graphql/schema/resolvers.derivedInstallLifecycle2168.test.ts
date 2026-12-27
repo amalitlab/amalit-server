@@ -11,6 +11,7 @@ import { listAppInstallations, loadAppInstallationPage, loadUnfilteredAppInstall
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 const M = resolvers.Mutation as any;
 const T = (n: number) => new Date(Date.UTC(2026, 0, n));
 let user: { id: string }, org: { id: string }, app: { id: string };
@@ -116,6 +117,7 @@ it('uninstall against a still-derived entry has no row to delete and writes noth
   const rowsBefore = await db.appAgent.count();
   // The mutation is an idempotent delete by row: it answers (no refusal for a readable agent), but the agent is
   // STILL installed by derivation, so nothing may be removed, and the App's own register rows naming it stay live.
+  await releaseMainAgent(db, app.id, b.id); // #9011: the subject is the uninstall, not the main Agent
   await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: b.id }, ctx());
   expect(await db.appAgent.count()).toBe(rowsBefore);
   expect(await entry(b.id)).toBeTruthy();
@@ -131,6 +133,7 @@ it('an explicit install gives a row that survives the import removal; uninstall 
   const rowEntry = await entry(b.id);
   expect(rowEntry).toBeTruthy();
   expect(await db.appAgent.count({ where: { appId: app.id, agentId: b.id } })).toBe(1);
+  await releaseMainAgent(db, app.id, b.id); // #9011: the subject is the uninstall, not the main Agent
   await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: b.id }, ctx());
   expect(await db.appAgent.count({ where: { appId: app.id, agentId: b.id } })).toBe(0);
 });
@@ -150,6 +153,7 @@ it('uninstalling a row-installed Agent that nothing imports still removes the Ap
   const a = await agent('Alpha');
   await db.appAgent.create({ data: { appId: app.id, agentId: a.id } });
   const reg = await registerFixture(a.id, a.id);
+  await releaseMainAgent(db, app.id, a.id); // #9011: the subject is the uninstall, not the main Agent
   await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: a.id }, ctx());
   expect(await db.appAgent.count({ where: { appId: app.id, agentId: a.id } })).toBe(0);
   expect((await db.registerEntry.findUniqueOrThrow({ where: { id: reg.id } })).deletedAt).not.toBeNull();
@@ -161,6 +165,7 @@ it('removing the row of an Agent that is also derived keeps it installed: its re
   await db.appAgent.create({ data: { appId: app.id, agentId: b.id } }); // explicit row for B ...
   await importEdge(a.id, b.id, T(2)); // ... and A imports B
   const reg = await registerFixture(b.id, a.id);
+  await releaseMainAgent(db, app.id, b.id); // #9011: the subject is the uninstall, not the main Agent
   await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: b.id }, ctx());
   expect(await db.appAgent.count({ where: { appId: app.id, agentId: b.id } })).toBe(0);
   expect(await entry(b.id)).toBeTruthy(); // now DERIVED
@@ -245,6 +250,7 @@ it('removing the physical row with only an unlicensed import left removes regist
  await importEdge(a.id,b.id,T(2));
  const reg=await registerFixture(b.id,a.id);
  await db.agentOrgGrant.update({where:{orgId_agentId:{orgId:org.id,agentId:b.id}},data:{revokedAt:new Date()}});
+ await releaseMainAgent(db, app.id, b.id); // #9011: the subject is the uninstall, not the main Agent
  await M.uninstallAgentFromApp({}, {appRef:app.id,agentRef:b.id},ctx());
  expect(await entry(b.id)).toBeUndefined();
  expect((await db.registerEntry.findUniqueOrThrow({where:{id:reg.id}})).deletedAt).not.toBeNull();
