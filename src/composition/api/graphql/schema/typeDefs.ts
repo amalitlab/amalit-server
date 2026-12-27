@@ -15796,6 +15796,13 @@ const restTypeDefs = `#graphql
     worker: Worker
     family: String!
     worktrees: [String!]!
+    """
+    #9059: the ref the host listed this worker by, exactly as the host wrote it (an id, a URN or a name). Set only on
+    registerHost's own answer, for a worker the registration accepted, so it holds only text the host itself sent.
+    Null on every read of a registration (hostRegistrations, hostRegistrationsPage), which has no sent ref.
+    A refused ref stays in refusedWorkers.
+    """
+    ref: String
   }
 
   "#1709 — a host operation's status (hrn:node:hadronmemory.com:specs:cor:agt:070:02; COLLECTED is #1709's, Proposed)."
