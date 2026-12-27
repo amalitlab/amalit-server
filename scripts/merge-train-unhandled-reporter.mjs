@@ -17,6 +17,7 @@ const RESULT_WRITE_INTERVAL_MS = 1000;
 
 export default class UnhandledErrorReporter {
   open = new Set();
+  running = new Set();
   total = 0;
   finished = 0;
   tests = 0;
@@ -28,7 +29,7 @@ export default class UnhandledErrorReporter {
     this.lastWrite = Date.now();
     try {
       const temporary = `${path}.${process.pid}`;
-      writeFileSync(temporary, JSON.stringify({ version: 1, total: this.total, finished: this.finished, tests: this.tests, open: [...this.open] }));
+      writeFileSync(temporary, JSON.stringify({ version: 1, total: this.total, finished: this.finished, tests: this.tests, open: [...this.open], running: [...this.running] }));
       renameSync(temporary, path);
     } catch { /* progress is for the operator's eyes; a failed write must not fail the run */ }
   }
@@ -41,12 +42,18 @@ export default class UnhandledErrorReporter {
     this.writeProgress();
   }
 
+  onTestModuleStart(testModule) {
+    if (this.open.has(testModule?.moduleId)) this.running.add(testModule.moduleId);
+    this.writeProgress();
+  }
+
   onTestCaseResult() {
     this.tests += 1;
     if (Date.now() - this.lastWrite >= RESULT_WRITE_INTERVAL_MS) this.writeProgress();
   }
 
   onTestModuleEnd(testModule) {
+    this.running.delete(testModule?.moduleId);
     if (this.open.delete(testModule?.moduleId)) this.finished += 1;
     this.writeProgress();
   }

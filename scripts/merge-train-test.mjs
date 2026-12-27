@@ -444,6 +444,7 @@ export function execSuiteCommand(command, args, { cwd, env, report, unhandledRep
 export const DEFAULT_STALL_SECONDS = 900;
 const PROGRESS_POLL_MS = 5000;
 const STALL_KILL_GRACE_MS = 10000;
+const FORCE_FINISH_MS = 2000;
 const STDIO_MAX_BYTES = 128 * 1024 * 1024;
 
 /** One progress record of the reporter, or undefined if it is not exactly that shape (a batch wrote it: trust nothing in it). */
@@ -454,7 +455,8 @@ export function readProgress(path) {
   try { p = JSON.parse(text); } catch { return undefined; }
   if (!p || p.version !== 1 || !Number.isSafeInteger(p.total) || !Number.isSafeInteger(p.finished) || !Number.isSafeInteger(p.tests) || !Array.isArray(p.open)) return undefined;
   if (p.total < 0 || p.finished < 0 || p.tests < 0) return undefined;
-  return { total: p.total, finished: p.finished, tests: p.tests, open: p.open.filter((x) => typeof x === 'string').slice(0, 1000) };
+  const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 1000) : []);
+  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running) };
 }
 
 /** A file name from the batch, as printable text for one line: printable ASCII only, and short. */
@@ -481,7 +483,9 @@ export function execSuiteCommandWatched(command, args, { cwd, env, report, unhan
     catch (e) { return Promise.resolve({ code: 1, cleanupError: `cannot clear ${path}: ${e instanceof Error ? e.message : String(e)}`, stderr: '' }); }
   }
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let child;
+    try { child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) { resolve({ code: null, stdout: '', stderr: '', error: e instanceof Error ? e.message : String(e) }); return; }
     const out = [], errOut = [];
     let bytes = 0, overflow = false, stalled, spawnError, settled = false;
     const collect = (into) => (chunk) => {
@@ -492,7 +496,7 @@ export function execSuiteCommandWatched(command, args, { cwd, env, report, unhan
     child.stdout.on('data', collect(out));
     child.stderr.on('data', collect(errOut));
     child.on('error', (e) => { spawnError = e; });
-    let seen, signature, changedAt = now(), killTimer;
+    let seen, signature, changedAt = now(), killTimer, forceTimer;
     const poll = () => {
       const p = readProgress(progressPath);
       if (p) {
@@ -501,23 +505,35 @@ export function execSuiteCommandWatched(command, args, { cwd, env, report, unhan
         seen = p;
       }
       const idle = now() - changedAt;
-      if (!stalled && idle >= stallMs && (seen || !waitForFirstProgress)) {
-        stalled = { idleSeconds: Math.round(idle / 1000), finished: seen?.finished ?? 0, tests: seen?.tests ?? 0, total: seen?.total ?? 0, open: seen?.open ?? [], started: seen !== undefined };
+      // Before the reporter's first record the run may be a slot wait or a slow start, or a copy of the scripts whose reporter
+      // predates this one and writes none: it gets three times the time, so that a healthy suite is never stopped for that.
+      const limit = seen ? stallMs : stallMs * 3;
+      if (!stalled && idle >= limit && (seen || !waitForFirstProgress)) {
+        stalled = { idleSeconds: Math.round(idle / 1000), finished: seen?.finished ?? 0, tests: seen?.tests ?? 0, total: seen?.total ?? 0, open: seen?.open ?? [], running: seen?.running ?? [], started: seen !== undefined };
         child.kill('SIGTERM');
-        killTimer = setTimeout(() => child.kill('SIGKILL'), killGraceMs);
+        killTimer = setTimeout(() => {
+          child.kill('SIGKILL');
+          // A descendant that outlived the child can hold its pipes open, so `close` may never come: stop waiting for it.
+          forceTimer = setTimeout(() => finish(child.exitCode, child.signalCode), FORCE_FINISH_MS);
+        }, killGraceMs);
       }
     };
     const timer = setInterval(poll, pollMs);
-    child.on('close', (code, signal) => {
+    const finish = (code, signal) => {
       if (settled) return;
       settled = true;
       clearInterval(timer);
       if (killTimer) clearTimeout(killTimer);
+      if (forceTimer) clearTimeout(forceTimer);
+      child.stdout.destroy(); child.stderr.destroy();
       const contents = report ? readBatchFile(report) : undefined;
       const unhandledReport = unhandledReportPath ? readBatchFile(unhandledReportPath) : undefined;
       const error = spawnError?.message ?? (overflow ? 'maxBuffer exceeded' : undefined);
       resolve({ code, signal: signal ?? undefined, report: contents, unhandledReport, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(errOut).toString('utf8'), error, ...(stalled ? { stalled } : {}) });
-    });
+    };
+    child.on('close', finish);
+    // A stalled child that has exited is waited for a moment more, not for ever (a descendant may hold its pipes).
+    child.on('exit', () => { if (stalled && !settled) setTimeout(() => finish(child.exitCode, child.signalCode), FORCE_FINISH_MS).unref(); });
   });
 }
 
@@ -713,13 +729,15 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const [suiteCommand, suiteArgs] = useTestSlot ? slotted('test-slot', 'pnpm', args) : inside('pnpm', args);
   // #6482: the pass this is, for the progress lines and for a stall report.
   const pass = files === null ? 'full suite' : 'failure rerun';
-  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath, progressPath, stallMs: stallSeconds * 1000, waitForFirstProgress: useTestSlot,
+  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath, progressPath, stallMs: (Number.isFinite(stallSeconds) && stallSeconds > 0 ? stallSeconds : DEFAULT_STALL_SECONDS) * 1000, waitForFirstProgress: useTestSlot,
     onProgress: (p) => log(`merge-train test: ${pass}: ${p.finished} of ${p.total} files finished, ${p.tests} test results, last result ${new Date().toISOString()}`) });
   if (r.stalled) {
     const st = r.stalled;
-    const names = st.open.map((n) => shownName(n, batch.worktree));
-    const listed = names.slice(0, 10).join(', ') + (names.length > 10 ? ` (+${names.length - 10} more)` : '');
-    const where = st.started ? `${st.finished} of ${st.total} files finished, ${st.tests} test results; still open: ${listed || 'none listed'}` : 'the reporter never wrote a result';
+    const running = (st.running ?? []).map((n) => shownName(n, batch.worktree));
+    const queued = st.open.map((n) => shownName(n, batch.worktree)).filter((n) => !running.includes(n));
+    const listed = running.slice(0, 10).join(', ') + (running.length > 10 ? ` (+${running.length - 10} more)` : '');
+    const open = running.length ? `running: ${listed}${queued.length ? `; ${queued.length} more not started` : ''}` : `still open: ${queued.slice(0, 10).join(', ') || 'none listed'}${queued.length > 10 ? ` (+${queued.length - 10} more)` : ''}`;
+    const where = st.started ? `${st.finished} of ${st.total} files finished, ${st.tests} test results; ${open}` : 'the reporter never wrote a result';
     return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${pass}): no new result for ${st.idleSeconds}s, so the run was stopped; ${where}. This says nothing about the batch's pull requests` };
   }
   if (!Number.isInteger(r.code)) {

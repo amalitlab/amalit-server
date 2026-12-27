@@ -77,7 +77,7 @@ describe('#6482 a stalled run', () => {
       expect(r.stalled, body).toBe(true);
       expect(r.status, body).toBe('ERROR');
     }
-  });
+  }, 30_000);
 
   it('a slot wrapper that has not started the reporter yet is waiting, not stalled; the run is stalled once the reporter has written', async () => {
     const slow = standIn(`setTimeout(()=>{w(P,0,0,['a']);setInterval(()=>{},1000);},1200);`);
@@ -106,6 +106,39 @@ describe('#6482 a stalled run', () => {
     const stubborn = standIn(`process.on('SIGTERM',()=>{});w(P,0,0,['a']);setInterval(()=>{},1000);`);
     const r = await suite(stubborn, { stallSeconds: FAST.stallSeconds });
     expect(r.stalled).toBe(true);
+  });
+
+  it('a descendant that holds the pipes open does not keep a stalled run from returning (F1)', async () => {
+    const started = Date.now();
+    const r = await suite((_c: string, _a: string[]) => ['/bin/sh', ['-c', 'echo $$ > "$AMALIT_TRAIN_PROGRESS_FILE.pid"; node -e "setInterval(()=>{},1000)" & printf \'{"version":1,"total":2,"finished":0,"tests":0,"open":[],"running":[]}\' > "$AMALIT_TRAIN_PROGRESS_FILE"; wait']], { stallSeconds: FAST.stallSeconds });
+    expect(r.stalled).toBe(true);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    // the grandchild is not ours to signal (the sandbox's namespace ends it); clean up our stand-in
+    try { process.kill(-Number(readFileSync(`${progressFile()}.pid`, 'utf8')), 'SIGKILL'); } catch { /* gone */ }
+  }, 30_000);
+
+  it('names the files that are running before the ones that were never started (F2)', async () => {
+    const queued = Array.from({ length: 12 }, (_, i) => `${dir}/q${i}.test.ts`);
+    const record = { version: 1, total: 30, finished: 2, tests: 9, open: [...queued, `${dir}/hung.test.ts`], running: [`${dir}/hung.test.ts`] };
+    const r = await suite(standIn(`fs.writeFileSync(P,${JSON.stringify(JSON.stringify(record))});setInterval(()=>{},1000);`), { stallSeconds: FAST.stallSeconds });
+    expect(r.reason).toContain('running: hung.test.ts; 12 more not started');
+  });
+
+  it('before the reporter has written anything the run gets three times the time (a copy without the new reporter is not killed at the limit)', async () => {
+    const started = Date.now();
+    const r = await suite(standIn(`setTimeout(()=>{fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');},1100);`), { stallSeconds: FAST.stallSeconds });
+    expect(r.stalled).toBeUndefined();
+    expect(r.status).toBe('PASS');
+    expect(Date.now() - started).toBeGreaterThan(1000);
+  });
+
+  it('a stallSeconds of zero, a negative or a bad value does not turn the watchdog off', async () => {
+    const seen: Record<string, unknown>[] = [];
+    for (const v of [0, -5, Number.NaN]) {
+      await runBuiltSuite(batch(), ['x.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, tmpdir: dir, reportPath: join(dir, 'vitest.json'), workers: 1, stallSeconds: v,
+        run: async (_c: string, _a: string[], o: Record<string, unknown>) => { seen.push(o); return { code: null }; } });
+    }
+    expect(seen.map((o) => o.stallMs)).toEqual([900_000, 900_000, 900_000]);
   });
 
   it('sets the default at 15 minutes and clears an old progress file before the run', async () => {
@@ -139,6 +172,26 @@ describe('#6482 a stalled suite in the train', () => {
   });
 });
 
+describe('#6482 a stall during bisection (F3)', () => {
+  it('is an ERROR with no culprit and no drop', async () => {
+    const merged = [1, 2, 3, 4].map((n) => ({ number: n, head: String(n).repeat(40) }));
+    const b = { ...batch(), merged };
+    let call = 0;
+    const runSuite = async (_b: unknown, files: string[] | null) => {
+      call++;
+      if (call === 1) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }] };
+      if (call === 2) return { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }], executed: [{ file: 'src/a.test.ts', tests: ['a'] }] }; // the rerun: persistent
+      if (call === 3) return { status: 'FAIL', failures: [] , reason: 'x' }; // unused
+      return { status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${files ? 'failure rerun' : 'full suite'}): no new result for 900s` };
+    };
+    const result = await testTrain(b, { runSuite: runSuite as never, rebuild: async () => b });
+    expect(result.suite).toBe('ERROR');
+    expect(result.culprit).toBeNull();
+    expect(result.dropped).toEqual([]);
+    expect(result.reason).toMatch(/stalled|did not|unreadable/);
+  });
+});
+
 describe('#6482 the reporter and the progress record', () => {
   it('writes the files the run set out to do, then each finished file, with the files still open', () => {
     const path = join(dir, 'p.json');
@@ -146,10 +199,10 @@ describe('#6482 the reporter and the progress record', () => {
     try {
       const rep = new Reporter();
       rep.onTestRunStart([{ moduleId: '/w/a.test.ts' }, { moduleId: '/w/b.test.ts' }]);
-      expect(readProgress(path)).toEqual({ total: 2, finished: 0, tests: 0, open: ['/w/a.test.ts', '/w/b.test.ts'] });
+      expect(readProgress(path)).toEqual({ total: 2, finished: 0, tests: 0, open: ['/w/a.test.ts', '/w/b.test.ts'], running: [] });
       rep.onTestCaseResult();
       rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' });
-      expect(readProgress(path)).toEqual({ total: 2, finished: 1, tests: 1, open: ['/w/b.test.ts'] });
+      expect(readProgress(path)).toEqual({ total: 2, finished: 1, tests: 1, open: ['/w/b.test.ts'], running: [] });
       rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' }); // a file counts once
       expect(readProgress(path)!.finished).toBe(1);
       expect(existsSync(`${path}.${process.pid}`)).toBe(false);

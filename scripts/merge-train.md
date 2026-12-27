@@ -237,12 +237,12 @@ only when the command exited (on 2026-12-14 a retry pass sat at 0% CPU for 37 mi
   The pass is `full suite` or `failure rerun`. Stdout stays the one JSON result.
 - **Stalled.** The clock is the operator's, not the batch's: the time of the last change of the progress record. A run
   with no change for `--stall-seconds` (default 900, that is 15 minutes; 60 to 86400) is stopped (`SIGTERM`, then `SIGKILL`
-  10 seconds later) and the result is `ERROR` with a reason such as `suite stalled (failure rerun): no new result for 900s,
-  so the run was stopped; 1 of 2 files finished, 5 test results; still open: src/slow.test.ts`. A stalled run is never
+  10 seconds later; the run is returned two seconds after that even if a descendant still holds its output pipes) and the result is `ERROR` with a reason such as `suite stalled (failure rerun): no new result for 900s,
+  so the run was stopped; 1 of 2 files finished, 5 test results; running: src/slow.test.ts; 3 more not started` (the running files first, then a count of the files not started). A stalled run is never
   `PASS` and nothing the batch left behind is read; no pull request is blamed, dropped or rebuilt for it; `push`
   refuses an `ERROR`. A stalled retry pass keeps its stall in the reason (`failure rerun did not complete: suite stalled ...`).
   There is no way to turn the watchdog off.
-- **With `--test-slot`** the clock starts only once the reporter has written its first record, because the slot wrapper
+- **Before the reporter's first record** (a slow start, or a copy of the scripts whose reporter is older and writes none) the run gets three times the stall time. With `--test-slot` the clock starts only once the reporter has written its first record, because the slot wrapper
   may wait for a free slot (it has its own timeout, exit 75). Without a slot it starts with the command. The install,
   generate and typecheck steps are not watched.
 - **The boundary is unchanged (#5976).** The watchdog signals only the command it started (under the sandbox that is
