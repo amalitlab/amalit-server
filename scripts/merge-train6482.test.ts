@@ -20,11 +20,13 @@ const progressFile = () => join(dir, 'vitest.json.progress');
 const standIn = (body: string) => (_c: string, _a: string[]) => [process.execPath, ['-e', `const fs=require('fs');const P=process.env.AMALIT_TRAIN_PROGRESS_FILE;const R=${JSON.stringify(join(dir, 'vitest.json'))};const U=process.env.AMALIT_TRAIN_UNHANDLED_FILE;const w=(f,finished,tests,open)=>fs.writeFileSync(f,JSON.stringify({version:1,total:3,finished,tests,open}));${body}`]];
 const passingReport = () => JSON.stringify({ testResults: [{ name: join(dir, 'x.test.ts'), status: 'passed', assertionResults: [{ status: 'passed', fullName: 'a' }] }], numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0 });
 const batch = () => ({ repo: 'o/r', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir, historical: false, diagnostic: false, merged: [{ number: 1, head: '1'.repeat(40) }], dropped: [] });
+// The slot wrapper is a host program (it waits for a free slot): the stand-in runs what comes after `run --` and nothing else.
+const unslotted = (c: string, a: string[]): [string, string[]] => (c === 'test-slot' ? [a[a.indexOf('--') + 1]!, a.slice(a.indexOf('--') + 2)] : [c, a]);
 const FAST = { stallSeconds: 0.6, pollMs: 100, killGraceMs: 500 };
 const suite = (isolate: unknown, extra: Record<string, unknown> = {}, files: string[] | null = ['x.test.ts']) => runBuiltSuite(batch(), files, {
   isolate, databaseUrl: CHECKED_DB, tmpdir: dir, reportPath: join(dir, 'vitest.json'), workers: 1,
   // Install, generate and typecheck are stubbed (they carry no report path); only the suite step is real.
-  run: async (c: string, a: string[], o: Record<string, unknown>) => (o.report ? execSuiteCommandWatched(c, a, { ...o, pollMs: FAST.pollMs, killGraceMs: FAST.killGraceMs }) : { code: 0 }), ...extra });
+  run: async (c: string, a: string[], o: Record<string, unknown>) => (o.report ? execSuiteCommandWatched(...unslotted(c, a), { ...o, pollMs: FAST.pollMs, killGraceMs: FAST.killGraceMs }) : { code: 0 }), ...extra });
 
 describe('#6482 a stalled run', () => {
   it('stops a run with no new result, names the pass, the files finished and the files still open, and is ERROR', async () => {
