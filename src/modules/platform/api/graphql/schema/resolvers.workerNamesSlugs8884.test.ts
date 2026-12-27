@@ -15,6 +15,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolveWorkerIdByName, resolveWorkerIdsByName } from './resolvers.worker.js';
 import { attendeeMentionTokens } from '../../../lib/channelReadState.js';
+import { resolveMentionTokens } from './resolvers.teamChat.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
@@ -166,5 +167,33 @@ describe('#8884 names: free on retirement, freed by a rename once another takes 
     await retire(vera);
     expect(await code(cast('Vеra'))).toBe('RESOLVED'); // Cyrillic е; the retired Vera's name is free
     expect(await code(cast('Аda'))).toBe('WORKER_NAME_CONFUSABLE'); // Cyrillic А against the live Ada
+  });
+});
+
+describe('#8884 every name rule stays inside one App (security F1 on #8918)', () => {
+  it('a name another App\'s Worker held, holds or gave up never reaches a Worker here, nor hides one', async () => {
+    const other = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+    await db.appAgent.create({ data: { appId: other.id, agentId: agent.id } });
+    const castThere = (name: string) => M.castWorker({}, { appRef: other.id, agentRef: agent.id, name }, ctx());
+
+    // A name only the other App ever had: no lookup, plural, or mentionsRef here finds its Worker (the h.app_id guard).
+    const cleo = await castThere('Cleo');
+    await rename(cleo, 'Dina');
+    expect(await byName('Cleo')).toBeNull();
+    expect((await resolveWorkerIdsByName(db, app.id, ['Cleo'])).get('Cleo') ?? null).toBeNull();
+    expect((await resolveMentionTokens(ctx(), app.id, 'Cleo'))?.workerId ?? null).toBeNull();
+    expect(await resolveWorkerIdByName(db, other.id, 'Cleo')).toBe(cleo.id);
+
+    // Here, Iris became Ada. The other App's live Iris neither takes the name from Ada here nor hides the token
+    // (the live-holder join), and its later history row there does not either (the later-holder join).
+    const ada = await cast('Iris');
+    await rename(ada, 'Ada');
+    const irisThere = await castThere('Iris');
+    expect(await byName('Iris')).toBe(ada.id);
+    expect((await tokens(ada)).sort()).toEqual(['ada', 'iris']);
+    await M.renameWorker({}, { workerRef: irisThere.id, name: 'Bea' }, ctx());
+    expect(await byName('Iris')).toBe(ada.id);
+    expect((await tokens(ada)).sort()).toEqual(['ada', 'iris']);
+    expect(await resolveWorkerIdByName(db, other.id, 'Iris')).toBe(irisThere.id);
   });
 });
