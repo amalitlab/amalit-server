@@ -244,15 +244,16 @@ only when the command exited (on 2026-12-14 a retry pass sat at 0% CPU for 37 mi
   There is no way to turn the watchdog off.
 - **Before the reporter's first record** (a slow start) the run gets three times the stall time (twelve under `--test-slot`). A copy of the scripts whose reporter is older writes no record, so under it a suite longer than that is stopped: update the three scripts together. The slot wrapper may wait for a free slot (it has its own timeout, exit 75), which is why the allowance is longer; a slot run whose reporter never writes is still stopped, at that limit. Without a slot the clock starts with the command. The install,
   generate and typecheck steps are not watched.
-- **After a stall, look for leftovers.** Only the command `test` started is signalled. Under bubblewrap that ends the batch's whole PID namespace; the `test-slot` wrapper's own children are outside it, so after a stalled `--test-slot` run check the host for Vitest workers that outlived the result (they would hold the test database).
+- **Why 900 seconds (measured, #9002).** The clock runs between changes of the progress record, so the default has to beat the longest quiet gap in a healthy run, not the suite's length (about 26 minutes in trains 343 to 345). From the three trains' Vitest reports (about 3,500 files each, 12 workers, no stall), the longest gap between two files finishing was 22 seconds (`periodGrantBoot5022.test.ts`, 21.7 to 22.3 s in each), then 15 s (`ticker-wake.test.ts`) and 11 s; a record also moves on each test result, so the real gap is no longer. 900 seconds is about 40 times the longest, which leaves room for a loaded host (the incident's load was about 100 on 32 cores). Lower it with `--stall-seconds` only after measuring again.
+- **After a stall, nothing is left behind (checked on the host, #9002).** Only the command `test` started is signalled. Under `--test-slot` that command is `test-slot`, whose one child is the `bwrap` that owns the batch's PID namespace (`--unshare-pid --die-with-parent`): `SIGTERM` is forwarded to it, and if `test-slot` itself is killed `bwrap` dies with it and the namespace with it. Checked with the real `bwrap`: a stand-in parent killed with `SIGKILL`, and one sent `SIGTERM`, each left no process behind. No Vitest worker outlives a stalled result, and the slot is released (only `test-slot` holds its lock).
 - **The boundary is unchanged (#5976).** The watchdog signals only the command it started (under the sandbox that is
   bubblewrap, which owns the batch's PID namespace and dies with it) and no other process. The progress file lies in the
   run directory the batch can already write; it is read through the same no-link, size-limited reader as the report
   and checked for its exact shape, names from it are shown as printable text only, and the most a forged file can do
   is keep its own run alive until the run ends or the host's other limits stop it. It can never make a result `PASS`.
-- **It takes effect only once the operator's installed copy of the scripts is updated.** The operator runs `test` from
-  their own copy of `merge-train.mjs`, `merge-train-test.mjs` and `merge-train-unhandled-reporter.mjs`; merging this
-  changes none of them. Until the copy is updated, a hung suite is as silent as before.
+- **It takes effect only once the operator's checkout is updated (pull main).** The operator runs `test` from
+  their own checkout's `merge-train.mjs`, `merge-train-test.mjs` and `merge-train-unhandled-reporter.mjs`; merging this
+  changes none of them. Until that checkout is pulled, a hung suite is as silent as before.
 - **Not done here:** why the 2026-12-14 retry hung, the tests, the worker count and the suite's speed.
 
 ## The execution boundary (hadron-server#5976 item 4)

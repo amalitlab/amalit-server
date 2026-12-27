@@ -448,6 +448,8 @@ const FORCE_FINISH_MS = 2000;
 const STDIO_MAX_BYTES = 128 * 1024 * 1024;
 
 /** One progress record of the reporter, or undefined if it is not exactly that shape (a batch wrote it: trust nothing in it). */
+/** The latest time a `Date` holds: past it `toISOString()` throws, so the record's time reads as absent (#9002). */
+const MAX_DATE_MS = 8.64e15;
 export function readProgress(path) {
   const text = readBatchFile(path);
   if (text === undefined) return undefined;
@@ -457,7 +459,7 @@ export function readProgress(path) {
   if (p.total < 0 || p.finished < 0 || p.tests < 0) return undefined;
   const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 1000) : []);
   if (p.finished > p.total) return undefined;
-  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running), updatedAt: Number.isSafeInteger(p.updatedAt) && p.updatedAt > 0 ? p.updatedAt : undefined };
+  return { total: p.total, finished: p.finished, tests: p.tests, open: names(p.open), running: names(p.running), updatedAt: Number.isSafeInteger(p.updatedAt) && p.updatedAt > 0 && p.updatedAt <= MAX_DATE_MS ? p.updatedAt : undefined };
 }
 
 /** A file name from the batch, as printable text for one line: printable ASCII only, and short. */
