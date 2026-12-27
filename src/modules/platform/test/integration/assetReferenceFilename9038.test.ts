@@ -57,7 +57,9 @@ const HOSTILE: Array<[string, string]> = [
   ['a lone brace pair', '{{}}.pdf'],
 ];
 
-async function attach(filename: string, n: number, over: { mimeType?: string; assetDescription?: string; inputDescription?: string; viaMutation?: boolean } = {}) {
+type AttachOver = { mimeType?: string; assetDescription?: string; inputDescription?: string; viaMutation?: boolean };
+
+async function attach(filename: string, n: number, over: AttachOver = {}) {
   const asset = await db.asset.create({
     data: {
       id: generateId(), memoryId: memory.id, filename, mimeType: over.mimeType ?? MIME, sizeBytes: 2048, storageKey: `key-${generateId()}`,
@@ -145,9 +147,18 @@ describe('#9038 a file name shaped like a tag or a variable stays inert in a per
       .toBe(`Stored file **a&#123;&#123;&#123;x}}}b.pdf** (${MIME}, 2048 bytes).\n\nAsset URN: \`${urn(second)}\``);
   });
 
-  // #9046 BLIND F1: the MIME type is written into the same sentence unescaped, and is not escaped here because it cannot hold a brace:
+  // the MIME type is written into the same sentence unescaped, and is also written inert (above), and in practice cannot hold a brace:
   // the one list an upload is judged against is a constant (`getEffectiveLimits` takes no override), and `amalit_store_file`
   // takes its own closed set of text types. This pins the list, so a type with a brace added to either set fails here.
+  it('a MIME type shaped like a tag is inert too, whatever wrote it', async () => {
+    const { loc, node } = await attach('plan.pdf', 8, { mimeType: 'application/{{> secret}}' });
+    const stored = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+    expect(stored.content).not.toContain('{{');
+    expect(stored.content).toContain('application/&#123;&#123;> secret}}');
+    const read = await Q.node(null, { ref: loc, memoryRef: memory.id }, ctx());
+    expect(await N.content(read, {}, ctx())).not.toContain(SECRET);
+  });
+
   it('no allowed MIME type holds a brace, so the MIME type of the sentence cannot be a tag (the list is a constant)', () => {
     expect(PLATFORM_DEFAULT_ALLOWED_MIMES.length).toBeGreaterThan(0);
     for (const mime of PLATFORM_DEFAULT_ALLOWED_MIMES) expect(mime, mime).toMatch(/^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/);

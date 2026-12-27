@@ -163,6 +163,9 @@ export async function createAssetReferenceNode(
   // name stays in `data.asset.filename` and in the default `name`, which no read compiles. Nothing is refused (cor:dmo:150:02:
   // code is the only way to show a tag, and a backtick or a blank line in a name ends a code span, so code is not the means).
   const shownFilename = asset.filename.replaceAll('{', '&#123;');
+  // The MIME type is written the same way: today both creators of an asset hold it to a closed list, but this sentence does not rely
+  // on every writer of `Asset.mimeType` doing so (#9046).
+  const shownMimeType = asset.mimeType.replaceAll('{', '&#123;');
   const node = await writeNodeCore(
     {
       memoryId: targetMemoryId,
@@ -172,7 +175,7 @@ export async function createAssetReferenceNode(
       description: input.description ?? asset.description ?? undefined,
       content:
         `Stored file **${shownFilename}** ` +
-        `(${asset.mimeType}, ${asset.sizeBytes} bytes).\n\n` +
+        `(${shownMimeType}, ${asset.sizeBytes} bytes).\n\n` +
         `Asset URN: \`${assetUrn}\``,
       data: {
         asset: {
