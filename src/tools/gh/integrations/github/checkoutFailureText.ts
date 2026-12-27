@@ -14,14 +14,20 @@ function namesAnotherOrigin(error: unknown): boolean {
   const syscall = ownValue(error, 'syscall');
   return typeof syscall === 'string' && !FILESYSTEM_SYSCALLS.has(syscall);
 }
+/** The error carries a syscall, an address or a port: the runtime raised it, so its code is a real errno. */
+function namesAnOrigin(error: unknown): boolean {
+  return namesAnotherOrigin(error) || typeof ownValue(error, 'syscall') === 'string';
+}
 /**
- * A native errno: a code from the finite checkout set, or any other errno name that also names another origin (an address,
- * a port, or a syscall outside the file system), so a code we never listed (ECONNREFUSED, EHOSTUNREACH) is still told apart.
+ * A native errno: a code from the finite checkout set, or any other errno name on an error that names its origin (a
+ * syscall, an address or a port): EXDEV, ETXTBSY, EAGAIN, EMLINK on a file system call and ECONNREFUSED, EHOSTUNREACH on a
+ * socket are all native, so none puts a path or an address into a published text. An errno name with no origin field at
+ * all (a synthetic or wrapped error) keeps the caller's text.
  */
 function isNativeErrno(error: unknown): boolean {
   const code = ownValue(error, 'code');
   if (typeof code !== 'string') return false;
-  return CHECKOUT_IO_CODES.has(code) || (ERRNO_NAME.test(code) && namesAnotherOrigin(error));
+  return CHECKOUT_IO_CODES.has(code) || (ERRNO_NAME.test(code) && namesAnOrigin(error));
 }
 
 /**

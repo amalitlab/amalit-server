@@ -178,6 +178,16 @@ describe('a checkout filesystem failure is told by where it came from', () => {
   });
 });
 
+describe('a file system errno outside the listed codes is still native', () => {
+  it.each(['EXDEV', 'ETXTBSY', 'EAGAIN', 'EMLINK'])('%s never puts the checkout path into the text', code => {
+    const err = Object.assign(new Error(`${code}: rename '/srv/checkouts/secret/a' -> '/srv/checkouts/secret/b'`), { code, syscall: 'rename', path: '/srv/checkouts/secret/a' });
+    expect(isCheckoutFilesystemFailure(err)).toBe(true);
+    const text = checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`);
+    expect(text).toBe('Git checkout operation failed');
+    expect(text).not.toMatch(/secret/);
+  });
+});
+
 describe('an errno that names an address, a port or a syscall outside the file system is another origin, whatever its code', () => {
   const socketError = (code: string, extra: Record<string, unknown> = {}) =>
     Object.assign(new Error(`connect ${code} 10.9.8.7:5432 /var/run/secret.sock`), { code, syscall: 'connect', address: '10.9.8.7', port: 5432, ...extra });
