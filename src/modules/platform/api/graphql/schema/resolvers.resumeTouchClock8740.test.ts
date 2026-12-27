@@ -15,6 +15,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
+import { expectFreshStamp } from '../../../test/freshSessionStamp.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resumeOwnSessionFromHostInTx } from '../../../lib/ownWorkerSessions.js';
@@ -47,6 +48,9 @@ const resume = (c: Context, input?: Record<string, unknown>) => M.resumeSession(
  */
 const ageSeconds = async (id: string): Promise<number> =>
   Number((await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) AS d FROM sessions WHERE id = ${id}`)[0]!.d);
+/** The stored `updated_at` as the database prints it, to the microsecond (a JS `Date` keeps milliseconds only). */
+const stamped = async (id: string): Promise<string> =>
+  (await db.$queryRaw<Array<{ t: string }>>`SELECT updated_at::text AS t FROM sessions WHERE id = ${id}`)[0]!.t;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -102,14 +106,15 @@ describe('the resume touch writes the database clock (#8740)', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() - 25 * HOUR });
     await resume(ctx(holder), { host: 'host-a' });
     vi.useRealTimers();
+    // #9004: unchanged below proves only that the refusal wrote nothing, so the first resume's stamp is judged fresh here.
+    await expectFreshStamp(s.id);
     // #8824: the stored `updated_at` before the refused call, so "wrote nothing" is "unchanged", not "still recent" (a refused
     // call that stamped the real app clock would also read as recent).
-    const stamped = async () => (await db.$queryRaw<Array<{ t: string }>>`SELECT updated_at::text AS t FROM sessions WHERE id = ${s.id}`)[0]!.t;
-    const before = await stamped();
+    const before = await stamped(s.id);
     const e = await refusal(resume(ctx(holder), { host: 'host-b' }));
     expect(e.extensions.code).toBe('SESSION_DRIVEN_ELSEWHERE');
     expect(e.extensions.drivenFrom).toBe('host-a');
-    expect(await stamped()).toBe(before); // the refusal wrote nothing
+    expect(await stamped(s.id)).toBe(before); // the refusal wrote nothing
   });
 });
 
@@ -120,27 +125,32 @@ describe('the guarded write keeps its expiresAt condition (#8824 item 3)', () =>
   it('a session that expires between the decision and the write is refused ENDED and its updatedAt is not touched', async () => {
     const s = await start(holder, ada, { host: 'host-a' });
     // The expiring update itself moves `updatedAt` (Prisma's `@updatedAt`), so the baseline is the row AS THE RACE LEFT IT.
-    let raced: { updatedAt: Date | null } | null = null;
+    let raced: string | null = null;
     const outcome = await db.$transaction(async (tx) => {
+      // The transaction client with one method wrapped: `session.updateMany`, and only for the guarded touch of this session
+      // (by id, writing `updatedAt`). Everything else is handed through unchanged.
       const racy = new Proxy(tx, {
         get(target, prop, receiver) {
           if (prop !== 'session') return Reflect.get(target, prop, receiver);
           return new Proxy(target.session, {
             get(model, method) {
               if (method !== 'updateMany') return Reflect.get(model, method);
-              return async (args: never) => {
-                raced = await db.session.update({ where: { id: s.id }, data: { expiresAt: new Date(Date.now() - 1000) }, select: { updatedAt: true } });
+              return async (args: Parameters<typeof model.updateMany>[0]) => {
+                if (args?.where?.id === s.id && args.data.updatedAt) {
+                  // On another connection, committed before the guarded write runs. An hour back, so clock skew cannot undo it.
+                  await db.session.update({ where: { id: s.id }, data: { expiresAt: new Date(Date.now() - HOUR) } });
+                  raced = await stamped(s.id);
+                }
                 return model.updateMany(args);
               };
             },
           });
         },
       });
-      return resumeOwnSessionFromHostInTx(ctx(holder), racy as never, s.id);
+      return resumeOwnSessionFromHostInTx(ctx(holder), racy, s.id);
     });
     expect(outcome.reason).toBe('ENDED');
-    const after = await db.session.findUniqueOrThrow({ where: { id: s.id } });
     expect(raced).not.toBeNull();
-    expect(after.updatedAt!.getTime()).toBe(raced!.updatedAt!.getTime());
+    expect(await stamped(s.id)).toBe(raced);
   });
 });
