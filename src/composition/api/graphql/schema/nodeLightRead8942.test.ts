@@ -17,7 +17,7 @@ import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { generateDataKey, parseDataKey } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../modules/core/lib/sessionKeyCache.js';
 import { encryptWithSecret } from '../../../../modules/platform/test/encryptMemoryWithSecret.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -101,6 +101,33 @@ describe('#8942: node(ref:) reads only what the query selects', () => {
     expect(sent.filter((sql) => EDGES.test(sql))).toEqual([]);
   });
 
+  it('every address form reads no content and no data for a light selection: URN, memory:loc, bare loc, unprefixed URN', async () => {
+    const a = await makeNode({ loc: 'alpha' });
+    const reads: [string, () => Promise<Awaited<ReturnType<typeof read>>>][] = [
+      ['hrn:node URN', () => read('hrn:node:n8942:mine:alpha', LIGHT, ownerId, logged)],
+      ['unprefixed URN', () => read('n8942:mine:alpha', LIGHT, ownerId, logged)],
+      ['bare loc', () => read('alpha', LIGHT, ownerId, logged)],
+      ['memory:loc', async () => {
+        const res = await server.executeOperation({ query: `query($r: ID!, $m: ID) { node(ref: $r, memoryRef: $m) { ${LIGHT} } }`, variables: { r: 'alpha', m: memoryId } }, { contextValue: ctxOf(ownerId, logged) });
+        if (res.body.kind !== 'single') throw new Error('expected a single result');
+        return res.body.singleResult as Awaited<ReturnType<typeof read>>;
+      }],
+    ];
+    for (const [form, run] of reads) {
+      let answer: Awaited<ReturnType<typeof read>> | undefined;
+      const sent = await statementsOf(async () => { answer = await run(); });
+      expect(answer?.data?.node, form).toEqual({ id: a.id, name: 'Alpha', nodeType: 'insight', abstract: 'the abstract' });
+      const nodeReads = sent.filter((sql) => sql.includes('"public"."nodes"'));
+      expect(nodeReads.length, form).toBeGreaterThan(0);
+      for (const sql of nodeReads) expect(sql, form).not.toMatch(NODE_HEAVY);
+    }
+  });
+
+  it('content outside the light set: a selection of name and content answers the content', async () => {
+    const a = await makeNode();
+    expect((await read(a.id, 'name content')).data?.node).toEqual({ name: 'Alpha', content: 'the content' });
+  });
+
   it('the pin can fail: a selection with content reads the content column', async () => {
     const a = await makeNode();
     const sent = await statementsOf(() => read(a.id, `${LIGHT} content`, ownerId, logged));
@@ -158,6 +185,19 @@ describe('#8942: the answers', () => {
     }
     // The control: the node that the other caller cannot read is there for its owner.
     expect((await read(theirs.id, LIGHT, otherId)).data?.node?.id).toBe(theirs.id);
+  });
+
+  it('an encrypted memory read with its key: a light read opens the abstract as the full read does', async () => {
+    const a = await makeNode({ loc: 'sealed-open' });
+    const key = generateDataKey();
+    await encryptWithSecret(null, { memoryRef: memoryId, dataKey: key.raw.toString('base64') }, ctxOf(ownerId));
+    // The key held, as an open session holds it.
+    sessionKeyCache.set(generateId(), memoryId, parseDataKey(key.raw.toString('base64')));
+    const [stored] = await db.$queryRaw<{ abstract: string }[]>`SELECT abstract FROM nodes WHERE id = ${a.id}`;
+    expect(stored!.abstract).not.toBe('the abstract');
+    const light = (await read(a.id, LIGHT)).data?.node;
+    expect(light).toEqual({ id: a.id, name: 'Alpha', nodeType: 'insight', abstract: 'the abstract' });
+    expect((await read(a.id, FULL)).data?.node).toMatchObject({ ...light, content: 'the content' });
   });
 
   it('an encrypted memory read without its key: an abstract-only read answers as the full read does today', async () => {
