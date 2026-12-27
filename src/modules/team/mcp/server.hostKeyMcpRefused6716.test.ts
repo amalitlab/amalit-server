@@ -252,8 +252,8 @@ function failScopeReads(fails: (nth: number) => boolean): { reads: () => number 
   let nth = 0;
   for (const method of ['findFirst', 'findMany', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count'] as const) {
     const real = (db.appKeyScope[method] as (...a: unknown[]) => unknown).bind(db.appKeyScope);
-    vi.spyOn(db.appKeyScope, method as never).mockImplementation(((...a: unknown[]) =>
-      fails(++nth) ? Promise.reject(new Error('lookup down (6716 sentinel)')) : real(...a)) as never);
+    (vi.spyOn(db.appKeyScope as never, method as never) as unknown as { mockImplementation: (f: (...a: unknown[]) => unknown) => void }).mockImplementation(((...a: unknown[]) =>
+      fails(++nth) ? Promise.reject(new Error('lookup down (6716 sentinel)')) : real(...a)));
   }
   return { reads: () => nth };
 }
