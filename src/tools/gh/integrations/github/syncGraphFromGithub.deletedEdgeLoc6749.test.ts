@@ -86,8 +86,9 @@ describe('#6749 a soft-deleted edge on the derived loc', () => {
   it('a deleted edge with other endpoints holds the same address: it too gives it up', async () => {
     target('b', 'tgtb');
     target('c', 'tgtc');
-    source('a', 'tgtb');
-    const a = (await (async () => { file('a', 'source'); await syncGraphFromGithub(graph); return at('a'); })());
+    file('a', 'source');
+    await syncGraphFromGithub(graph);
+    const a = await at('a');
     const stray = await db.edge.create({ data: { id: generateId(), memoryId: graph.id, sourceId: a.id, targetId: 'tgtc', loc: 'a:r:b', name: 'r', deletedAt: new Date() } });
     source('a', 'tgtb');
     const result = await syncGraphFromGithub(graph);
