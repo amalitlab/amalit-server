@@ -853,6 +853,8 @@ export const appRunMutations = {
       });
     }
     assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy }); // #5733: after the admin gate, before any write
+    // #8856: a stored eventData's top-level `__` keys are the platform's, as on a manual run; `__proto__` is judged first.
+    assertNoReservedRunKey('eventData', input.eventData);
     // Spec 049 Phase 3b: the trigger's scope — readable by the caller and owned
     // by this App's context; snapshotted onto each run at mint.
     const scopeId = input.scopeRef?.trim() ? await resolveScopeForTrigger(ctx, app.id, input.scopeRef) : null;
@@ -996,6 +998,8 @@ export const appRunMutations = {
         }
         // #5733: judged inside the transaction after the gates were re-run, before the consent capture and the update.
         assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy });
+        // #8856: only an eventData the update sends is judged; a row stored before this check keeps its keys and fires.
+        assertNoReservedRunKey('eventData', input.eventData);
         // Spec 049: a ref sets the scope, an empty string clears it (⇒ `app`),
         // omitted leaves it — the agentRef convention above.
         const scopeId =
@@ -1179,6 +1183,7 @@ export const appRunMutations = {
     }
     // #5733: after the admin gate, before the transaction writes anything.
     assertNoReservedJsonKey({ argsSchema: input.argsSchema, eventData: input.eventData, policy: input.policy });
+    assertNoReservedRunKey('eventData', input.eventData); // #8856, as on a schedule
     const webhook = await withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },

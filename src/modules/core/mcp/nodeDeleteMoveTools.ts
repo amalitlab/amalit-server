@@ -280,12 +280,9 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
           pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, affectedIds);
 
           if (recursive && descendantCount > 0) {
-            await tx.node.deleteMany({
-              where: {
-                memoryId: memory.id,
-                OR: [{ id: existing.id }, { loc: { startsWith: escapePrismaLikePattern(loc + ':') } }],
-              },
-            });
+            // #8896: the ids judged above, not the subtree filter: a row that joined the subtree after the scope read (a
+            // comment, whose door takes no address key this delete holds) was not judged, so the write does not reach it.
+            await tx.node.deleteMany({ where: { id: { in: affectedIds }, memoryId: memory.id } });
           } else {
             await tx.node.delete({ where: { id: existing.id } });
           }
@@ -293,12 +290,9 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
           const now = new Date();
           const deletedBy = auth.userId ?? auth.clientId ?? null;
           if (recursive && descendantCount > 0) {
+            // #8896: only the judged ids (see the hard branch).
             await tx.node.updateMany({
-              where: {
-                memoryId: memory.id,
-                deletedAt: null,
-                OR: [{ id: existing.id }, { loc: { startsWith: escapePrismaLikePattern(loc + ':') } }],
-              },
+              where: { id: { in: affectedIds }, memoryId: memory.id, deletedAt: null },
               data: { deletedAt: now, deletedBy },
             });
           } else {
