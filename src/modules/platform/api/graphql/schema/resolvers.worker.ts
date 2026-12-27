@@ -891,18 +891,17 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
   if (await usesSharedWorkspace(ctx.db, worker)) {
     // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
     if (app.uninstalledAt) throw workerMemoryUnavailable(workerId);
-    if (ctx.userId) {
-      try {
-        const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
-        await findOrCreateAppClassMemory({
-          appId: app.id, appUrn: app.urn, appName: app.name,
-          agentId: worker.agentId, agentUrn: agent.urn, agentName: agent.name,
-          organizationId: app.organizationId, ownerUserId: app.ownerUserId,
-          actingUserId: ctx.userId, db: ctx.db,
-        });
-      } catch (err) {
-        console.warn(`[workerWorkspace] the App's shared memory could not be made for worker ${worker.id}:`, err);
-      }
+    try {
+      const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
+      await findOrCreateAppClassMemory({
+        appId: app.id, appUrn: app.urn, appName: app.name,
+        agentId: worker.agentId, agentUrn: agent.urn, agentName: agent.name,
+        organizationId: app.organizationId, ownerUserId: app.ownerUserId,
+        // An App-key bind has no user; the column is audit only, as provisionWorkerMemory's `createdBy` is.
+        actingUserId: ctx.userId ?? null, db: ctx.db,
+      });
+    } catch (err) {
+      console.warn(`[workerWorkspace] the App's shared memory could not be made for worker ${worker.id}:`, err);
     }
     const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
     if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id), shared: true };
