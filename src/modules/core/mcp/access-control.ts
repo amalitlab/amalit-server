@@ -46,7 +46,7 @@ import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
-import { memberAppSpaceCandidateIds } from '../lib/auth/memberAppSpaceCandidates.js';
+import { memberAppSpaceWhere } from '../lib/auth/memberAppSpaceCandidates.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess, memoizedMemoryRead } from '../lib/auth/memoryAccessMemo.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
@@ -1126,17 +1126,18 @@ export async function getAccessibleMemoryIds(
   // #7552: `isPlatformAdmin` is the one test of the platform role; `amalit_run_task`'s discovery (`listRunnableMemories`) skips
   // its second row gate on the same test, because this branch has already judged every candidate with that gate.
   if (isPlatformAdmin(auth)) {
+    // #8991: plus the team space and install memory of a person's App the caller is a member of, as candidates in the same
+    // query; the row gate below judges them.
+    const memberArm = memberAppSpaceWhere(auth);
     const all = await db.memory.findMany({
-      where: { deletedAt: null, NOT: foreignIdentityScopedMemoryFilter(auth.userId) },
+      where: { deletedAt: null, ...(memberArm ? { OR: [{ NOT: foreignIdentityScopedMemoryFilter(auth.userId) }, memberArm] } : { NOT: foreignIdentityScopedMemoryFilter(auth.userId) }) },
       select: { id: true },
     });
     const workerIds = await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
     // #6352: the filter above leaves out other people's personal memories, so a share with this caller comes in here, as
     // it does for every other caller below. #6958: the shares are read once and join the one batch the row gate judges.
     const shareRoles = actsAsThemselves(auth) ? await findLiveMemoryShares(db, auth.userId) : undefined;
-    // #8991: the team space and install memory of a person's App the caller is a member of; the row gate judges them.
-    const memberSpaceIds = await memberAppSpaceCandidateIds(db, auth);
-    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds, ...memberSpaceIds, ...(shareRoles?.keys() ?? [])])];
+    const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds, ...(shareRoles?.keys() ?? [])])];
     const readable = await filterReadableMemoryIds(db, auth, candidates, { shareRoles });
     return candidates.filter((id) => readable.has(id));
   }
