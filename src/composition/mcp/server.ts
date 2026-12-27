@@ -1004,6 +1004,33 @@ export function createMcpServerInstance(
     const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
+    // #6858 F1: the SDK checks a `tools/call` envelope (a missing `params` or `name`, a `name` that is no string, `arguments`
+    // that are no object) in the wrapper it puts around every registered handler, before `serveCallByName` runs. A host key's
+    // malformed call must still get the typed refusal and its one use row (cor:agt:070:07: calls the platform refuses), so the
+    // guard below sits in front of that wrapper. A call that reaches `serveCallByName` is refused there, once; the guard acts
+    // only when the SDK threw its invalid-params error before that. Plain App keys and user keys keep the SDK's `-32602`.
+    const callIdOf = (ctx: unknown) => (ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id;
+    const reachedCallIds = new Set<unknown>();
+    const sdkServer = mcp.server as unknown as { _wrapHandler?: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => (request: unknown, ctx: unknown) => Promise<unknown> };
+    if (typeof sdkServer._wrapHandler !== 'function') throw new Error('#6858: the MCP SDK no longer has _wrapHandler; the host-key refusal of a malformed tools/call must be re-pointed');
+    const sdkWrap = sdkServer._wrapHandler.bind(sdkServer);
+    sdkServer._wrapHandler = (method, handler) => {
+      const wrapped = sdkWrap(method, handler);
+      if (method !== 'tools/call') return wrapped;
+      return async (request, ctx) => {
+        const id = callIdOf(ctx);
+        try {
+          return await wrapped(request, ctx);
+        } catch (e) {
+          if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE && !reachedCallIds.has(id) && auth.appKeyId && auth.appId) {
+            await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
+          }
+          throw e;
+        } finally {
+          reachedCallIds.delete(id);
+        }
+      };
+    };
     const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
       // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
       // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
@@ -1042,6 +1069,7 @@ export function createMcpServerInstance(
       // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
       if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
       noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
+      reachedCallIds.add(callIdOf(ctx));
       nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
       try {
         const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
