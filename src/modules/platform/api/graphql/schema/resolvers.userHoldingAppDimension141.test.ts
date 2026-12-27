@@ -12,9 +12,12 @@
  * Spec revisions used (all NOT_APPROVED, read on 2026-12-26): cor:acl:010:01 (hrn:node:hadronmemory.com:specs:cor:acl:010:01),
  * cor:cht:010:02 (hrn:node:hadronmemory.com:specs:cor:cht:010:02) and cor:api:000 (hrn:node:hadronmemory.com:specs:cor:api:000).
  *
- * The manage gate (`requireMemoryManageAccess`) is deliberately not narrowed here: it refuses every non-creator of a holding and
- * then applies its own role rules to the creator, so a creator who also holds an org role keeps what the role gives. That answer is
- * pinned below as it stands, so a later change to it is a decision, not a drift.
+ * hadron-internal#272: the manage gate (`requireMemoryManageAccess`) asks the same shape. It refuses every non-creator of a holding,
+ * and now also the creator of a holding that has an App, whatever org role they hold: a holding is managed by its creator only
+ * while it has no App (row E refused; F, the no-App knowledge control, and H, the no-App group-class row, kept: the class is not
+ * asked, so a group-class creator keeps the management they had).
+ * Pinned on the shared gate at every level and through the doors that call it (the memory update, the embedding retry, the source
+ * token, the config gate, the grant manager). Spec revisions: the draft cor:acl:010:01 (AT0.18911.1, FIT COMPLIANT).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -25,7 +28,9 @@ import { canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess }
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { canManageAssetPublicLink } from '../../../../core/lib/asset/publicLink.js';
 import { requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { userHoldingCreatorMayRead } from '../../../../core/lib/auth/userHolding.js';
+import { canManageMemoryConfig } from '../../../../core/api/graphql/schema/resolvers.memoryConfig.js';
+import { managesGrantMemory } from '../../../lib/grants/memoryManager.js';
+import { userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../../core/lib/auth/userHolding.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -58,6 +63,8 @@ beforeEach(async () => {
   await holding('D', { class: 'knowledge', appId: null, createdBy: u.outsider });
   await holding('E', { class: 'knowledge', appId, createdBy: u.orgadmin });
   await holding('G', { class: 'group', appId, createdBy: u.outsider });
+  await holding('F', { class: 'knowledge', appId: null, createdBy: u.orgadmin }); // #272 control: the no-App holding of an org ADMIN
+  await holding('H', { class: 'group', appId: null, createdBy: u.orgadmin }); // #272: the App dimension only; a no-App group row keeps its creator
 });
 
 const record = async (ctx: Context, key: string) => {
@@ -152,16 +159,72 @@ describe('each caller of the shared predicate refuses the creator of an App-boun
     expect(await canReadMemory(db, mcpAuth('orgadmin') as never, rows.E)).toBe(false);
   });
 
-  it('the manage gate is not narrowed: an org ADMIN creator keeps the management an org role gives (pinned as it stands)', async () => {
-    const row = await full('E');
-    await expect(requireMemoryManageAccess(gql('orgadmin'), row as never, 'ADMIN')).resolves.toBeUndefined();
+  it('#272, shared gate: an org ADMIN who created an App-bound holding manages it at no level; the no-App holding of the same person is kept', async () => {
+    const e = await full('E'), f = await full('F');
+    for (const level of ['OWNER', 'ADMIN', 'CONTRIBUTOR', 'READER'] as const) {
+      await expect(requireMemoryManageAccess(gql('orgadmin'), e as never, level), `E/${level}`).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+    for (const level of ['ADMIN', 'CONTRIBUTOR', 'READER'] as const) {
+      await expect(requireMemoryManageAccess(gql('orgadmin'), f as never, level), `F/${level}`).resolves.toBeUndefined();
+    }
     // Anybody who is not the creator is refused by the holding rule first, whatever their role.
-    await expect(requireMemoryManageAccess(gql('orgmember'), row as never, 'ADMIN')).rejects.toThrow();
+    await expect(requireMemoryManageAccess(gql('orgmember'), f as never, 'ADMIN')).rejects.toThrow();
+  });
+
+  it('#272, shared gate: the App-bound group-class holding is refused to its creator; the no-App group row keeps its creator; a row loaded without its App is refused', async () => {
+    await expect(requireMemoryManageAccess(gql('outsider'), (await full('G')) as never, 'READER'), 'G').rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(requireMemoryManageAccess(gql('orgadmin'), (await full('H')) as never, 'ADMIN'), 'H').resolves.toBeUndefined();
+    const { appId: _drop, ...noApp } = await full('F');
+    await expect(requireMemoryManageAccess(gql('orgadmin'), noApp as never, 'ADMIN')).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+
+  it('#272, the run, impersonated and App-key principals stay refused on the no-App holding too', async () => {
+    const f = await full('F');
+    const impersonated = { db, userId: u.orgadmin, roles: [], impersonation: { orgId } } as unknown as Context;
+    const appKey = { db, appId, organizationId: orgId, roles: [] } as unknown as Context;
+    for (const [label, c] of [['impersonated', impersonated], ['appKey', appKey]] as const) {
+      await expect(requireMemoryManageAccess(c, f as never, 'ADMIN'), label).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+  });
+
+  describe('each family of callers of the manage gate answers the same', () => {
+    const code = (p: Promise<unknown>) => p.then(() => 'ok', (e: any) => e?.extensions?.code ?? 'error');
+
+    it('the config gate (canManageMemoryConfig)', async () => {
+      expect(await canManageMemoryConfig(gql('orgadmin'), (await full('E')) as never)).toBe(false);
+      expect(await canManageMemoryConfig(gql('orgadmin'), (await full('F')) as never)).toBe(true);
+    });
+
+    it('the grant manager (managesGrantMemory)', async () => {
+      const select = { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true, appId: true } as const;
+      const row = (key: string) => db.memory.findUniqueOrThrow({ where: { id: rows[key] }, select });
+      expect(await managesGrantMemory(gql('orgadmin'), (await row('E')) as never)).toBe(false);
+      expect(await managesGrantMemory(gql('orgadmin'), (await row('F')) as never)).toBe(true);
+    });
+
+    it('the memory doors: update, embedding retry and the source token are refused for E and, as a control, taken for F', async () => {
+      expect(await code(M.updateMemory({}, { ref: rows.E, description: 'changed by an org admin' }, gql('orgadmin')))).not.toBe('ok');
+      expect(await db.memory.findUniqueOrThrow({ where: { id: rows.E }, select: { description: true } })).not.toMatchObject({ description: 'changed by an org admin' });
+      expect(await code(M.retryFailedEmbeddings({}, { memoryRef: rows.E }, gql('orgadmin')))).not.toBe('ok');
+      expect(await code(M.setMemorySourceToken({}, { ref: rows.E, token: 'ghp_x272' }, gql('orgadmin')))).not.toBe('ok');
+      // Control: the same person's no-App holding is theirs to manage through the same doors.
+      expect(await code(M.updateMemory({}, { ref: rows.F, description: 'changed by its creator' }, gql('orgadmin')))).toBe('ok');
+      expect(await db.memory.findUniqueOrThrow({ where: { id: rows.F }, select: { description: true } })).toMatchObject({ description: 'changed by its creator' });
+    });
   });
 });
 
 describe('the shared predicate (callers: clone, transfer, public link, questions, the write gate)', () => {
   const base = { userId: 'creator-1', impersonation: undefined, clientId: null };
+  it('the manage predicate asks the App only: no App admits the creator of either class, an App or an undefined App refuses', () => {
+    const base2 = { userId: 'creator-1', impersonation: undefined, clientId: null };
+    const row = { createdBy: 'creator-1', appId: null as string | null };
+    expect(userHoldingCreatorMayManage(base2, row)).toBe(true);
+    expect(userHoldingCreatorMayManage(base2, { ...row, appId: 'app-1' })).toBe(false);
+    expect(userHoldingCreatorMayManage(base2, { ...row, appId: undefined as never })).toBe(false);
+    expect(userHoldingCreatorMayManage({ ...base2, userId: 'someone-else' }, row)).toBe(false);
+    expect(userHoldingCreatorMayManage({ ...base2, impersonation: { orgId: 'o' } }, row)).toBe(false);
+  });
   it('admits a knowledge holding with no App and refuses every other shape, an undefined App included', () => {
     const row = { createdBy: 'creator-1', class: 'knowledge', appId: null as string | null };
     expect(userHoldingCreatorMayRead(base, row)).toBe(true);
