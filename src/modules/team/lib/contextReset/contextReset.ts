@@ -38,6 +38,7 @@ import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../
 import { loadAvailabilityByFamily, recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT } from '../agentTasks/hosts.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
+import { acquireLockSet, ancestorLocs } from '../../../core/lib/nodeSubtreeLock.js';
 import { hasUnstorableJsonText } from '../../../platform/lib/agentTasks/references.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { hostReportTimeoutMinutes } from '../hostOperations/settle.js';
@@ -62,6 +63,8 @@ export type ContextResetRow = Prisma.ContextResetGetPayload<Record<string, never
 
 export const CHECKPOINT_CONTENT_MAX_BYTES = 65_536;
 export const CHECKPOINT_TITLE_MAX_CHARS = 200;
+/** The address a host-written checkpoint takes in the worker's own working memory: `sheds:auto-<UTC stamp>`. */
+const checkpointLoc = (stamp: string): string => `sheds:auto-${stamp}`;
 
 export const CONTEXT_RESET_REQUESTED_EVENT = 'task.context-reset-requested';
 // Task-scoped, like the request: chk_agent_team_events_shape allows no hyphen in an event type's first segment.
@@ -460,19 +463,29 @@ export async function readContextResetForHost(tx: Prisma.TransactionClient, host
 
 /**
  * Lock and load a reset for a host step, in the #2162 order: the per-worker lock, the worker's availability row, then
- * the reset row. Another App's or another host's reset reads as not found. The operation must have been collected by
+ * the reset row. A checkpoint write (`checkpointLoc`) also takes, between the per-worker lock and the availability row,
+ * the worker row, its address keys and the working memory's row, in that order (#3276, #9023). Another App's or another host's reset reads as not found. The operation must have been collected by
  * this host (cor:agt:070:04): a host acts on what it collected, never on an id it guessed.
  */
-async function lockForHost(tx: Prisma.TransactionClient, host: ResetHost, resetId: string, options: {collectedTimestamp?:boolean;checkpointMemory?:boolean} = {}): Promise<ContextResetRow> {
+async function lockForHost(tx: Prisma.TransactionClient, host: ResetHost, resetId: string, options: {collectedTimestamp?:boolean;checkpointLoc?:string} = {}): Promise<ContextResetRow> {
   const notFound = () => new ContextResetError('CONTEXT_RESET_NOT_FOUND', 'Context reset not found.');
   if (typeof resetId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(resetId)) throw notFound();
   const head = await tx.contextReset.findUnique({ where: { id: resetId }, select: { workerId: true, appId: true, hostId: true } });
   if (!head || head.appId !== host.appId || head.hostId !== host.hostId) throw notFound();
   await lockWorkersForAssignment(tx, [head.workerId]);
   // #3276: follow the shared worker-row → availability → reset-row order. These reads decide no refusal.
-  if (options.checkpointMemory) {
+  if (options.checkpointLoc !== undefined) {
     const [worker] = await tx.$queryRaw<{memoryId:string|null}[]>`SELECT memory_id AS "memoryId" FROM workers WHERE id=${head.workerId} FOR SHARE`;
-    if (worker?.memoryId) await tx.$queryRaw`SELECT id FROM memories WHERE id=${worker.memoryId} FOR SHARE`;
+    if (worker?.memoryId) {
+      // #9023: the checkpoint is a create under `sheds`, so it takes its ancestors' address keys, the keys a recursive
+      // delete, a move or a restore of that subtree holds to its commit; without them it joined a subtree a delete had
+      // already judged and stayed live under the deleted root. The keys come after the per-worker lock and the worker row
+      // (which names the memory) and BEFORE the memory row: a move takes its keys and then the memory FOR NO KEY UPDATE, and
+      // a delete of the memory's root page upgrades to it through its trigger, so a writer holding the memory's FOR SHARE
+      // while it waited for a key would close a cycle with either. No structure key: a create takes none.
+      await acquireLockSet(tx, ancestorLocs(options.checkpointLoc).map((loc) => ({ memoryId: worker.memoryId!, loc })));
+      await tx.$queryRaw`SELECT id FROM memories WHERE id=${worker.memoryId} FOR SHARE`;
+    }
   }
   await lockMark(tx, head.workerId);
   await tx.$queryRaw`SELECT id FROM context_resets WHERE id = ${resetId} FOR UPDATE`;
@@ -587,7 +600,14 @@ export async function registerContextResetRecovery(
   ref: { checkpointNode?: unknown; checkpoint?: {title: string; content: string} | null; sessionId: unknown; taskId?: unknown }, now: Date,
   checkpointWritten?: (write: CheckpointWrite) => void,
 ): Promise<ContextResetStep> {
-  const r = await lockForHost(tx, host, resetId, {collectedTimestamp:ref.checkpoint != null,checkpointMemory:ref.checkpoint != null});
+  // The checkpoint's address, from the transaction's start (CURRENT_TIMESTAMP is fixed for the transaction): known before
+  // the locks, so lockForHost takes its ancestors' address keys (#9023).
+  let loc: string | undefined;
+  if (ref.checkpoint != null) {
+    const [clock] = await tx.$queryRaw<{stamp:string}[]>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24MISS"Z"') AS stamp`;
+    loc = checkpointLoc(clock!.stamp);
+  }
+  const r = await lockForHost(tx, host, resetId, {collectedTimestamp:ref.checkpoint != null,checkpointLoc:loc});
   // The write's lease is judged after all potentially blocking admission locks, never from a pre-wait clock.
   if (ref.checkpoint != null) now = new Date();
   requireEpoch(r, epoch);
@@ -626,13 +646,11 @@ export async function registerContextResetRecovery(
     const memory = await tx.memory.findUnique({where:{id:worker.memoryId},select:{id:true,urn:true,isEncrypted:true,deletedAt:true}});
     if (!memory || memory.deletedAt) throw invalid('The working memory is unavailable.');
     if (memory.isEncrypted) throw new ContextResetError('CHECKPOINT_MEMORY_ENCRYPTED','A host key cannot unlock an encrypted working memory.');
-    const [clock] = await tx.$queryRaw<{stamp:string}[]>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24MISS"Z"') AS stamp`;
-    const loc = `sheds:auto-${clock!.stamp}`;
-    if (await tx.node.findUnique({where:{loc_memoryId:{loc,memoryId:worker.memoryId}},select:{id:true}})) {
+    if (await tx.node.findUnique({where:{loc_memoryId:{loc:loc!,memoryId:worker.memoryId}},select:{id:true}})) {
       throw new ContextResetError('CHECKPOINT_LOC_TAKEN','The checkpoint address is already occupied.');
     }
     try {
-      nodeId = (await tx.node.create({data:{id:generateId(),memoryId:worker.memoryId,loc,name:ref.checkpoint!.title,
+      nodeId = (await tx.node.create({data:{id:generateId(),memoryId:worker.memoryId,loc:loc!,name:ref.checkpoint!.title,
         content:ref.checkpoint!.content,nodeType:'info',role:null,isRunnable:false,tags:[],createdBy:host.appKeyId,updatedBy:host.appKeyId}})).id;
     } catch (e) {
       // A generic writer may insert after the precheck. The unique constraint is the final fence.
@@ -641,9 +659,9 @@ export async function registerContextResetRecovery(
       }
       throw e;
     }
-    write = {nodeId:nodeId!,loc,memoryId:worker.memoryId,
+    write = {nodeId:nodeId!,loc:loc!,memoryId:worker.memoryId,
       workToken:await stampEmbeddingObligation(tx,nodeId!,worker.memoryId),content:ref.checkpoint!.content};
-    checkpointNodeUrn = emitNodeUrnV2(memory.urn, loc);
+    checkpointNodeUrn = emitNodeUrnV2(memory.urn, loc!);
   } else {
     if (typeof ref.checkpointNode !== 'string' || ref.checkpointNode.trim() === '') throw invalid('Name the checkpoint node.');
     try { nodeId = (await resolveNodeRef(tx, ref.checkpointNode.trim())).id; } catch { nodeId=null; }

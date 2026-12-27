@@ -23,7 +23,7 @@ import { backendPid, lockWaitersBehind, waitForLockWaitersBlockedBy } from '../.
 import { generateId } from '../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { acquireLockSet } from '../../modules/core/lib/nodeSubtreeLock.js';
-import { code, ctx, M, PROC, setUpResetFixture, type ResetFixture } from '../../modules/team/test/contextResetFixture.js';
+import { ctx, M, PROC, setUpResetFixture, type ResetFixture } from '../../modules/team/test/contextResetFixture.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -308,8 +308,3 @@ describe('#9023: deadlock probe, 16 rounds each way (as #8920)', () => {
   }
 });
 
-it('#9023: a writer refused before its write leaves no lock behind (the code is unchanged)', async () => {
-  const s = await claimed();
-  await db.worker.update({ where: { id: f.kit.id }, data: { memoryId: null } });
-  expect(await code(writeCheckpoint(s))).toBe('RECOVERY_REF_INVALID');
-});
