@@ -28,6 +28,13 @@ import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import * as issuers from '../lib/grants/issuers.js';
 
+/** #8368: the page's own `held` helper, taken from the served script and run, so the test reads the text the signer sees. */
+function heldOf(js: string): (h: { kind: string; id: string; name: string | null }) => string {
+  const m = /const held=(\(h\)=>[^;]+);/.exec(js);
+  if (!m) throw new Error('the served script has no held helper');
+  return new Function(`return ${m[1]};`)() as (h: { kind: string; id: string; name: string | null }) => string;
+}
+
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
 const REASON = 'Run the nightly <b>report</b> & mail it';
@@ -209,6 +216,14 @@ describe('C10: behind the signing switch; the grant-signing capability token', (
     expect(js).toContain(', who asked for this grant.');
   });
 
+  it('#8368 the "Held by" row shows the holder\'s id beside its name and kind, and keeps the id when the name is gone', async () => {
+    const js = await (await fetch(`${base}/grant-signing/ceremony.js`)).text();
+    const held = heldOf(js);
+    expect(held({ kind: 'worker', id: 'w-123', name: 'gs-worker' })).toBe('gs-worker (worker, id w-123)');
+    expect(held({ kind: 'user', id: 'u-9', name: null })).toBe('(unnamed) (user, id u-9)');
+    expect(js).toContain("row(dl,'Held by',held(v.holder));");
+  });
+
   it('#4164 (Victor\'s build note): the page\'s reason for a withheld sentence is true for an unwritable summary too, not only an unreadable node', async () => {
     const js = await (await fetch(`${base}/grant-signing/ceremony.js`)).text();
     expect(js).toContain('its text cannot be written from its values');
@@ -227,6 +242,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.view.summary).toBe(`Create a schedule in ${appUrn} that starts at the entry node ${entryNodeUrn}`);
     expect(p.json.view.requesterReason).toBe(REASON);
     expect(p.json.view.app.urn).toBe(appUrn);
+    // #8368: the holder by its id, the value the signature binds (cor:acl:140:09), beside its changeable name
+    expect(p.json.view.holder).toEqual({ kind: 'worker', id: workerId, name: 'gs-worker' });
     expect(p.json.view.maxUses).toBe(3);
     expect(p.json.signing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });

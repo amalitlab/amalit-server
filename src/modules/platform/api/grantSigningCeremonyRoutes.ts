@@ -102,13 +102,15 @@ const reasonOf=(r)=>typeof r==='string'&&r!==''?r:null;
 function ended(state,reason){const w={COMPLETED:'This grant was already signed.',DECLINED:'This request was declined.',EXPIRED:'This request, or the grant itself, has expired.',STALE:'The grant changed or ended after this was requested, so this request can no longer be signed.',WITHDRAWN:'The person who asked withdrew this request.'};
  const why=reasonOf(reason);finish('This request has ended',why!==null?why:(w[state]||'This request has ended.')+' Ask for a new signature request to sign again.');}
 function row(dl,k,v){dl.appendChild(el('dt',k));dl.appendChild(el('dd',v));}
+// #8368: the holder by its id, which the signature binds, beside its name, which can change.
+const held=(h)=>(h.name||'(unnamed)')+' ('+h.kind+', id '+h.id+')';
 function render(out){
  view.replaceChildren();start.hidden=true;view.hidden=false;setTitle('Review and sign a grant');
  const v=out.view;
  const what=el('section');what.appendChild(el('h2','What this grant allows'));
  what.appendChild(el('p',v.summary===null?'This grant is not shown and you cannot sign it: either you cannot read everything it refers to, or its text cannot be written from its values.':v.summary,'terms'));
  const dl=el('dl');
- row(dl,'Held by',(v.holder.name||'(unnamed)')+' ('+v.holder.kind+')');
+ row(dl,'Held by',held(v.holder));
  row(dl,'App',v.app.urn);
  row(dl,'Starts',v.startsAt?stamp(new Date(v.startsAt)):'When signed');
  row(dl,'Ends',v.expiresAt?stamp(new Date(v.expiresAt)):'No end date');
