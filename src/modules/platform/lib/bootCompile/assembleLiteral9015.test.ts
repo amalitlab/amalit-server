@@ -89,6 +89,20 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     expect(await refusal(assembleBootPrompt(db, await input('x {{> parts:close}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:3');
   });
 
+  it('a compile that places a literal body and switches delimiters refuses at the literal include (Lorenzo, LOCAL F1)', async () => {
+    // Filled at bind under the new delimiters, the record's text would act after all.
+    await put('parts:rec', 'hi <%worker.name%> and <%#x%>y<%/x%>', { nodeType: 'record' });
+    await put('parts:delims', '{{=<% %>=}}');
+    expect(await refusal(assembleBootPrompt(db, await input('{{=<% %>=}}\nA {{> parts:rec}} B')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@2:3');
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    // The switch may come from a part, and after the literal include.
+    expect(await refusal(assembleBootPrompt(db, await input('A {{> parts:rec}} B\n{{> parts:delims}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:3');
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    // Control: the same switch with no literal include compiles.
+    await put('parts:info', 'hi <%worker.name%>');
+    expect((await assembleBootPrompt(db, await input('{{=<% %>=}}\n{{> parts:info}}'))).text).toBe('{{=<% %>=}}\nhi <%worker.name%>');
+  });
+
   it('control: a literal node with no template syntax is placed as stored, and an info part still expands', async () => {
     await put('parts:b', 'B');
     await put('parts:rec', 'plain record text', { nodeType: 'record' });
