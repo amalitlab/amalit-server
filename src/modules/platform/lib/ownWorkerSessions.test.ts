@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, suspendChatSeqUniqueness } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { expectFreshStamp } from '../test/freshSessionStamp.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
@@ -698,9 +699,8 @@ describe('#1540 — a mark-read through a live session keeps it live', () => {
     // The worker's own mark-read is the act that resumes it.
     await expect(M.markOwnTeamChatRead({}, { appRef: app.urn, sessionRef: sessionId, channelRef: channel.id, seq: 1 }, userCtx()))
       .resolves.toMatchObject({ lastSeenSeq: 1 });
-    // #8740: the touch writes the DATABASE clock (only the app clock is faked here): measure it on the database's own clock.
-    const [{ d }] = await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) * 1000 AS d FROM sessions WHERE id = ${sessionId}`;
-    expect(Math.abs(Number(d))).toBeLessThan(2000); // absolute: a stamp from the faked app clock reads as a large negative age
+    // #8740: the touch writes the DATABASE clock (only the app clock is faked here).
+    await expectFreshStamp(sessionId);
   });
 
   it('control: a session nobody drove for a whole window still cannot mark read', async () => {
