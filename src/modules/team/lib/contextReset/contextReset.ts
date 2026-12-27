@@ -608,7 +608,7 @@ export async function registerContextResetRecovery(
   if (writesCheckpoint === (ref.checkpointNode != null)) throw invalid('Supply exactly one of checkpointNode and checkpoint.');
   // #8882: the Worker's workspace: its own memory, or its `workers:<id>:` prefix of the App's shared memory.
   const workspace = await resolveWorkerWorkspaceById(tx, r.workerId);
-  if (!workspace) throw invalid('The worker has no working memory.');
+  if (!workspace) throw invalid('The worker has no working memory, neither its own nor the App\'s shared memory.');
   const worker = { memoryId: workspace.memoryId };
   let nodeId: string | null = null;
   let checkpointNodeUrn: string;

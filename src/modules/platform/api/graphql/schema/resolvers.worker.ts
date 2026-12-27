@@ -858,7 +858,8 @@ export async function provisionWorkerMemory(
 
 /**
  * #1620 (QHT A, cor:dmo:150:08): a bind fills `{{worker.memory}}` for the worker it binds, so a worker with no working
- * memory yet gets one when its session starts, before the prompt is filled. Failing to create it refuses the start
+ * memory yet gets one when its session starts, before the prompt is filled: its own, or for a Worker of the App's main
+ * Agent the App's shared memory, find-or-created (#8882, `ensureWorkerWorkspace`). A Worker gone by now returns here. Failing to create it refuses the start
  * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
  * other than the worker's own memory, which the cast would have created anyway.
  */
@@ -906,11 +907,11 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
       console.warn(`[workerWorkspace] the App's shared memory could not be made for worker ${worker.id}:`, err);
     }
     const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
-    if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id), shared: true };
+    if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id) };
     throw workerMemoryUnavailable(workerId);
   }
   const memoryId = await provisionWorkerMemory(ctx, app, worker);
-  if (memoryId) return { memoryId, locPrefix: '', shared: false };
+  if (memoryId) return { memoryId, locPrefix: '' };
   throw workerMemoryUnavailable(workerId);
 }
 
@@ -931,7 +932,7 @@ async function workspaceOfParent(
 
 function workerMemoryUnavailable(workerId: string): GraphQLError {
   return new GraphQLError(
-    'This worker has no working memory and creating it failed, so the session was not started; try again.',
+    'This worker has no working memory (its own, or the App\'s shared memory for a main-Agent Worker) and making it failed, so the session was not started; try again.',
     { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
   );
 }

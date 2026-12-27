@@ -17,7 +17,6 @@
  * the column's memory, so the shared memory is out of its reach by construction (and guarded there besides).
  */
 import { isAppTenantRow } from '../../core/lib/auth/appIdTenant.js';
-import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The loc prefix of a main-Agent Worker's notes in the App's shared memory. */
@@ -29,8 +28,6 @@ export type WorkerWorkspace = {
   memoryId: string;
   /** `''` in the Worker's own working memory; `workers:<worker-id>:` in the App's shared memory. */
   locPrefix: string;
-  /** True when the workspace is the App's shared memory. */
-  shared: boolean;
 };
 
 type WorkerRow = { id: string; appId: string; agentId: string; memoryId: string | null };
@@ -61,10 +58,10 @@ export async function usesSharedWorkspace(db: Pick<DbClient, 'app'>, worker: Wor
  * session, or a main-Agent Worker whose App has no live shared memory). A read: it never creates anything.
  */
 export async function resolveWorkerWorkspace(db: Reader, worker: WorkerRow): Promise<WorkerWorkspace | null> {
-  if (worker.memoryId) return { memoryId: worker.memoryId, locPrefix: '', shared: false };
+  if (worker.memoryId) return { memoryId: worker.memoryId, locPrefix: '' };
   if (!(await usesSharedWorkspace(db, worker))) return null;
   const memoryId = await liveSharedMemoryOf(db, worker.appId, worker.agentId);
-  return memoryId ? { memoryId, locPrefix: workerSharedLocPrefix(worker.id), shared: true } : null;
+  return memoryId ? { memoryId, locPrefix: workerSharedLocPrefix(worker.id) } : null;
 }
 
 /** {@link resolveWorkerWorkspace} by the Worker's id; null for a Worker that does not exist. */
@@ -81,9 +78,4 @@ export function stateNoteLoc(ws: Pick<WorkerWorkspace, 'locPrefix'>): string {
 /** Is `loc` inside this workspace? Every loc of an own memory is; in the shared memory only those under the prefix. */
 export function locInWorkspace(ws: Pick<WorkerWorkspace, 'locPrefix'>, loc: string): boolean {
   return loc.startsWith(ws.locPrefix);
-}
-
-/** A Prisma `startsWith` value for `prefix`, escaped so a LIKE metacharacter in it matches only itself. */
-export function likePrefix(prefix: string): string {
-  return escapePrismaLikePattern(prefix);
 }
