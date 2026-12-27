@@ -174,4 +174,13 @@ describe("#9041: the rule's edges (a user's session of App B, App B's call-App r
     await db.appAgent.create({ data: { appId: appB.id, agentId: agent.id } });
     expect(await boundToB().callToolText('amalit_get_object', { ref: objectId })).toContain('legacy-sentinel');
   });
+
+  it("the memory record itself: Query.memory answers as for one it cannot see to the session of another App, and returns it to its own App's session and to no session", async () => {
+    const { mem } = await appAMemory('personal');
+    const ctxOf = (appId: string, sessionId?: string): Context => ({ workerCredential: null, db, userId: owner.id, appId, ...(sessionId ? { sessionId } : {}), roles: ['READER'] });
+    const read = async (ctx: Context) => { try { return await resolvers.Query.memory(null, { ref: `hrn:mem:${mem.urn}` } as never, ctx); } catch { return null; } };
+    expect(await read(ctxOf(appB.id, 'bound-9041'))).toBeNull();
+    expect((await read(ctxOf(appA.id, 'bound-9041')))?.id).toBe(mem.id);
+    expect((await read(ctxOf(appB.id)))?.id).toBe(mem.id);
+  });
 });
