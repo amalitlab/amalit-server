@@ -591,11 +591,14 @@ async function writeNodeCoreRaw(
       // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
       // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
       //
-      // #8898 (ruling QAHD = A): an UPDATE names a node that already exists, and its loc is that node's own address, never a
-      // new one (the update doors identify a node by id OR by memoryRef + loc; a rename is `moveNode`, which checks its
-      // own `destLoc`). A stored loc that predates the rule (white space inside) must keep taking writes until its rename,
-      // so an update is checked only where no live node holds the address, below, where the answer stays the same.
-      if (mode !== 'update') validateLocOrThrow(input.loc, 'loc');
+      // #8898: an UPDATE, or an UPSERT that lands on a live node, names a node that already exists, and its loc is that
+      // node's own address, never a new one: the update doors take a node by id, by memoryRef + loc, or by URN, the id path
+      // reads the stored loc, and the write below never sets `loc` (it holds `input.loc` as a predicate, so a loc that
+      // differs from the stored one finds no row). A rename is `moveNode`, which checks its own `destLoc`. A stored loc that
+      // predates the loc rule (white space inside) must keep taking edits until it is rewritten, so those modes are
+      // checked only where no live node holds the address, further down, and that answer is the one this check gave before.
+      // A create always writes a new address, so it is checked here.
+      if (mode === 'create') validateLocOrThrow(input.loc, 'loc');
 
       // #4096: caller text a NUL or unpaired surrogate would fail the write (Postgres 22021 / encoding) is a typed BAD_USER_INPUT naming the field, here at the one
       // writer every node door shares, after authorization and before any write. NOT in `mapChatSeqConflict` (see unstorableTextInput.ts).
@@ -718,8 +721,8 @@ async function writeNodeCoreRaw(
           ? { id: opts.targetNodeId }
           : { loc_memoryId: { loc: input.loc, memoryId: input.memoryId } },
       });
-      // #8898: the check an update skipped above, for the one case that is a NEW address: none holds it.
-      if (mode === 'update' && (!existing || existing.deletedAt)) validateLocOrThrow(input.loc, 'loc');
+      // #8898: the check an update or an upsert skipped above, for the one case that is a NEW address: no live node holds it.
+      if (mode !== 'create' && (!existing || existing.deletedAt)) validateLocOrThrow(input.loc, 'loc');
 
       // #1200 (Holger's ruling A, 2026-10-24): an update by address means "the
       // node I found there". Anchor the rest of the write on the probed row's

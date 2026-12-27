@@ -1,39 +1,53 @@
 /**
- * #8898 (ruling QAGD = b, QAHD = A): a NEW write refuses white space inside a loc at every door that writes a node, an
- * edge or a memory-ref loc, and a STORED loc that already holds white space stays readable and writable until its rename
- * (#8901).
+ * #8898 (rulings QAGD = b and QAHD = A): a NEW write refuses white space inside a loc at every door that writes a node,
+ * an edge or a memory-ref loc, and a STORED loc that already holds white space stays readable and writable until its
+ * rename (#8901). QAGD = b: new writes refuse white space in a loc, stored ones stay readable. QAHD = A: the stored ones
+ * are rewritten by #8901, so until then they must keep taking edits.
  *
- * Part 1: one table of doors. Each is handed a loc with inner white space (a space, a tab, a line feed, a no-break space,
- * a line separator) and must refuse it (`BAD_USER_INPUT` from GraphQL, an error result from MCP), name no value it was
- * given, and leave no row behind whose loc holds white space.
+ * Part 1: one table of doors. Each is handed a loc with white space (inside it, and leading and trailing for the common
+ * characters) and must refuse it, write no row (node or edge) and name no value it was given. Every door also takes a
+ * loc WITHOUT white space as a control, so a door that refuses for another reason (a malformed argument) cannot pass.
+ * An enumeration guard fails when a mutation that takes a loc or URN argument is in neither the table nor the
+ * exclusion list, with the reason each exclusion needs no pin here.
  * Part 2: a stored spaced node is read through each read door, and is still UPDATED through the doors that address it
- * by id, by loc and by URN. The write core used to validate the node's own stored loc on an update, which refused every
- * edit of such a node.
+ * (by id, by memoryRef + loc, by URN, through MCP, by an importNode upsert). An update never gives a node a loc: its `data` block carries none and
+ * its `where` holds `input.loc` as a predicate, so a loc that differs from the stored one finds no row.
  * Part 3: a stored loc that a move or a copy carries is kept (ruling A on the gate); an authored one still refuses.
  * Part 4: `splitNodeUrnTolerant` still decomposes a URN whose loc holds white space, and its retry on the text before a
  * `#` still recovers `foo #bar`. The library bump (#8836) must change that retry in the same PR, because the library now
  * refuses a trailing white space character (urn-lib-js#80).
  */
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
+import { buildASTSchema, parse, getNamedType, isInputObjectType, type GraphQLInputType } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { splitNodeUrnTolerant } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 
-const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
-const Q = resolvers.Query as Record<string, (...a: unknown[]) => Promise<any>>;
+type Resolver = (...args: unknown[]) => Promise<any>;
+const Mutation = resolvers.Mutation as Record<string, Resolver>;
+const Query = resolvers.Query as Record<string, Resolver>;
+type GraphqlFailure = { message: string; extensions?: { code?: string } };
+type McpResult = { isError?: boolean; content?: Array<{ text?: string }> };
 
 // A marker no legitimate message would hold: if it comes back in an answer, the value was echoed.
 const MARK = 'ZQ9X';
 const WS_RE = /[\s\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
-const VARIANTS: Array<[string, string]> = [
-  ['space', ' '],
-  ['tab', '\t'],
-  ['line feed', '\n'],
-  ['no-break space', '\u00a0'],
-  ['line separator', '\u2028'],
+// The characters urn-lib-js#80 lists, plus VT, FF and CR: each is white space to `\s` or to Unicode.
+const INNER: Array<[string, string]> = [
+  ['space', ' '], ['tab', '\t'], ['line feed', '\n'], ['carriage return', '\r'], ['vertical tab', '\v'], ['form feed', '\f'],
+  ['next line', '\u0085'], ['no-break space', '\u00a0'], ['ogham space', '\u1680'], ['en quad', '\u2000'], ['em space', '\u2003'],
+  ['hair space', '\u200a'], ['line separator', '\u2028'], ['paragraph separator', '\u2029'], ['narrow no-break space', '\u202f'],
+  ['medium math space', '\u205f'], ['ideographic space', '\u3000'], ['byte order mark', '\ufeff'],
+];
+const EDGE_CHARS = INNER.filter(([k]) => ['space', 'tab', 'line feed', 'no-break space', 'line separator'].includes(k));
+const SHAPES: Array<[string, string, (ws: string) => string]> = [
+  ...INNER.map(([k, ws]): [string, string, (w: string) => string] => [`inside: ${k}`, ws, (w) => `${MARK}${w}b`]),
+  ...EDGE_CHARS.map(([k, ws]): [string, string, (w: string) => string] => [`trailing: ${k}`, ws, (w) => `${MARK}b${w}`]),
+  ...EDGE_CHARS.map(([k, ws]): [string, string, (w: string) => string] => [`leading: ${k}`, ws, (w) => `${w}${MARK}b`]),
 ];
 
 let user: { id: string };
@@ -44,15 +58,33 @@ let srcNode: { id: string };
 let otherNode: { id: string };
 let asset: { id: string };
 let mcp: ReturnType<typeof createTestableMcpServer>;
+let seq = 0;
 
 const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
 const nodeUrn = (loc: string, m = mem) => `hrn:node:${m.urn}:${loc}`;
-const mk = (loc: string, memoryId = mem.id) =>
+const uniq = (p: string) => `${p}-${++seq}`;
+const makeNode = (loc: string, memoryId = mem.id) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `content of ${loc}` } });
+const memoryRow = (suffix: string) =>
+  db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:${suffix}`, name: suffix, class: 'knowledge', visibility: 'ORGANIZATION' } });
 
+/** Every node loc and edge loc that holds white space, as `table|memory|loc`, so a before and after can be compared. */
 async function whiteSpaceLocs(): Promise<string[]> {
-  const rows = await db.node.findMany({ select: { memoryId: true, loc: true } });
-  return rows.filter((r) => WS_RE.test(r.loc)).map((r) => `${r.memoryId}|${r.loc}`).sort();
+  const nodes = await db.node.findMany({ select: { memoryId: true, loc: true } });
+  const edges = await db.edge.findMany({ select: { memoryId: true, loc: true } });
+  return [
+    ...nodes.filter((r) => WS_RE.test(r.loc)).map((r) => `node|${r.memoryId}|${r.loc}`),
+    ...edges.filter((r) => r.loc && WS_RE.test(r.loc)).map((r) => `edge|${r.memoryId}|${r.loc}`),
+  ].sort();
+}
+
+async function failureOf(run: () => Promise<unknown>): Promise<GraphqlFailure | null> {
+  try {
+    await run();
+    return null;
+  } catch (e) {
+    return e as GraphqlFailure;
+  }
 }
 
 beforeAll(async () => {
@@ -60,82 +92,138 @@ beforeAll(async () => {
   org = await db.organization.create({ data: { id: generateId(), name: 'P', urn: 'doors8898.example' } });
   user = await db.user.create({ data: { githubId: 889898, githubUsername: 'doors8898', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  const memory = (suffix: string) =>
-    db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:${suffix}`, name: suffix, class: 'knowledge', visibility: 'ORGANIZATION' } });
-  mem = await memory('m');
-  specMem = await memory('s');
-  srcNode = await mk('src');
-  otherNode = await mk('other');
-  await mk('srcb');
+  mem = await memoryRow('m');
+  specMem = await memoryRow('s');
+  srcNode = await makeNode('src');
+  otherNode = await makeNode('other');
   asset = await db.asset.create({
     data: { id: generateId(), memoryId: mem.id, storageKey: `k-${generateId()}`, filename: 'plan.pdf', mimeType: 'application/pdf', sizeBytes: 3, scanStatus: 'CLEAN' },
   });
   mcp = createTestableMcpServer({ workerCredential: null, userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 });
 
-type Door = { door: string; urnText?: true; run: (loc: string) => Promise<unknown> };
-
-// A GraphQL door that takes a whole URN meets the library's own refusal first for a line terminator inside it, and that
-// answer (`URN "…" …`) is the URN layer's, not the loc check's: for those cases the pin is the refusal and no row,
-// not the text. Every other case reaches the loc check, which answers one way and names no value it was given.
-const REFUSAL = /is not a valid loc|is not a fully qualified/;
+/**
+ * A GraphQL door that takes a whole URN meets the URN layer first for some white space characters, and that answer
+ * (`URN "…" …`) is the URN layer's, not the loc check's: for those the pin is a typed refusal and no row. `update` doors
+ * have no control: their loc names a node that exists, and part 2 covers the stored one. A `trims` door removes leading
+ * and trailing white space before it checks (it writes the clean loc), so for those two shapes the pin is that no row
+ * with white space is written and nothing crashes; white space INSIDE the loc still refuses there.
+ */
+type Door = { name: string; mutation?: string; urnText?: true; update?: true; trims?: true; run: (loc: string) => Promise<unknown> };
 
 const graphqlDoors: Door[] = [
-  { door: 'createNode', run: (l) => M.createNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
-  { door: 'createSpecNode', run: (l) => M.createSpecNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
-  { door: 'createReviewNode', run: (l) => M.createReviewNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
-  { door: 'createTaskNode', run: (l) => M.createTaskNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
-  { door: 'updateNode (memoryRef + a loc no node holds)', run: (l) => M.updateNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
-  { door: 'moveNode (targetUrn)', urnText: true, run: (l) => M.moveNode({}, { sourceRef: srcNode.id, targetUrn: nodeUrn(l) }, ctx()) },
-  { door: 'cloneNode (targetUrn)', urnText: true, run: (l) => M.cloneNode({}, { sourceRef: srcNode.id, targetUrn: nodeUrn(l) }, ctx()) },
-  { door: 'importNode (loc)', run: (l) => M.importNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x', content: 'c', contentType: 'text/markdown' } }, ctx()) },
-  { door: 'importNode (nodeUrn)', urnText: true, run: (l) => M.importNode({}, { input: { nodeUrn: nodeUrn(l), name: 'x', content: 'c', contentType: 'text/markdown' } }, ctx()) },
-  { door: 'createAssetReferenceNode (nodeUrn)', urnText: true, run: (l) => M.createAssetReferenceNode({}, { input: { assetRef: asset.id, nodeUrn: nodeUrn(l) } }, ctx()) },
-  { door: 'reserveSpecCitation', run: (l) => M.reserveSpecCitation({}, { memoryRef: specMem.urn, loc: l, name: 'x' }, ctx()) },
-  { door: 'renumberSpec (toLoc)', run: (l) => M.renumberSpec({}, { memoryRef: mem.urn, fromLoc: 'srcb', toLoc: l, dryRun: false }, ctx()) },
-  { door: 'createObject (type)', run: (l) => M.createObject({}, { memoryRef: mem.urn, type: l, fields: { a: 1 } }, ctx()) },
-  { door: 'createObject (key)', run: (l) => M.createObject({}, { memoryRef: mem.urn, type: 'widgets', key: l, fields: { a: 1 } }, ctx()) },
-  { door: 'createChannel', run: (l) => M.createChannel({}, { input: { memoryRef: mem.id, loc: l, name: 'x' } }, ctx()) },
-  { door: 'createEdge (edge loc)', run: (l) => M.createEdge({}, { sourceRef: srcNode.id, targetRef: otherNode.id, loc: l }, ctx()) },
+  { name: 'createNode', mutation: 'createNode', run: (l) => Mutation.createNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
+  { name: 'createSpecNode', mutation: 'createSpecNode', run: (l) => Mutation.createSpecNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
+  { name: 'createReviewNode', mutation: 'createReviewNode', run: (l) => Mutation.createReviewNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
+  { name: 'createTaskNode', mutation: 'createTaskNode', run: (l) => Mutation.createTaskNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
+  { name: 'updateNode (memoryRef + a loc no node holds)', mutation: 'updateNode', update: true, run: (l) => Mutation.updateNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x' } }, ctx()) },
+  {
+    name: 'moveNode (targetUrn)', mutation: 'moveNode', urnText: true,
+    run: async (l) => Mutation.moveNode({}, { sourceRef: (await makeNode(uniq('mv'))).id, targetUrn: nodeUrn(l) }, ctx()),
+  },
+  { name: 'cloneNode (targetUrn)', mutation: 'cloneNode', urnText: true, run: (l) => Mutation.cloneNode({}, { sourceRef: srcNode.id, targetUrn: nodeUrn(l) }, ctx()) },
+  { name: 'importNode (loc)', mutation: 'importNode', run: (l) => Mutation.importNode({}, { input: { memoryRef: mem.urn, loc: l, name: 'x', content: 'c', contentType: 'text/markdown' } }, ctx()) },
+  { name: 'importNode (nodeUrn)', mutation: 'importNode', urnText: true, run: (l) => Mutation.importNode({}, { input: { nodeUrn: nodeUrn(l), name: 'x', content: 'c', contentType: 'text/markdown' } }, ctx()) },
+  { name: 'createAssetReferenceNode (nodeUrn)', mutation: 'createAssetReferenceNode', urnText: true, run: (l) => Mutation.createAssetReferenceNode({}, { input: { assetRef: asset.id, nodeUrn: nodeUrn(l) } }, ctx()) },
+  { name: 'reserveSpecCitation', mutation: 'reserveSpecCitation', run: (l) => Mutation.reserveSpecCitation({}, { memoryRef: specMem.urn, loc: l, name: 'x' }, ctx()) },
+  {
+    name: 'renumberSpec (toLoc)', mutation: 'renumberSpec',
+    run: async (l) => Mutation.renumberSpec({}, { memoryRef: mem.urn, fromLoc: (await makeNode(uniq('rn'))).loc, toLoc: l, dryRun: false }, ctx()),
+  },
+  { name: 'createObject (type)', trims: true, run: (l) => Mutation.createObject({}, { memoryRef: mem.urn, type: l, fields: { a: 1 } }, ctx()) },
+  { name: 'createObject (key)', trims: true, run: (l) => Mutation.createObject({}, { memoryRef: mem.urn, type: 'widgets', key: l, fields: { a: 1 } }, ctx()) },
+  { name: 'createChannel', mutation: 'createChannel', trims: true, run: (l) => Mutation.createChannel({}, { input: { memoryRef: mem.id, loc: l, name: 'x' } }, ctx()) },
+  { name: 'createEdge (edge loc)', mutation: 'createEdge', run: (l) => Mutation.createEdge({}, { sourceRef: srcNode.id, targetRef: otherNode.id, loc: l }, ctx()) },
+  {
+    name: 'updateEdge (edge loc)', mutation: 'updateEdge',
+    run: async (l) => {
+      const edge = await Mutation.createEdge({}, { sourceRef: srcNode.id, targetRef: otherNode.id, loc: uniq('ue') }, ctx());
+      return Mutation.updateEdge({}, { edgeRef: edge.id, loc: l }, ctx());
+    },
+  },
+  {
+    name: 'createNode (inline edge loc)', mutation: 'createNode',
+    run: (l) => Mutation.createNode({}, { input: { memoryRef: mem.urn, loc: uniq('ie'), name: 'x', edges: [{ targetRef: otherNode.id, loc: l }] } }, ctx()),
+  },
 ];
 
 const mcpDoors: Door[] = [
-  { door: 'amalit_create_node', run: (l) => mcp.callTool('amalit_create_node', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_create_parent_node', run: (l) => mcp.callTool('amalit_create_parent_node', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_create_task', run: (l) => mcp.callTool('amalit_create_task', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_create_review', run: (l) => mcp.callTool('amalit_create_review', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_update_task (a loc no node holds)', run: (l) => mcp.callTool('amalit_update_task', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_update_review (a loc no node holds)', run: (l) => mcp.callTool('amalit_update_review', { urn: nodeUrn(l), name: 'x' }) },
-  { door: 'amalit_move_node (targetUrn)', run: (l) => mcp.callTool('amalit_move_node', { urn: nodeUrn('src'), targetUrn: nodeUrn(l) }) },
+  { name: 'amalit_create_node', run: (l) => mcp.callTool('amalit_create_node', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_create_parent_node', run: (l) => mcp.callTool('amalit_create_parent_node', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_create_task', run: (l) => mcp.callTool('amalit_create_task', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_create_review', run: (l) => mcp.callTool('amalit_create_review', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_update_task (a loc no node holds)', update: true, run: (l) => mcp.callTool('amalit_update_task', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_update_review (a loc no node holds)', update: true, run: (l) => mcp.callTool('amalit_update_review', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_update_node (a loc no node holds)', update: true, run: (l) => mcp.callTool('amalit_update_node', { urn: nodeUrn(l), name: 'x' }) },
+  { name: 'amalit_create_edge (edge loc)', run: (l) => mcp.callTool('amalit_create_edge', { sourceUrn: srcNode.id, targetUrn: otherNode.id, loc: l }) },
+  {
+    name: 'amalit_update_edge (edge loc)',
+    run: async (l) => {
+      const edge = await Mutation.createEdge({}, { sourceRef: srcNode.id, targetRef: otherNode.id, loc: uniq('mue') }, ctx());
+      return mcp.callTool('amalit_update_edge', { edgeRef: edge.id, loc: l });
+    },
+  },
+  {
+    name: 'amalit_create_node (inline edge loc)',
+    run: (l) => mcp.callTool('amalit_create_node', { urn: nodeUrn(uniq('mie')), name: 'x', edges: [{ targetUrn: nodeUrn('other'), loc: l }] }),
+  },
+  {
+    name: 'amalit_move_node (targetUrn)',
+    run: async (l) => mcp.callTool('amalit_move_node', { urn: nodeUrn((await makeNode(uniq('mm'))).loc), targetUrn: nodeUrn(l) }),
+  },
 ];
 
-describe('#8898 part 1: a new loc with inner white space is refused at every write door', () => {
-  for (const [kind, ws] of VARIANTS) {
-    const loc = `${MARK}${ws}b`;
-    describe(`white space: ${kind}`, () => {
-      for (const d of graphqlDoors) {
-        it(`GraphQL ${d.door}`, async () => {
+/** The text of an MCP refusal: the loc rule, the URN layer's refusal of the whole URN, or no node at that address. */
+const MCP_REFUSAL = /is not a valid loc|is not a fully qualified|Node not found/;
+const LOC_REFUSAL = /is not a valid loc/;
+
+describe('#8898 part 1: a new loc with white space is refused at every write door', () => {
+  for (const door of graphqlDoors) {
+    describe(`GraphQL ${door.name}`, () => {
+      if (!door.update) {
+        it('control: a loc without white space is written', async () => {
+          await expect(door.run(uniq('ctl'))).resolves.toBeTruthy();
+        });
+      }
+      for (const [label, ws, shape] of SHAPES) {
+        it(`refuses ${label}`, async () => {
           const before = await whiteSpaceLocs();
-          const err: any = await d.run(loc).then(
-            () => null,
-            (e) => e,
-          );
+          const err = await failureOf(() => door.run(shape(ws)));
+          if (door.trims && /^(leading|trailing)/.test(label)) {
+            if (err) expect(err.extensions?.code, 'a typed answer, not a crash').not.toBe('INTERNAL_SERVER_ERROR');
+            expect(await whiteSpaceLocs(), 'no row with white space may be written').toEqual(before);
+            return;
+          }
           expect(err, 'the door must refuse').not.toBeNull();
-          if (!(d.urnText && /[\n\u2028]/.test(ws))) {
-            expect(String(err.message)).toMatch(REFUSAL);
-            expect(err.extensions?.code).toBe('BAD_USER_INPUT');
-            expect(String(err.message), 'the value must not come back').not.toContain(MARK);
+          expect(err!.extensions?.code, 'a typed refusal, not a crash').not.toBe('INTERNAL_SERVER_ERROR');
+          const text = String(err!.message);
+          if (LOC_REFUSAL.test(text)) {
+            expect(err!.extensions?.code).toBe('BAD_USER_INPUT');
+            expect(text, 'the value must not come back').not.toContain(MARK);
+          } else {
+            expect(door.urnText || door.update, `${door.name} must answer with the loc rule, got: ${text.slice(0, 80)}`).toBe(true);
           }
           expect(await whiteSpaceLocs(), 'no row may be written').toEqual(before);
         });
       }
-      for (const d of mcpDoors) {
-        it(`MCP ${d.door}`, async () => {
+    });
+  }
+
+  for (const door of mcpDoors) {
+    describe(`MCP ${door.name}`, () => {
+      if (!door.update) {
+        it('control: a loc without white space is written', async () => {
+          const res = (await door.run(uniq('ctl'))) as McpResult;
+          expect(res.isError, String(res.content?.[0]?.text)).not.toBe(true);
+        });
+      }
+      for (const [label, ws, shape] of SHAPES) {
+        it(`refuses ${label}`, async () => {
           const before = await whiteSpaceLocs();
-          const res: any = await d.run(loc);
+          const res = (await door.run(shape(ws))) as McpResult;
           expect(res.isError, 'the tool must refuse').toBe(true);
           const text = String(res.content?.[0]?.text ?? '');
-          expect(text).toMatch(REFUSAL);
+          expect(text).toMatch(MCP_REFUSAL);
           expect(text, 'the value must not come back').not.toContain(MARK);
           expect(await whiteSpaceLocs(), 'no row may be written').toEqual(before);
         });
@@ -143,99 +231,183 @@ describe('#8898 part 1: a new loc with inner white space is refused at every wri
     });
   }
 
-  it('controls: a loc without white space is written through the same doors', async () => {
-    await expect(M.createNode({}, { input: { memoryRef: mem.urn, loc: 'ctrl-a', name: 'x' } }, ctx())).resolves.toBeTruthy();
-    const res: any = await mcp.callTool('amalit_create_node', { urn: nodeUrn('ctrl-b'), name: 'x' });
-    expect(res.isError).not.toBe(true);
-    await expect(M.createEdge({}, { sourceRef: srcNode.id, targetRef: otherNode.id, loc: 'ctrl-edge' }, ctx())).resolves.toBeTruthy();
+  it('enumeration guard: every mutation that takes a loc or URN argument is pinned above or excluded with a reason', () => {
+    const schema = buildASTSchema(parse(typeDefs), { assumeValidSDL: true });
+    const NAME = /(loc|urn)$/i;
+    const walk = (t: GraphQLInputType, seen: Set<string>): boolean => {
+      const named = getNamedType(t);
+      if (!isInputObjectType(named) || seen.has(named.name)) return false;
+      seen.add(named.name);
+      return Object.values(named.getFields()).some((f) => NAME.test(f.name) || walk(f.type, seen));
+    };
+    const takesLocOrUrn = Object.entries(schema.getMutationType()!.getFields())
+      .filter(([, f]) => f.args.some((a) => NAME.test(a.name) || walk(a.type, new Set())))
+      .map(([name]) => name)
+      .sort();
+
+    const pinned = new Set(graphqlDoors.map((d) => d.mutation).filter((m): m is string => !!m));
+    const excluded: Record<string, string> = {
+      allocateSpecNode: 'parentLoc names an existing parent; a spaced one answers SPEC_PARENT_NOT_NUMBERED',
+      createQuestionLog: 'pinned by the wire test 4461-bad-loc-one-answer',
+      createAgentSchedule: 'entryNodeUrn names an existing entry node, and no node is written',
+      updateAgentSchedule: 'entryNodeUrn names an existing entry node, and no node is written',
+      triggerAppRun: 'entryNodeUrn names an existing entry node, and no node is written',
+      createAgentWebhook: 'entryNodeUrn names an existing entry node, and no node is written',
+      recordUsage: 'event.nodeLoc is text on a usage record, not a node address',
+      publishRevision: 'revisionLoc names an existing revision',
+      restoreRevision: 'revisionLoc names an existing revision',
+      deleteAgentRevision: 'revisionLoc names an existing revision',
+      updateSpecNode: 'an update door: its loc names an existing node, through the same core as updateNode',
+      updateReviewNode: 'an update door: its loc names an existing node, through the same core as updateNode',
+      updateTaskNode: 'an update door: its loc names an existing node, through the same core as updateNode',
+      planNodeMove: 'a plan: it reads and writes nothing',
+      replaceSubtree: 'retired: it answers REPLACE_SUBTREE_RETIRED',
+      cloneMemory: 'targetUrn is a memory address, not a node loc; part 3 pins the locs it carries',
+      extractParentNodeToMemory: 'targetUrn is a memory address, not a node loc; part 3 pins the locs it carries',
+      updateAgent: 'urn is an Agent address, not a node loc',
+      createApp: 'urn is an App address, not a node loc',
+      createAppWithGrantReport: 'urn is an App address, not a node loc',
+      updateApp: 'urn is an App address, not a node loc',
+      createOrganization: 'urn is an organization slug, not a node loc',
+      updateOrganization: 'urn is an organization slug, not a node loc',
+      updateMemory: 'urn is a memory address, not a node loc',
+      transferMemoryOwnership: 'expectedNewUrn is a memory address, not a node loc',
+    };
+    const unaccounted = takesLocOrUrn.filter((m) => !pinned.has(m) && !(m in excluded));
+    expect(unaccounted, 'a new door that takes a loc or URN needs a row in the table, or a reason in the exclusion list').toEqual([]);
+    const stale = [...pinned, ...Object.keys(excluded)].filter((m) => !takesLocOrUrn.includes(m));
+    expect(stale, 'an entry for a mutation that no longer takes a loc or URN').toEqual([]);
   });
 });
 
-describe('#8898 part 2: a stored loc with inner white space stays readable and writable until its rename', () => {
-  let stored: { id: string };
-  beforeEach(async () => {
-    await db.node.deleteMany({ where: { memoryId: mem.id, loc: 'q z' } });
-    stored = await mk('q z');
-  });
+describe('#8898 part 2: a stored loc with white space stays readable and writable until its rename', () => {
+  const storedSpaced = async (loc = 'q z') => {
+    await db.node.deleteMany({ where: { memoryId: mem.id, loc } });
+    return makeNode(loc);
+  };
+  const reload = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
 
   it('is read by id, by URN, and through MCP get_node and get_nodes', async () => {
-    expect((await Q.node({}, { ref: stored.id }, ctx())).loc).toBe('q z');
-    expect((await Q.node({}, { ref: nodeUrn('q z') }, ctx())).id).toBe(stored.id);
-    const one: any = await mcp.callTool('amalit_get_node', { urn: nodeUrn('q z') });
+    const stored = await storedSpaced();
+    expect((await Query.node({}, { ref: stored.id }, ctx())).loc).toBe('q z');
+    expect((await Query.node({}, { ref: nodeUrn('q z') }, ctx())).id).toBe(stored.id);
+    const one = (await mcp.callTool('amalit_get_node', { urn: nodeUrn('q z') })) as McpResult;
     expect(one.isError).not.toBe(true);
     expect(String(one.content?.[0]?.text)).toContain('content of q z');
-    const many: any = await mcp.callTool('amalit_get_nodes', { memoryUrn: mem.urn, locPrefix: 'q z' });
+    const many = (await mcp.callTool('amalit_get_nodes', { memoryUrn: mem.urn, locPrefix: 'q z' })) as McpResult;
     expect(many.isError).not.toBe(true);
     expect(String(many.content?.[0]?.text)).toContain('content of q z');
   });
 
   it('is updated by id', async () => {
-    const out = await M.updateNode({}, { input: { ref: stored.id, name: 'by id' } }, ctx());
-    expect(out.name).toBe('by id');
-    expect((await db.node.findUniqueOrThrow({ where: { id: stored.id } })).loc).toBe('q z');
+    const stored = await storedSpaced();
+    expect((await Mutation.updateNode({}, { input: { ref: stored.id, name: 'by id' } }, ctx())).name).toBe('by id');
+    expect((await reload(stored.id)).loc).toBe('q z');
   });
 
   it('is updated by memoryRef + loc', async () => {
-    const out = await M.updateNode({}, { input: { memoryRef: mem.urn, loc: 'q z', name: 'by loc' } }, ctx());
-    expect(out.name).toBe('by loc');
+    const stored = await storedSpaced();
+    expect((await Mutation.updateNode({}, { input: { memoryRef: mem.urn, loc: 'q z', name: 'by loc' } }, ctx())).name).toBe('by loc');
+    expect((await reload(stored.id)).loc).toBe('q z');
   });
 
   it('is updated by URN', async () => {
-    const out = await M.updateNode({}, { input: { ref: nodeUrn('q z'), name: 'by urn' } }, ctx());
-    expect(out.name).toBe('by urn');
+    const stored = await storedSpaced();
+    expect((await Mutation.updateNode({}, { input: { ref: nodeUrn('q z'), name: 'by urn' } }, ctx())).name).toBe('by urn');
+    expect((await reload(stored.id)).loc).toBe('q z');
   });
 
   it('is updated through MCP update_node', async () => {
-    const res: any = await mcp.callTool('amalit_update_node', { urn: nodeUrn('q z'), name: 'by mcp' });
+    const stored = await storedSpaced();
+    const res = (await mcp.callTool('amalit_update_node', { urn: nodeUrn('q z'), name: 'by mcp' })) as McpResult;
     expect(res.isError).not.toBe(true);
-    expect((await db.node.findUniqueOrThrow({ where: { id: stored.id } })).name).toBe('by mcp');
+    expect((await reload(stored.id)).name).toBe('by mcp');
   });
 
-  it('an update never gives a node a spaced loc: the loc stays what it was', async () => {
-    await M.updateNode({}, { input: { ref: stored.id, name: 'again' } }, ctx());
-    expect((await db.node.findUniqueOrThrow({ where: { id: stored.id } })).loc).toBe('q z');
+  it('is re-imported by loc (importNode, an upsert)', async () => {
+    const stored = await storedSpaced();
+    await Mutation.importNode({}, { input: { memoryRef: mem.urn, loc: 'q z', name: 'again', content: 'new body', contentType: 'text/markdown' } }, ctx());
+    const row = await reload(stored.id);
+    expect(row.loc).toBe('q z');
+    expect(row.content).toContain('new body');
+    expect(await db.node.count({ where: { memoryId: mem.id, loc: 'q z', deletedAt: null } })).toBe(1);
+  });
+
+  it('an update cannot give a node a loc: `ref` together with a different spaced `loc` is refused and changes nothing', async () => {
+    const stored = await storedSpaced();
+    const err = await failureOf(() => Mutation.updateNode({}, { input: { ref: stored.id, loc: 'a b', name: 'moved?' } }, ctx()));
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+    const row = await reload(stored.id);
+    expect(row.loc).toBe('q z');
+    expect(row.name).not.toBe('moved?');
+  });
+
+  it('an update by loc at a spaced address that no node holds is refused, and writes no row', async () => {
+    const before = await whiteSpaceLocs();
+    const err = await failureOf(() => Mutation.updateNode({}, { input: { memoryRef: mem.urn, loc: 'nobody home', name: 'x' } }, ctx()));
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(await whiteSpaceLocs()).toEqual(before);
+  });
+
+  it('a stored spaced node that was deleted answers an update like an address nobody holds', async () => {
+    const stored = await storedSpaced('gone z');
+    await db.node.update({ where: { id: stored.id }, data: { deletedAt: new Date() } });
+    const err = await failureOf(() => Mutation.updateNode({}, { input: { memoryRef: mem.urn, loc: 'gone z', name: 'x' } }, ctx()));
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect((await reload(stored.id)).deletedAt).not.toBeNull();
   });
 });
 
 describe('#8898 part 3: a stored loc that is carried is not authored, so a move or a copy keeps it (ruling A on the gate)', () => {
   // Refusing the carry would block moving or cloning any subtree that holds a stored spaced node, #8901's own rename of a
-  // parent included. A NEW loc that a caller authors still refuses (part 1); #8901's preflight re-counts spaced locs at run
-  // time, because a copy can add rows after the census.
-  it('moveNode of a subtree carries a stored spaced child under the new parent', async () => {
-    const parent = await mk('carry-p');
-    await mk('carry-p:x y');
-    await M.moveNode({}, { sourceRef: parent.id, targetUrn: nodeUrn('carry-moved') }, ctx());
-    const child = await db.node.findFirst({ where: { memoryId: mem.id, loc: 'carry-moved:x y', deletedAt: null } });
-    expect(child, 'the child keeps its stored suffix').not.toBeNull();
+  // parent included. A NEW loc that a caller authors still refuses (part 1). #8901's preflight re-counts spaced locs, node
+  // and edge, at run time, because a copy can add rows after the census.
+  it('moveNode of a subtree carries a stored spaced child under the new parent and leaves nothing at the old loc', async () => {
+    const parent = await makeNode('carry-p');
+    await makeNode('carry-p:x y');
+    await Mutation.moveNode({}, { sourceRef: parent.id, targetUrn: nodeUrn('carry-moved') }, ctx());
+    expect(await db.node.count({ where: { memoryId: mem.id, loc: 'carry-moved:x y', deletedAt: null } }), 'the child keeps its stored suffix').toBe(1);
+    expect(await db.node.count({ where: { memoryId: mem.id, loc: 'carry-p:x y', deletedAt: null } }), 'nothing is left at the old loc').toBe(0);
+  });
+
+  it('MCP move_node carries a stored spaced child the same way', async () => {
+    const parent = await makeNode('mcarry-p');
+    await makeNode('mcarry-p:x y');
+    const res = (await mcp.callTool('amalit_move_node', { urn: nodeUrn('mcarry-p'), targetUrn: nodeUrn('mcarry-moved') })) as McpResult;
+    expect(res.isError, String(res.content?.[0]?.text)).not.toBe(true);
+    expect(await db.node.count({ where: { memoryId: mem.id, loc: 'mcarry-moved:x y', deletedAt: null } })).toBe(1);
+    expect((await db.node.findUniqueOrThrow({ where: { id: parent.id } })).loc).toBe('mcarry-moved');
   });
 
   it('cloneMemory copies a stored spaced loc into the new memory', async () => {
-    const from = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:cl-src`, name: 'c', class: 'knowledge', visibility: 'ORGANIZATION' } });
-    await mk('cl a', from.id);
-    const out = await M.cloneMemory({}, { ref: from.id, targetUrn: `hrn:mem:${org.urn}:cl-dst` }, ctx());
+    const from = await memoryRow('cl-src');
+    await makeNode('cl a', from.id);
+    const out = await Mutation.cloneMemory({}, { ref: from.id, targetUrn: `hrn:mem:${org.urn}:cl-dst` }, ctx());
     const copied = await db.node.findMany({ where: { memoryId: out.id, deletedAt: null }, select: { loc: true } });
     expect(copied.map((n) => n.loc)).toContain('cl a');
   });
 
-  it('extractParentNodeToMemory copies a stored spaced child into the new memory', async () => {
-    const from = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:ex-src`, name: 'e', class: 'knowledge', visibility: 'ORGANIZATION' } });
-    const parent = await mk('ex-p', from.id);
-    await mk('ex-p:a b', from.id);
-    const out = await M.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${org.urn}:ex-dst`, move: false }, ctx());
-    const copied = await db.node.findMany({ where: { memoryId: out.id, deletedAt: null }, select: { loc: true } });
-    expect(copied.some((n) => /a b$/.test(n.loc)), 'the copied child keeps its stored suffix').toBe(true);
+  it('extractParentNodeToMemory copies a stored spaced child into the new memory, with the child keeping its suffix', async () => {
+    const from = await memoryRow('ex-src');
+    const parent = await makeNode('ex-p', from.id);
+    await makeNode('ex-p:a b', from.id);
+    const out = await Mutation.extractParentNodeToMemory({}, { parentRef: parent.id, targetUrn: `hrn:mem:${org.urn}:ex-dst`, move: false }, ctx());
+    const copied = (await db.node.findMany({ where: { memoryId: out.id, deletedAt: null }, select: { loc: true } })).map((n) => n.loc);
+    expect(copied.filter((l) => WS_RE.test(l)).every((l) => l.endsWith('a b')), `the copied locs: ${copied.join(' | ')}`).toBe(true);
+    expect(copied.some((l) => l.endsWith('a b'))).toBe(true);
   });
 
   it('createEdge between two stored spaced nodes derives an edge loc that holds the same white space', async () => {
-    const a = await mk('edge a');
-    const b = await mk('edge b');
-    const edge = await M.createEdge({}, { sourceRef: a.id, targetRef: b.id, name: 'rel' }, ctx());
+    const a = await makeNode('edge a');
+    const b = await makeNode('edge b');
+    const edge = await Mutation.createEdge({}, { sourceRef: a.id, targetRef: b.id, name: 'rel' }, ctx());
     expect(edge.loc).toBe('edge a:rel:edge b');
   });
 
-  it('an authored loc still refuses where a carried one does not: the same move with a spaced destination is refused', async () => {
-    const parent = await mk('carry-q');
-    await expect(M.moveNode({}, { sourceRef: parent.id, targetUrn: nodeUrn('carry q') }, ctx())).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  it('an authored loc still refuses where a carried one does not: the same move to a spaced destination is refused', async () => {
+    const parent = await makeNode('carry-q');
+    const err = await failureOf(() => Mutation.moveNode({}, { sourceRef: parent.id, targetUrn: nodeUrn('carry q') }, ctx()));
+    expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 });
 
@@ -246,6 +418,9 @@ describe('#8898 part 4: the tolerant URN split keeps decomposing a stored loc wi
   it('a stored loc with a space inside and a registered #data fragment', () => {
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo bar#data')).toMatchObject({ loc: 'foo bar', fragment: 'data', literalLoc: 'foo bar#data' });
   });
+  // The retry splits the text BEFORE the `#`, which here ends in white space. The library now refuses a trailing white
+  // space character (urn-lib-js#80, merged; the pin bump is #8836), so when #8836 lands this retry must change in the
+  // same PR and these two expectations with it.
   it('the retry on the text before a "#" recovers `foo #bar` as one loc (and a tab before the "#" likewise)', () => {
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo #bar')).toEqual({ memoryUrn: 'acme.example:mem', loc: 'foo #bar', corruptFragment: true });
     expect(splitNodeUrnTolerant('hrn:node:acme.example:mem:foo\t#x')).toEqual({ memoryUrn: 'acme.example:mem', loc: 'foo\t#x', corruptFragment: true });
