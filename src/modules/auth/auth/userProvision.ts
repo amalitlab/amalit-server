@@ -82,7 +82,8 @@ export class GithubAccountDeletedError extends Error {
  * 1. A row holding `ghUser.id` is the account. If it is soft-deleted the sign-in is refused
  *    ({@link GithubAccountDeletedError}): the unique key still holds the id, so neither a sign-in nor a new account
  *    is possible, and a deleted account is never signed in to.
- * 2. Otherwise a LIVE row whose `githubUsername` is the login and whose `githubId` is NULL is claimed (its id is set).
+ * 2. Otherwise a LIVE row whose `githubUsername` is the login and whose `githubId` is NULL is claimed (its id is set),
+ *    judged on the row locked FOR UPDATE so a concurrent claim with another id cannot overwrite it.
  *    A NULL id is how a row made without a GitHub sign-in looks (the seed and test fixtures set the username alone);
  *    a row with any id is never claimed by username, and its id is never overwritten.
  * 3. Otherwise a new user is created.
@@ -106,8 +107,14 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
         if (byId?.deletedAt) throw new GithubAccountDeletedError();
         let account = byId;
         if (!account) {
-          const byLogin = await tx.user.findUnique({ where: { githubUsername: ghUser.login } });
-          if (byLogin && byLogin.githubId === null && byLogin.deletedAt === null) account = byLogin;
+          // The claim is decided on the row LOCKED (FOR UPDATE), never on an unlocked read: two first contacts with different
+          // ids for one no-id row both see `github_id IS NULL` without it, and the second would overwrite the first's id. Under
+          // the lock the second waits, then reads the id the first committed and does not claim.
+          const [held] = await tx.$queryRaw<{ id: string; github_id: number | null; deleted_at: Date | null }[]>`
+            SELECT id, github_id, deleted_at FROM users WHERE github_username = ${ghUser.login} FOR UPDATE`;
+          if (held && held.github_id === null && held.deleted_at === null) {
+            account = await tx.user.findUniqueOrThrow({ where: { id: held.id } });
+          }
         }
         await tx.user.updateMany({
           where: { githubUsername: ghUser.login, ...(account ? { id: { not: account.id } } : {}) },
