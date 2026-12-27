@@ -114,8 +114,9 @@ const membershipCounter = () => {
 
 describe('#8772: one read', () => {
   it('appManageSourcesBatch asks each membership table once', async () => {
+    // An org admin: nothing settles the org App by identity, so the fold itself has to read.
     const { reads, client } = membershipCounter();
-    await appManageSourcesBatch(await callerOf(users.everything!, client), await loadApps());
+    await appManageSourcesBatch(await callerOf(users.orgAdmin!, client), await loadApps());
     expect(reads).toEqual({ orgMember: 1, appMember: 1 });
   });
 
