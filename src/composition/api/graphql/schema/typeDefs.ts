@@ -16016,6 +16016,8 @@ const restTypeDefs = `#graphql
     multiple_terminals
     "#6402 (hadron-cli#3782): the host is holding a chat delivery because the prompt holds a draft. The host reports it with status locked, as it does no_screen and multiple_terminals; with dark it does not hold back a desired start. Like every reason, it is accepted with locked or dark (#7646)."
     draft_held
+    "#6513 (hadron-cli#3880): the host is holding delivery to a Claude Code session held in plan mode. This is a hold, not a fault: the roster shows why the worker is not getting messages, and nothing alarms. Like every reason, it is accepted with locked or dark."
+    plan_mode
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."
