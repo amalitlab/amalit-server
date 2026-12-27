@@ -14,7 +14,16 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 
 type Db = Pick<Prisma.TransactionClient, 'agentMemoryItem'>;
 
-/** `core`'s slot `afterMemorySoftDeleted`: runs in the delete's transaction, after the tombstone, under the memory row's lock. */
+/**
+ * `core`'s slot `afterMemorySoftDeleted`, and `deleteAgent` for the Agent's system memory: runs in the transaction that wrote
+ * the tombstone, right after it. The lock each door holds on the memory row then: `deleteMemory` and `mergeMemories` (its
+ * source) `FOR UPDATE`; `deleteAgent` `FOR SHARE` (its authority anchor), raised to `FOR NO KEY UPDATE` by its plain update.
+ *
+ * #8847 item 7: none of these locks keeps a link from being attached at the same moment. An attach that read the memory as
+ * live before the delete committed inserts its row afterwards: the foreign key takes `FOR KEY SHARE`, which `FOR NO KEY
+ * UPDATE` does not block and `FOR UPDATE` only delays, and the row it checks still exists. Such a link dangles. Every read
+ * of an Agent's links leaves it out (`AGENT_LINK_MEMORY_LIVE`), and the backfill below removes it.
+ */
 export async function removeAgentLinksOfMemory(tx: Db, memoryId: string): Promise<number> {
   return (await tx.agentMemoryItem.deleteMany({ where: { memoryId } })).count;
 }
@@ -41,6 +50,10 @@ export async function countDanglingAgentLinks(db: Pick<PrismaClient, 'agentMemor
 /**
  * The backfill's write: removes the dangling links in batches of `batchSize`; returns how many it removed. `onBatch` is told the
  * running total after each batch, so a caller whose later batch fails can still say how far it got.
+ *
+ * #8847 item 1: the delete takes the batch's ids AND the dangling predicate again, so a memory (or an organization) restored
+ * between the select and the delete keeps its link. A batch that deletes nothing ends the run: every row it selected was no
+ * longer dangling, and selecting again could find the same rows.
  */
 export async function removeDanglingAgentLinks(
   db: Pick<PrismaClient, 'agentMemoryItem'>, batchSize = 500, onBatch?: (removedSoFar: number) => void,
@@ -49,7 +62,9 @@ export async function removeDanglingAgentLinks(
   for (;;) {
     const rows = await db.agentMemoryItem.findMany({ where: DANGLING_AGENT_LINK, select: { id: true }, take: batchSize, orderBy: { id: 'asc' } });
     if (rows.length === 0) return removed;
-    removed += (await db.agentMemoryItem.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } })).count;
+    const { count } = await db.agentMemoryItem.deleteMany({ where: { AND: [{ id: { in: rows.map((r) => r.id) } }, DANGLING_AGENT_LINK] } });
+    if (count === 0) return removed;
+    removed += count;
     onBatch?.(removed);
   }
 }

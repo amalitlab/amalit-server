@@ -11,7 +11,13 @@
  * Restoring a memory later does not bring a removed link back.
  *
  * VEHICLE: this script, not a migration. The dry run is the READ-ONLY COUNT the gate requires before any apply: it reads counts only.
- * Safe to repeat and beside live writers: each batch deletes by id, and a second apply finds nothing. Batches are `BATCH_SIZE` rows.
+ * Safe to repeat and beside live writers: each batch deletes its ids only while they still dangle (a memory restored meanwhile
+ * keeps its link, #8847), a batch that deletes nothing ends the run, and a second apply finds nothing. Batches are `BATCH_SIZE`
+ * rows.
+ *
+ * BEFORE `--apply`, TAKE A BACKUP (#8847 item 5). The apply HARD-deletes: the rows are gone, not tombstoned, and nothing in the
+ * database keeps them. The script logs counts only, never which links it removed, so the backup is the only record to restore
+ * from.
  *
  * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production database").
  * Output is counts, never an id, a name or a role.

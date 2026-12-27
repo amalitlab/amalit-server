@@ -85,6 +85,7 @@ import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { isClient, type DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../lib/agentLinkMemoryLive.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -2293,10 +2294,7 @@ export const MEMORY_INCLUDE = {
 };
 
 /** #8736: a linked memory that is live: not deleted, and not owned by a soft-deleted organization (cor:api:140:03). */
-export const AGENT_LINK_MEMORY_LIVE: Prisma.MemoryWhereInput = {
-  deletedAt: null,
-  OR: [{ organizationId: null }, { organization: { deletedAt: null } }],
-};
+export { AGENT_LINK_MEMORY_LIVE };
 
 export const AGENT_INCLUDE = {
   memoryItems: {
