@@ -1,4 +1,5 @@
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { archivedTombstoneLoc } from './tombstoneArchive.js';
 import { deriveEdgeLoc, deriveEdgeLocAlternates, compareMigratedSuffix, migratedLocSuffix } from './edgeLoc.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
@@ -15,8 +16,9 @@ import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePat
  * named `a--b` beside the migrated `a😀b`): that edge must not hide the right one, or the caller's occupant check would
  * refuse an edge that exists. A different edge that merely owns the migrated loc (an edge literally named `a-b` for the
  * name `a😀b`) is never taken for it, and with no same-edge row anywhere the runtime loc is returned, so an occupant
- * stays refused as before. Soft-deleted rows count, as for the primary spelling: the (loc, memory) unique is
- * unfiltered, so the caller's existing occupant checks must reach them.
+ * stays refused as before. A soft-deleted row never counts (#6749): a deleted edge is not-found (cor:dmo:010:04), so it
+ * neither wins the runtime spelling nor is picked at the migrated one; the caller moves a deleted occupant of the loc
+ * it gets aside ({@link archiveDeletedEdgeAt}) and creates the live edge there.
  *
  * Never writes, never rewrites a loc, and reads nothing for a name with a single spelling.
  *
@@ -115,9 +117,10 @@ async function select(
       memoryId: edge.memoryId,
       OR: [{ loc: { in: [primary, ...alternates] } }, ...alternates.map((a) => ({ loc: { startsWith: escapePrismaLikePattern(`${a}:`) } }))],
     },
-    select: { id: true, loc: true, name: true, sourceId: true, targetId: true },
+    select: { id: true, loc: true, name: true, sourceId: true, targetId: true, deletedAt: true },
   });
-  const isThisEdge = (r: { name: string | null; sourceId: string; targetId: string }) =>
+  const isThisEdge = (r: { name: string | null; sourceId: string; targetId: string; deletedAt: Date | null }) =>
+    r.deletedAt === null &&
     r.name === (edge.name ?? null) && r.sourceId === edge.sourceId && r.targetId === edge.targetId;
   // The runtime loc wins when it IS this edge (what main already did for it). When a DIFFERENT edge owns it, that must
   // not hide a same-edge migrated row: the caller's occupant check would refuse although the right edge exists.
@@ -139,4 +142,20 @@ async function select(
     .filter((r): r is { id: string; loc: string; rank: string } => r.rank !== null)
     .sort((x, y) => compareMigratedSuffix(x.rank, y.rank))[0];
   return same ? { loc: same.loc, lock: same.id } : { loc: primary, lock: null };
+}
+
+/**
+ * #6749 (cor:int:010:01, cor:dmo:010:04): a soft-deleted edge holding `loc` gives up the address. The row moves to its
+ * archived loc (`<loc>__deleted-<id>`, the form a deleted node takes) and stays deleted, so the caller's upsert creates
+ * the live edge at `loc`. A live occupant, or none, is left as it is: the caller's own occupant check still refuses a
+ * live edge of another relationship. Returns whether a row was moved.
+ *
+ * Call it with the caller's transaction, after the edge-endpoint memory key and the address locks the caller already
+ * holds for the write at `loc`, and before the upsert at `loc`.
+ */
+export async function archiveDeletedEdgeAt(tx: Pick<Prisma.TransactionClient, 'edge'>, memoryId: string, loc: string): Promise<boolean> {
+  const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId } }, select: { id: true, deletedAt: true } });
+  if (!occupant || occupant.deletedAt === null) return false;
+  const moved = await tx.edge.updateMany({ where: { id: occupant.id, deletedAt: { not: null } }, data: { loc: archivedTombstoneLoc(loc, occupant.id) } });
+  return moved.count > 0;
 }
