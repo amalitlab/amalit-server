@@ -22,7 +22,8 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostOperationEvent } from '../../../platform/lib/agentTasks/events.js';
 import { lockAppHostLapse } from '../agentTasks/hosts.js';
-import { handoffSessionId, newestHandoff } from '../workerHandoff.js';
+import { handoffSessionId, handoffsParentLocIn, newestHandoff } from '../workerHandoff.js';
+import { resolveWorkerWorkspaceById } from '../../../platform/lib/workerWorkspace.js';
 import { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, HOST_REPORT_TIMEOUT_MIN_MINUTES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 /** #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names. */
@@ -39,9 +40,10 @@ export async function hostReportTimeoutMinutes(db: Db, appId: string): Promise<n
 
 /** Did the worker write its closing handoff for this session (cor:agt:020:10)? Its newest handoff names the session. */
 export async function sessionHasHandoff(tx: Prisma.TransactionClient, workerId: string, sessionId: string): Promise<boolean> {
-  const worker = await tx.worker.findUnique({ where: { id: workerId }, select: { memoryId: true } });
-  if (!worker?.memoryId) return false;
-  const newest = await newestHandoff(tx, worker.memoryId);
+  // #8882: in the Worker's workspace (the App's shared memory under `workers:<id>:` for a main-Agent Worker).
+  const workspace = await resolveWorkerWorkspaceById(tx, workerId);
+  if (!workspace) return false;
+  const newest = await newestHandoff(tx, workspace.memoryId, handoffsParentLocIn(workspace.locPrefix));
   return Boolean(newest && handoffSessionId(newest.data) === sessionId);
 }
 

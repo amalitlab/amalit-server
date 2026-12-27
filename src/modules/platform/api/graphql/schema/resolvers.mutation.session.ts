@@ -49,7 +49,8 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
-import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, ensureWorkerWorkspace, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { resolveWorkerWorkspaceById } from '../../../lib/workerWorkspace.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
 import { eventActor } from '../../../lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -59,7 +60,7 @@ import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
 import { trackUsageWrite } from '../../../../../shared/lib/pendingUsageWrites.js';
 import {
-  HANDOFFS_PARENT_LOC,
+  handoffsParentLocIn,
   HANDOFF_SESSION_KEY,
   nextHandoffLoc,
   newestHandoff,
@@ -556,19 +557,18 @@ export async function writeSessionHandoff(
   // (An encrypted working memory would hide the envelope and re-write — worker
   // memories are provisioned unencrypted, and the same limitation already
   // applies to the continuity status.)
-  const worker = await ctx.db.worker.findUniqueOrThrow({
-    where: { id: workerId },
-    select: { memoryId: true },
-  });
-  if (worker.memoryId) {
-    const newest = await newestHandoff(ctx.db, worker.memoryId);
+  // #8882: in the Worker's workspace (lib/workerWorkspace.ts): the App's shared memory under `workers:<id>:` for a
+  // main-Agent Worker with no memory of its own.
+  const current = await resolveWorkerWorkspaceById(ctx.db, workerId);
+  if (current) {
+    const newest = await newestHandoff(ctx.db, current.memoryId, handoffsParentLocIn(current.locPrefix));
     if (newest && handoffSessionId(newest.data) === sessionId) return;
   }
 
   try {
     const worker = await ctx.db.worker.findUniqueOrThrow({
       where: { id: workerId },
-      select: { id: true, name: true, slug: true, memoryId: true, appId: true, app: { select: { urn: true } } },
+      select: { id: true, name: true, slug: true, appId: true, app: { select: { urn: true } } },
     });
     const shown = workerDisplayName(worker, worker.app.urn); // #8827: a nameless Worker is named by its URN
 
@@ -595,20 +595,10 @@ export async function writeSessionHandoff(
     // rather than refusing: refusing would mean a worker unlucky at cast can
     // NEVER write a handoff, which is a permanent gap created by a transient
     // failure.
-    let memoryId = worker.memoryId;
-    if (!memoryId) {
-      const app = await ctx.db.app.findUniqueOrThrow({
-        where: { id: worker.appId },
-        select: {
-          id: true, name: true, urn: true,
-          organizationId: true, ownerUserId: true, uninstalledAt: true,
-        },
-      });
-      memoryId = await provisionWorkerMemory(ctx, app, worker);
-      if (!memoryId) {
-        throw new Error(`worker ${worker.id} has no working memory and provisioning it failed`);
-      }
-    }
+    // #8882: or the main Agent's Worker's prefix of the App's shared memory, which is never provisioned per Worker.
+    const workspace = await ensureWorkerWorkspace(ctx, worker.id);
+    const memoryId = workspace.memoryId;
+    const parentLoc = handoffsParentLocIn(workspace.locPrefix);
 
     // The parent carries the convention for a human reading the sequence in the
     // portal. Created on first handoff, like the team chat's own root — and
@@ -616,14 +606,14 @@ export async function writeSessionHandoff(
     // (loc, memoryId).
     // loc-scope-ok: scoped to one memory by id.
     const parent = await ctx.db.node.findFirst({
-      where: { memoryId, loc: HANDOFFS_PARENT_LOC, deletedAt: null },
+      where: { memoryId, loc: parentLoc, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
       await writeNodeCore(
         {
           memoryId,
-          loc: HANDOFFS_PARENT_LOC,
+          loc: parentLoc,
           name: 'handoffs',
           nodeType: 'record',
           description: `Handoff records for ${shown}, newest last — one per closed worker session.`,
@@ -647,12 +637,12 @@ export async function writeSessionHandoff(
     }
 
     const at = new Date();
-    const loc = await nextHandoffLoc(ctx.db, memoryId, at);
+    const loc = await nextHandoffLoc(ctx.db, memoryId, at, parentLoc);
     await writeNodeCore(
       {
         memoryId,
         loc,
-        name: loc.slice(HANDOFFS_PARENT_LOC.length + 1),
+        name: loc.slice(parentLoc.length + 1),
         nodeType: 'record',
         description: `Handoff from ${shown}'s session ${sessionId.slice(0, 8)}.`,
         content: body,
