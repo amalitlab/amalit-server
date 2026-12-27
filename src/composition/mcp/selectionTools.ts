@@ -35,7 +35,7 @@ import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_SET_ACTIVE_MEMORY, SHAPE_HADRON_SET_ACTIVE_SCOPE } from '../../modules/core/mcp/coreToolShapes.js';
 import { SHAPE_HADRON_SET_ACTIVE_APP, SHAPE_HADRON_SET_ACTIVE_ORG, SHAPE_HADRON_WHOAMI } from '../../modules/platform/mcp/platformToolShapes.js';
 import { getMemberOrgIds } from '../../modules/auth/lib/auth/memberOrgIds.js';
-import { isSessionLive, loadLastEventBySession, sessionLapsesAt } from '../../modules/platform/lib/sessionActivity.js';
+import { loadLastEventBySession, sessionLapsesAt } from '../../modules/platform/lib/sessionActivity.js';
 import { MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { type Context } from '../api/graphql/schema/resolvers.js';
 import { sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';

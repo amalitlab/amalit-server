@@ -1674,6 +1674,9 @@ export function createMcpServerInstance(
 
   coreTools.memories(coreMcpHost); // amalit_list_memories (#7499)
 
+  // #46 slice 1: every field here is a `const` of this function (or its parameter, never reassigned: `auth` is mutated in place by
+  // `pinActiveApp`, which the tools see by reference), so passing them by value cannot go stale. State that IS reassigned
+  // (`activeMemoryUrn`, `activeOrgId`, `activeScopeId`, `engagedWithNewSurface`) reaches the tools only through accessors.
   const selectionBase = { auth, getSessionId, namedSessionId, clientKey, requestOnlyNote, persistNamed };
   registerActiveMemoryTool(server, { ...selectionBase, setActiveMemoryUrn: (urn) => { activeMemoryUrn = urn; } }); // #46 slice 1
 
