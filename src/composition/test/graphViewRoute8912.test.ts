@@ -381,7 +381,19 @@ describe('#8912: refusals', () => {
       expect(res.status, `call ${i}`).toBe(200);
       await res.arrayBuffer();
     }
-    const fresh = await get(route(memoryId), reader);
+    // The refused request does nothing after its 429 (LOCAL delta P2 at 913b188c): no database admission runs, and no
+    // bucket row is written for the fresh principal. Work after the answer would be asynchronous, so wait before judging.
+    const bucketsBefore = await db.rateLimitBucket.count();
+    const transactions = vi.spyOn(db, '$transaction');
+    let fresh: Response;
+    try {
+      fresh = await get(route(memoryId), reader);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(transactions).not.toHaveBeenCalled();
+    } finally {
+      transactions.mockRestore();
+    }
+    expect(await db.rateLimitBucket.count()).toBe(bucketsBefore);
     expect(fresh.status).toBe(429);
     expect(fresh.headers.get('retry-after')).toBe('60');
     expect(await fresh.text()).toBe('');
