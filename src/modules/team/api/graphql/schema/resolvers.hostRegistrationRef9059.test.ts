@@ -106,7 +106,7 @@ describe('#9059: the answer says the ref the host sent, as written', () => {
     expect(await db.hostRegistrationWorker.count({ where: { workerId: kit.id } })).toBe(0);
   });
 
-  it('the ref keeps the host\'s own spelling: surrounding case and a URN exactly as sent', async () => {
+  it('the ref keeps the host\'s own spelling: a lower-case name is answered lower-case', async () => {
     const a = await register([entry('kit')]);
     expect(pairs(a)).toEqual([[kit.id, 'kit']]);
   });
@@ -139,6 +139,21 @@ describe('#9059: only accepted Workers carry a ref; nothing new for a refused on
     expect(a.refusedWorkers).toEqual([{ worker: 'Ada', code: 'HOST_WORKER_NOT_ASSIGNED' }]);
   });
 
+  it('a Worker assigned to this host but not listed in this call is not in the answer: the stored list is this call\'s accepted list only', async () => {
+    await serverHeld();
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Ada', workdir: 'wt', family: 'claude' } }, managerCtx());
+    const a = await register([entry('Kit')]);
+    expect(pairs(a)).toEqual([[kit.id, 'Kit']]);
+    expect(a.refusedWorkers).toEqual([]);
+    expect(await db.hostRegistrationWorker.count({ where: { workerId: ada.id } })).toBe(0);
+  });
+
+  it('under a server-held setup a Worker listed twice is still refused, and nothing is stored', async () => {
+    await serverHeld();
+    expect(await code(register([entry('Kit'), entry(kit.id)]))).toBe('BAD_HOST_REGISTRATION');
+    expect(await db.hostRegistrationWorker.count({ where: { workerId: kit.id } })).toBe(0);
+  });
+
   it('a Worker of another App, a retired one and a name that is nothing are refused by their refs and never appear in workers', async () => {
     await serverHeld();
     const foreign = await mkWorker('Foreign', otherApp.id);
@@ -152,8 +167,8 @@ describe('#9059: only accepted Workers carry a ref; nothing new for a refused on
 
   it('under a host-held setup, a Worker of another App refuses the registration, and nothing of it is stored', async () => {
     const foreign = await mkWorker('Foreign', otherApp.id);
-    expect(await code(register([entry('Kit'), entry(foreign.id)]))).toBeDefined();
-    expect(await db.hostRegistrationWorker.count({ where: { workerId: foreign.id } })).toBe(0);
+    expect(await code(register([entry('Kit'), entry(foreign.id)]))).toBe('BAD_HOST_REGISTRATION');
+    expect(await db.hostRegistrationWorker.count({ where: { workerId: { in: [kit.id, foreign.id] } } })).toBe(0);
   });
 });
 
