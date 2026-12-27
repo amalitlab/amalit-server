@@ -1,17 +1,20 @@
--- #1880 (S1, S3): a worker session's credential. One source, shared verbatim with two migrations (pinned by
--- src/modules/platform/lib/workerSessionCredential1880.test.ts): 20261221100000_worker_session_credential_switch_on has
--- the part between the S3 markers, and 20261215150000_worker_session_credentials has everything after it.
+-- #1880 (S1, S3, S5): a worker session's credential. One source, shipped whole and verbatim by its newest migration,
+-- 20261227120000_host_launch_consent (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts); every
+-- statement is idempotent. The earlier migrations carry the versions before S5 (S1: 20261215150000, S3: 20261221100000).
 -- After worker-reference-invariants.sql, whose fence function the last trigger uses.
 
--- S3 begin
 -- The closed sets, and a revocation that is set whole or not at all.
 ALTER TABLE worker_session_credentials DROP CONSTRAINT IF EXISTS chk_worker_session_credential_shape;
+-- amalit-server#8996 (S5): a `launch` descends from a host launch permission and from nothing else; a `bind` never does.
 ALTER TABLE worker_session_credentials ADD CONSTRAINT chk_worker_session_credential_shape CHECK (
-  issued_via IN ('bind')
+  issued_via IN ('bind', 'launch')
   AND (
-    (lineage_kind = 'user-api-key' AND lineage_user_api_key_id IS NOT NULL)
-    OR (lineage_kind = 'sign-in' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NOT NULL)
-    OR (lineage_kind = 'token' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NULL)
+    (issued_via = 'bind' AND lineage_launch_consent_id IS NULL AND (
+      (lineage_kind = 'user-api-key' AND lineage_user_api_key_id IS NOT NULL)
+      OR (lineage_kind = 'sign-in' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NOT NULL)
+      OR (lineage_kind = 'token' AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NULL)))
+    OR (issued_via = 'launch' AND lineage_kind = 'launch-consent' AND lineage_launch_consent_id IS NOT NULL
+      AND lineage_user_api_key_id IS NULL AND lineage_sign_in_id IS NULL)
   )
   AND (revoked_at IS NULL) = (revoked_reason IS NULL)
   AND (revoked_reason IS NULL OR revoked_reason IN (
@@ -24,7 +27,6 @@ ALTER TABLE worker_session_credentials ADD CONSTRAINT chk_worker_session_credent
 -- The first switch-on is one row, written once: a changed or removed one would end every live credential again.
 ALTER TABLE worker_session_credential_switch_on DROP CONSTRAINT IF EXISTS chk_worker_session_credential_switch_on_single;
 ALTER TABLE worker_session_credential_switch_on ADD CONSTRAINT chk_worker_session_credential_switch_on_single CHECK (id = 'platform');
--- S3 end
 
 -- One live credential per session.
 CREATE UNIQUE INDEX IF NOT EXISTS worker_session_credentials_live_session_uniq
@@ -39,7 +41,8 @@ BEGIN
       OR NEW.key_hash IS DISTINCT FROM OLD.key_hash OR NEW.key_preview IS DISTINCT FROM OLD.key_preview
       OR NEW.issued_via IS DISTINCT FROM OLD.issued_via OR NEW.lineage_kind IS DISTINCT FROM OLD.lineage_kind
       OR NEW.lineage_user_api_key_id IS DISTINCT FROM OLD.lineage_user_api_key_id
-      OR NEW.lineage_sign_in_id IS DISTINCT FROM OLD.lineage_sign_in_id OR NEW.issued_at IS DISTINCT FROM OLD.issued_at THEN
+      OR NEW.lineage_sign_in_id IS DISTINCT FROM OLD.lineage_sign_in_id OR NEW.issued_at IS DISTINCT FROM OLD.issued_at
+      OR NEW.lineage_launch_consent_id IS DISTINCT FROM OLD.lineage_launch_consent_id THEN
     RAISE EXCEPTION 'A worker session credential is written once' USING ERRCODE = '23514', CONSTRAINT = 'chk_worker_session_credential_immutable';
   END IF;
   IF OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS DISTINCT FROM OLD.revoked_at OR NEW.revoked_reason IS DISTINCT FROM OLD.revoked_reason) THEN

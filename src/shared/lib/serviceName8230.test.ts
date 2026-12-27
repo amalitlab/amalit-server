@@ -105,7 +105,8 @@ describe('#8230 the former name is not reported anywhere', () => {
       why: 'SDL description prose; the lowercase-name prose step renames it with the SDL lockstep' },
     { where: SDL_FILE, line: /Identity of the running hadron-server \(see Query\.serverInfo\)\./,
       why: 'SDL description prose; the lowercase-name prose step renames it with the SDL lockstep' },
-    { where: /^src\/composition\/mcp\/server\.ts$/, line: /Returns the identity of the hadron-server/,
+    // #46 slice 1: amalit_server_info moved from server.ts to selectionTools.ts, its text unchanged.
+    { where: /^src\/composition\/mcp\/selectionTools\.ts$/, line: /Returns the identity of the hadron-server/,
       why: 'tool description prose (hashed by the tool golden); renamed in the prose step' },
   ];
   const allowedBy = (file: string, line: string): number => ALLOWED.findIndex((a) => a.where.test(file) && a.line.test(line));

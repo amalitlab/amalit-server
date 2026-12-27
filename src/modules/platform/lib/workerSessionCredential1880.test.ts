@@ -378,13 +378,11 @@ describe('#1880 S1: the table is written once', () => {
     })).rejects.toThrow(/chk_worker_session_credential_shape/);
   });
 
-  it('ships the invariants file verbatim, in the two migrations that carry it', () => {
+  it('ships the invariants file verbatim, whole, in its newest migration (amalit-server#8996)', () => {
     const read = (path: string) => readFileSync(new URL(`../../../../prisma/${path}`, import.meta.url), 'utf8');
-    const [head, rest] = read('worker-session-credential-invariants.sql').split('-- S3 end\n\n');
-    const switchOn = head.split('-- S3 begin\n')[1];
-    expect(switchOn).toContain('chk_worker_session_credential_shape');
-    expect(rest).toContain('worker_session_credential_immutable');
-    expect(read('migrations/20261221100000_worker_session_credential_switch_on/migration.sql')).toContain(switchOn);
-    expect(read('migrations/20261215150000_worker_session_credentials/migration.sql')).toContain(rest);
+    const file = read('worker-session-credential-invariants.sql');
+    expect(file).toContain('chk_worker_session_credential_shape');
+    expect(file).toContain('worker_session_credential_immutable');
+    expect(read('migrations/20261227120000_host_launch_consent/migration.sql')).toContain(file);
   });
 });
