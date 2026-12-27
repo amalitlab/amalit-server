@@ -177,7 +177,10 @@ async function assertNoWorkers(
   appUrn: string,
   action: 'reclaim',
 ): Promise<void> {
-  const workers = await db.worker.count({ where: { appId } });
+  // #8876 (#6382 W3): an install's nameless Worker that was never used (no name, and no working memory, which its first bind
+  // makes) reserves no name and has no history, so it does not hold the URN; the hard delete takes it with the tombstone.
+  // Without this every App created since W3 would hold its URN forever.
+  const workers = await db.worker.count({ where: { appId, NOT: { name: null, memoryId: null } } });
   if (workers > 0) {
     throw new GraphQLError(
       `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose names are permanently reserved (cor:agt:020:02).`,

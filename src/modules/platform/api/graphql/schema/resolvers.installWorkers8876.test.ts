@@ -263,6 +263,24 @@ describe('retired_reason: the backfill, the old image\'s retire, and the CHECK (
   });
 });
 
+describe('a deleted App\'s URN: an unused install Worker does not hold it (cor:agt:020:02 reserves names, not capacity)', () => {
+  const createAt = (agentId: string, name: string, urn: string) => M.createApp({}, { orgRef: org.id, agentRef: agentId, name, urn }, ctx());
+  it('reclaimed when its only Worker is the never-used nameless one; refused once that Worker has been used or named', async () => {
+    const a = await agent('Alpha');
+    const first = await createAt(a.id, 'Gone', 'gone');
+    expect((await liveOf(a.id, first.id)).map((w) => w.name)).toEqual([null]);
+    await db.app.update({ where: { id: first.id }, data: { deletedAt: new Date() } });
+    expect((await createAt(a.id, 'Gone', 'gone')).urn).toBe(first.urn);
+
+    const second = await createAt(a.id, 'Kept', 'kept');
+    const [used] = await liveOf(a.id, second.id);
+    const memory = await db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:kept-w`, name: 'w', class: 'knowledge' } });
+    await db.worker.update({ where: { id: used.id }, data: { memoryId: memory.id } }); // its first bind made its working memory
+    await db.app.update({ where: { id: second.id }, data: { deletedAt: new Date() } });
+    expect(await codeOf(createAt(a.id, 'Kept', 'kept'))).toBe('WORKER_NAMES_RESERVED');
+  });
+});
+
 describe('every writer makes or revives a Worker under the pair lock (QAFT = b, acceptance 7)', () => {
   // Read from another connection, at the moment the reconcile writes: the pair's advisory lock must be taken.
   const held: Array<{ appId: string; agentId: string; locked: boolean }> = [];
