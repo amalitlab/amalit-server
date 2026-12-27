@@ -96,13 +96,13 @@ function holder(lock: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0])
   return { pid, release, done };
 }
 
-/** Which comes first: `p` settling, or a backend waiting behind `blockerPid`. */
-async function settlesOrWaitsBehind(p: Promise<unknown>, blockerPid: number): Promise<'settled' | 'waiting'> {
+/** Which comes first: `p` committing or failing (named), or a backend waiting behind `blockerPid`. */
+async function settlesOrWaitsBehind(p: Promise<unknown>, blockerPid: number): Promise<string> {
   let stop = false;
-  const settled = p.then(() => 'settled' as const, () => 'settled' as const);
+  const settled = p.then(() => 'committed', (e) => `failed: ${(e as Error).message}`);
   const waiting = (async () => {
     for (;;) {
-      if (stop) return 'settled' as const;
+      if (stop) return 'settled';
       if ((await lockWaitersBehind(db, blockerPid)).size >= 1) return 'waiting' as const;
       await new Promise((r) => setTimeout(r, 5));
     }
@@ -284,7 +284,7 @@ describe('#9023: deadlock probe, 16 rounds each way (as #8920)', () => {
       for (let round = 0; round < 16; round++) {
         // A fresh reset and subtree each round; the last round's rows go first.
         await db.node.deleteMany({ where: { memoryId: f.kitMemory.id, loc: { startsWith: 'sheds' } } });
-        await db.contextReset.updateMany({ where: { workerId: f.kit.id, endedAt: null }, data: { phase: 'done', endedAt: new Date() } });
+        await db.contextReset.updateMany({ where: { workerId: f.kit.id, endedAt: null }, data: { phase: 'failed', reason: 'CANCELLED_BY_CLEAR', endedAt: new Date() } });
         await db.workerAvailability.deleteMany({ where: { workerId: f.kit.id } });
         const s = await claimed();
         const ids = await seedSheds();
