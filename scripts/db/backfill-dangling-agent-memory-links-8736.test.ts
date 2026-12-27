@@ -1,13 +1,18 @@
 /** #8736: the one-off backfill that removes the Agent-memory links that already dangle. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
 import { generateId } from '../../src/shared/lib/id.js';
+import type { PrismaClient } from '../../src/generated/prisma/index.js';
 import { removeDanglingAgentLinks } from '../../src/modules/platform/lib/agentMemoryLinkCascade.js';
 import { main } from './backfill-dangling-agent-memory-links-8736.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const TAG = 'db.backfill_dangling_agent_memory_links_8736';
+// #8847 item 3: the script builds its own client from the URL it is handed. Hand it this worker's test database by name,
+// never the whole environment, and refuse to run against anything that is not a test database.
+const TEST_URL = process.env.DATABASE_URL ?? '';
+const isTestDatabase = (url: string) => { try { return /^\/hadron_test(_|$)/.test(new URL(url).pathname); } catch { return false; } };
 let agentId: string;
 let liveOrg: string;
 let goneOrg: string;
@@ -18,9 +23,13 @@ const link = async (memoryId: string, deletedAt: Date | null = null) =>
   (await db.agentMemoryItem.create({ data: { agentId, memoryId, role: 'read', deletedAt } })).id;
 const run = async (argv: string[]) => {
   const lines: string[] = [];
-  const code = await main(argv, { env: process.env, log: (l) => lines.push(l) });
+  const code = await main(argv, { env: { DATABASE_URL: TEST_URL }, log: (l) => lines.push(l) });
   return { code, lines };
 };
+
+beforeAll(() => {
+  if (!isTestDatabase(TEST_URL)) throw new Error('the backfill test runs only against a hadron_test database');
+});
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -69,5 +78,44 @@ describe('#8736 backfill', () => {
     expect(await removeDanglingAgentLinks(db, 2, (n) => totals.push(n))).toBe(5);
     expect(totals).toEqual([2, 4, 5]);
     expect((await db.agentMemoryItem.findMany()).map((r) => r.id)).toEqual([keep]);
+  });
+
+  it('the script is handed this worker\'s test database, and nothing else of the environment (#8847 item 3)', () => {
+    expect(isTestDatabase(TEST_URL)).toBe(true);
+    expect(isTestDatabase('postgresql://holger@localhost:5432/hadron')).toBe(false);
+    expect(isTestDatabase('postgresql://holger@localhost:5432/hadron_testing')).toBe(false);
+  });
+
+  it('a memory restored between the select and the delete keeps its live link (#8847 item 1)', async () => {
+    const restored = await mem(liveOrg, 'restored', new Date());
+    const kept = await link(restored);
+    // The batch is selected while the memory is deleted; the memory is restored before the batch is deleted.
+    const racing = {
+      agentMemoryItem: {
+        findMany: async (args: Parameters<typeof db.agentMemoryItem.findMany>[0]) => {
+          const rows = await db.agentMemoryItem.findMany(args);
+          await db.memory.update({ where: { id: restored }, data: { deletedAt: null } });
+          return rows;
+        },
+        deleteMany: (args: Parameters<typeof db.agentMemoryItem.deleteMany>[0]) => db.agentMemoryItem.deleteMany(args),
+      },
+    } as unknown as Pick<PrismaClient, 'agentMemoryItem'>;
+    expect(await removeDanglingAgentLinks(racing, 10)).toBe(0);
+    expect((await db.agentMemoryItem.findMany()).map((r) => r.id)).toEqual([kept]);
+  });
+
+  it('stops on a batch that deletes nothing, rather than selecting the same rows again (#8847 item 1)', async () => {
+    let selects = 0;
+    const stuck = {
+      agentMemoryItem: {
+        findMany: async () => {
+          if (++selects > 3) throw new Error('selected the same batch again');
+          return [{ id: 'stuck' }];
+        },
+        deleteMany: async () => ({ count: 0 }),
+      },
+    } as unknown as Pick<PrismaClient, 'agentMemoryItem'>;
+    expect(await removeDanglingAgentLinks(stuck, 10)).toBe(0);
+    expect(selects).toBe(1);
   });
 });
