@@ -370,8 +370,21 @@ describe('#7169 — the mention search', () => {
     const { app, ids, channel } = await chat(2);
     const nameless = ids[0]!;
     await db.worker.update({ where: { id: nameless }, data: { name: null } });
+    // A Worker that never had a name (W3's install-made one): no name history either. #8884: a name it gave up would
+    // still reach it until another took it, which the next test pins.
+    await db.workerName.deleteMany({ where: { workerId: nameless } });
     const slug = (await db.worker.findUniqueOrThrow({ where: { id: nameless }, select: { slug: true } })).slug;
     await post(channel, { mentions: ['w0', slug, nameless.toLowerCase(), 'w1'] });
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[1]]);
+  });
+
+  it('#8884: a name a worker gave up still wakes it until another worker takes the name', async () => {
+    const { app, ids, channel } = await chat(2);
+    await db.worker.update({ where: { id: ids[0]! }, data: { name: 'Renamed' } });
+    await post(channel, { mentions: ['w0'] });
+    expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[0]]);
+    await db.worker.update({ where: { id: ids[1]! }, data: { name: 'W0' } });
+    await post(channel, { mentions: ['w0'] });
     expect((await preview(db, app, ids)).wakes.map((w) => w.workerId)).toEqual([ids[1]]);
   });
 

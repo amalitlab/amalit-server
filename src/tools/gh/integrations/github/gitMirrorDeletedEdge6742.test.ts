@@ -187,4 +187,36 @@ describe('#6742 the round trip: soft-delete the edge, export, sync from that exp
     expect(await db.edge.count({ where: { sourceId: src.id, targetId: dst.id, name: 'rt-rel', deletedAt: null } })).toBe(0);
     expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toEqual(tomb);
   });
+
+  // #8982 item 2: the cases above delete the node's ONLY edge, so the file carries no `nodes:` key and the sync passes on that key
+  // guard alone. A source with one live and one deleted edge has a `nodes:` key either way: only the per-edge filter keeps the
+  // deleted edge out of it.
+  it('a source with one live and one deleted edge: the export names only the live one, and the sync revives nothing', async () => {
+    await setup();
+    await makeNode('');
+    const src = await makeNode('docs:rt2-src');
+    const keep = await makeNode('docs:rt2-keep');
+    const drop = await makeNode('docs:rt2-drop');
+    const live = await mkEdge(src, keep, 'rt2-live');
+    const dead = await mkEdge(src, drop, 'rt2-dead');
+    await gitMirrorSweepTick(db, NOW());
+    expect(fileOf('docs/rt2-src.md')).toContain('rt2-dead'); // control: the first write carried both
+
+    await softDelete(dead.id);
+    await touch(src.id);
+    await gitMirrorSweepTick(db, NOW());
+    const file = fileOf('docs/rt2-src.md');
+    expect(file).toMatch(/^nodes:/m); // the key is there: the live edge keeps it, so only the per-edge filter drops the dead one
+    expect(file).toContain('rt2-live');
+    expect(file).not.toContain('rt2-dead');
+    const tomb = await db.edge.findUniqueOrThrow({ where: { id: dead.id } });
+    const liveBefore = await db.edge.findUniqueOrThrow({ where: { id: live.id } });
+
+    const result = await syncNow();
+    expect(result.error).toBeUndefined();
+    expect(await db.edge.count({ where: { sourceId: src.id, targetId: drop.id, name: 'rt2-dead', deletedAt: null } })).toBe(0);
+    expect(await db.edge.findUniqueOrThrow({ where: { id: dead.id } })).toEqual(tomb);
+    expect(await db.edge.count({ where: { sourceId: src.id, targetId: keep.id, name: 'rt2-live', deletedAt: null } })).toBe(1);
+    expect((await db.edge.findUniqueOrThrow({ where: { id: live.id } })).deletedAt).toEqual(liveBefore.deletedAt);
+  });
 });

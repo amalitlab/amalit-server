@@ -26,6 +26,23 @@ export const BROKEN_INCLUDE_NOTICE = '[Include unavailable]';
 /** Node types whose body is a literal record, never a template: an include-shaped string in one is text (#2041). */
 export const INCLUDE_LITERAL_NODE_TYPES: ReadonlySet<string> = new Set(['chat-message', 'record']);
 
+/**
+ * amalit-server#8314 (cor:dmo:020:04): a run's output and the nodes a run creates are `info`, and stay literal: the run stamps the
+ * run's id in `data.appRunId` (the headless output writer and `amalit_create_node` both do), and a body so stamped is text, as a `record`
+ * body is. Run output is model-produced text; read as a template, an include-shaped string in it would be spliced. The marker is a
+ * `data` key of the node, no new node type; whoever may write the node may also change its type, so it holds no less than the type did.
+ */
+export const RUN_WRITTEN_DATA_KEY = 'appRunId';
+
+/** True when a node's body is literal text, never a template: by its type (#2041) or by the run that wrote it (#8314). */
+export function isIncludeLiteralNode(node: { nodeType?: string | null; data?: unknown }): boolean {
+  if (node.nodeType && INCLUDE_LITERAL_NODE_TYPES.has(node.nodeType)) return true;
+  const data = node.data;
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const stamp = (data as Record<string, unknown>)[RUN_WRITTEN_DATA_KEY];
+  return typeof stamp === 'string' && stamp !== '';
+}
+
 /** `content` is the live row's decrypted text; `memory` is kept so a past revision can be decrypted with the same authorized context. */
 export interface IncludeTarget { id: string; memoryId: string; content: string | null; revSeq: number; memory: { id: string; isEncrypted: boolean } }
 type Target = IncludeTarget;

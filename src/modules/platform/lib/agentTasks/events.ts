@@ -737,7 +737,7 @@ export async function appendWorkerCastEvent(
 /** #1077: ids only (cor:agt:050:11): the two names are the `worker_names` rows the ids point at, never text in the event. */
 export async function appendWorkerRenamedEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string; toNameId: string; instruction?: ActInstruction },
+  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string | null; toNameId: string; instruction?: ActInstruction },
 ): Promise<void> {
   await appendStaffingEvent(tx, {
     appId: args.appId, actor: args.actor, type: 'worker.renamed', subjectWorkerId: args.workerId,
