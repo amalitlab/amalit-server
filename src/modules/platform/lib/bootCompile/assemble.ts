@@ -63,7 +63,7 @@ export type BootCompileRefusalCode =
   /**
    * amalit-server#9015 (QAIS = A; the refusal is Proposed in hrn:node:hadronmemory.com:specs:cor:dmo:150:03, for
    * Holger to confirm): an included literal node (`isIncludeLiteralNode`: record, chat-message, run-written) whose
-   * selected text holds `{{`. Placed as stored, its tag would resolve when the compiled prompt is read and its variable
+   * selected text holds `{{`, or starts or ends with `{` (it could join a neighbour's brace). Placed as stored, its tag would resolve when the compiled prompt is read and its variable
    * would be filled at bind, so the text would act after all. Judged on the live node, whatever revision is pinned.
    */
   | 'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'
@@ -405,8 +405,9 @@ export async function assembleBootPrompt(
         );
       }
       // #9015: a literal node is placed as stored, so it may hold no template syntax at all (encrypted memories
-      // never reach assembly, so `data` is plaintext here).
-      if (isIncludeLiteralNode(found.node) && selected.text.includes('{{')) {
+      // never reach assembly, so `data` is plaintext here). A brace at either end is refused too: placed beside
+      // another brace (the includer's text, or another literal body) it would form '{{' across the boundary.
+      if (isIncludeLiteralNode(found.node) && (selected.text.includes('{{') || selected.text.startsWith('{') || selected.text.endsWith('{'))) {
         throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', position);
       }
       const order = occurrences.length;

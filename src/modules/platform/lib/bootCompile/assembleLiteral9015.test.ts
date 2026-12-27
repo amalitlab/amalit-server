@@ -77,6 +77,18 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     expect(await refusal(assembleBootPrompt(db, await input('{{> parts:pin rev=1}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:1');
   });
 
+  it('a literal body that starts or ends with a brace refuses, so no {{ forms across a boundary (Ruth, SECURITY P2-1)', async () => {
+    await put('parts:open', 'ends with {', { nodeType: 'record' });
+    await put('parts:close', '{> parts:x}}', { nodeType: 'record' });
+    await put('parts:x', 'X');
+    // Two literal bodies side by side, and a body ending in a brace before the includer's own brace.
+    expect(await refusal(assembleBootPrompt(db, await input('{{> parts:open}}{{> parts:close}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:1');
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    expect(await refusal(assembleBootPrompt(db, await input('{{> parts:open}}{worker.name}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:1');
+    await db.node.deleteMany({ where: { memoryId: mem, loc: 'boot:source' } });
+    expect(await refusal(assembleBootPrompt(db, await input('x {{> parts:close}}')))).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:3');
+  });
+
   it('control: a literal node with no template syntax is placed as stored, and an info part still expands', async () => {
     await put('parts:b', 'B');
     await put('parts:rec', 'plain record text', { nodeType: 'record' });

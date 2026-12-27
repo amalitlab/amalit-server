@@ -58,6 +58,14 @@ describe('#9015 part 1: an included literal node is spliced exactly as stored', 
     expect(await splice('A {{> tpl}} B')).toBe('A x OTHER y B');
   });
 
+  it('a literal body is charged as spliced text, so a splice with no render still meets the byte limit (#40; Ruth P3-1)', async () => {
+    await put('rec', 'L'.repeat(600), { nodeType: 'record' });
+    const run = (maxBytes: number) =>
+      spliceIncludes(db as never, {}, '{{> rec}}', { memoryId }, { budget: new ResolutionBudget({ maxBytes }) });
+    await expect(run(700)).resolves.toBe('L'.repeat(600));
+    await expect(run(500)).rejects.toBeInstanceOf(ContentResolutionLimitError);
+  });
+
   it('a literal node reached through a template is literal too, at any depth', async () => {
     await put('rec', BODY, { nodeType: 'record' });
     await put('mid', '[{{> rec}}]');
