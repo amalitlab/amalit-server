@@ -7,9 +7,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { code, PROC, setUpResetFixture, type ResetFixture } from '../../test/contextResetFixture.js';
-vi.mock('../../../core/services/embedding/enqueue.js', async (original) => ({
-  ...await original<typeof import('../../../core/services/embedding/enqueue.js')>(), enqueueNodeEmbedding: vi.fn(async () => {}),
-}));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let f: ResetFixture;
