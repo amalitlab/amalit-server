@@ -312,6 +312,19 @@ describe('#5606 delivery records no read event (RED on main)', () => {
  * a read, never a later instant). Nothing records a write on a read; the test's two clocks were never one instant apart.
  */
 describe('#8993 a window that starts after a recorded event does not hold it', () => {
+  it('windowStart() returns an instant strictly after the newest event, whose stamp is the very millisecond or just ahead of the clock', async () => {
+    await post(ctx(member.id), { body: 'the first post' });
+    await drain();
+    const { id: _id, createdAt: _at, ...template } = await db.usageEvent.findFirstOrThrow({ where: { type: 'write' } });
+    let tied = 0;
+    for (let i = 0; i < 20; i++) {
+      const stamp = new Date(Date.now() + 3); // ahead of the clock: only the wait puts the start past it, and only `<=` puts it past the stamp's own millisecond
+      await db.usageEvent.create({ data: { ...template, createdAt: stamp } });
+      if ((await windowStart()).getTime() <= stamp.getTime()) tied += 1;
+    }
+    expect(tied, 'window starts that were not strictly after the newest event').toBe(0);
+  });
+
   it('150 recordings, each followed by a window start: the window is empty', async () => {
     await post(ctx(member.id), { body: 'the first post' });
     await drain();
