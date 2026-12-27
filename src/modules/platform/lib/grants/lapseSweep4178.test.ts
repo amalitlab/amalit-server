@@ -12,7 +12,7 @@ import { upsertPlatformActions } from './actions.js';
 import { sweepLapsedAgentGrants } from './lapseSweep.js';
 import { startGrantLapseSweepLoop } from '../../jobs/sweepGrantLapse.js';
 import { deriveGrantState } from './state.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from './grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../test/grantFixtures3668.js';
 
 const EDIT = 'bootprompt.source.edit';
 

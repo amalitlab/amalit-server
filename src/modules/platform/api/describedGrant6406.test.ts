@@ -21,8 +21,8 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../../core/mcp/access-control.js';
-import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '../lib/grants/grantFixtures3668.js';
-import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../lib/grants/triggerGrantFixtures3483.js';
+import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw } from '../test/grantFixtures3668.js';
+import { seedTriggerWorld, triggerGrant, workerOf, type TriggerWorld } from '../test/triggerGrantFixtures3483.js';
 import { appRunMutations } from './graphql/schema/resolvers.appRun.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

@@ -17,7 +17,7 @@ import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { BATCH_READ_MAX_EDGES } from '../../modules/core/lib/batchRead.js';
 import { batchShownLinkCount } from '../../modules/core/mcp/readProjection.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 
 type ToolResult = { isError?: boolean; content: Array<{ text?: string }> };
 const text = (r: ToolResult) => r.content.map((c) => c.text ?? '').join('');

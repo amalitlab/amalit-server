@@ -19,7 +19,7 @@ import { addEdge } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 
 const EXPLICIT = { explicitRef: true } as const;
 

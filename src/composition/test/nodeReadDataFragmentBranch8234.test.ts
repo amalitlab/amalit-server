@@ -13,7 +13,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../modules/platform/test/branchReadFixtures5982.js';
 vi.setConfig({ testTimeout: 60_000 });
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });

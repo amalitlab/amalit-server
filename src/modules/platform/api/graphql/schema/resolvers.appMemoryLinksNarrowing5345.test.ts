@@ -23,7 +23,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getMemoryAccess, canReadMemory } from '../../../../core/mcp/access-control.js';
 import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 

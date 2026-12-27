@@ -18,7 +18,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { DEPARTURE_REASONS, REASON_NOT_RECORDED } from './departure.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 const KINDS = ['user', 'worker', 'agent', 'app'] as const;
 const HOLDER_COLUMN = { user: 'user_id', worker: 'worker_id', agent: 'agent_id', app: 'grantee_app_id' } as const;

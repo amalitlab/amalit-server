@@ -26,7 +26,7 @@ import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { createPendingGrant, GrantCreateRefusal, MAX_GRANT_USES_TEXT } from '../lib/grants/create.js';
 import { SHAPE_CREATE_GRANT } from './grantTools.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
-import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../test/grantFixtures3668.js';
 import { runContext } from '../jobs/appRunDeps.js';
 import { amalitCreateGrant } from '../../../composition/lib/runner/tools/index.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
