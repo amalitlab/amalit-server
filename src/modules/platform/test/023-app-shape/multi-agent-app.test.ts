@@ -232,7 +232,8 @@ describe('US1: install Agents into an App via AppAgent', () => {
       },
     });
 
-    // Uninstall A.
+    // Uninstall A. #9011: A is the App's main Agent and B is installed, so B is named first.
+    await resolvers.Mutation.setAppMainAgent({}, { appRef: fx.appId, agentRef: fx.agentBId }, adminCtx(fx.adminUserId));
     const payload = await resolvers.Mutation.uninstallAgentFromApp(
       {},
       { appRef: fx.appId, agentRef: fx.agentAId },

@@ -142,6 +142,8 @@ describe('D1-D4: the imported agent loses its derived install', () => {
   it('D1: an imported agent also installed by row keeps its grants', async () => {
     await install(w.appId, child.id);
     const id = await held(child.id, w.appId);
+    // #9011: the parent is the App's main Agent and the child has a row of its own, so the child is named first.
+    await M.setAppMainAgent({}, { appRef: w.appId, agentRef: child.id }, ctx());
     await uninstall(w.appId, parent.id);
     expect((await row(id)).departed).toBe(false);
   });
@@ -303,6 +305,9 @@ describe('F1: concurrent removals under different anchors do not deadlock', () =
   it('two different parents uninstalled from one App at once: both succeed and the imported agent ends', async () => {
     const p1 = await db.agent.create({ data: { organizationId: w.orgId, name: 'q1', urn: `${w.orgId}:q1` } });
     const p2 = await db.agent.create({ data: { organizationId: w.orgId, name: 'q2', urn: `${w.orgId}:q2` } });
+    // #9011: a third Agent installed first is the App's main Agent and stays, so neither parent's uninstall is refused.
+    const stays = await db.agent.create({ data: { organizationId: w.orgId, name: 'stays', urn: `${w.orgId}:stays` } });
+    await install(w.appId, stays.id);
     await install(w.appId, p1.id); await install(w.appId, p2.id);
     await importEdge(p1.id, child.id); await importEdge(p2.id, child.id);
     const grant = await held(child.id, w.appId);

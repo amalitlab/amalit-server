@@ -278,6 +278,21 @@ export async function installAgentIntoAppCore(
   };
 }
 
+/**
+ * #9011 (QAHN, Holger 2026-12-26 23:21Z): the App's main Agent is not uninstalled while the App has another installation row of
+ * its own. Only the `app_agents` rows count: an Agent present only through another Agent's import cannot be named the main
+ * Agent (`setAppMainAgent` refuses it), so an App with one row is the only-Agent case, which waits on QAIP and uninstalls as
+ * before. The way out is the same gate's `setAppMainAgent`, then the uninstall.
+ *
+ * The answer carries its code and nothing else: no ref, no id, no name (gate delta 4). That the named Agent is the main one is
+ * all it says, and a caller who may uninstall but cannot read the main Agent learns that much because the door must refuse.
+ * It cannot arise on an uninstalled App (the App anchor refuses that first), where `setAppMainAgent` would refuse too.
+ */
+const mainAgentUninstallRefused = () => new GraphQLError(
+  'That Agent is the App\'s main Agent, and other Agents are installed in the App. Name another main Agent with setAppMainAgent, then uninstall this one.',
+  { extensions: { code: 'MAIN_AGENT_UNINSTALL_REFUSED' } },
+);
+
 export async function uninstallAgentFromAppCore(
   ctx: Context,
   // #789 / cor:api:140 — refs, not PKs (resolved below).
@@ -319,6 +334,13 @@ export async function uninstallAgentFromAppCore(
       await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
     },
     async (tx) => {
+      // #9011: judged here, on the App row `afterLock` holds FOR NO KEY UPDATE, never on what was read before the transaction:
+      // `setAppMainAgent` and every install take that row too, so the main Agent and the count are the ones this delete meets.
+      // Not in the trigger: a hard delete of an Agent or App deletes these rows as well, and must still succeed.
+      const [state] = await tx.$queryRaw<{ main_agent_id: string | null; rows: number }[]>`
+        SELECT a.main_agent_id, (SELECT count(*)::int FROM app_agents aa WHERE aa.app_id = a.id) AS rows
+          FROM apps a WHERE a.id = ${resolvedAppId}`;
+      if (state && state.main_agent_id === resolvedAgentId && state.rows > 1) throw mainAgentUninstallRefused();
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
       // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
       // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
@@ -354,12 +376,14 @@ export async function uninstallAgentFromAppCore(
  * Gated like install and uninstall: `requireAppManageAccess(ctx, app, 'CONTRIBUTOR')`, before the Agent ref is resolved, and
  * again on the locked App. An uninstalled App refuses APP_UNINSTALLED (cor:dmo:050:21: it is read-only). The Agent must have
  * its own installation row here: a derived install (an import of an installed Agent) or none refuses AGENT_NOT_INSTALLED,
- * because uninstalling the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
- * question on #8875, issuecomment-8105474417). As in uninstall (#1946), an Agent that is not installed here answers as an
+ * because deleting the row is what clears the main Agent (QAFU = a) and nothing would clear a derived one (builder
+ * question on #8875, issuecomment-8105474417). #9011: while other rows remain, uninstalling the main Agent is refused
+ * (`uninstallAgentFromAppCore`), so only the App's last row, or a hard delete of the Agent, still clears it. As in uninstall (#1946), an Agent that is not installed here answers as an
  * absent one unless the caller may read it.
  *
  * Locks as uninstall does: the App row FOR NO KEY UPDATE, then the installation row FOR SHARE, so a concurrent uninstall of
- * that Agent either commits first (and this refuses) or waits for this write (and its trigger then clears it).
+ * that Agent either commits first (and this refuses) or waits for this write and then reads this Agent as the main one: it is
+ * refused while other rows remain (#9011), and otherwise, as the App's last row, its trigger clears it.
  */
 export async function setAppMainAgentCore(
   ctx: Context,
