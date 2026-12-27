@@ -2709,7 +2709,7 @@
       "target": "MySignIn"
     },
     "ServerInfo.signInPages": {
-      "class": "open",
+      "class": "parent-implies-child",
       "audience": "any caller, as the rest of serverInfo: the fixed addresses of the pages this deployment serves, which grant nothing and name no user",
       "resolver": "src/composition/api/graphql/schema/resolvers.serverInfo.ts::serverInfo",
       "target": "SignInPages"
