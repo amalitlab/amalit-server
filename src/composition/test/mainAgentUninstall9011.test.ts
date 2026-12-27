@@ -22,6 +22,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { erasePersonOwnedData } from '../../modules/platform/controller/operations/erasePersonData.js';
+import { resolveAppInstallation } from '../../modules/platform/lib/appInstallations.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -148,6 +149,20 @@ describe('the only-Agent case is unchanged until QAIP is answered (gate delta 1)
     expect(await main(app.id)).toBeNull();
   });
 
+  // BLIND F7 (#9014): an Agent deleted while its App was uninstalled keeps its row after the reinstall, and it can be neither
+  // uninstalled nor named the main Agent (both answer AGENT_NOT_FOUND). Counted, it would leave the main Agent stuck for good.
+  it('a deleted Agent\'s row does not count: the main Agent uninstalls, as the App\'s only live Agent', async () => {
+    const { app, a, b } = await twoInstalled();
+    expect(await M.uninstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
+    expect(await M.deleteAgent({}, { ref: b.id }, ctx(admin.id))).toBe(true);
+    expect(await M.reinstallApp({}, { ref: app.id }, ctx(admin.id))).toBe(true);
+    expect(await rows(app.id)).toEqual([a.id, b.id].sort());
+    expect((await refusal(setMain(app.id, b.id)))?.code).not.toBeUndefined(); // the deleted Agent cannot be named
+    await uninstall(app.id, a.id);
+    expect(await rows(app.id)).toEqual([b.id]);
+    expect(await main(app.id)).toBeNull();
+  });
+
   it('an Agent present only by import of the main Agent does not count: the main Agent uninstalls', async () => {
     const app = await bareApp();
     const [parent, child] = [await agent('Parent'), await agent('Child')];
@@ -155,6 +170,9 @@ describe('the only-Agent case is unchanged until QAIP is answered (gate delta 1)
     await db.agentImport.create({ data: { parentAgentId: parent.id, importedAgentId: child.id, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: child.id } });
     await install(app.id, parent.id);
     expect(await main(app.id)).toBe(parent.id);
+    // The child is installed here by the import alone (BLIND F8): a derived installation, and no row of its own.
+    expect(await resolveAppInstallation(db, app.id, child.id)).not.toBeNull();
+    expect(await rows(app.id)).toEqual([parent.id]);
     await uninstall(app.id, parent.id);
     expect(await rows(app.id)).toEqual([]);
     expect(await main(app.id)).toBeNull();
