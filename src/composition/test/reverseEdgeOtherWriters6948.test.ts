@@ -72,7 +72,7 @@ describe('#6948 node writes that carry their links', () => {
     const saved = await gql(UPDATE, { ref: bId, edges });
     expect(saved.errors).toBeUndefined();
     expect(saved.data?.updateNode).toEqual({ id: bId });
-    expect(reverseWarnings(saved)).toEqual([{ path: 'updateNode', code: 'edge.create.reverse-exists', text: expect.any(String), remedy: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+    expect(reverseWarnings(saved)).toEqual([{ path: 'updateNode', code: 'edge.create.reverse-exists', text: expect.any(String), remedy: remedyOf('edge.create.reverse-exists'), edgeUrn: edgeUrnOf(first.loc) }]);
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, deletedAt: null } })).toBe(1);
 
     const again = await gql(UPDATE, { ref: bId, edges });
@@ -119,7 +119,7 @@ describe('#7403 the response key does not decide whether a GraphQL write is advi
       );
       expect(saved.errors).toBeUndefined();
       expect(saved.data?.[key]).toEqual({ id: bId });
-      expect(reverseWarnings(saved)).toEqual([{ path: key, code: 'edge.create.reverse-exists', text: expect.any(String), remedy: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+      expect(reverseWarnings(saved)).toEqual([{ path: key, code: 'edge.create.reverse-exists', text: expect.any(String), remedy: remedyOf('edge.create.reverse-exists'), edgeUrn: edgeUrnOf(first.loc) }]);
     },
   );
 });

@@ -9,7 +9,9 @@
  *
  * A remedy is plain text: no markup, no URN, and no user data. It is a fixed string per code, so nothing a caller wrote
  * can reach it. Localization stays with #885 (QAHV = a). The `task.*` warnings in the same `extensions.warnings` array
- * are task advice, not node advice, and carry no remedy (see `proj/api/graphql/schema/resolvers.taskWarnings.ts`).
+ * are task advice, not node advice, and carry no remedy (see `proj/api/graphql/schema/resolvers.taskWarnings.ts`). That
+ * includes `node.write.task-used-missing`: a node write raises it, but it is filed and sent by the task carrier, so it is
+ * a task-family code with no remedy and is not in this list.
  */
 export const NODE_ADVICE = {
   'include.pin.unkept': {

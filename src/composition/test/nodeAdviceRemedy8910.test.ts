@@ -7,9 +7,12 @@
  *   3. the GraphQL carrier and the MCP renderers hand each warning its remedy, and the `task.*` warnings get none;
  *   4. the MCP line is `Remedy: <text>` directly after the warning, and a warning with a stated `none` would print no line.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { NODE_ADVICE, remedyLine, remedyOf, type NodeAdviceCode } from '../../modules/core/lib/nodeAdviceRemedy.js';
+import { shapeResponseWarnings, TASK_WARNING_CODES } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { oversizeContentWarnings, renderIncludePinWarnings } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import {
   REVERSE_EDGE_CODE, REVERSE_EDGE_MORE_CODE, REVERSE_EDGE_MORE_REMEDY, REVERSE_EDGE_MORE_TEXT, REVERSE_EDGE_REMEDY, REVERSE_EDGE_TEXT,
@@ -111,5 +114,39 @@ describe('#8910 the MCP text', () => {
 
   it('remedyLine is one line: a newline, `Remedy: `, the text', () => {
     expect(remedyLine('x.')).toBe('\nRemedy: x.');
+  });
+});
+
+describe('#8910 the task family and the drift guard', () => {
+  it('task.* and the other task-carrier codes, node.write.task-used-missing included, are not node advice and gain no remedy', () => {
+    expect(TASK_WARNING_CODES).toContain('node.write.task-used-missing');
+    for (const code of TASK_WARNING_CODES) expect(Object.keys(NODE_ADVICE), code).not.toContain(code);
+    const shaped = shapeResponseWarnings(
+      TASK_WARNING_CODES.map((code) => ({ path: `p-${code}`, warning: { code, text: 't' } as never })),
+      new Set(),
+    );
+    expect(shaped.length).toBeGreaterThan(0);
+    for (const w of shaped) expect(Object.keys(w), w.code).not.toContain('remedy');
+  });
+
+  it('no production file renders a `Warning [` line except the two shared node-advice renderers and the task carrier', () => {
+    const root = fileURLToPath(new URL('../..', import.meta.url));
+    const allowed = new Set([
+      'modules/core/lib/includes/plainPinWarnings.ts',
+      'modules/core/lib/reverseEdgeWarning.ts',
+      'modules/proj/api/graphql/schema/resolvers.taskWarnings.ts',
+    ]);
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (name === 'generated' || name === 'node_modules') continue;
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) { walk(full); continue; }
+        if (!name.endsWith('.ts') || name.endsWith('.test.ts') || full.includes('/test/')) continue;
+        if (readFileSync(full, 'utf8').includes('Warning [')) hits.push(relative(root, full).split(sep).join('/'));
+      }
+    };
+    walk(root);
+    expect(hits.filter((h) => !allowed.has(h)).sort()).toEqual([]);
   });
 });
