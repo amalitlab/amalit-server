@@ -33,6 +33,7 @@ import { assetLimitCaller, checkAssetBytesHeadroom, lockMemoryOwner, requireAsse
 import { GraphQLError } from 'graphql';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { runAuthoring } from '../runAuthoring.js';
+import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
 import { canWriteToMemory } from '../../../../core/mcp/access-control.js';
 import { logAssetEvent } from '../../../../core/lib/asset/audit.js';
 import { assertMemoryAcceptsUploads } from '../../../../core/lib/asset/gate.js';
@@ -240,6 +241,9 @@ export const amalitStoreFile: RunToolDef = {
           data: {
             asset: { id: assetId, urn: assetUrn, filename, mimeType, sizeBytes: body.byteLength },
             runId: ctx.run.id,
+            // #9033 (cor:dmo:150:03): a node a run creates is literal, so a filename shaped like an include tag or a data
+            // variable is only text.
+            [RUN_WRITTEN_DATA_KEY]: ctx.run.id,
           },
           reason: `run tool amalit_store_file (run ${ctx.run.id})`,
         } as never,
