@@ -133,6 +133,47 @@ describe('the admin asks about themselves', () => {
   });
 });
 
+describe('#8773: the contrasts the first pins left open', () => {
+  it('an admin who also holds a real claim gets the UNION of the two, not the manage-only answer alone', async () => {
+    // Pat is a MEMBER of Lee's App, so the App's team space (a user-owned app-class memory) admits Pat read and write
+    // (#1764); the platform role adds manage. The answer carries both grants, and the claim's capabilities survive.
+    const app = await db.app.create({ data: { ownerUserId: lee.id, name: 'L', urn: 'lee8701:l' }, select: { id: true } });
+    await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
+    await memory('app', 'team', { appId: app.id, visibility: null });
+    const seen = await audit(mem('team'), asPat());
+    expect(seen.grants.map((g: { source: string }) => g.source).sort()).toEqual(['APP_MEMBER', 'PLATFORM_ROLE']);
+    expect(seen).toMatchObject({ canRead: true, canWrite: true, canManage: true });
+    // The same person without the platform role is the claim alone: no manage.
+    await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] as never } });
+    const claimOnly = await audit(mem('team'), as(pat));
+    expect(claimOnly.grants.map((g: { source: string }) => g.source)).toEqual(['APP_MEMBER']);
+    expect(claimOnly).toMatchObject({ canRead: true, canWrite: true, canManage: false });
+  });
+
+  it('person-owned and organization-owned side by side: the manage-only answer depends on a PERSON owning the memory', async () => {
+    const orgK = await memory('knowledge', 'ok', { ownerUserId: null, organizationId: org.id });
+    const orgG = await memory('group', 'og', { ownerUserId: null, organizationId: org.id });
+    for (const ref of [mem('k'), mem('g')]) expect([ref, await audit(ref, asPat())]).toEqual([ref, expect.objectContaining(MANAGE_ONLY)]);
+    // An organization-owned memory is the platform role's bypass: full read, write and manage, not the manage-only subset.
+    for (const [ref, row] of [[mem('ok'), orgK], [mem('og'), orgG]] as const) {
+      expect(row.id).toBeTruthy();
+      const seen = await audit(ref, asPat());
+      expect([ref, seen]).toEqual([ref, expect.objectContaining({ canRead: true, canWrite: true, canManage: true })]);
+      expect(seen.grants.map((g: { source: string }) => g.source)).toEqual(['PLATFORM_ROLE']);
+    }
+  });
+
+  it('a chat and an asset of the memory, asked directly: NOT_FOUND, as the node is', async () => {
+    const chat = await db.node.create({ data: { memoryId: K.id, loc: 'chats:c1', name: 'C', content: 'secret', createdBy: lee.id } as never, select: { id: true } });
+    const assetId = generateId();
+    await db.asset.create({ data: { id: assetId, memoryId: K.id, filename: 's.txt', mimeType: 'text/plain', sizeBytes: 1, storageKey: `k/${assetId}.txt`, scanStatus: 'CLEAN' } });
+    const probes = ['hrn:node:lee8701:k:chats:c1', `hrn:asset:lee8701:k:assets:${assetId}`, chat.id, assetId];
+    for (const ref of probes) expect([ref, await refusal(audit(ref, asPat()))]).toEqual([ref, NOT_FOUND]);
+    // The memory itself, asked in the same call, still answers manage.
+    expect(await auditMany([mem('k'), ...probes], asPat())).toEqual([expect.objectContaining(MANAGE_ONLY), null, null, null, null]);
+  });
+});
+
 describe('only as themselves, on the role they hold now', () => {
   it('not under impersonation', async () => {
     const imp = asPat({ impersonation: { orgId: org.id, actorUserId: kim.id, sessionId: 's' } as never });
