@@ -13,12 +13,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
+import type { Role } from '../../../../generated/prisma/index.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { personalApp, type PersonalApp } from '../../test/personalAppFixture.js';
 import { mintAppRun } from '../../jobs/appRuns.js';
 import { runContext } from '../../jobs/appRunDeps.js';
 import { loadFlowNode } from './loadFlowNode.js';
 import { requireOwnerRefOf } from '../../../auth/lib/owner.js';
+import { isPlatformAdmin } from '../../../auth/lib/auth/platformRole.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import { ownAppMemoryIds } from '../appOwnMemory.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -123,7 +125,11 @@ describe('#8810 a no-user run on a person\'s App', () => {
 
     it('an admin-role run principal is no bypass of a strict-owner memory (F1)', async () => {
       const { a, b, ctx } = await setup();
-      const admin = { ...ctx, roles: ['ADMIN', 'OWNER'] } as typeof ctx;
+      // #8850: typed, so a wrong role value fails to compile; and asserted, so the principal is shown to be an admin (a wrong value once
+      // made this pin vacuous, #8820).
+      const roles: Role[] = ['ADMIN', 'OWNER'];
+      const admin = { ...ctx, roles };
+      expect(isPlatformAdmin(admin)).toBe(true);
       for (const klass of ['personal', 'private'] as const) {
         const theirs = await mem({ class: klass, userId: b.user.id, ownerUserId: b.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
         const own = await mem({ class: klass, userId: a.user.id, ownerUserId: a.user.id, appId: a.app.id, userMemoryOfAgentId: a.agent.id });
