@@ -314,10 +314,14 @@ describe('#5606 delivery records no read event (RED on main)', () => {
 describe('#8993 a window that starts after a recorded event does not hold it', () => {
   it('150 recordings, each followed by a window start: the window is empty', async () => {
     await post(ctx(member.id), { body: 'the first post' });
+    await drain();
     const memoryId = await chatMemoryId();
+    // A copy of the post's own event, inserted the way the recorder does: stamped `new Date()` BEFORE the insert, so the stamp
+    // and the window start that follows can share a millisecond (a real post stamps many ms before, and could not).
+    const { id: _id, createdAt: _at, ...template } = await db.usageEvent.findFirstOrThrow({ where: { memoryId, type: 'write' } });
     let held = 0;
     for (let i = 0; i < 150; i++) {
-      await post(ctx(member.id), { body: `post ${i}` }); // each post records one write event, stamped as its recording starts
+      await db.usageEvent.create({ data: { ...template, createdAt: new Date() } });
       const from = await windowStart();
       const buckets = await Q.usageActivity({}, { from: from.toISOString(), to: new Date(from.getTime() + 60_000).toISOString(), memoryRefs: [memoryId] }, ctx(member.id)); // an explicit `to`: a default one can be the start's own millisecond
       if (buckets.length) held += 1;
