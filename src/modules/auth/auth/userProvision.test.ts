@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { provisionEmailUser, provisionGithubUser, isUniqueViolationOn } from './userProvision.js';
+import { provisionEmailUser, resolveGithubUser, isUniqueViolationOn } from './userProvision.js';
 import { generateUniqueHandle } from '../lib/userHandle.js';
 import { RootNameTakenError, mintPrincipal } from '../lib/principal/mintPrincipal.js';
 
@@ -122,9 +122,9 @@ describe('provisionEmailUser', () => {
   });
 });
 
-describe('provisionGithubUser', () => {
+describe('resolveGithubUser', () => {
   it('creates one user and one principal on first contact', async () => {
-    const u = await provisionGithubUser(db, gh());
+    const u = await resolveGithubUser(db, gh());
     const row = await db.user.findUniqueOrThrow({ where: { id: u.id } });
     expect(row.githubId).toBe(4420001);
     expect(row.principalId).not.toBeNull();
@@ -132,7 +132,7 @@ describe('provisionGithubUser', () => {
 
   it('converges under concurrent first contacts: one user, one principal', async () => {
     const principalsBefore = await db.principal.count();
-    const results = await Promise.all(Array.from({ length: 10 }, () => provisionGithubUser(db, gh({ id: 4420002, login: 'conc442' }))));
+    const results = await Promise.all(Array.from({ length: 10 }, () => resolveGithubUser(db, gh({ id: 4420002, login: 'conc442' }))));
     expect(await db.principal.count()).toBe(principalsBefore + 1); // no orphan principal from a lost attempt
     expect(new Set(results.map((r) => r.id)).size).toBe(1);
     expect(await db.user.count({ where: { githubId: 4420002 } })).toBe(1);
@@ -147,7 +147,7 @@ describe('provisionGithubUser', () => {
         data: { githubId: 4420003, githubUsername: 'old442', name: 'Old', identityProvider: 'GITHUB' },
       });
       const { wrapped, calls } = failingFirst([p2002([target])]);
-      const u = await provisionGithubUser(wrapped, gh({ id: 4420003, login: 'new442', name: 'New' }));
+      const u = await resolveGithubUser(wrapped, gh({ id: 4420003, login: 'new442', name: 'New' }));
       expect(calls.n).toBe(2);
       expect(u.id).toBe(winner.id);
       const row = await db.user.findUniqueOrThrow({ where: { id: winner.id } });
@@ -160,7 +160,7 @@ describe('provisionGithubUser', () => {
   it('rethrows other constraints and unknown targets without retrying', async () => {
     for (const err of [p2002(['githubUsername']), p2002(undefined), Object.assign(new Error('fk'), { code: 'P2003' })]) {
       const { wrapped, calls } = failingFirst([err]);
-      await expect(provisionGithubUser(wrapped, gh({ id: 4420004, login: 'other442' }))).rejects.toBe(err);
+      await expect(resolveGithubUser(wrapped, gh({ id: 4420004, login: 'other442' }))).rejects.toBe(err);
       expect(calls.n).toBe(1);
     }
   });
@@ -168,7 +168,7 @@ describe('provisionGithubUser', () => {
   it('bounds the githubId retry to one', async () => {
     const second = p2002(['githubId']);
     const { wrapped, calls } = failingFirst([p2002(['githubId']), second]);
-    await expect(provisionGithubUser(wrapped, gh({ id: 4420005, login: 'twice442' }))).rejects.toBe(second);
+    await expect(resolveGithubUser(wrapped, gh({ id: 4420005, login: 'twice442' }))).rejects.toBe(second);
     expect(calls.n).toBe(2);
   });
 
@@ -177,22 +177,22 @@ describe('provisionGithubUser', () => {
     // P2002 on handle only retries when the handle IS taken; a free handle rethrows.
     const free = p2002(['handle']);
     const f = failingFirst([free]);
-    await expect(provisionGithubUser(f.wrapped, gh({ id: 4420007, login: 'free442' }))).rejects.toBe(free);
+    await expect(resolveGithubUser(f.wrapped, gh({ id: 4420007, login: 'free442' }))).rejects.toBe(free);
     expect(f.calls.n).toBe(1);
 
     const pool = new RootNameTakenError('x');
     const p = failingFirst([pool]);
-    await provisionGithubUser(p.wrapped, gh({ id: 4420008, login: 'pool442' }));
+    await resolveGithubUser(p.wrapped, gh({ id: 4420008, login: 'pool442' }));
     expect(p.calls.n).toBe(2);
     const p2 = failingFirst([pool, pool]);
-    await expect(provisionGithubUser(p2.wrapped, gh({ id: 4420009, login: 'pool2442' }))).rejects.toBe(pool);
+    await expect(resolveGithubUser(p2.wrapped, gh({ id: 4420009, login: 'pool2442' }))).rejects.toBe(pool);
     expect(p2.calls.n).toBe(2);
   });
 
   it('combined collisions stay finite: githubId race then pool race then githubId again rethrows', async () => {
     const again = p2002(['githubId']);
     const { wrapped, calls } = failingFirst([p2002(['githubId']), new RootNameTakenError('x'), again]);
-    await expect(provisionGithubUser(wrapped, gh({ id: 4420010, login: 'combo442' }))).rejects.toBe(again);
+    await expect(resolveGithubUser(wrapped, gh({ id: 4420010, login: 'combo442' }))).rejects.toBe(again);
     expect(calls.n).toBe(3);
   });
 
@@ -209,7 +209,7 @@ describe('provisionGithubUser', () => {
       async (target) => {
         const login = `hc${target.replace(/\W/g, '')}`.slice(0, 20).toLowerCase();
         const { wrapped, calls } = failingFirst([p2002([target])], occupy(login));
-        const u = await provisionGithubUser(wrapped, gh({ id: 4420020 + target.length, login, name: null }));
+        const u = await resolveGithubUser(wrapped, gh({ id: 4420020 + target.length, login, name: null }));
         expect(calls.n).toBe(2);
         expect(u.handle).not.toBe(login);
       },
@@ -219,7 +219,7 @@ describe('provisionGithubUser', () => {
       for (const [i, err] of [p2002(undefined), p2002(['githubUsername']), Object.assign(new Error('x'), { code: 'P2002' })].entries()) {
         const login = `unk${i}442`;
         const { wrapped, calls } = failingFirst([err], occupy(login));
-        await expect(provisionGithubUser(wrapped, gh({ id: 4420040 + i, login, name: null }))).rejects.toBe(err);
+        await expect(resolveGithubUser(wrapped, gh({ id: 4420040 + i, login, name: null }))).rejects.toBe(err);
         expect(calls.n).toBe(1);
       }
     });
@@ -228,7 +228,7 @@ describe('provisionGithubUser', () => {
       const login = 'borrow442';
       const second = p2002(['githubId']);
       const { wrapped, calls } = failingFirst([p2002(['githubId']), second], occupy(login));
-      await expect(provisionGithubUser(wrapped, gh({ id: 4420050, login, name: null }))).rejects.toBe(second);
+      await expect(resolveGithubUser(wrapped, gh({ id: 4420050, login, name: null }))).rejects.toBe(second);
       expect(calls.n).toBe(2);
     });
 
@@ -236,14 +236,14 @@ describe('provisionGithubUser', () => {
       const login = 'hbound442';
       const second = p2002(['handle']);
       const { wrapped, calls } = failingFirst([p2002(['handle']), second], occupy(login));
-      await expect(provisionGithubUser(wrapped, gh({ id: 4420060, login, name: null }))).rejects.toBe(second);
+      await expect(resolveGithubUser(wrapped, gh({ id: 4420060, login, name: null }))).rejects.toBe(second);
       expect(calls.n).toBe(2);
     });
 
     it('mixed: handle collision, then a githubId race, then success', async () => {
       const login = 'mixed442';
       const { wrapped, calls } = failingFirst([p2002(['handle']), p2002(['githubId'])], occupy(login));
-      const u = await provisionGithubUser(wrapped, gh({ id: 4420070, login, name: null }));
+      const u = await resolveGithubUser(wrapped, gh({ id: 4420070, login, name: null }));
       expect(calls.n).toBe(3);
       expect(u.githubId).toBe(4420070);
     });
