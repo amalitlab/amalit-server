@@ -73,6 +73,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.replaceSubtree.memoryId': 'the legacy shape of the retired replaceSubtree, kept so legacy callers reach REPLACE_SUBTREE_RETIRED (#4219)',
   'Mutation.updateAgentSchedule.id': 'AgentSchedule: no ref resolver',
   'Mutation.deleteAgentSchedule.id': 'AgentSchedule: no ref resolver',
+  'Mutation.withdrawHostLaunchConsent.id': 'amalit-server#8996: a host launch permission; no URN or resolver (its id is its name, from myHostLaunchConsents)',
   'Mutation.rotateAgentWebhook.id': 'AgentWebhook: no ref resolver',
   'Mutation.deleteAgentWebhook.id': 'AgentWebhook: no ref resolver',
   'Mutation.softDeleteAsset.assetId': 'Asset: no ref resolver (#775 N/A)',

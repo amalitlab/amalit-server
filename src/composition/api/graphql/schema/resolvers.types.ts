@@ -16,7 +16,7 @@ import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.j
 import { ownerRoleOfPerson } from '../../../../modules/platform/lib/auth/appManagement.js';
 import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
-import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
+import { issuedCredentialOf, workerSessionCredentialEnabled } from '../../../../modules/platform/lib/workerSessionCredential.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
@@ -1617,6 +1617,8 @@ export const typeResolvers = {
   Session: {
     /** #1880 (S1): the credential the bind that produced THIS answer issued, or null; never read from the database. */
     credential: (s: object) => issuedCredentialOf(s),
+    // amalit-server#8996: whether the credential on this answer is accepted (the switch on); false where there is none.
+    credentialAccepted: (s: object) => issuedCredentialOf(s) !== null && workerSessionCredentialEnabled(),
     supersededBySessionId: readableSupersedingSessionId,
     /** #2047: a bind's record, self-authorized (worker internals). */
     servedPrompts: servedPromptOwnerFields.sessionServedPrompts,

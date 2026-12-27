@@ -1021,10 +1021,17 @@ const restTypeDefs = `#graphql
     #1880 — this session's credential, a bearer scoped to this one session (the draft rule
     hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
     Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
-    holds; null on every other read, and for a session with no worker, a host-launched session, or a bind with no person
-    behind it. The server keeps only its hash. Not yet accepted anywhere: no request authenticates with it.
+    holds, or of the redeemLaunchGrant that bound one on its holder's behalf (amalit-server#8996); null on every other
+    read, and for a session with no worker, a session launched with the holder's own token, or a bind with no person
+    behind it. The server keeps only its hash. Accepted only while the server accepts session credentials: see
+    credentialAccepted.
     """
     credential: String
+    """
+    amalit-server#8996 — true when this answer carries a credential (see credential) and the server accepts session
+    credentials (WORKER_SESSION_CREDENTIAL_ENABLED); false otherwise. A client keeps using its own token while it is false.
+    """
+    credentialAccepted: Boolean!
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
     launchHostId: String
     "#1709 — the worker.start operation that launched it."
@@ -7339,6 +7346,12 @@ const restTypeDefs = `#graphql
     """
     agentTeamHosts(appRef: String!): [AgentTeamHost!]!
     """
+    amalit-server#8996 — the caller's own host launch permissions, given and withdrawn, newest first (limit: default 100,
+    at most 500; 0 returns none). Anyone not a person acting as themselves (a worker session, a run, an impersonation, an
+    App key, no credential) reads an empty list.
+    """
+    myHostLaunchConsents(limit: Int): [HostLaunchConsent!]!
+    """
     #5259 — one live host of the App and its settings. HOST_NOT_FOUND for a host the App does not have or has removed. A
     host key reads only its own host: another host's id answers exactly as an unknown one, decided before any lookup
     (hrn:node:hadronmemory.com:specs:cor:agt:070:04). Each host-key read is recorded, a refused one too
@@ -10876,6 +10889,36 @@ const restTypeDefs = `#graphql
     is refused (FORBIDDEN, #7044, hrn:node:hadronmemory.com:specs:cor:acl:010:01); a name they already hold stays theirs.
     """
     startSession(input: SessionInput!): Session!
+    """
+    amalit-server#8996 (S5 of #1880; hrn:node:hadronmemory.com:specs:cor:agt:020:03) — a host-launched agent's
+    start with NO bearer: the launch grant in input.launchGrant is the only credential, good for this one act, and
+    input.hostId names the host that runs it. The App, the worker and the holder are the grant's. It is checked as startSession with a launchGrant checks it, plus a live host launch
+    permission (giveHostLaunchConsent) of the grant's holder for that host; the session is bound on the holder's behalf in
+    the transaction that spends the grant, and its credential is answered once (Session.credential).
+    Refused with the grant unspent: LAUNCH_REDEEM_UNAVAILABLE while the server accepts no session credentials (start with
+    the holder's own token instead), and REDEEM_TAKES_NO_BEARER whenever any bearer is presented (a host key never
+    redeems). LAUNCH_GRANT_INVALID, one answer, for a grant that is unknown, used, expired, or for another host or worker.
+    A valid grant whose holder gave no permission for the host, or took it back (NO_HOST_PERMISSION), and a changed hold,
+    a holder who may no longer hold the worker (a deleted holder among them) or a worker already live, fail the start with
+    the reason: LAUNCH_REFUSED. A failed start revokes its grant: the host does not retry with it; a new start is issued
+    (after the permission is given, for NO_HOST_PERMISSION).
+    """
+    redeemLaunchGrant(input: RedeemLaunchGrantInput!): Session!
+    """
+    amalit-server#8996 — give host hostId of the App permission to start the workers the caller holds, with no personal
+    token on that host (redeemLaunchGrant). A person acting as themselves only: a worker session, a run, an impersonation
+    and an App key are refused (Forbidden). One permission per host of one App: a live one is answered as it is.
+    APP_NOT_FOUND for an App the caller may not hold workers of, HOST_NOT_FOUND for a host not in it. It ends when the
+    person takes it back, the host is removed from the App, the person may no longer hold the App's workers, or the App is
+    uninstalled.
+    """
+    giveHostLaunchConsent(input: GiveHostLaunchConsentInput!): HostLaunchConsent!
+    """
+    amalit-server#8996 — take a host launch permission of the caller's back. Final: giving it again is a new permission,
+    and nothing of this one comes back. The sessions started under it end, and their credentials. A person acting as
+    themselves only. Already withdrawn: answered as it stands. Unknown or another person's: HOST_LAUNCH_CONSENT_NOT_FOUND.
+    """
+    withdrawHostLaunchConsent(id: ID!): HostLaunchConsent!
     """
     #931: update a live session's mutable provenance fields (a PR is usually
     opened after startSession already ran). Explicit null clears; omitted
@@ -15664,6 +15707,55 @@ const restTypeDefs = `#graphql
     pollIntervalSeconds: Int
     "Null for the default."
     deliveryEnabled: Boolean
+  }
+
+  """
+  amalit-server#8996 — redeemLaunchGrant's input: the grant, the host that runs the start, and what the launched agent
+  reports about itself, as on SessionInput. No App, agent, parent or previous session and no reportsTo: those are the
+  grant's or the bind's. workerRef, when given, must name the grant's worker.
+  """
+  input RedeemLaunchGrantInput {
+    id: String!
+    launchGrant: String!
+    hostId: String!
+    workerRef: String
+    type: String
+    repo: String
+    branch: String
+    prNumber: Int
+    language: String
+    llmModel: String
+    transcriptPath: String
+    host: String
+    tool: String
+    family: String
+    effort: EffortLevel
+    accountLabel: String
+    startSettingsApplied: Boolean
+    plan: String
+  }
+
+  "amalit-server#8996 — giveHostLaunchConsent's input: the App (PK or URN) and the host's id within it."
+  input GiveHostLaunchConsentInput {
+    appRef: String!
+    hostId: String!
+  }
+
+  """
+  amalit-server#8996 — a person's standing permission for one host of one App to start the workers they hold with no
+  personal token on that host (redeemLaunchGrant). Each giving is its own record; a withdrawal is final.
+  """
+  type HostLaunchConsent {
+    id: ID!
+    appId: ID!
+    "The App's URN; null if the App is gone. Shown on the person's own record even after they lost access to the App."
+    appUrn: String
+    hostId: String!
+    givenAt: DateTime!
+    "When it ended; null while it is live."
+    withdrawnAt: DateTime
+    "Why it ended: withdrawn (by the person), host-removed, holder-may-not-hold or app-uninstalled; null while live."
+    withdrawnReason: String
   }
 
   input RemoveAgentTeamHostInput {
