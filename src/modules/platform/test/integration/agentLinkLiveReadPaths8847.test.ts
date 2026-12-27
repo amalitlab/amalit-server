@@ -62,4 +62,13 @@ describe('#8847 item 6: the Agent-link read paths leave out a memory of a delete
     await deleteForeignOrg();
     expect(await sharedChatKnowledgeMemoryIds(db, agentId, appId, caller)).toEqual([home]);
   });
+
+  it('sharedChatKnowledgeMemoryIds still leaves out a per-user memory linked to the Agent (the rewritten filter, Anita F2)', async () => {
+    // A legacy user holding: class 'knowledge' with no owner, but marked as one user's memory of this Agent.
+    const perUser = (await db.memory.create({
+      data: { id: generateId(), organizationId: homeOrg, urn: 'per-user8847.example:m', name: 'per-user8847', class: 'knowledge', visibility: 'PUBLIC', userMemoryOfAgentId: agentId },
+    })).id;
+    await db.agentMemoryItem.create({ data: { agentId, memoryId: perUser, role: 'read' } });
+    expect((await sharedChatKnowledgeMemoryIds(db, agentId, appId, caller)).sort()).toEqual([home, foreign].sort());
+  });
 });

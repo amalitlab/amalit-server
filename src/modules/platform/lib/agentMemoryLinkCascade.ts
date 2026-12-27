@@ -21,8 +21,10 @@ type Db = Pick<Prisma.TransactionClient, 'agentMemoryItem'>;
  *
  * #8847 item 7: none of these locks keeps a link from being attached at the same moment. An attach that read the memory as
  * live before the delete committed inserts its row afterwards: the foreign key takes `FOR KEY SHARE`, which `FOR NO KEY
- * UPDATE` does not block and `FOR UPDATE` only delays, and the row it checks still exists. Such a link dangles. Every read
- * of an Agent's links leaves it out (`AGENT_LINK_MEMORY_LIVE`), and the backfill below removes it.
+ * UPDATE` does not block and `FOR UPDATE` only delays, and the row it checks still exists. Such a link dangles. The reads
+ * that filter on `AGENT_LINK_MEMORY_LIVE` leave it out: `Agent.memoryItems` (#8736), the App key's listing, chat retrieval
+ * and chat scope (#8847). Other reads of an Agent's links still filter on the memory's own `deletedAt` only (#8988). The
+ * backfill below removes it.
  */
 export async function removeAgentLinksOfMemory(tx: Db, memoryId: string): Promise<number> {
   return (await tx.agentMemoryItem.deleteMany({ where: { memoryId } })).count;
