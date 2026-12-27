@@ -37,7 +37,7 @@ const RICH: ExportNode = {
   seq: 0,
   data: { k: 'v' },
   properties: undefined,
-  edges: [{ target: { id: 'n-2', loc: 'guide:more' }, name: 'next', priority: 5 }],
+  edges: [{ deletedAt: null, target: { id: 'n-2', loc: 'guide:more' }, name: 'next', priority: 5 }],
 };
 
 it('#336 leaves Obsidian aliases out of standalone Markdown and JSON exports', () => {
@@ -103,7 +103,7 @@ describe('renderCanonicalJson', () => {
       name: 'Flaky CI', nodeType: 'task', description: 'One liner',
       abstract: 'A summary.', abstractOriginHash: 'a1b2c3d4',
       content: 'Body.', tags: ['ci'],
-      edges: [{ target: { id: 'n-2', loc: 'start' }, name: 'routes-to', priority: 10 }],
+      edges: [{ deletedAt: null, target: { id: 'n-2', loc: 'start' }, name: 'routes-to', priority: 10 }],
     };
     const want = `{
   "id": "n-1",
