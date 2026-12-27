@@ -9,9 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const { createServer } = await import('../../../composition/server.js');
-const { db } = await import('../../../shared/integrations/db/client.js');
-const { cleanDb } = await import('../../../shared/test/helpers.js');
+const { createServer } = await import('../server.js');
+const { db } = await import('../../shared/integrations/db/client.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
 
 const realFetch = globalThis.fetch;
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
