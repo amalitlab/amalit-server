@@ -30,6 +30,26 @@ async function findFlowMemory(db: DbClient, memoryUrn: string, tenant: OwnerRef)
   });
 }
 
+/** Why a flow node cannot be loaded, in the order the lookup checks. */
+type FlowNodeRefusal = 'memory-missing' | 'encrypted' | 'unreadable' | 'node-missing';
+
+type FlowMemory = NonNullable<Awaited<ReturnType<typeof findFlowMemory>>>;
+type FlowNodeFound = {
+  refusal?: undefined;
+  memory: FlowMemory;
+  loc: string;
+  node: { id: string; name: string | null; data: unknown; content: string | null; deletedAt: Date | null };
+};
+
+function refusalMessage(refusal: FlowNodeRefusal, urn: string): string {
+  switch (refusal) {
+    case 'memory-missing': return `Flow memory not found for "${urn}".`;
+    case 'encrypted': return `Headless runs are unavailable on encrypted memories — flow routed into "${urn}".`;
+    case 'unreadable': return `Flow memory not readable under the run principal.`;
+    case 'node-missing': return `Flow node not found: "${urn}".`;
+  }
+}
+
 export async function resolveFlowMemory(
   db: PrismaClient,
   memoryUrn: string,
@@ -38,32 +58,38 @@ export async function resolveFlowMemory(
   forUrn: string,
 ) {
   const memory = await findFlowMemory(db, memoryUrn, tenant);
-  if (!memory) throw new Error(`Flow memory not found for "${forUrn}".`);
-  if (memory.isEncrypted) {
-    throw new Error(
-      `Headless runs are unavailable on encrypted memories — flow routed into "${forUrn}".`,
-    );
-  }
+  if (!memory) throw new Error(refusalMessage('memory-missing', forUrn));
+  if (memory.isEncrypted) throw new Error(refusalMessage('encrypted', forUrn));
   return memory;
 }
 
-export async function loadFlowNode(db: PrismaClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext) {
-  const { memoryUrn, loc } = splitNodeUrn(nodeUrn);
-  const memory = await resolveFlowMemory(db, memoryUrn, tenant, nodeUrn);
-  if (!await canReadMemory(db, principal, memory.id)) throw new Error(`Flow memory not readable under the run principal.`);
-  const node = await db.node.findUnique({
-    where: { loc_memoryId: { loc, memoryId: memory.id } },
-    select: { id: true, name: true, data: true, content: true, deletedAt: true },
-  });
-  if (!node || node.deletedAt) throw new Error(`Flow node not found: "${nodeUrn}".`);
-  return { memory, loc, node };
-}
-
-/** Would {@link loadFlowNode} load this node? The same lookups, answered as yes or no; a database fault propagates. */
-export async function canLoadFlowNode(db: DbClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
+/**
+ * The one lookup behind {@link loadFlowNode} and {@link canLoadFlowNode}: the run's tenant owns the memory, it is not encrypted, the
+ * principal can read it, and the node is there and not soft-deleted, checked in that order. A database fault propagates.
+ */
+async function lookupFlowNode(db: DbClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext, withContent: boolean): Promise<{ refusal: FlowNodeRefusal } | FlowNodeFound> {
   const { memoryUrn, loc } = splitNodeUrn(nodeUrn);
   const memory = await findFlowMemory(db, memoryUrn, tenant);
-  if (!memory || memory.isEncrypted || !(await canReadMemory(db, principal, memory.id))) return false;
-  const node = await db.node.findUnique({ where: { loc_memoryId: { loc, memoryId: memory.id } }, select: { deletedAt: true } });
-  return !!node && !node.deletedAt;
+  if (!memory) return { refusal: 'memory-missing' };
+  if (memory.isEncrypted) return { refusal: 'encrypted' };
+  if (!(await canReadMemory(db, principal, memory.id))) return { refusal: 'unreadable' };
+  const node = await db.node.findUnique({
+    where: { loc_memoryId: { loc, memoryId: memory.id } },
+    // The yes-or-no form reads the flags it judges on, not the node's content.
+    select: withContent ? { id: true, name: true, data: true, content: true, deletedAt: true } : { id: true, deletedAt: true },
+  });
+  if (!node || node.deletedAt) return { refusal: 'node-missing' };
+  // `withContent` is true for every caller that reads the node's fields (loadFlowNode); the boolean form never does.
+  return { memory, loc, node: node as FlowNodeFound['node'] };
+}
+
+export async function loadFlowNode(db: PrismaClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext) {
+  const found = await lookupFlowNode(db, nodeUrn, tenant, principal, true);
+  if (found.refusal !== undefined) throw new Error(refusalMessage(found.refusal, nodeUrn));
+  return found;
+}
+
+/** Would {@link loadFlowNode} load this node? The same lookup, answered as yes or no; a database fault propagates. */
+export async function canLoadFlowNode(db: DbClient, nodeUrn: string, tenant: OwnerRef, principal: AuthContext): Promise<boolean> {
+  return (await lookupFlowNode(db, nodeUrn, tenant, principal, false)).refusal === undefined;
 }
