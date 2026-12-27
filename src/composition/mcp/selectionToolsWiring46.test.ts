@@ -60,6 +60,23 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
     expect(after).toContain(`hrn:node:${mem.urn}:alpha`);
   });
 
+  it('amalit_set_active_scope is what amalit_find_nodes reads next on the same connection, clear drops it, and no organization is selected by it', async () => {
+    const other = await db.memory.create({ data: { id: generateId(), organizationId: orgA.id, urn: `${orgA.urn}:o`, name: 'o', class: 'knowledge', visibility: 'ORGANIZATION' }, select: { id: true, urn: true } });
+    await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'alpha', name: 'alpha', nodeType: 'info', content: 'alpha content' } });
+    const srv = appScoped();
+    await srv.callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`hrn:mem:${other.urn}`] });
+    expect(await srv.callToolText('amalit_set_active_scope', { scope: 'lens' })).toContain('Active scope set to "lens"');
+    const set = await srv.callToolText('amalit_find_nodes', { query: '*' });
+    expect(set).toContain('scope: scope "lens"');
+    expect(set).toContain('(via session)');
+    expect(set).toContain(`hrn:node:${other.urn}:alpha`);
+    expect(set).not.toContain(`hrn:node:${mem.urn}:alpha`);
+    // The scope setter did not write the organization selection.
+    expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
+    expect(await srv.callToolText('amalit_set_active_scope', { clear: true })).toContain('Active scope cleared');
+    expect(await srv.callToolText('amalit_find_nodes', { query: '*' })).toContain('(via active-app)');
+  });
+
   it('amalit_set_active_memory is what amalit_whoami reads next on the same connection', async () => {
     const srv = unscoped();
     expect(await srv.callToolText('amalit_whoami')).toContain('active memory: none');
