@@ -87,6 +87,7 @@ import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { isClient, type DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 import { AGENT_LINK_MEMORY_LIVE } from '../../../lib/agentLinkMemoryLive.js';
+import { refusedBySessionApp, withoutOtherAppOwnMemories } from '../../../lib/auth/sessionAppRefusal.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -914,6 +915,8 @@ export async function canReadMemoryRecord(
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
     // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
     if (await outsideSessionApp(ctx, memory)) return false;
+    // #9074: and over MCP, with no App selected (the case above does not see), the same refusal from the call's own session App.
+    if (isStrictOwner(ctx, memory.userId) && refusedBySessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
     if (memory.class === 'personal' && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
@@ -1743,7 +1746,8 @@ async function accessibleMemoryIdsWithin(
   namedPublic: readonly string[],
   excludeAppDerived?: boolean,
 ): Promise<string[]> {
-  return narrowToSessionApp(ctx, await accessibleMemoryIdsBeforeSession(ctx, only, namedPublic, excludeAppDerived));
+  // #9074: after #9041's narrowing, the one refusal from the call's own session App (set by MCP code only; none for GraphQL).
+  return withoutOtherAppOwnMemories(ctx.db, ctx, await narrowToSessionApp(ctx, await accessibleMemoryIdsBeforeSession(ctx, only, namedPublic, excludeAppDerived)));
 }
 
 async function accessibleMemoryIdsBeforeSession(
@@ -2181,6 +2185,8 @@ export async function requireMemoryWriteAccess(ctx: ContextBase, memoryId: strin
   // shareable, so this only widens personal).
   if (memory.class === 'personal' || memory.class === 'private') {
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
+    // #9074: nor is it written from a session of another App.
+    if (isStrictOwner(ctx, memory.userId) && refusedBySessionApp(ctx, memory)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
     // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
     if (await granteeShareAccessFor(ctx, memory, { requireWrite: true })) return;

@@ -66,6 +66,7 @@ import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
+import { attachSessionApp } from '../../modules/core/mcp/sessionApp.js';
 import {
   type AppResolution,
 } from '../../modules/auth/auth/user-app-resolution.js';
@@ -683,6 +684,26 @@ export function createMcpServerInstance(
    * never writes as the connection's worker. With no session named, an
    * ambiguous connection refuses. Returns a refusal, or null to proceed.
    */
+  /**
+   * amalit-server#9074 (QGV = A; cor:aut:020:02): before each tool call, a user's call inside a session of an App is marked
+   * with that App (`auth.sessionAppId`), which the MCP memory gates read to refuse the person's own personal and private memory of
+   * another App. The session is the one the request is in (named on it, or stored on the connection); a request that names none
+   * is credited to the one session the connection started and still holds. A connection that holds several is not credited
+   * (the #1701 gate already refuses its unnamed writes) and the call stays as it was. MCP only: nothing sets this for GraphQL.
+   */
+  const attachCallSessionApp = async (): Promise<void> => {
+    if (!auth.userId) { auth.sessionAppId = undefined; return; }
+    let credited: string | null = null;
+    if (!mcpRequestSessionContext(auth).sessionId) {
+      const mcpSessionId = getSessionId();
+      if (mcpSessionId) {
+        const live = await liveConnectionBindings(mcpSessionId, auth);
+        if (live.length === 1 && !connectionIsAmbiguous(mcpSessionId, live)) credited = live[0].sessionId;
+      }
+    }
+    await attachSessionApp(db, auth, credited);
+  };
+
   const settleCallerSession = async (
     toolName: string,
     named: unknown,
@@ -786,6 +807,7 @@ export function createMcpServerInstance(
         }
         args[index] = async (input: unknown, extra: unknown) => {
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
+          await attachCallSessionApp();
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
@@ -843,6 +865,7 @@ export function createMcpServerInstance(
           // Every tool answers so, amalit_whoami and amalit_server_info included: the key recovers by naming a live session
           // on its next request, which decides for itself (mcpGateSessionBinding).
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
+          await attachCallSessionApp();
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
