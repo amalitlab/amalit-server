@@ -37,6 +37,7 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendAvailabilityEvent, PLATFORM_ACTOR, type EventActor } from '../../../platform/lib/agentTasks/events.js';
 import { loadAvailabilityByFamily, recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { HOST_LAPSE_CHECK_INS_DEFAULT } from '../agentTasks/hosts.js';
+import { resolveWorkerWorkspaceById, locInWorkspace } from '../../../platform/lib/workerWorkspace.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { hasUnstorableJsonText } from '../../../platform/lib/agentTasks/references.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
@@ -471,8 +472,10 @@ async function lockForHost(tx: Prisma.TransactionClient, host: ResetHost, resetI
   await lockWorkersForAssignment(tx, [head.workerId]);
   // #3276: follow the shared worker-row → availability → reset-row order. These reads decide no refusal.
   if (options.checkpointMemory) {
-    const [worker] = await tx.$queryRaw<{memoryId:string|null}[]>`SELECT memory_id AS "memoryId" FROM workers WHERE id=${head.workerId} FOR SHARE`;
-    if (worker?.memoryId) await tx.$queryRaw`SELECT id FROM memories WHERE id=${worker.memoryId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM workers WHERE id=${head.workerId} FOR SHARE`;
+    // #8882: the workspace's memory, the App's shared memory for a main-Agent Worker with none of its own.
+    const workspace = await resolveWorkerWorkspaceById(tx, head.workerId);
+    if (workspace) await tx.$queryRaw`SELECT id FROM memories WHERE id=${workspace.memoryId} FOR SHARE`;
   }
   await lockMark(tx, head.workerId);
   await tx.$queryRaw`SELECT id FROM context_resets WHERE id = ${resetId} FOR UPDATE`;
@@ -603,8 +606,10 @@ export async function registerContextResetRecovery(
   if ((typeof ref.taskId === 'string' && ref.taskId !== '' ? ref.taskId : null) !== r.taskId) throw invalid('The recovery reference names another task.');
   const writesCheckpoint = ref.checkpoint != null;
   if (writesCheckpoint === (ref.checkpointNode != null)) throw invalid('Supply exactly one of checkpointNode and checkpoint.');
-  const worker = await tx.worker.findUnique({where:{id:r.workerId},select:{memoryId:true}});
-  if (!worker?.memoryId) throw invalid('The worker has no working memory.');
+  // #8882: the Worker's workspace: its own memory, or its `workers:<id>:` prefix of the App's shared memory.
+  const workspace = await resolveWorkerWorkspaceById(tx, r.workerId);
+  if (!workspace) throw invalid('The worker has no working memory, neither its own nor the App\'s shared memory.');
+  const worker = { memoryId: workspace.memoryId };
   let nodeId: string | null = null;
   let checkpointNodeUrn: string;
   let write: CheckpointWrite | undefined;
@@ -627,7 +632,7 @@ export async function registerContextResetRecovery(
     if (!memory || memory.deletedAt) throw invalid('The working memory is unavailable.');
     if (memory.isEncrypted) throw new ContextResetError('CHECKPOINT_MEMORY_ENCRYPTED','A host key cannot unlock an encrypted working memory.');
     const [clock] = await tx.$queryRaw<{stamp:string}[]>`SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24MISS"Z"') AS stamp`;
-    const loc = `sheds:auto-${clock!.stamp}`;
+    const loc = `${workspace.locPrefix}sheds:auto-${clock!.stamp}`;
     if (await tx.node.findUnique({where:{loc_memoryId:{loc,memoryId:worker.memoryId}},select:{id:true}})) {
       throw new ContextResetError('CHECKPOINT_LOC_TAKEN','The checkpoint address is already occupied.');
     }
@@ -648,7 +653,7 @@ export async function registerContextResetRecovery(
     if (typeof ref.checkpointNode !== 'string' || ref.checkpointNode.trim() === '') throw invalid('Name the checkpoint node.');
     try { nodeId = (await resolveNodeRef(tx, ref.checkpointNode.trim())).id; } catch { nodeId=null; }
     const node = nodeId ? await tx.node.findFirst({where:{id:nodeId,deletedAt:null},select:{memoryId:true,loc:true,memory:{select:{urn:true}}}}) : null;
-    if (!node || node.memoryId !== worker.memoryId) throw invalid("The checkpoint is a live node in the worker's own working memory.");
+    if (!node || node.memoryId !== worker.memoryId || !locInWorkspace(workspace, node.loc)) throw invalid("The checkpoint is a live node in the worker's own working memory.");
     checkpointNodeUrn = emitNodeUrnV2(node.memory.urn, node.loc);
   }
   const registered = await tx.contextReset.update({

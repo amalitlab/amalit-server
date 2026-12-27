@@ -252,7 +252,7 @@ describe('#3082 R2, as #7430 left it: no launch grant and no resume on MCP', () 
   it('GREEN by design: a worker session the CLI created (GraphQL startSession) still attributes a core MCP write through the session argument', async () => {
     const ctx = { db, userId: user.id, roles: ['READER'], clientId: `user:${user.id}` } as never;
     const started = (await resolvers.Mutation.startSession({}, { input: { id: generateId(), workerRef: worker.id, plan: 'cli bound', force: true } }, ctx)) as { id: string };
-    const mem = await db.memory.create({ data: { id: generateId(), urn: `${org.urn}:team-shared`, name: 'team-shared', class: 'app', appId: app.id, organizationId: org.id } });
+    const mem = await db.memory.create({ data: { id: generateId(), urn: `${org.urn}:team-notes`, name: 'team-notes', class: 'app', appId: app.id, organizationId: org.id } });
     const out = await createTestableMcpServer(userAuth()).callToolText('amalit_create_node', { urn: `hrn:node:${mem.urn}:attr:bound`, name: 'bound', session: started.id });
     expect(out).not.toMatch(/^Error/);
     const node = await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'attr:bound' }, select: { createdByWorkerId: true } });
