@@ -64,6 +64,9 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8882: this file reads handoffs from a Worker's own working memory, so the App has no main Agent (a main Agent's
+  // Workers write theirs under workers:<id>:handoffs in the App's shared memory; team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
 });
 
 /** A user caller with an active-App selection — the ordinary MCP shape. */
