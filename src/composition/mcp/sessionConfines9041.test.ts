@@ -224,9 +224,12 @@ describe('#9071: who the session rule confines', () => {
   it('an impersonation keeps its own rules: the rule reads none of the own rows for it', async () => {
     await appAMemory('personal');
     const ctx: Context = { workerCredential: null, db, userId: owner.id, appId: appB.id, sessionId: 'bound-9041', roles: ['READER'] };
+    await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'org-9041.example:shared-9071', name: 'Shared', class: 'app', appId: appB.id } });
     const impersonation = { sessionId: 'imp-9071', actorUserId: 'support-9071', orgId: org.id, expiresAt: new Date(Date.now() + 3_600_000) };
     expect(await narrowingReads(() => getAccessibleMemoryIds(ctx)), 'control: the person, in the same session').toHaveLength(1);
-    expect(await narrowingReads(() => getAccessibleMemoryIds({ ...ctx, impersonation }))).toHaveLength(0);
+    let reached: string[] = [];
+    expect(await narrowingReads(async () => { reached = await getAccessibleMemoryIds({ ...ctx, impersonation }); })).toHaveLength(0);
+    expect(reached, 'control: there was a list the rule could have narrowed').not.toHaveLength(0);
   });
 
   it('a run principal keeps its own rules', async () => {
