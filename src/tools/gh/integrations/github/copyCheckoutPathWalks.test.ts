@@ -170,7 +170,18 @@ it.skipIf(!canMkfifo)('refuses a pipe at the destination leaf before creating or
     expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
     const probe = Buffer.alloc(16);
     const fd = io.openSync(dst, constants.O_RDONLY | constants.O_NONBLOCK);
-    try { expect(() => io.readSync(fd, probe)).toThrow(/EAGAIN/); } finally { closeSync(fd); } // nothing was written into the pipe
+    try { expect(io.readSync(fd, probe)).toBe(0); } finally { closeSync(fd); } // nothing was written into the pipe (no data, no writer: end of file)
+  } finally { release(); }
+});
+
+it.skipIf(!canMkfifo)('refuses a pipe in an existing destination tree before anything is written', () => {
+  const root = tmp(); const top = chain(root, 2); // top/d0/f1.md and top/d0/d1/ are listed before top/f0.md
+  const dst = join(root, 'dst'); mkdirSync(dst);
+  const pipe = join(dst, 'f0.md'); execFileSync('mkfifo', [pipe]);
+  const release = holdReader(pipe);
+  try {
+    expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, top, dst))).toThrow('Checkout path refused');
+    expect(existsSync(join(dst, 'd0'))).toBe(false); // the entries before the pipe were not copied
   } finally { release(); }
 });
 

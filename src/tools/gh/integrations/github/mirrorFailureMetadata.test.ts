@@ -45,9 +45,10 @@ describe('closed mirror diagnostic allowlist', () => {
     expect(mirrorFailureMetadata(error, 'push', 'PUSH_FAILED')).toEqual({ phase: 'push', class: 'PUSH_FAILED', providerCode: 'GIT_COMMAND_FAILED' });
   });
   it('a non-allowlisted native code falls through to an allowlisted errorCode', () => {
-    expect(mirrorFailureMetadata({ code: 'EPERM', errorCode: 'P1001' }, 'sequence', 'ATTEMPT_SEQUENCE'))
+    // EXDEV, not EPERM: EPERM joined the allowed codes (a read-only or permission-denied checkout), so it no longer stands for "not allowed".
+    expect(mirrorFailureMetadata({ code: 'EXDEV', errorCode: 'P1001' }, 'sequence', 'ATTEMPT_SEQUENCE'))
       .toEqual({ phase: 'sequence', class: 'ATTEMPT_SEQUENCE', providerCode: 'P1001' });
-    expect(mirrorFailureMetadata({ code: 'EPERM', errorCode: 'EPERM' }, 'sequence', 'ATTEMPT_SEQUENCE'))
+    expect(mirrorFailureMetadata({ code: 'EXDEV', errorCode: 'EXDEV' }, 'sequence', 'ATTEMPT_SEQUENCE'))
       .toEqual({ phase: 'sequence', class: 'ATTEMPT_SEQUENCE' });
   });
   it.each([['sequence', 'ATTEMPT_SEQUENCE'], ['settle', 'SETTLEMENT']] as const)('a real initialization error at %s keeps providerCode and errorType together', (phase, cls) => {
