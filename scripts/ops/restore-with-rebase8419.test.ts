@@ -145,7 +145,18 @@ describe.skipIf(!enabled)('#8419 reconcileCreate: the xid window does not depend
     expect(await mine(HALF_SPAN + 1000n)).toEqual({ oid: c.oid, mine: false });
   });
 
-  it('a frozen row (xmin 2) is never mine, even where the window alone would accept it', async () => {
+  it('a frozen row (xmin 2) is never mine, even where the window alone would accept it', async (ctx) => {
+    // pg_surgery is a contrib extension: a server with the binaries and pgvector may not ship it (#8784). Skip there, unless
+    // hosted CI's REQUIRE_PRIVATE_CLUSTER=1 asks for the case: then it runs and fails loudly on the missing extension.
+    const probe = new Client({ connectionString: B.url() });
+    await probe.connect();
+    let hasSurgery: boolean;
+    try {
+      hasSurgery = (await probe.query(`SELECT 1 FROM pg_available_extensions WHERE name = 'pg_surgery'`)).rowCount === 1;
+    } finally {
+      await probe.end();
+    }
+    if (!hasSurgery && process.env.REQUIRE_PRIVATE_CLUSTER !== '1') ctx.skip('the contrib extension pg_surgery is not installed');
     const c = await createLikeS1();
     const wrapped = String(XID_SPAN - 5n); // 2 is 7 past this in the circle
     await freezeDatabaseRow(c.name);
