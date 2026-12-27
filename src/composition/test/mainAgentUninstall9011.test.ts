@@ -247,8 +247,7 @@ describe('the refusal names nothing the caller did not send (gate delta 4)', () 
     const { app, a, b } = await twoInstalled();
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
     const r = await refusal(uninstall(app.id, a.id));
-    expect(r?.code).not.toBe(REFUSED);
-    expect(r?.message).not.toMatch(/setAppMainAgent/);
+    expect(r).toEqual({ code: 'FORBIDDEN', message: 'Forbidden' }); // the App anchor's answer, as before #9011
     expect(await rows(app.id)).toEqual([a.id, b.id].sort());
   });
 });

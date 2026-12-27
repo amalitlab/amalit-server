@@ -337,10 +337,10 @@ export async function uninstallAgentFromAppCore(
       // #9011: judged here, on the App row `afterLock` holds FOR NO KEY UPDATE, never on what was read before the transaction:
       // `setAppMainAgent` and every install take that row too, so the main Agent and the count are the ones this delete meets.
       // Not in the trigger: a hard delete of an Agent or App deletes these rows as well, and must still succeed.
-      const [state] = await tx.$queryRaw<{ main_agent_id: string | null; rows: number }[]>`
-        SELECT a.main_agent_id, (SELECT count(*)::int FROM app_agents aa WHERE aa.app_id = a.id) AS rows
+      const [state] = await tx.$queryRaw<{ main_agent_id: string | null; installed: number }[]>`
+        SELECT a.main_agent_id, (SELECT count(*)::int FROM app_agents aa WHERE aa.app_id = a.id) AS installed
           FROM apps a WHERE a.id = ${resolvedAppId}`;
-      if (state && state.main_agent_id === resolvedAgentId && state.rows > 1) throw mainAgentUninstallRefused();
+      if (state && state.main_agent_id === resolvedAgentId && state.installed > 1) throw mainAgentUninstallRefused();
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });
       // #3435: the delete is row-keyed. An Agent that is STILL installed by derivation (a direct import of an installed
       // Agent, #2168) has not left the App, so the App's own register rows naming it stay.
