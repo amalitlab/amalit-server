@@ -25,6 +25,7 @@ import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /**
@@ -66,15 +67,26 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // enforced at the query layer (no application-side post-filter).
   const readableMemoryIds: string[] = [];
 
-  const personalMemory = await ctx.db.memory.findFirst({
+  // hadron-internal#44 (b): the per-user home is found by who may read it, never by the creator column alone (a creator
+  // is provenance, not a gate: cor:acl:030:01, cor:acl:010:02). Three arms, each a row the caller lawfully lists from:
+  //  - the caller OWNS it (personal/private, `userId`): a row re-owned away from its creator no longer lists for the creator;
+  //  - the no-App knowledge holding its creator reads (the shared read gate's shape: class knowledge, no App, creator,
+  //    and not a run principal carrying the creator's id, hadron-internal#88);
+  //  - the plaintext-claimed session memory (class app, no owner, `created_by` = the claimer): HELD UNCHANGED (QAIR,
+  //    hadron-internal#44), it keeps listing until the ruling says otherwise.
+  const personalMemories = await ctx.db.memory.findMany({
     where: {
       userMemoryOfAgentId: resolvedAgentId,
-      createdBy: ctx.userId,
       deletedAt: null,
+      OR: [
+        { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+        ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, createdBy: ctx.userId }]),
+        { class: 'app' as const, userId: null, ownerUserId: null, createdBy: ctx.userId },
+      ],
     },
     select: { id: true },
   });
-  if (personalMemory) readableMemoryIds.push(personalMemory.id);
+  for (const m of personalMemories) readableMemoryIds.push(m.id);
 
   // #3464 slice C (amendment 3): WHICH chats of these homes belong to this Agent is the turn's own choice
   // (`chatChosenByAgentWhere`), not "the App installs the Agent": an App that no longer installs it keeps its history
