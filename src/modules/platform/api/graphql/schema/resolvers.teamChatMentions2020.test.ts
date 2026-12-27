@@ -696,15 +696,14 @@ describe('S3 graph snapshot concurrency', () => {
     const { writeReportsTo } = await import('../../../lib/workerReportsTo.js');
     const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
     let unlock!: () => void;
-    let ready!: () => void;
-    const held = new Promise<void>(resolve => {ready=resolve;});
+    let ready!: (pid: number) => void;
+    const held = new Promise<number>(resolve => {ready=resolve;});
     const gate = new Promise<void>(resolve => {unlock=resolve;});
-    let holderPid!: number;
     const writer = db.$transaction(async tx => {
       await writeReportsTo(tx,{appId:app.id,workerId:liam.id,to:rook.id,actor:{userId:manager.id,workerId:null,agentId:null},setBy:'app-manager'});
-      holderPid = await backendPid(tx); ready(); await gate;
+      ready(await backendPid(tx)); await gate;
     },{timeout:20000});
-    await held;
+    const holderPid = await held;
     const posting = workerSays(liam,'snapshot after reparent');
     try { await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000); } finally {unlock();}
     await writer;
@@ -722,16 +721,15 @@ it('S3 refuses atomically if App uninstall wins before the early graph bracket',
   const { lockAuthorityAnchors } = await import('../../../../auth/lib/auth/authorityAnchors.js');
   const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
   let release!: () => void;
-  let ready!: () => void;
-  const held = new Promise<void>(resolve=>{ready=resolve;});
+  let ready!: (pid: number) => void;
+  const held = new Promise<number>(resolve=>{ready=resolve;});
   const gate = new Promise<void>(resolve=>{release=resolve;});
-  let holderPid!: number;
   const writer = db.$transaction(async tx=>{
     await lockAuthorityAnchors(tx,[{kind:'app',id:app.id}],'exclusive');
     await tx.app.update({where:{id:app.id},data:{uninstalledAt:new Date()}});
-    holderPid = await backendPid(tx); ready(); await gate;
+    ready(await backendPid(tx)); await gate;
   },{timeout:20000});
-  await held;
+  const holderPid = await held;
   const outcome = humanSays(manager.id,'must not append').then(value=>({value,error:null}),error=>({value:null,error}));
   try {await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000);} finally {release();}
   await writer;

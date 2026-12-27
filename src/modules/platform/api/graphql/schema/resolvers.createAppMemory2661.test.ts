@@ -148,9 +148,8 @@ describe('#2661 new free-standing app memory', () => {
   });
   for (const race of ['uninstall','revoke','transfer','delete','demote']) it(`waits for concurrent ${race}, then refuses with no memory`, async () => {
     expect(M.createAppMemory).toBeTypeOf('function');
-    let release!: () => void, held!: () => void;
-    const gate = new Promise<void>(r => release=r), ready = new Promise<void>(r => held=r);
-    let holderPid!: number;
+    let release!: () => void, held!: (pid: number) => void;
+    const gate = new Promise<void>(r => release=r), ready = new Promise<number>(r => held=r);
     const revoker = db.$transaction(async tx => {
       await lockAuthorityAnchors(tx, [{kind: ['revoke','demote'].includes(race) ? 'org':'app', id: ['revoke','demote'].includes(race) ? org.id:app.id}], 'exclusive');
       if (race === 'uninstall') await tx.appAgent.deleteMany({where:{appId:app.id}});
@@ -158,9 +157,9 @@ describe('#2661 new free-standing app memory', () => {
       else if (race === 'delete') await tx.app.update({where:{id:app.id},data:{deletedAt:new Date()}});
       else if (race === 'demote') await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{role:'CONTRIBUTOR'}});
       else await tx.orgMember.updateMany({where:{organizationId:org.id,userId:admin.id},data:{deletedAt:new Date()}});
-      holderPid = await backendPid(tx); held(); await gate;
+      held(await backendPid(tx)); await gate;
     });
-    await ready;
+    const holderPid = await ready;
     let settled = false;
     const pending = create().then(() => 'created', (e: unknown) => e).finally(() => { settled = true; });
     try {

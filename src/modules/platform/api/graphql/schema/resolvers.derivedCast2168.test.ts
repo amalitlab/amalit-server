@@ -892,18 +892,18 @@ it.each(['deleted-app','uninstalled-app','deleted-org'] as const)('raw witnesses
 });
 
 it('held installation witnesses fence App lifecycle writes until the deciding transaction ends',async()=>{
-  let release!:()=>void,held!:()=>void,started!:()=>void;
+  let release!:()=>void,held!:(pid:number)=>void,started!:()=>void;
   const wait=new Promise<void>(resolve=>{release=resolve;});
-  const ready=new Promise<void>(resolve=>{held=resolve;});
+  const ready=new Promise<number>(resolve=>{held=resolve;});
   const updating=new Promise<void>(resolve=>{started=resolve;});
-  let holderPid=0,updaterPid=0;
+  let updaterPid=0;
   const holding=db.$transaction(async(tx)=>{
-    holderPid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+    const pid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
     expect(await lockAppInstallation(tx,app.id,role.id)).not.toBeNull();
-    held();
+    held(pid);
     await wait;
   },{timeout:15000});
-  await ready;
+  const holderPid=await ready;
   const update=db.$transaction(async(tx)=>{
     updaterPid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
     started();

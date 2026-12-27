@@ -232,15 +232,14 @@ describe('numbering', () => {
     const zeroId = t.parentTaskId as string;
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; });
-    let holderPid!: number;
+    let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM agent_task_counters WHERE parent_task_id = ${zeroId} FOR UPDATE`;
-      holderPid = await backendPid(tx); locked();
+      locked(await backendPid(tx));
       await held;
     });
-    await lockedP;
+    const holderPid = await lockedP;
     let createDone = false;
     const blockedCreate = mk(appX, 'waits on the counter').then((r: any) => { createDone = true; return r; });
     await waitForLockWaitersBlockedBy(db, holderPid);
