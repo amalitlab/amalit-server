@@ -31,7 +31,7 @@ which have no shebang and are not meant to be started on their own.
 |---|---|---|
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. A NOT_READY drop names every HELD code and its detail; a PR held only for `MERGEABILITY_UNKNOWN` is read again up to 3 times, 5 s apart, before it is dropped, and drops as HEAD_MOVED if its head moved meanwhile (#6651). | Push. `build --push` is refused. |
-| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, inside the execution boundary (refused if it cannot be established), reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
+| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, inside the execution boundary (refused if it cannot be established), reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. While the suite runs it prints its progress, and a run with no new result for 15 minutes is stopped and reported as stalled (see "Progress and a stalled suite" below). | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
@@ -224,6 +224,36 @@ what is in it; `--force` deletes it with no further check.
        object or a bad ref); a failed fetch is the other. Fix that and ask again. Rebuild only on a 1.
 - **Remove only what you created.** The scripts never touch a worktree they did not make, and neither should the
   operator: another worker's worktree is theirs.
+
+## Progress and a stalled suite (hadron-server#6482)
+
+Until then a hung suite looked like a slow one: the result file is written at the end, and the suite's output came back
+only when the command exited (on 2026-12-14 a retry pass sat at 0% CPU for 37 minutes with nothing to read).
+
+- **Progress.** The Vitest reporter the runner already loads (`merge-train-unhandled-reporter.mjs`) writes
+  `<run directory>/vitest.json.progress` while the suite runs: the files the run set out to do, the files finished, the
+  test results so far and the files still open. `test` reads it every 5 seconds and prints one line to stderr when it
+  moves, for example `merge-train test: full suite: 12 of 80 files finished, 340 test results, last result <UTC time>`.
+  The pass is `full suite` or `failure rerun`. Stdout stays the one JSON result.
+- **Stalled.** The clock is the operator's, not the batch's: the time of the last change of the progress record. A run
+  with no change for `--stall-seconds` (default 900, that is 15 minutes; 60 to 86400) is stopped (`SIGTERM`, then `SIGKILL`
+  10 seconds later) and the result is `ERROR` with a reason such as `suite stalled (failure rerun): no new result for 900s,
+  so the run was stopped; 1 of 2 files finished, 5 test results; still open: src/slow.test.ts`. A stalled run is never
+  `PASS` and nothing the batch left behind is read; no pull request is blamed, dropped or rebuilt for it; `push`
+  refuses an `ERROR`. A stalled retry pass keeps its stall in the reason (`failure rerun did not complete: suite stalled ...`).
+  There is no way to turn the watchdog off.
+- **With `--test-slot`** the clock starts only once the reporter has written its first record, because the slot wrapper
+  may wait for a free slot (it has its own timeout, exit 75). Without a slot it starts with the command. The install,
+  generate and typecheck steps are not watched.
+- **The boundary is unchanged (#5976).** The watchdog signals only the command it started (under the sandbox that is
+  bubblewrap, which owns the batch's PID namespace and dies with it) and no other process. The progress file lies in the
+  run directory the batch can already write; it is read through the same no-link, size-limited reader as the report
+  and checked for its exact shape, names from it are shown as printable text only, and the most a forged file can do
+  is keep its own run alive until the run ends or the host's other limits stop it. It can never make a result `PASS`.
+- **It takes effect only once the operator's installed copy of the scripts is updated.** The operator runs `test` from
+  their own copy of `merge-train.mjs`, `merge-train-test.mjs` and `merge-train-unhandled-reporter.mjs`; merging this
+  changes none of them. Until the copy is updated, a hung suite is as silent as before.
+- **Not done here:** why the 2026-12-14 retry hung, the tests, the worker count and the suite's speed.
 
 ## The execution boundary (hadron-server#5976 item 4)
 

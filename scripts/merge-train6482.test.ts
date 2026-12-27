@@ -1,0 +1,251 @@
+/** #6482: the merge-train suite run reports progress, and a run with no new result for a set time is stalled: never PASS, no PR blamed. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chmodSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// @ts-expect-error plain .mjs module
+import { DEFAULT_STALL_SECONDS, execSuiteCommandWatched, readProgress, runBuiltSuite, shownName, testCommand, testTrain } from './merge-train-test.mjs';
+// @ts-expect-error plain .mjs module
+import Reporter from './merge-train-unhandled-reporter.mjs';
+
+const passThrough = (command: string, args: string[]) => [command, args];
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
+let dir: string;
+beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'train6482-'))); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+const progressFile = () => join(dir, 'vitest.json.progress');
+/** A stand-in suite: runs `body` with PROGRESS, REPORT and UNHANDLED set to the run's files. */
+const standIn = (body: string) => (_c: string, _a: string[]) => [process.execPath, ['-e', `const fs=require('fs');const P=process.env.AMALIT_TRAIN_PROGRESS_FILE;const R=${JSON.stringify(join(dir, 'vitest.json'))};const U=process.env.AMALIT_TRAIN_UNHANDLED_FILE;const w=(f,finished,tests,open)=>fs.writeFileSync(f,JSON.stringify({version:1,total:3,finished,tests,open}));${body}`]];
+const passingReport = () => JSON.stringify({ testResults: [{ name: join(dir, 'x.test.ts'), status: 'passed', assertionResults: [{ status: 'passed', fullName: 'a' }] }], numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0 });
+const batch = () => ({ repo: 'o/r', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir, historical: false, diagnostic: false, merged: [{ number: 1, head: '1'.repeat(40) }], dropped: [] });
+const FAST = { stallSeconds: 0.6, pollMs: 100, killGraceMs: 500 };
+const suite = (isolate: unknown, extra: Record<string, unknown> = {}, files: string[] | null = ['x.test.ts']) => runBuiltSuite(batch(), files, {
+  isolate, databaseUrl: CHECKED_DB, tmpdir: dir, reportPath: join(dir, 'vitest.json'), workers: 1,
+  // Install, generate and typecheck are stubbed (they carry no report path); only the suite step is real.
+  run: async (c: string, a: string[], o: Record<string, unknown>) => (o.report ? execSuiteCommandWatched(c, a, { ...o, pollMs: FAST.pollMs, killGraceMs: FAST.killGraceMs }) : { code: 0 }), ...extra });
+
+describe('#6482 a stalled run', () => {
+  it('stops a run with no new result, names the pass, the files finished and the files still open, and is ERROR', async () => {
+    const hang = standIn(`w(P,1,5,['${dir}/src/slow.test.ts','${dir}/src/other.test.ts']);setInterval(()=>{},1000);`);
+    const started = Date.now();
+    const r = await suite(hang, { stallSeconds: FAST.stallSeconds });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(r.status).toBe('ERROR');
+    expect(r.stalled).toBe(true);
+    expect(r.reason).toMatch(/suite stalled \(failure rerun\): no new result for \d+s/);
+    expect(r.reason).toContain('1 of 3 files finished, 5 test results');
+    expect(r.reason).toContain('src/slow.test.ts, src/other.test.ts');
+    expect(r.reason).toContain('says nothing about the batch');
+  });
+
+  it('names the main pass "full suite" and never reports PASS even when the batch left a passing report behind', async () => {
+    const hang = standIn(`fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');w(P,3,9,[]);setInterval(()=>{},1000);`);
+    const r = await suite(hang, { stallSeconds: FAST.stallSeconds }, null);
+    expect(r.status).toBe('ERROR');
+    expect(r.reason).toContain('suite stalled (full suite)');
+    expect(r.reason).toContain('3 of 3 files finished');
+  });
+
+  it('a run that keeps producing results is not stalled, however long it takes', async () => {
+    const slowButMoving = standIn(`let n=0;const t=setInterval(()=>{w(P,Math.min(n,3),n,[]);if(++n>14){clearInterval(t);fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');}},200);`);
+    const lines: string[] = [];
+    const r = await suite(slowButMoving, { stallSeconds: FAST.stallSeconds, log: (l: string) => lines.push(l) });
+    expect(r.stalled).toBeUndefined();
+    expect(r.status).toBe('PASS');
+    expect(lines.length).toBeGreaterThan(2);
+  });
+
+  it('shows the progress while the run goes: the pass, files finished, results so far, and when', async () => {
+    const moving = standIn(`w(P,0,0,['a']);setTimeout(()=>{w(P,2,7,['b']);},300);setTimeout(()=>{fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');},900);`);
+    const lines: string[] = [];
+    await suite(moving, { stallSeconds: 5, log: (l: string) => lines.push(l) });
+    expect(lines.some((l) => /full suite|failure rerun/.test(l) && /0 of 3 files finished, 0 test results/.test(l))).toBe(true);
+    const last = lines.at(-1)!;
+    expect(last).toMatch(/^merge-train test: failure rerun: 2 of 3 files finished, 7 test results, last result \d{4}-\d\d-\d\dT/);
+  });
+
+  it('the batch cannot keep a run alive with a forged progress file: a link, a wrong shape or an oversized file is no progress', async () => {
+    writeFileSync(join(dir, 'target.json'), JSON.stringify({ version: 1, total: 1, finished: 0, tests: 0, open: [] }));
+    for (const body of [
+      `fs.symlinkSync(${JSON.stringify(join(dir, 'target.json'))},P);setInterval(()=>{},1000);`,
+      `fs.writeFileSync(P,'{"version":2,"total":1,"finished":0,"tests":0,"open":[]}');setInterval(()=>{fs.writeFileSync(P,'{"version":2,"total":1,"finished":'+Date.now()+',"tests":0,"open":[]}')},50);`,
+      `fs.writeFileSync(P,'x'.repeat(2*1024*1024));setInterval(()=>{},1000);`,
+    ]) {
+      const r = await suite(standIn(body), { stallSeconds: FAST.stallSeconds });
+      expect(r.stalled, body).toBe(true);
+      expect(r.status, body).toBe('ERROR');
+    }
+  });
+
+  it('a slot wrapper that has not started the reporter yet is waiting, not stalled; the run is stalled once the reporter has written', async () => {
+    const slow = standIn(`setTimeout(()=>{w(P,0,0,['a']);setInterval(()=>{},1000);},1200);`);
+    const r = await suite(slow, { stallSeconds: FAST.stallSeconds, useTestSlot: true });
+    // with a slot, the wrapper is outside the sandbox: `test-slot run -- ...`; the stand-in ignores its arguments
+    expect(r.stalled).toBe(true);
+    expect(r.reason).toContain('0 of 3 files finished');
+  });
+
+  it('without a progress file the clock starts at the start of the run (no slot): a suite that never reports is stalled too', async () => {
+    const r = await suite(standIn(`setInterval(()=>{},1000);`), { stallSeconds: FAST.stallSeconds });
+    expect(r.stalled).toBe(true);
+    expect(r.reason).toContain('the reporter never wrote a result');
+  });
+
+  it('signals only the command it started: its own child, not another process', async () => {
+    const bystander = (await import('node:child_process')).spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+    try {
+      const r = await suite(standIn(`setInterval(()=>{},1000);`), { stallSeconds: FAST.stallSeconds });
+      expect(r.stalled).toBe(true);
+      expect(() => process.kill(bystander.pid!, 0)).not.toThrow();
+    } finally { bystander.kill('SIGKILL'); }
+  });
+
+  it('a child that ignores SIGTERM is ended by the kill after the grace', async () => {
+    const stubborn = standIn(`process.on('SIGTERM',()=>{});w(P,0,0,['a']);setInterval(()=>{},1000);`);
+    const r = await suite(stubborn, { stallSeconds: FAST.stallSeconds });
+    expect(r.stalled).toBe(true);
+  });
+
+  it('sets the default at 15 minutes and clears an old progress file before the run', async () => {
+    expect(DEFAULT_STALL_SECONDS).toBe(900);
+    writeFileSync(progressFile(), JSON.stringify({ version: 1, total: 9, finished: 9, tests: 99, open: [] }));
+    const r = await suite(standIn(`if(fs.existsSync(P)) process.exit(7); fs.writeFileSync(R,${JSON.stringify(passingReport())});fs.writeFileSync(U,'{"version":1,"unhandledErrors":0}');`), { stallSeconds: 5 });
+    expect(r.status).toBe('PASS');
+  });
+});
+
+describe('#6482 a stalled suite in the train', () => {
+  const stalledSuite = async (_b: unknown, files: string[] | null) => ({ status: 'ERROR', failures: [], stalled: true, reason: `suite stalled (${files ? 'failure rerun' : 'full suite'}): no new result for 900s` });
+  it('is an ERROR with the stall in the reason, blames no pull request, drops none and rebuilds nothing', async () => {
+    const result = await testTrain(batch(), { runSuite: stalledSuite, rebuild: async () => { throw new Error('unexpected rebuild'); } });
+    expect(result.suite).toBe('ERROR');
+    expect(result.reason).toContain('suite stalled (full suite)');
+    expect(result.culprit).toBeNull();
+    expect(result.failures).toEqual([]);
+    expect(result.dropped).toEqual([]);
+  });
+  it('a stalled retry pass (the 2026-12-14 hang) keeps the stall in the reason, and is not a pass or a flake', async () => {
+    let call = 0;
+    const runSuite = async (b: unknown, files: string[] | null) => (call++ === 0
+      ? { status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a'] }] }
+      : stalledSuite(b, files));
+    const result = await testTrain(batch(), { runSuite, rebuild: async () => { throw new Error('unexpected rebuild'); } });
+    expect(result.suite).toBe('ERROR');
+    expect(result.reason).toContain('failure rerun did not complete: suite stalled (failure rerun)');
+    expect(result.flaky).toEqual([]);
+    expect(result.culprit).toBeNull();
+  });
+});
+
+describe('#6482 the reporter and the progress record', () => {
+  it('writes the files the run set out to do, then each finished file, with the files still open', () => {
+    const path = join(dir, 'p.json');
+    process.env.AMALIT_TRAIN_PROGRESS_FILE = path;
+    try {
+      const rep = new Reporter();
+      rep.onTestRunStart([{ moduleId: '/w/a.test.ts' }, { moduleId: '/w/b.test.ts' }]);
+      expect(readProgress(path)).toEqual({ total: 2, finished: 0, tests: 0, open: ['/w/a.test.ts', '/w/b.test.ts'] });
+      rep.onTestCaseResult();
+      rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' });
+      expect(readProgress(path)).toEqual({ total: 2, finished: 1, tests: 1, open: ['/w/b.test.ts'] });
+      rep.onTestModuleEnd({ moduleId: '/w/a.test.ts' }); // a file counts once
+      expect(readProgress(path)!.finished).toBe(1);
+      expect(existsSync(`${path}.${process.pid}`)).toBe(false);
+    } finally { delete process.env.AMALIT_TRAIN_PROGRESS_FILE; }
+  });
+  it('keeps the unhandled-error record, and writes no progress when no file is named', () => {
+    const path = join(dir, 'u.json');
+    process.env.AMALIT_TRAIN_UNHANDLED_FILE = path;
+    try {
+      const rep = new Reporter();
+      rep.onTestRunStart([{ moduleId: '/w/a.test.ts' }]);
+      rep.onTestRunEnd([], [new Error('x')]);
+      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 1, unhandledErrors: 1 });
+      expect(readdirNames(dir)).toEqual(['u.json']);
+    } finally { delete process.env.AMALIT_TRAIN_UNHANDLED_FILE; }
+  });
+  it('shows a name from the batch as one printable short line, relative to the worktree', () => {
+    expect(shownName('/w/src/a.test.ts', '/w')).toBe('src/a.test.ts');
+    expect(shownName('/w/src/\u001b[31mred\nline.test.ts', '/w')).toBe('src/?[31mred?line.test.ts');
+    expect(shownName('x'.repeat(500), '/w')).toHaveLength(200);
+  });
+
+  // The real Vitest, with the real reporter: one file passes, the other never returns.
+  it('end to end: a real Vitest with a hung file is reported stalled after the first file finished, with the hung file open', async () => {
+    mkdirSync(join(dir, 'src'));
+    symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'));
+    writeFileSync(join(dir, 'vitest.config.mjs'), "export default { test: { include: ['src/**/*.test.ts'], testTimeout: 3_600_000 } };\n");
+    writeFileSync(join(dir, 'src/a.test.ts'), "import { it } from 'vitest';\nit('a', () => {});\n");
+    writeFileSync(join(dir, 'src/hung.test.ts'), "import { it } from 'vitest';\nit('hung', async () => { await new Promise(() => setInterval(() => {}, 1000)); });\n");
+    const vitest = (_c: string, args: string[]) => [process.execPath, [join(process.cwd(), 'node_modules/vitest/vitest.mjs'), ...args.slice(1)]];
+    const r = await suite(vitest, { stallSeconds: 15 }, null);
+    expect(r.status).toBe('ERROR');
+    expect(r.stalled).toBe(true);
+    expect(r.reason).toContain('suite stalled (full suite)');
+    expect(r.reason).toContain('1 of 2 files finished');
+    expect(r.reason).toContain('src/hung.test.ts');
+    expect(r.reason).not.toContain('src/a.test.ts');
+  }, 120_000);
+});
+
+const readdirNames = (d: string) => readdirSync(d).sort();
+
+describe('#6482 test (the command) hands the stall time and the progress file to the suite run', () => {
+  const run = async (extra: Record<string, unknown>) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'mt6482-')));
+    const worktree = join(root, 'worktree'), gitDir = join(root, 'git');
+    mkdirSync(worktree); mkdirSync(gitDir);
+    const state = { ...batch(), worktree, merged: [{ number: 1, head: '1'.repeat(40) }] };
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify(state));
+    const git = vi.fn((_c: string, args: string[]) => ({ code: 0, stdout: args.includes('--absolute-git-dir') ? `${gitDir}\n` : args.includes('HEAD') ? `${state.head}\n` : '' }));
+    const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: git, checkTmpdir: vi.fn(), list: vi.fn(() => [{ status: 'ELIGIBLE', head: '1'.repeat(40) }]) };
+    const seen: Record<string, unknown>[] = [];
+    const commandRunner = vi.fn(async (_c: string, _a: string[], o: Record<string, unknown>) => {
+      if (!o.report) return { code: 0 };
+      seen.push(o);
+      (o.onProgress as (p: unknown) => void)({ total: 4, finished: 1, tests: 3, open: [] });
+      return { code: null, signal: 'SIGTERM', stalled: { idleSeconds: 77, finished: 1, tests: 3, total: 4, open: [`${worktree}/src/hung.test.ts`], started: true } };
+    });
+    const out = vi.fn(), err = vi.fn(), log = vi.fn();
+    try {
+      const code = await testCommand({ boundary: () => ({ ok: true, isolate: passThrough, databaseUrl: CHECKED_DB }), worktree, operator: 'Maren', tmpdir: root, train, commandRunner, out, err, log, ...extra });
+      return { code, seen, log, out, result: JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8')) };
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  it('defaults to 15 minutes, takes --stall-seconds, shows the progress, and a stalled run is exit 1 and an ERROR result', async () => {
+    const d = await run({});
+    expect(d.seen[0]).toMatchObject({ stallMs: 900_000, waitForFirstProgress: false });
+    expect(String(d.seen[0]!.progressPath)).toMatch(/vitest\.json\.progress$/);
+    expect(d.log).toHaveBeenCalledWith(expect.stringMatching(/merge-train test: full suite: 1 of 4 files finished, 3 test results, last result \d{4}-/));
+    expect(d.code).toBe(1);
+    expect(d.result.suite).toBe('ERROR');
+    expect(d.result.reason).toMatch(/suite stalled \(full suite\): no new result for 77s.*src\/hung\.test\.ts/);
+    expect(d.result.culprit).toBeNull();
+    expect(d.result.dropped).toEqual([]);
+    expect((await run({ stallSeconds: 120, useTestSlot: true, workers: 4 })).seen[0]).toMatchObject({ stallMs: 120_000, waitForFirstProgress: true });
+  });
+  it('with no runner given, the real one watches: a hung suite is stopped and the command ends with exit 1', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'mt6482b-')));
+    const worktree = join(root, 'worktree'), gitDir = join(root, 'git'), bin = join(root, 'bin');
+    mkdirSync(worktree); mkdirSync(gitDir); mkdirSync(bin);
+    writeFileSync(join(bin, 'tsc-slot'), '#!/bin/sh\nexit 0\n'); chmodSync(join(bin, 'tsc-slot'), 0o755);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const state = { ...batch(), worktree };
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify(state));
+    const git = vi.fn((_c: string, args: string[]) => ({ code: 0, stdout: args.includes('--absolute-git-dir') ? `${gitDir}\n` : args.includes('HEAD') ? `${state.head}\n` : '' }));
+    const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: git, checkTmpdir: vi.fn(), list: vi.fn(() => [{ status: 'ELIGIBLE', head: '1'.repeat(40) }]) };
+    const hang = `const fs=require('fs');fs.writeFileSync(process.env.AMALIT_TRAIN_PROGRESS_FILE,JSON.stringify({version:1,total:2,finished:0,tests:0,open:['${worktree}/src/never.test.ts']}));setInterval(()=>{},1000);`;
+    const isolate = (_c: string, a: string[]) => [process.execPath, ['-e', a[0] === 'vitest' ? hang : '0']];
+    const out = vi.fn(), err = vi.fn();
+    try {
+      const code = await testCommand({ boundary: () => ({ ok: true, isolate, databaseUrl: CHECKED_DB }), worktree, operator: 'Maren', tmpdir: root, train, out, err, log: vi.fn(), stallSeconds: 1 });
+      const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
+      expect(code).toBe(1);
+      expect(result.suite).toBe('ERROR');
+      expect(result.reason).toContain('suite stalled (full suite)');
+      expect(result.reason).toContain('src/never.test.ts');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
+});
