@@ -4,7 +4,9 @@
  *
  *   DATABASE_URL=<url> pnpm tsx scripts/db/rename-space-locs-8901.ts [--out <mapping.json>]
  *       the dry run (the default): plans the rename, performs it inside one transaction and ROLLS IT BACK, prints the
- *       plan and the sha256 of its canonical JSON, and writes that JSON to --out. Writes nothing to the database.
+ *       plan and the sha256 of its canonical JSON, and writes that JSON to --out. Nothing it writes survives, but it is
+ *       not read-only: it needs a write-capable credential, takes the memory-structure and loc locks, and writes
+ *       revisions it rolls back. So in production it is a granted step too; the read-only step is the preflight SQL.
  *   DATABASE_URL=<url> pnpm tsx scripts/db/rename-space-locs-8901.ts --apply --mapping <mapping.json> --mapping-sha256 <hex> [--receipt <receipt.json>]
  *       re-plans from the database and refuses unless the plan is byte-identical to the mapping file and the file has
  *       the granted hash; then performs the same transaction and COMMITS it, and prints the receipt.
@@ -15,7 +17,9 @@
  *
  * VEHICLE (#8901 question 1 = A): the shared subtree mover `moveNodeSubtree`, as `moveNode` calls it, as a
  * server-authored move (`principal: null`: it acts for no caller, so no caller gate applies). Each move takes the
- * locks `moveNode` takes, declared once for the whole run (`acquireLockSet`'s rule), refuses a protected (Channel) loc
+ * locks `moveNode` takes, declared once for the whole run (`acquireLockSet`'s rule), except `writeAuthorityLocks`:
+ * those serialize a CALLER's install and Agent-definition authority before its gate (#2206), and a server-authored move
+ * has no caller and no gate. It refuses a protected (Channel) loc
  * and an over-limit subtree as `moveNode` does, and writes a revision for every moved node. It carries the
  * descendants and rebases the derived edge locs; an edge whose URN changed keeps its old one as an EDGE alias (#2947).
  * A node move records NO node alias (#6252, cor:urn:030:01): QAHF = A accepts that the old node addresses stop
@@ -25,8 +29,9 @@
  *
  * STOP AND ASK (exit 3; the apply writes nothing): a new loc another row already holds (live or soft-deleted), two
  * renamed nodes that would land on one loc, a new loc that is still not a valid loc, or a move the mover refuses
- * (a Channel's protected loc, a subtree over the move limit, a derived edge collision). No automatic suffix, ever
- * (#8901 condition 2).
+ * (a Channel's protected loc, a subtree over the move limit, a derived edge collision), or a row that changed between
+ * the plan and the write. No automatic suffix, ever (#8901 condition 2). Any other error (a lost connection, a
+ * deadlock, a timeout) fails the run (exit 1) and is never recorded as a refusal.
  *
  * REFERENCES (the rest of #8901's list, decided in the issue thread):
  *  - followed by node id already, nothing written: the boot-prompt pointers (`boot_prompt_urn` is a hard-delete
@@ -47,12 +52,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient, type Prisma } from '../../src/generated/prisma/index.js';
-import { assertMoveWithinSizeLimit } from '../../src/modules/core/lib/moveSizeLimit.js';
+import { assertMoveWithinSizeLimit, SubtreeMoveTooLargeError } from '../../src/modules/core/lib/moveSizeLimit.js';
 import { lockMemoryStructures } from '../../src/modules/core/lib/memoryStructureLock.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, type LockKey } from '../../src/modules/core/lib/nodeSubtreeLock.js';
-import { moveNodeSubtree } from '../../src/modules/core/lib/nodeSubtreeMove.js';
+import {
+  CrossMemoryMoveUnsupportedError, moveNodeSubtree, SubtreeMoveCollisionError, SubtreeMoveIntoSelfError,
+  SubtreeMoveSchemaViolationError, SubtreeMoveSourceChangedError,
+} from '../../src/modules/core/lib/nodeSubtreeMove.js';
 import { announceNodesMoved } from '../../src/modules/core/lib/nodesMoved.js';
-import { assertLocWritable } from '../../src/modules/core/lib/protectedLoc.js';
+import { assertLocWritable, LocProtectedError } from '../../src/modules/core/lib/protectedLoc.js';
 import { validateLoc } from '../../src/modules/core/lib/validateLoc.js';
 import { ANY_SCHEME_PATTERN } from '../../src/shared/lib/urnScheme.js';
 
@@ -71,7 +79,7 @@ export function despace(loc: string): string {
 export interface PlannedNode { nodeId: string; memoryId: string; memoryUrn: string; oldLoc: string; newLoc: string; move: boolean }
 /** One call of the mover, in order: `fromLoc` is the loc at that point of the run. */
 export interface PlannedMove { nodeId: string; memoryId: string; fromLoc: string; toLoc: string }
-export interface Refusal { kind: 'occupied' | 'duplicate-target' | 'invalid-loc' | 'citation' | 'move-refused'; memoryId: string; nodeId: string; loc: string; detail: string }
+export interface Refusal { kind: 'occupied' | 'duplicate-target' | 'invalid-loc' | 'citation' | 'move-refused' | 'drift'; memoryId: string; nodeId: string; loc: string; detail: string }
 export interface Rewrite { table: string; id: string; column: string; from: string | null; to: string }
 export interface Reported { table: string; id: string; column: string; nodeId: string }
 
@@ -167,13 +175,20 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
   const byAddress = new Map(nodes.map((n) => [`${n.memoryUrn}:${n.oldLoc}`.toLowerCase(), n]));
   const byMemoryLoc = new Map(nodes.map((n) => [`${n.memoryId}\u0000${n.oldLoc}`, n]));
   const addresses = nodes.map((n) => `${n.memoryUrn}:${n.oldLoc}`);
+  // A citation may spell an address with single or doubled colons (`root::slug::loc`); look for both.
+  const spellings = nodes.flatMap((n) => {
+    const single = `${n.memoryUrn}:${n.oldLoc}`;
+    const doubled = single.replace(/:/g, '::');
+    return [{ text: single, nodeId: n.nodeId }, ...(doubled === single ? [] : [{ text: doubled, nodeId: n.nodeId }])];
+  });
+  const spelledBy = new Map(spellings.map((x) => [x.text, x.nodeId]));
   const hit = (urn: string | null) => (urn == null ? undefined : byAddress.get(entryAddress(urn).toLowerCase()));
-  // A LIKE filter narrows the scan; the exact match is entryAddress's.
+  // An ILIKE filter narrows the scan (case-insensitive, as the match below is); the exact match is entryAddress's.
   const likeAny = [...new Set(addresses.flatMap((a) => [a, a.replace(/:/g, '::')]))].map((a) => `%${a.replace(/[\\%_]/g, '\\$&')}`);
 
   for (const table of ['agent_schedules', 'agent_webhooks'] as const) {
     const rows = await db.$queryRawUnsafe<Array<{ id: string; urn: string; entryNodeId: string | null }>>(
-      `SELECT id, entry_node_urn AS urn, entry_node_id AS "entryNodeId" FROM ${table} WHERE entry_node_urn LIKE ANY($1::text[]) ORDER BY id`, likeAny);
+      `SELECT id, entry_node_urn AS urn, entry_node_id AS "entryNodeId" FROM ${table} WHERE entry_node_urn ILIKE ANY($1::text[]) ORDER BY id`, likeAny);
     for (const r of rows) {
       const n = hit(r.urn);
       if (!n) continue;
@@ -181,7 +196,7 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
     }
   }
   const polls = await db.$queryRaw<Array<{ id: string; urn: string }>>`
-    SELECT job_id AS id, entry_node_urn AS urn FROM webfetch_poll_bindings WHERE entry_node_urn LIKE ANY(${likeAny}::text[]) ORDER BY job_id`;
+    SELECT job_id AS id, entry_node_urn AS urn FROM webfetch_poll_bindings WHERE entry_node_urn ILIKE ANY(${likeAny}::text[]) ORDER BY job_id`;
   for (const r of polls) {
     const n = hit(r.urn);
     if (!n) continue;
@@ -200,7 +215,7 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
   // Reported only. Each query names the row and the renamed node it points at, never a value.
   const runs = await db.$queryRaw<Array<{ id: string; entry: string; cur: string | null }>>`
     SELECT id, entry_node_urn AS entry, cur_node_urn AS cur FROM app_runs
-    WHERE entry_node_urn LIKE ANY(${likeAny}::text[]) OR cur_node_urn LIKE ANY(${likeAny}::text[]) ORDER BY id`;
+    WHERE entry_node_urn ILIKE ANY(${likeAny}::text[]) OR cur_node_urn ILIKE ANY(${likeAny}::text[]) ORDER BY id`;
   for (const r of runs) {
     const e = hit(r.entry);
     if (e) reported.push({ table: 'app_runs', id: r.id, column: 'entry_node_urn', nodeId: e.nodeId });
@@ -232,15 +247,28 @@ async function planReferences(db: Db, nodes: PlannedNode[]): Promise<{ rewrites:
     if (n) reported.push({ table: 'git_mirror_obligations', id: `${o.memoryId}/${o.nodeId}/${o.kind}/${o.branch}`, column: 'remove_loc', nodeId: n.nodeId });
   }
   // Node content and automation pins that spell an old address (any scheme: the address is the URN's tail).
+  const texts = spellings.map((x) => x.text);
   const citing = await db.$queryRaw<Array<{ id: string; address: string }>>`
     SELECT n.id, a.address FROM nodes n
-    JOIN unnest(${addresses}::text[]) AS a(address) ON strpos(n.content, a.address) > 0 OR strpos(n.data::text, a.address) > 0
+    JOIN unnest(${texts}::text[]) AS a(address) ON strpos(n.content, a.address) > 0 OR strpos(n.data::text, a.address) > 0
     WHERE n.deleted_at IS NULL ORDER BY 1, 2`;
-  for (const c of citing) reported.push({ table: 'nodes', id: c.id, column: 'content', nodeId: byAddress.get(c.address.toLowerCase())!.nodeId });
+  const cited = new Set<string>();
+  for (const c of citing) {
+    const nodeId = spelledBy.get(c.address)!;
+    if (cited.has(`${c.id}\u0000${nodeId}`)) continue;
+    cited.add(`${c.id}\u0000${nodeId}`);
+    reported.push({ table: 'nodes', id: c.id, column: 'content', nodeId });
+  }
   for (const table of ['agent_schedules', 'agent_webhooks'] as const) {
     const pins = await db.$queryRawUnsafe<Array<{ id: string; address: string }>>(
-      `SELECT t.id, a.address FROM ${table} t JOIN unnest($1::text[]) AS a(address) ON strpos(t.automation_pin::text, a.address) > 0 ORDER BY 1, 2`, addresses);
-    for (const p of pins) reported.push({ table, id: p.id, column: 'automation_pin', nodeId: byAddress.get(p.address.toLowerCase())!.nodeId });
+      `SELECT t.id, a.address FROM ${table} t JOIN unnest($1::text[]) AS a(address) ON strpos(t.automation_pin::text, a.address) > 0 ORDER BY 1, 2`, texts);
+    const pinned = new Set<string>();
+    for (const p of pins) {
+      const nodeId = spelledBy.get(p.address)!;
+      if (pinned.has(`${p.id}\u0000${nodeId}`)) continue;
+      pinned.add(`${p.id}\u0000${nodeId}`);
+      reported.push({ table, id: p.id, column: 'automation_pin', nodeId });
+    }
   }
   reported.sort((a, b) => cmp(a.table, b.table) || cmp(a.id, b.id) || cmp(a.column, b.column) || cmp(a.nodeId, b.nodeId));
   rewrites.sort((a, b) => cmp(a.table, b.table) || cmp(a.id, b.id) || cmp(a.column, b.column));
@@ -311,6 +339,18 @@ export async function counts(db: Db) {
   return Object.fromEntries(Object.entries(row!).map(([k, v]) => [k, Number(v)]));
 }
 
+/** A row the plan read changed before the run wrote it: the plan no longer holds, so the run stops and asks. */
+class PlanDrift extends Error {
+  override readonly name = 'PlanDrift';
+}
+
+/** The mover's own refusals (and the plan's drift): each becomes a stop-and-ask refusal. Anything else fails the run. */
+const REFUSAL_ERRORS = [
+  PlanDrift, LocProtectedError, SubtreeMoveTooLargeError, SubtreeMoveCollisionError, SubtreeMoveIntoSelfError,
+  SubtreeMoveSourceChangedError, CrossMemoryMoveUnsupportedError, SubtreeMoveSchemaViolationError,
+] as const;
+export const isMoveRefusal = (e: unknown): boolean => REFUSAL_ERRORS.some((cls) => e instanceof cls);
+
 class Rollback extends Error {
   constructor(readonly moved: Moved[]) { super('dry run: rolled back'); }
 }
@@ -330,6 +370,7 @@ async function execute(db: PrismaClient, p: Plan, commit: boolean): Promise<{ mo
     { memoryId: m.memoryId, loc: m.fromLoc },
   ]);
   let current: PlannedMove | null = null;
+  let rewriting: Rewrite | null = null;
   try {
     const moved = await db.$transaction(async (tx) => {
       const out: Moved[] = [];
@@ -339,7 +380,7 @@ async function execute(db: PrismaClient, p: Plan, commit: boolean): Promise<{ mo
         current = m;
         const source = await tx.node.findUnique({ where: { id: m.nodeId } });
         if (!source || source.deletedAt || source.memoryId !== m.memoryId || source.loc !== m.fromLoc) {
-          throw new Error(`node ${m.nodeId} is no longer at its planned loc`);
+          throw new PlanDrift(`node ${m.nodeId} is no longer at its planned loc`);
         }
         await assertLocWritable(tx, m.memoryId, [m.fromLoc, m.toLoc], 'move');
         await assertMoveWithinSizeLimit(tx, source);
@@ -349,13 +390,15 @@ async function execute(db: PrismaClient, p: Plan, commit: boolean): Promise<{ mo
       }
       current = null;
       for (const w of p.rewrites) {
+        rewriting = w;
         const n = w.table === 'agents'
           ? await tx.$executeRaw`UPDATE agents SET published_revision_loc = ${w.to} WHERE id = ${w.id} AND published_revision_loc = ${w.from}`
           : w.table === 'webfetch_poll_bindings'
             ? await tx.$executeRaw`UPDATE webfetch_poll_bindings SET entry_node_urn = ${w.to} WHERE job_id = ${w.id} AND entry_node_urn = ${w.from}`
             : await tx.$executeRawUnsafe(`UPDATE ${w.table === 'agent_schedules' ? 'agent_schedules' : 'agent_webhooks'} SET entry_node_id = $1 WHERE id = $2 AND entry_node_id IS NULL`, w.to, w.id);
-        if (n !== 1) throw new Error(`the ${w.table} row ${w.id} changed since it was planned`);
+        if (n !== 1) throw new PlanDrift(`the ${w.table} row ${w.id} changed since it was planned`);
       }
+      rewriting = null;
       const left = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM nodes WHERE id = ANY(${p.nodes.map((n) => n.nodeId)}::text[]) AND loc ~ ${WHITESPACE_SQL}`;
       if (left.length > 0) throw new Error(`${left.length} renamed node(s) still hold white space`);
       if (!commit) throw new Rollback(out);
@@ -364,11 +407,14 @@ async function execute(db: PrismaClient, p: Plan, commit: boolean): Promise<{ mo
     return { moved, refusals: [] };
   } catch (e) {
     if (e instanceof Rollback) return { moved: e.moved, refusals: [] };
+    // Only the mover's refusals and a drifted row stop and ask; a database fault (a lost connection, a deadlock, a
+    // timeout) fails the run, so it never becomes a refusal a grant could hash.
+    if (!isMoveRefusal(e)) throw e;
+    const detail = `${(e as Error).name}: ${(e as Error).message}`;
     const m = current as PlannedMove | null;
-    if (m) {
-      return { moved: [], refusals: [{ kind: 'move-refused', memoryId: m.memoryId, nodeId: m.nodeId, loc: m.toLoc, detail: `${(e as Error).name}: ${(e as Error).message}` }] };
-    }
-    throw e;
+    if (m) return { moved: [], refusals: [{ kind: e instanceof PlanDrift ? 'drift' : 'move-refused', memoryId: m.memoryId, nodeId: m.nodeId, loc: m.toLoc, detail }] };
+    const w = rewriting as Rewrite | null;
+    return { moved: [], refusals: [{ kind: 'drift', memoryId: '', nodeId: w ? `${w.table}:${w.id}` : '', loc: '', detail }] };
   }
 }
 

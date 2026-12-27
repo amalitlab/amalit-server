@@ -15,7 +15,7 @@ import { cleanDb } from '../../src/shared/test/helpers.js';
 import { generateId } from '../../src/shared/lib/id.js';
 import { resolveNodeRef } from '../../src/modules/core/lib/entityRef/nodeRef.js';
 import { deriveEdgeLoc } from '../../src/modules/core/lib/edgeLoc.js';
-import { despace, entryAddress, main, plan, planMoves, respell, sha256, WHITESPACE_SQL } from './rename-space-locs-8901.js';
+import { despace, entryAddress, isMoveRefusal, main, plan, planMoves, respell, sha256, WHITESPACE_SQL } from './rename-space-locs-8901.js';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
@@ -175,6 +175,12 @@ describe('#8901 stop and ask: the plan refuses, and the apply writes nothing', (
     await refused('citation');
   });
 
+  it('node content cites an old address in the doubled-colon spelling (BLIND F4)', async () => {
+    await node('a b:c');
+    await node('cites', { content: `see hrn:node:${ROOT}::m::a b::c for more` });
+    await refused('citation');
+  });
+
   it('an automation pin names an old address', async () => {
     await node('a b');
     await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}:m:other`, automationPin: { entry: `${ROOT}:m:a b` } } as never });
@@ -262,6 +268,38 @@ describe('#8901 the apply', () => {
     expect(receipt.reportedCounts).toEqual({ 'app_runs.entry_node_urn': 1 });
   });
 
+  it('finds an entry URN written in another case than the stored memory URN (BLIND F1)', async () => {
+    const p = await node('flow start');
+    const upper = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `HRN:node:${ROOT.toUpperCase()}:M:flow start` } });
+    const r = await dryRun();
+    expect(JSON.parse(readFileSync(r.out, 'utf8')).rewrites).toEqual([{ table: 'agent_schedules', id: upper.id, column: 'entry_node_id', from: null, to: p.id }]);
+    expect((await run(['--apply', '--mapping', r.out, '--mapping-sha256', r.sha])).code).toBe(0);
+    expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: upper.id } })).entryNodeId).toBe(p.id);
+  });
+
+  it('a pointer row changed after the re-plan stops the run, and nothing is written (BLIND F2)', async () => {
+    const p = await node('flow start');
+    const sched = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}:m:flow start` } });
+    const r = await dryRun();
+    const before = await snapshot();
+    const elsewhere = await node('elsewhere', {}, other.id);
+    const a = await run(['--apply', '--mapping', r.out, '--mapping-sha256', r.sha], async () => {
+      await db.agentSchedule.update({ where: { id: sched.id }, data: { entryNodeId: elsewhere.id } });
+    });
+    expect(a.code).toBe(3);
+    expect(a.lines.join('\n')).toMatch(/refusal drift .*agent_schedules row/);
+    expect(await locOf(p.id)).toBe('flow start');
+    const after = await snapshot();
+    expect(after.nodes.filter((n) => n.id !== elsewhere.id)).toEqual(before.nodes);
+    expect(after.edges).toEqual(before.edges);
+    expect((await db.agentSchedule.findUniqueOrThrow({ where: { id: sched.id } })).entryNodeId).toBe(elsewhere.id);
+  });
+
+  it('only the mover refusals stop and ask: a database fault fails the run instead (BLIND F3)', () => {
+    expect(isMoveRefusal(new Error('Connection terminated unexpectedly'))).toBe(false);
+    expect(isMoveRefusal(Object.assign(new Error('deadlock detected'), { code: 'P2034' }))).toBe(false);
+  });
+
   it('refuses a mapping whose hash is not the granted one', async () => {
     await node('a b');
     const r = await dryRun();
@@ -318,6 +356,17 @@ describe('#8901 condition 1: no raw UPDATE of a loc', () => {
     expect(src).not.toMatch(/UPDATE\s+"?(nodes|edges)"?\s/i);
     expect(src).not.toMatch(/\.(node|edge)\.update(Many)?\(/);
   });
+
+  it("takes moveNode's locks first, in its order: memory structures, then the whole loc set, then each move (BLIND F5)", () => {
+    const src = readFileSync(new URL('./rename-space-locs-8901.ts', import.meta.url), 'utf8');
+    const at = (needle: string) => src.indexOf(needle);
+    expect(at('await lockMemoryStructures(tx, memoryIds)')).toBeGreaterThan(0);
+    expect(at('await lockMemoryStructures(tx, memoryIds)')).toBeLessThan(at('await acquireLockSet(tx, keys)'));
+    expect(at('await acquireLockSet(tx, keys)')).toBeLessThan(at('for (const m of p.moves)'));
+    expect(at('await lockAncestorsForCreate(tx, m.memoryId, m.toLoc)')).toBeLessThan(at('await moveNodeSubtree(tx, {'));
+    // The key set holds, for every move, the destination ancestors, the source ancestors and the source itself.
+    expect(src).toMatch(/ancestorLocs\(m\.toLoc\)[\s\S]{0,120}ancestorLocs\(m\.fromLoc\)[\s\S]{0,120}\{ memoryId: m\.memoryId, loc: m\.fromLoc \}/);
+  });
 });
 
 describe('#8901 the production preflight (scripts/db/preflight/8901-space-loc-rename.sql)', () => {
@@ -354,11 +403,13 @@ describe('#8901 the production preflight (scripts/db/preflight/8901-space-loc-re
   it('lists the same rows, stops and references the script plans', async () => {
     const p = await node('flow start');
     await node('flow start:sub page');
-    await node('a b');
+    const ab = await node('a b');
     await node('ab');
+    await node('cites2', { content: `the doubled spelling hrn:node:${ROOT}::m::a b (BLIND F4)` });
     const gone = await node('flow start:old', { deletedAt: new Date() });
-    await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}::m::flow start` } });
+    const sched0 = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 's', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT}::m::flow start` } });
     await node('cites', { content: `see ${ROOT}:m:flow start:sub page` });
+    const upper = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 'u', cron: '0 * * * *', entryNodeUrn: `hrn:node:${ROOT.toUpperCase()}:m:flow start` } });
     const [rows, softDeleted, references, [summary]] = await preflight();
     const script = await plan(db as never);
     expect(rows!.map((r) => [r.node_id, r.loc, r.new_loc])).toEqual(
@@ -368,13 +419,15 @@ describe('#8901 the production preflight (scripts/db/preflight/8901-space-loc-re
     expect(softDeleted).toEqual([{ kind: 'node', id: gone.id, memory_id: mem.id, address: 'flow start:old', under_a_renamed_node: true }]);
     // A citation is matched as text, so one that names `flow start:sub page` also names `flow start`: both stop.
     const sub = script.nodes.find((n) => n.oldLoc === 'flow start:sub page')!.nodeId;
+    expect(references!.filter((r) => r.table === 'agent_schedules').map((r) => r.id).sort()).toEqual([upper.id, sched0.id].sort());
     expect(new Set(references!.map((r) => JSON.stringify([r.table, r.column, r.node_id, r.action])))).toEqual(new Set([
       JSON.stringify(['agent_schedules', 'entry_node_urn', p.id, 'rewrite: stamp entry_node_id']),
       JSON.stringify(['nodes', 'content', p.id, 'STOP']),
+      JSON.stringify(['nodes', 'content', ab.id, 'STOP']),
       JSON.stringify(['nodes', 'content', sub, 'STOP']),
     ]));
     // The script stops on the same rows (two citations, one occupied target).
-    expect(script.refusals.map((r) => r.kind).sort()).toEqual(['citation', 'citation', 'occupied']);
+    expect(script.refusals.map((r) => r.kind).sort()).toEqual(['citation', 'citation', 'citation', 'occupied']);
     expect(summary).toMatchObject({ live_spaced_nodes: '3', soft_deleted_spaced_nodes: '1' });
   });
 });
