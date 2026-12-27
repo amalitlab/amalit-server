@@ -231,6 +231,32 @@ describe('#6695 counts only', () => {
     expect((await snapshot({ countsOnly: true, startedOlderThanSeconds: 604800 })).startedOlderThan).toBe(0);
   });
 
+  it('the default threshold is one hour: a task started 90 minutes ago counts (#8958)', async () => {
+    await db.agentTask.create({ data: task('started-90m', 'started', { startedAt: new Date(Date.now() - 90 * 60_000) }) });
+    expect((await snapshot({ countsOnly: true })).startedOlderThan).toBe(3);
+    expect((await snapshot({ countsOnly: true, startedOlderThanSeconds: 7200 })).startedOlderThan).toBe(2);
+  });
+
+  it('counts bound and live session apart: a worker whose open session is quiet is bound and not live (#8958)', async () => {
+    const quiet = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: 'Quiet', slug: 'quiet' } });
+    const longAgo = new Date(Date.now() - 30 * 86_400_000);
+    await db.session.create({ data: { id: generateId(), appId, userId: manager, agentId, workerId: quiet.id, startedAt: longAgo, updatedAt: longAgo } });
+    const out = await snapshot({ countsOnly: true });
+    expect(out.rosterCounts.bound).toEqual({ true: 1, false: 1 });
+    expect(out.rosterCounts.liveSession).toEqual({ true: 0, false: 2 });
+  });
+
+  // Why `startedOlderThan` needs no null arm: the database refuses a started task with no start (#8958).
+  it('a started task with no startedAt cannot be stored', async () => {
+    await expect(db.agentTask.create({ data: task('no-start', 'started', { startedAt: null }) })).rejects.toThrow(/chk_agent_tasks_shape/);
+  });
+
+  // Why the started count needs no AT0 clause: the database keeps the project task in backlog, inserted or updated (#8958).
+  it('a started project task AT0 cannot be stored', async () => {
+    await db.agentTask.deleteMany({ where: { appId, handle: 'AT0' } });
+    await expect(db.agentTask.create({ data: task('project-started', 'started', { handle: 'AT0', taskNumber: 0n }) })).rejects.toThrow(/chk_agent_tasks_zero_backlog/);
+  });
+
   it('counts the roster by state, bound and live session, from the rows the list returns', async () => {
     const out = await snapshot({ countsOnly: true });
     const rows = (await snapshot({ limit: 100 })).roster as Array<{ state: string; bound: boolean; liveSession: boolean }>;
