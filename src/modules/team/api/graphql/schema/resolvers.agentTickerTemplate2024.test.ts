@@ -592,6 +592,8 @@ describe('#2024 lock protocol (two-connection barriers)', () => {
 
   it('an Agent uninstalled while a cast waits for the template lock refuses the cast and writes nothing', async () => {
     await declare('Base');
+    // #8875: the uninstall here is a raw row delete. A real uninstall locks the App row before it deletes (and its exclusive anchor waits for this door's shared one), and the uninstall trigger would now take that lock inside the delete, behind the waiter's FOR SHARE. With the App's main Agent cleared first, the trigger writes nothing and the race stays the one this test pins.
+    await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
     const h = await hold(async (tx) => { await lockAgentTemplates(tx, agentId, 'exclusive'); });
     const op = await startBlockedOn(`agent-ticker-templates:${agentId}`, () => refusal(cast('Iris')), [h.pid]);
     const casting = op.done;

@@ -110,6 +110,7 @@ const PINNED_DOORS = [
   'setAppAgentBootPrompt',
   'setAppChatbotAiConfig',
   'setAppDeliverySettings',
+  'setAppMainAgent',
   'setAppModelGroup',
   'setAppPiiAccessList',
   'setAppProperties',
