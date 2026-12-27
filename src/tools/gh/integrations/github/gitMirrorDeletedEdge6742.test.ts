@@ -79,7 +79,7 @@ async function setup() {
   await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: 4243 } });
   // The sync reads the branch the mirror writes (the 425 resurrection pins' arrangement), so what the import sees is
   // exactly what the mirror pushed.
-  await db.memory.update({ where: { id: graph.id }, data: { source: SOURCE, readBranch: 'hadron-updates' } });
+  await db.memory.update({ where: { id: graph.id }, data: { source: SOURCE, readBranch: 'hadron-updates', writeBranch: 'hadron-updates' } });
   memoryId = graph.id;
   local = memoryLocalPath(org.urn, graph.urn);
   mkdirSync(dirname(local), { recursive: true });
