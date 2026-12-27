@@ -284,7 +284,8 @@ async function managerRows(
   for (const app of apps) {
     const plan = reached.has(app.id) && planManagesApp(ctx, app, act);
     if (plan === false || (plan === true && !everyArm)) verdict.set(app.id, plan);
-    else pending.push({ app, orgId: app.ownerUserId === null ? app.organizationId : null, settled: plan === true });
+    // The org arm to ask is the plan's own; only an App the identity settles (read for its names) has none in its plan.
+    else pending.push({ app, orgId: plan !== true ? plan.orgId : app.ownerUserId === null ? app.organizationId : null, settled: plan === true });
   }
   if (pending.length === 0) return { verdict, adminRole: new Map(), ownedApps: new Set() };
   const orgIds = [...new Set(pending.flatMap((p) => (p.orgId !== null ? [p.orgId] : [])))];
@@ -359,11 +360,6 @@ export async function appManageFactsBatch(
     }
   }
   return { verdict, sources: out };
-}
-
-/** The sources of {@link appManageFactsBatch} alone. */
-export async function appManageSourcesBatch(ctx: AppManagerCaller, apps: readonly ManagedApp[]): Promise<Map<string, AppManageSource[]>> {
-  return (await appManageFactsBatch(ctx, apps)).sources;
 }
 
 /**

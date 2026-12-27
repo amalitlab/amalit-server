@@ -11,7 +11,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { redirectLogOutput } from '../../../../../shared/lib/log/index.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { appManageSourcesBatch, managesAppBatch } from '../../../lib/auth/appManagement.js';
+import { appManageFactsBatch, managesAppBatch } from '../../../lib/auth/appManagement.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
@@ -90,7 +90,7 @@ describe('#8772: the answers are unchanged', () => {
     const nameOf = new Map(Object.entries(apps).map(([name, id]) => [id, name]));
     for (const [user, userId] of Object.entries(users)) {
       const caller = await callerOf(userId);
-      const sources = await appManageSourcesBatch(caller, rows);
+      const sources = (await appManageFactsBatch(caller, rows)).sources;
       const got = Object.fromEntries(
         [...sources].filter(([, list]) => list.length > 0).map(([id, list]) => [nameOf.get(id)!, list.map((s) => `${s.kind}:${s.role}`)]),
       );
@@ -113,10 +113,10 @@ const membershipCounter = () => {
 };
 
 describe('#8772: one read', () => {
-  it('appManageSourcesBatch asks each membership table once', async () => {
+  it('appManageFactsBatch asks each membership table once', async () => {
     // An org admin: nothing settles the org App by identity, so the fold itself has to read.
     const { reads, client } = membershipCounter();
-    await appManageSourcesBatch(await callerOf(users.orgAdmin!, client), await loadApps());
+    (await appManageFactsBatch(await callerOf(users.orgAdmin!, client), await loadApps())).sources;
     expect(reads).toEqual({ orgMember: 1, appMember: 1 });
   });
 
@@ -174,7 +174,7 @@ describe('#8772: the degrade is a structured line', () => {
     const lines: Array<Record<string, unknown>> = [];
     const undo = redirectLogOutput((line) => lines.push(JSON.parse(line) as Record<string, unknown>), 'warn');
     try {
-      const got = await appManageSourcesBatch(await callerOf(users.orgAdmin!, roleless), rows);
+      const got = (await appManageFactsBatch(await callerOf(users.orgAdmin!, roleless), rows)).sources;
       expect(got.get(apps.org!)).toEqual([]);
     } finally {
       undo();
