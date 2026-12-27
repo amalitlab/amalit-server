@@ -144,3 +144,34 @@ describe.each(['personal', 'private'] as const)("#9041: a user's session-bound c
     });
   });
 });
+
+/** A personal memory of the owner's with the given App and Agent columns, holding one object, readable over `amalit_get_object`. */
+async function ownMemoryWith(label: string, cols: { appId?: string | null; agentId?: string | null }) {
+  const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
+  const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${label}-9041`, memoryClass: 'personal' } as never, ownerCtx);
+  await db.memory.update({ where: { id: mem.id }, data: { appId: cols.appId ?? null, userMemoryOfAgentId: cols.agentId ?? null } });
+  const made = JSON.parse(await createTestableMcpServer(userSelecting(appA.id)).callToolText('amalit_create_object', {
+    memoryUrn: `hrn:mem:${mem.urn}`, type: 'note', fields: { label: `${label}-sentinel` }, key: 'n1',
+  })) as { id: string };
+  return { mem, objectId: made.id };
+}
+
+describe("#9041: the rule's edges (a user's session of App B, App B's call-App rule)", () => {
+  const boundToB = () => createTestableMcpServer(userSelecting(appB.id, { sessionId: 'bound-9041' }));
+
+  it('a free-standing personal memory (no App, no Agent) is unchanged', async () => {
+    const { objectId } = await ownMemoryWith('free', {});
+    expect(await boundToB().callToolText('amalit_get_object', { ref: objectId })).toContain('free-sentinel');
+  });
+
+  it("a legacy Agent-scoped row (no App) is the session's App's only when that App has the Agent installed", async () => {
+    const agent = await db.agent.create({ data: {
+      id: generateId(), organizationId: org.id, urn: 'org-9041.example:legacy-agent', name: 'legacy agent', type: 'CHATBOT', surfaces: ['api'],
+    } });
+    await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
+    const { objectId } = await ownMemoryWith('legacy', { agentId: agent.id });
+    expect(await boundToB().callToolText('amalit_get_object', { ref: objectId })).toContain('Object not found.');
+    await db.appAgent.create({ data: { appId: appB.id, agentId: agent.id } });
+    expect(await boundToB().callToolText('amalit_get_object', { ref: objectId })).toContain('legacy-sentinel');
+  });
+});
