@@ -54,18 +54,26 @@ export async function countDanglingAgentLinks(db: Pick<PrismaClient, 'agentMemor
  * running total after each batch, so a caller whose later batch fails can still say how far it got.
  *
  * #8847 item 1: the delete takes the batch's ids AND the dangling predicate again, so a memory (or an organization) restored
- * between the select and the delete keeps its link. A batch that deletes nothing ends the run: every row it selected was no
- * longer dangling, and selecting again could find the same rows.
+ * between the select and the delete keeps its link. A batch that deletes nothing (its rows were restored meanwhile) does not
+ * end the run: the next select no longer finds them and goes on to the later rows. Only a select that returns the very ids
+ * of a batch that deleted nothing ends it, so a select and a delete that disagree cannot loop (BLIND B1 of #8984).
  */
 export async function removeDanglingAgentLinks(
   db: Pick<PrismaClient, 'agentMemoryItem'>, batchSize = 500, onBatch?: (removedSoFar: number) => void,
 ): Promise<number> {
   let removed = 0;
+  let emptyBatch: string | undefined;
   for (;;) {
     const rows = await db.agentMemoryItem.findMany({ where: DANGLING_AGENT_LINK, select: { id: true }, take: batchSize, orderBy: { id: 'asc' } });
     if (rows.length === 0) return removed;
-    const { count } = await db.agentMemoryItem.deleteMany({ where: { AND: [{ id: { in: rows.map((r) => r.id) } }, DANGLING_AGENT_LINK] } });
-    if (count === 0) return removed;
+    const ids = rows.map((r) => r.id);
+    const { count } = await db.agentMemoryItem.deleteMany({ where: { AND: [{ id: { in: ids } }, DANGLING_AGENT_LINK] } });
+    if (count === 0) {
+      if (ids.join() === emptyBatch) return removed;
+      emptyBatch = ids.join();
+      continue;
+    }
+    emptyBatch = undefined;
     removed += count;
     onBatch?.(removed);
   }

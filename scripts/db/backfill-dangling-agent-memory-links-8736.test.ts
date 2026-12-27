@@ -104,7 +104,27 @@ describe('#8736 backfill', () => {
     expect((await db.agentMemoryItem.findMany()).map((r) => r.id)).toEqual([kept]);
   });
 
-  it('stops on a batch that deletes nothing, rather than selecting the same rows again (#8847 item 1)', async () => {
+  it('a batch whose rows were all restored meanwhile does not end the run: later dangling rows are still removed (BLIND B1)', async () => {
+    const restored = await mem(liveOrg, 'restored-first', new Date());
+    const kept = await link(restored);
+    const later = await link(await mem(liveOrg, 'still-deleted', new Date()));
+    expect(kept < later).toBe(true); // the restored link is the first batch of one
+    let selects = 0;
+    const racing = {
+      agentMemoryItem: {
+        findMany: async (args: Parameters<typeof db.agentMemoryItem.findMany>[0]) => {
+          const rows = await db.agentMemoryItem.findMany(args);
+          if (++selects === 1) await db.memory.update({ where: { id: restored }, data: { deletedAt: null } });
+          return rows;
+        },
+        deleteMany: (args: Parameters<typeof db.agentMemoryItem.deleteMany>[0]) => db.agentMemoryItem.deleteMany(args),
+      },
+    } as unknown as Pick<PrismaClient, 'agentMemoryItem'>;
+    expect(await removeDanglingAgentLinks(racing, 1)).toBe(1);
+    expect((await db.agentMemoryItem.findMany()).map((r) => r.id)).toEqual([kept]);
+  });
+
+  it('stops when a select returns the very batch that deleted nothing, rather than looping (#8847 item 1)', async () => {
     let selects = 0;
     const stuck = {
       agentMemoryItem: {
@@ -116,6 +136,6 @@ describe('#8736 backfill', () => {
       },
     } as unknown as Pick<PrismaClient, 'agentMemoryItem'>;
     expect(await removeDanglingAgentLinks(stuck, 10)).toBe(0);
-    expect(selects).toBe(1);
+    expect(selects).toBe(2);
   });
 });

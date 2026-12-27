@@ -12,7 +12,7 @@
  *
  * VEHICLE: this script, not a migration. The dry run is the READ-ONLY COUNT the gate requires before any apply: it reads counts only.
  * Safe to repeat and beside live writers: each batch deletes its ids only while they still dangle (a memory restored meanwhile
- * keeps its link, #8847), a batch that deletes nothing ends the run, and a second apply finds nothing. Batches are `BATCH_SIZE`
+ * keeps its link, #8847), a batch whose rows were all restored meanwhile is passed over, and a second apply finds nothing. Batches are `BATCH_SIZE`
  * rows.
  *
  * BEFORE `--apply`, TAKE A BACKUP (#8847 item 5). The apply HARD-deletes: the rows are gone, not tombstoned, and nothing in the

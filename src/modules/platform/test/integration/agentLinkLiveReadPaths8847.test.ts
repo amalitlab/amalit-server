@@ -52,9 +52,11 @@ describe('#8847 item 6: the Agent-link read paths leave out a memory of a delete
 
   it('retrievalMemoryIds (chat retrieval)', async () => {
     const chatHome = await memory(homeOrg, 'chat-home8847');
-    expect(await retrievalMemoryIds(db, chatHome, agentId)).toEqual([chatHome, home, foreign]);
+    // The home memory comes first; the marked ones follow in link order, and the two links may share a createdAt (BLIND B2).
+    const searched = async () => { const [first, ...rest] = await retrievalMemoryIds(db, chatHome, agentId); return [first, rest.sort()]; };
+    expect(await searched()).toEqual([chatHome, [home, foreign].sort()]);
     await deleteForeignOrg();
-    expect(await retrievalMemoryIds(db, chatHome, agentId)).toEqual([chatHome, home]);
+    expect(await searched()).toEqual([chatHome, [home]]);
   });
 
   it('sharedChatKnowledgeMemoryIds (chat scope)', async () => {
