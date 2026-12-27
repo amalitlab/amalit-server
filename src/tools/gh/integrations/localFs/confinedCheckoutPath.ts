@@ -2,7 +2,7 @@
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
   constants, fstatSync, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
-  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
+  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync, ftruncateSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve, relative, isAbsolute, sep, dirname, basename, parse, join } from 'node:path';
@@ -247,13 +247,17 @@ function copyValidatedEntry(root: string, source: string, destination: string): 
     // descriptor check with one), never waited on.
     let output: number;
     try {
-      output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NONBLOCK, stat.mode & 0o777);
+      output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, stat.mode & 0o777);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENXIO') throw new UnsafeCheckoutPathError();
       throw err;
     }
     try {
-      if (!fstatSync(output).isFile()) throw new UnsafeCheckoutPathError();
+      // Opened without O_TRUNC: a destination with another hard link would be written through to that link's file, which may
+      // sit outside the checkout. Refuse it before anything is cut, then truncate the descriptor we checked.
+      const outStat = fstatSync(output);
+      if (!outStat.isFile() || outStat.nlink > 1) throw new UnsafeCheckoutPathError();
+      ftruncateSync(output, 0);
       writeFileSync(output, readFileSync(input));
     } finally {
       closeSync(output);

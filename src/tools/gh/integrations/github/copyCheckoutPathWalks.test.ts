@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as io from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync, closeSync, constants } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSync, existsSync, readdirSync, closeSync, linkSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyCheckoutPath, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
@@ -204,3 +204,18 @@ it.skipIf(!canMkfifo)('a destination leaf that became a pipe with no reader is r
   expect(hook.ran()).toBe(true);
 });
 
+
+it('refuses a destination that is hard-linked elsewhere, and leaves the other link untouched', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const outside = join(tmp(), 'victim.md'); writeFileSync(outside, 'keep me');
+  const dst = join(root, 'dst'); linkSync(outside, dst);
+  expect(() => withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst))).toThrow('Checkout path refused');
+  expect(readFileSync(outside, 'utf8')).toBe('keep me');
+});
+
+it('still overwrites a plain existing destination with a shorter file', () => {
+  const root = tmp(); const top = chain(root, 1);
+  const dst = join(root, 'dst'); writeFileSync(dst, 'a much longer previous content');
+  withConfiguredCheckoutAnchor(root, () => copyCheckoutPath(root, join(top, 'f0.md'), dst));
+  expect(readFileSync(dst, 'utf8')).toBe('file 0');
+});
