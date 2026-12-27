@@ -120,7 +120,7 @@ POST /signing/:id/proof x4
 POST /signing/:id/challenge x3
 POST /signing/:id/complete x4
 POST /signing/:id/decline x4
-GET /core/v1/graph/memories/:memoryId x1
+_ALL /core/v1/graph/memories/:memoryId x1
 GET /grant-signing/ceremony.js x2
 GET /grant-signing/:id x2
 POST /grant-signing/:id/proof/challenge x3
