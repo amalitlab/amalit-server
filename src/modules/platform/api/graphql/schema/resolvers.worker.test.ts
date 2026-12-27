@@ -753,6 +753,8 @@ describe('castWorker — user-owned App (spec 047)', () => {
       data: { id: generateId(), ownerUserId: owner.id, name: 'My Team App', urn: `${owner.handle}:team` },
     });
     await db.appAgent.create({ data: { appId: personalApp.id, agentId: personalAgent.id } });
+    // #8882: the cast Worker keeps a working memory of its own only when its Agent is not the App's main Agent.
+    await db.app.update({ where: { id: personalApp.id }, data: { mainAgentId: null } });
   });
 
   it('the owner casts; the working memory follows the App owner (owner XOR)', async () => {

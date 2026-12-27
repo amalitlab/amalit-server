@@ -863,6 +863,10 @@ export async function provisionWorkerMemory(
  * other than the worker's own memory, which the cast would have created anyway.
  */
 export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
+  // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
+  // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
+  const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
+  if (w && w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
   await ensureWorkerWorkspace(ctx, workerId);
 }
 
@@ -885,6 +889,8 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     select: { id: true, name: true, urn: true, organizationId: true, ownerUserId: true, uninstalledAt: true },
   });
   if (await usesSharedWorkspace(ctx.db, worker)) {
+    // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
+    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId);
     if (ctx.userId) {
       try {
         const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
