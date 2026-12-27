@@ -11,6 +11,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from './server.js';
+import { getAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { generateId } from '../../shared/lib/id.js';
 
@@ -150,9 +151,10 @@ async function ownMemoryWith(label: string, cols: { appId?: string | null; agent
   const ownerCtx: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
   const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${label}-9041`, memoryClass: 'personal' } as never, ownerCtx);
   await db.memory.update({ where: { id: mem.id }, data: { appId: cols.appId ?? null, userMemoryOfAgentId: cols.agentId ?? null } });
-  const made = JSON.parse(await createTestableMcpServer(userSelecting(appA.id)).callToolText('amalit_create_object', {
+  const made = JSON.parse(await createTestableMcpServer(userSelecting(cols.appId ?? appA.id)).callToolText('amalit_create_object', {
     memoryUrn: `hrn:mem:${mem.urn}`, type: 'note', fields: { label: `${label}-sentinel` }, key: 'n1',
   })) as { id: string };
+  expect(made.id, `the ${label} fixture's object was made`).toBeTruthy();
   return { mem, objectId: made.id };
 }
 
@@ -192,6 +194,19 @@ async function subscribedAgent(slug: string) {
   return agent;
 }
 
+/** The reads `narrowToSessionApp` makes while `run` runs: the user's own personal and private rows, by what it selects of them. */
+async function narrowingReads(run: () => Promise<unknown>) {
+  const read = vi.spyOn(db.memory, 'findMany');
+  try {
+    await run();
+    return read.mock.calls
+      .map(([args]) => args as { where?: { id?: { in?: string[] }; userId?: string; class?: { in?: string[] } }; select?: Record<string, boolean> })
+      .filter((args) => args?.where?.userId === owner.id && args.where.class?.in && args.select?.userMemoryOfAgentId);
+  } finally {
+    read.mockRestore();
+  }
+}
+
 /** #9071 item 1: who the rule leaves to their own rules, and the worker-session credential, each over an MCP call. */
 describe('#9071: who the session rule confines', () => {
   const boundToB = (extra: Partial<AuthContext>) => createTestableMcpServer(userSelecting(appB.id, { sessionId: 'bound-9041', ...extra }));
@@ -204,27 +219,34 @@ describe('#9071: who the session rule confines', () => {
     expect(await boundToB(extra).callToolText('amalit_get_object', { ref: objectId })).toBe(unbound);
   }
 
-  it('an impersonation keeps its own rules', async () => {
-    await keptItsOwnRules({ impersonation: { sessionId: 'imp-9071', actorUserId: 'support-9071', orgId: org.id, expiresAt: new Date(Date.now() + 3_600_000) } });
+  // An impersonation reaches no personal or private memory with or without the rule, so no answer can tell the exclusion
+  // apart: what it decides is whether the rule reads the impersonated person's own rows at all.
+  it('an impersonation keeps its own rules: the rule reads none of the own rows for it', async () => {
+    await appAMemory('personal');
+    const ctx: Context = { workerCredential: null, db, userId: owner.id, appId: appB.id, sessionId: 'bound-9041', roles: ['READER'] };
+    const impersonation = { sessionId: 'imp-9071', actorUserId: 'support-9071', orgId: org.id, expiresAt: new Date(Date.now() + 3_600_000) };
+    expect(await narrowingReads(() => getAccessibleMemoryIds(ctx)), 'control: the person, in the same session').toHaveLength(1);
+    expect(await narrowingReads(() => getAccessibleMemoryIds({ ...ctx, impersonation }))).toHaveLength(0);
   });
 
   it('a run principal keeps its own rules', async () => {
     await keptItsOwnRules({ clientId: 'run:run-9071', signInCredential: undefined });
   });
 
-  it("a worker-session credential's MCP call is confined as its holder's is", async () => {
+  it("a worker-session credential's MCP call, inside its own App or another, reaches none of its holder's personal memory", async () => {
     const credential = { workerCredential: { id: 'cred-9071', sessionId: 'bound-9041', workerId: 'worker-9071' }, sessionId: 'bound-9041', signInCredential: undefined, roles: [] };
     const { objectId } = await ownMemoryWith('other', { appId: appA.id, agentId: (await subscribedAgent('a-9071')).id });
-    const as = (appId: string) => createTestableMcpServer(userSelecting(appId, credential)).callToolText('amalit_get_object', { ref: objectId });
-    expect(await as(appA.id), "control: a session of the memory's own App").toContain('other-sentinel');
-    expect(await as(appB.id)).toContain('Object not found.');
+    const as = (appId: string, extra: Partial<AuthContext>) => createTestableMcpServer(userSelecting(appId, extra)).callToolText('amalit_get_object', { ref: objectId });
+    expect(await as(appA.id, {}), 'control: the holder reaches it').toContain('other-sentinel');
+    expect(await as(appA.id, credential)).toContain('Object not found.');
+    expect(await as(appB.id, credential)).toContain('Object not found.');
   });
 });
 
 /** #9071 item 2: the list the rule narrows, row kind by row kind, and what it reads to do it. */
 describe('#9071: the narrowed list', () => {
   const ctxOf = (sessionId?: string): Context => ({ workerCredential: null, db, userId: owner.id, appId: appB.id, ...(sessionId ? { sessionId } : {}), roles: ['READER'] });
-  const listed = async (ctx: Context) => new Set((await resolvers.Query.memories(null, { limit: 100 } as never, ctx) as { items: Array<{ id: string }> }).items.map((m) => m.id));
+  const listed = async (ctx: Context) => new Set(await getAccessibleMemoryIds(ctx));
 
   async function rows() {
     const [installed, absent] = [await subscribedAgent('installed-9071'), await subscribedAgent('absent-9071')];
@@ -248,18 +270,13 @@ describe('#9071: the narrowed list', () => {
 
   it('it reads only the candidate rows, and asks the installations once for all the legacy rows', async () => {
     const r = await rows();
-    const read = vi.spyOn(db.memory, 'findMany');
     const single = vi.spyOn(db.appAgent, 'findUnique');
     try {
-      await listed(ctxOf('bound-9041'));
-      const narrowing = read.mock.calls
-        .map(([args]) => args as { where?: { id?: { in?: string[] }; userId?: string; class?: { in?: string[] } }; select?: Record<string, boolean> })
-        .filter((args) => args?.where?.userId === owner.id && args.where.class?.in && args.select?.userMemoryOfAgentId);
+      const narrowing = await narrowingReads(() => listed(ctxOf('bound-9041')));
       expect(narrowing).toHaveLength(1);
       expect(narrowing[0]!.where!.id?.in).toEqual(expect.arrayContaining([r.sameApp, r.otherApp]));
       expect(single).not.toHaveBeenCalled();
     } finally {
-      read.mockRestore();
       single.mockRestore();
     }
   });
