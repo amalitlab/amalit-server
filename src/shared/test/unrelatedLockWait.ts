@@ -21,7 +21,7 @@ export async function withUnrelatedWait<T>(db: PrismaClient, nodeId: string, fn:
     await gate;
   }, { timeout: 60_000 });
   const cPid = await heldP;
-  const d = db.$executeRaw`UPDATE nodes SET name = name WHERE id = ${nodeId}`.then(() => undefined); // .then starts it: a Prisma raw query is lazy
+  const d = db.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`.then(() => undefined); // waits on C's row lock like a writer would; .then starts it: a Prisma raw query is lazy. Not an UPDATE: this is not a node writer (resolvers.nodeUpdatedByUser2176 scans non-test files for one)
   let result!: T;
   let failure: { error: unknown } | null = null;
   try {
