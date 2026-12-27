@@ -61,7 +61,7 @@ import {
   sendMagicLink,
   TOKEN_EXPIRY_MINUTES,
 } from './email.js';
-import { buildReviewCodeRateLimit, isReviewDemoEmail, reviewDemoUserForCode } from './reviewDemo.js';
+import { buildReviewCodeRateLimit, isReviewDemoEmail, reviewDemoUserFor } from './reviewDemo.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
@@ -1758,7 +1758,7 @@ function buildValidateAuthorizeEmailSend(csrf: DoubleCsrfUtilities) {
     }
 
     // App Review demo bypass: the configured demo address gets a
-    // code-entry page instead of an emailed link (see reviewDemoConfig).
+    // code-entry page instead of an emailed link (see reviewDemo.ts).
     // It sends NO mail, so it must terminate here rather than downstream of
     // the recipient limiter — otherwise it spends a budget it never uses.
     if (isReviewDemoEmail(email)) {
@@ -1834,15 +1834,11 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   }
 
   const fail = () => res.status(400).json({ error: 'Sign-in failed' });
-  if (!isReviewDemoEmail(email)) {
-    fail();
-    return;
-  }
 
   // Express 4 does not catch async rejections — a transient DB/pool
   // failure here must become a 500, not an unhandled rejection.
   try {
-    const user = await reviewDemoUserForCode(code);
+    const user = await reviewDemoUserFor(email, code);
     if (!user) {
       fail();
       return;

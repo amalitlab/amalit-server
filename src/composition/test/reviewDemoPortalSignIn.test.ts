@@ -61,21 +61,26 @@ const postEmail = (email: string) => fetch(`${baseUrl}/auth/email`, {
 const getCodePage = (query: Record<string, string> = { client_state: NONCE, redirect: '/app/account?reauth=delete' }) =>
   fetch(`${baseUrl}/auth/email/code?${new URLSearchParams(query)}`, { redirect: 'manual' });
 
-/** Open the code page like a browser and submit it, with the page's own hidden fields and cookie. */
-async function submitCode(code: string, overrides: Record<string, string> = {}, query?: Record<string, string>) {
+/** Open the code page like a browser; `submit` posts it with the page's own hidden fields and cookie. */
+async function openCodePage(query?: Record<string, string>) {
   const page = await getCodePage(query);
   expect(page.status).toBe(200);
   const html = await page.text();
   expect(html).toContain('action="/auth/email/code"');
   const fields = Object.fromEntries([...html.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1], m[2]]));
   const cookie = (page.headers.get('set-cookie') ?? '').match(/_amalit_csrf=[^;]+/)![0];
-  return fetch(`${baseUrl}/auth/email/code`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
-    body: new URLSearchParams({ ...fields, code, ...overrides }).toString(),
-  });
+  return {
+    submit: (code: string, overrides: Record<string, string> = {}) => fetch(`${baseUrl}/auth/email/code`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie },
+      body: new URLSearchParams({ ...fields, email: DEMO_EMAIL, code, ...overrides }).toString(),
+    }),
+  };
 }
+
+const submitCode = async (code: string, overrides: Record<string, string> = {}, query?: Record<string, string>) =>
+  (await openCodePage(query)).submit(code, overrides);
 
 const redeem = (code: string, clientState?: string) => fetch(`${baseUrl}/auth/session`, {
   method: 'POST',
@@ -99,9 +104,19 @@ describe('POST /auth/email with the demo address', () => {
     expect(mailSent).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['REVIEW_DEMO_EMAIL', 'REVIEW_DEMO_CODE'])('without %s the address is ordinary and the code routes do not exist', async (name) => {
-    vi.stubEnv(name, '');
+  it('spends no send budget and needs no bot check: a reviewer is never refused here', async () => {
+    vi.stubEnv('SIGNUP_TURNSTILE_ENABLED', 'true');
+    for (let i = 0; i < 12; i++) expect((await postEmail(DEMO_EMAIL)).status).toBe(200);
+    // Control: the bot check is on for everyone else.
+    expect((await postEmail('someone-else@example.test')).status).toBe(403);
+  });
+
+  it.each(['REVIEW_DEMO_EMAIL', 'REVIEW_DEMO_CODE'])('without %s the address is ordinary, there is no code page, and a code signs nobody in', async (name) => {
     await createDemoUser();
+    const form = await openCodePage();
+    vi.stubEnv(name, '');
+    expect((await form.submit(DEMO_CODE)).status).toBe(400);
+    expect((await form.submit('')).status).toBe(400);
     expect(await (await postEmail(DEMO_EMAIL)).json()).toEqual({ ok: true });
     expect(mailSent).toHaveBeenCalledTimes(1);
     expect((await getCodePage()).status).toBe(404);
@@ -141,10 +156,18 @@ describe('/auth/email/code', () => {
     expect(await db.user.count({ where: { email: DEMO_EMAIL, deletedAt: null } })).toBe(0);
   });
 
+  it('a soft-deleted user is not signed in, even one that kept its address', async () => {
+    const user = await createDemoUser();
+    await db.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
+    expect((await submitCode(DEMO_CODE)).status).toBe(400);
+  });
+
   it.each([
     ['a wrong code', '999999999999', {}],
     ['an empty code', '', {}],
     ['no browser nonce', DEMO_CODE, { client_state: '' }],
+    ['the right code without the address', DEMO_CODE, { email: '' }],
+    ['the right code with another address', DEMO_CODE, { email: 'someone-else@example.test' }],
   ])('%s is one generic 400 and mints nothing', async (_label, code, overrides) => {
     await createDemoUser();
     const res = await submitCode(code, overrides);
@@ -177,7 +200,7 @@ describe('/auth/email/code', () => {
       method: 'POST',
       redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_state: NONCE, code: DEMO_CODE }).toString(),
+      body: new URLSearchParams({ client_state: NONCE, email: DEMO_EMAIL, code: DEMO_CODE }).toString(),
     });
     expect(res.status).toBe(403);
     expect(await db.authHandoffCode.count()).toBe(0);

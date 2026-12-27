@@ -17,7 +17,7 @@ import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
 import { sendMagicLink, signJwt, validateEmailSendRequest, verifyMagicLink } from '../auth/index.js';
 import { PORTAL_REVIEW_CODE_TEMPLATE } from '../auth/email-entry.template.js';
 import { buildAuthorizeCsrfProtection, renderTemplate } from '../auth/oauth.js';
-import { isReviewDemoActive, isReviewDemoEmail, reviewDemoUserForCode } from '../auth/reviewDemo.js';
+import { isReviewDemoActive, isReviewDemoEmail, reviewDemoUserFor } from '../auth/reviewDemo.js';
 import { requireSignupBotCheck } from '../auth/turnstile.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
@@ -102,7 +102,8 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
   // ---------------------------------------------------------------------------
   // App Review demo code, portal door. The app's door is /oauth/authorize/email/code; without this one a reviewer who
   // opens the portal from the app, or deletes the account there, waits for a mail they cannot read. While the demo
-  // access is off the page answers 404 and the POST signs nobody in.
+  // access is off the page answers 404 and the POST signs nobody in. The page asks for the address again: it is personal
+  // data that must not ride in the URL, and without it anyone could guess codes knowing nothing.
   // ---------------------------------------------------------------------------
   const csrf = buildAuthorizeCsrfProtection();
 
@@ -136,8 +137,9 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
   app.post('/auth/email/code', reviewCodeRateLimit, express.urlencoded({ extended: false }), csrf.doubleCsrfProtection, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const clientState = clientStateOf(body.client_state);
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
     try {
-      const user = clientState ? await reviewDemoUserForCode(typeof body.code === 'string' ? body.code.trim() : '') : null;
+      const user = clientState ? await reviewDemoUserFor(text(body.email), text(body.code)) : null;
       if (!user) {
         res.status(400).json({ error: 'Sign-in failed' });
         return;

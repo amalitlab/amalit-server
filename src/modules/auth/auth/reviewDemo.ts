@@ -44,13 +44,14 @@ export function isReviewDemoEmail(email: string): boolean {
 }
 
 /**
- * The live demo user when `submitted` is the configured code; null for every refusal (inactive, empty or wrong code, no
- * such user), so a caller can only give one answer. The comparison is constant-time: both sides are hashed first so
+ * The live demo user when BOTH the address and the code are the configured ones; null for every refusal (inactive, wrong
+ * address, empty or wrong code, no such user), so a caller can only give one answer. The address is part of the check at
+ * every door: it is not public, so a code cannot be guessed on its own. The comparison is constant-time: both sides are hashed first so
  * length differences neither throw (timingSafeEqual requires equal lengths) nor leak.
  */
-export async function reviewDemoUserForCode(submitted: string) {
+export async function reviewDemoUserFor(email: string, submitted: string) {
   const config = reviewDemoConfig();
-  if (!config || submitted.length === 0) return null;
+  if (!config || !isReviewDemoEmail(email) || submitted.length === 0) return null;
   const a = createHash('sha256').update(submitted).digest();
   const b = createHash('sha256').update(config.code).digest();
   if (!timingSafeEqual(a, b)) return null;
