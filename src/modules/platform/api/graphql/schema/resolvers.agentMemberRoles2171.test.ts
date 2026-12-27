@@ -128,17 +128,16 @@ describe('updateAgent memberRoles: authority is re-checked in the deciding trans
     })).id;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let held!: () => void;
-    const haveAnchor = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void;
+    const haveAnchor = new Promise<number>((r) => { held = r; });
     // A revoker: takes the org anchor exclusively, demotes the manager, commits only on release.
-    let holderPid!: number;
     const revoker = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }], 'exclusive');
       await tx.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { deletedAt: new Date() } });
-      holderPid = await backendPid(tx); held();
+      held(await backendPid(tx));
       await gate;
     });
-    await haveAnchor;
+    const holderPid = await haveAnchor;
     let settled = false;
     const edit = M.updateAgent({}, { ref: agentId, memberRoles: ['owner', 'x'] }, ctxFor(admin.id))
       .then(() => 'applied', (e: unknown) => e)

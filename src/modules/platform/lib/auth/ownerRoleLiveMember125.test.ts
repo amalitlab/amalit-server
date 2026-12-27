@@ -178,17 +178,16 @@ describe('a removal racing a manage call', () => {
   it('a manage check holding the owner row FOR SHARE delays the removal; once it commits the removal ends the role and the next check refuses', async () => {
     let release!: () => void;
     const hold = new Promise<void>((r) => { release = r; });
-    let checked!: () => void;
-    const checkedP = new Promise<void>((r) => { checked = r; });
-    let holderPid!: number;
+    let checked!: (pid: number) => void;
+    const checkedP = new Promise<number>((r) => { checked = r; });
     const check = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${appId} AND user_id = ${member} FOR SHARE`;
       const ok = await managesApp({ db: tx as never, userId: member, roles: ['READER'], workerCredential: null }, await appRow(appId));
-      holderPid = await backendPid(tx); checked();
+      checked(await backendPid(tx));
       await hold;
       return ok;
     });
-    await checkedP;
+    const holderPid = await checkedP;
     const removal = remove(member);
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();
