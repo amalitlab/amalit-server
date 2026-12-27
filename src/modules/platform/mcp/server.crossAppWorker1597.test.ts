@@ -89,7 +89,7 @@ describe('cross-App bare-name bind (#1597)', () => {
   it('excludes retired workers and dead Apps before choosing the match', async () => {
     await worker(appB, 'Iris', { retiredAt: new Date() }); const a = await worker(appA);
     expect((await start('Iris')).workerId).toBe(a.id);
-    await db.worker.updateMany({ where: { appId: appB.id }, data: { retiredAt: null } });
+    await db.worker.updateMany({ where: { appId: appB.id }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: appB.id }, data: { uninstalledAt: new Date() } });
     expect((await start('Iris', ctx(), { force: true })).workerId).toBe(a.id);
     await db.app.update({ where: { id: appB.id }, data: { uninstalledAt: null, deletedAt: new Date() } });
