@@ -11,7 +11,7 @@
  * Judged on the answer and, for a write, on the database. The controls are the same call with no session, a session of no App,
  * and a GraphQL call in a session (the session's App is read over MCP only).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -144,14 +144,31 @@ describe('#9074 a session NAMED in the tool\'s own session argument decides for 
   });
 });
 
-describe('#9074 chats, channels, registers, signing and the team tools: not served, so no call reaches a memory', () => {
+describe('#9074 chats, channels, registers and the team tools: not served, so no call reaches a memory', () => {
   it('none of them is registered for a person (the MCP team cut, #3082); a later change that serves one must add its row here', () => {
     const names = createTestableMcpServer(user({ sessionId: sessionOfB })).toolNames();
     for (const gone of [
       'amalit_list_channels', 'amalit_create_channel', 'amalit_channel_post', 'amalit_channel_read',
       'amalit_team_chat_post', 'amalit_team_chat_read', 'amalit_team_chat_search',
       'amalit_register_list', 'amalit_register_add', 'amalit_register_remove',
-      'amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request',
     ]) expect(names, gone).not.toContain(gone);
+  });
+});
+
+describe('#9074 signing (served when PASSKEY_SIGNING_ENABLED is true): a session of App B, no App selected, the person\'s own memory of App A', () => {
+  beforeEach(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('amalit_request_signature is refused and leaves no row; get answers not found; withdraw leaves the request open; control: with no session it is created', async () => {
+    const m = await ownMemory(appA, 'personal');
+    const before = await db.signingRequest.count();
+    const refused = await inB().callToolText('amalit_request_signature', { nodeRef: m.urn } as never);
+    expect(refused).not.toMatch(/Signing request \S+/);
+    expect(await db.signingRequest.count()).toBe(before);
+    const made = await noSession().callToolText('amalit_request_signature', { nodeRef: m.urn } as never);
+    const id = /Signing request (\S+)/.exec(made)?.[1];
+    expect(id, made).toBeTruthy();
+    expect(await inB().callToolText('amalit_get_signing_request', { id: id! } as never)).toContain('signing_request_not_found');
+    await inB().callToolText('amalit_withdraw_signing_request', { id: id! } as never);
+    expect((await db.signingRequest.findUniqueOrThrow({ where: { id: id! } })).endedAt).toBeNull();
   });
 });
