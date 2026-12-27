@@ -91,8 +91,7 @@ function resultPage(res: Response, result: SignInPageResult, provider: LinkProvi
 }
 
 function accountCookie(req: Request): string | null {
-  const found = (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${ACCOUNT_COOKIE}=`));
-  const value = found?.slice(ACCOUNT_COOKIE.length + 1);
+  const value = readRenamedCookie(req, ACCOUNT_COOKIE);
   return value && ACCOUNT_ID.test(value) ? value : null;
 }
 
@@ -203,7 +202,7 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
       // A missing id is refused like a wrong one. The cookie keeps it across the confirmation's round trip.
       if (!asked && !accountCookie(req)) return void resultPage(res, 'account_mismatch', provider);
       if (asked) {
-        res.cookie(ACCOUNT_COOKIE, asked, { ...cookieOptions(req, SIGN_IN_PAGES_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+        setRenamedCookie(res, ACCOUNT_COOKIE, asked, { ...cookieOptions(req, SIGN_IN_PAGES_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
       }
       const name = LABEL[provider];
       const title = step === 'connect' ? `Add ${name}` : `Remove ${name}`;
