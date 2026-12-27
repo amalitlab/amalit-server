@@ -34,6 +34,7 @@ import { listAppInstallations } from '../../../../platform/lib/appInstallations.
 // the memory at bootstrap and THIS surface validates its writes against it —
 // the generic node-write surface stays open (off-road writes are legal and,
 // once the schema is declared, are themselves held to it by the #725 seam).
+import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -483,7 +484,7 @@ async function resolveWorkSession(
   if (session.workerId) {
     const worker = await ctx.db.worker.findUnique({
       where: { id: session.workerId },
-      select: { id: true, appId: true, name: true, retiredAt: true },
+      select: { id: true, appId: true, name: true, slug: true, retiredAt: true },
     });
     // A missing worker is treated EXACTLY like a foreign one (the PR #948
     // rule, re-keyed) — never as an unbound session: the fall-through would
@@ -518,7 +519,7 @@ async function resolveWorkSession(
         { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } },
       );
     }
-    return { sessionId: session.id, workerName: worker.name, workerId: worker.id, llmModel: session.llmModel, sessionUserId: session.userId };
+    return { sessionId: session.id, workerName: workerDisplayName(worker, app.urn), workerId: worker.id, llmModel: session.llmModel, sessionUserId: session.userId };
   }
   if (session.userId) {
     const user = await ctx.db.user.findUnique({

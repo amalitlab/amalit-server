@@ -86,7 +86,7 @@ async function seed(workers: number) {
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
   other = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` }, select: { id: true, urn: true } });
   const make = (appId: string, name: string) =>
-    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name, slug: name.toLowerCase() }, select: { id: true, name: true, slug: true } });
+    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name, slug: name.toLowerCase() }, select: { id: true, name: true, slug: true } }).then((w) => ({ ...w, name: w.name! }));
   mine = [];
   for (let i = 0; i < workers; i++) mine.push(await make(app.id, `W${i}`));
   foreign = await make(other.id, 'Zed');

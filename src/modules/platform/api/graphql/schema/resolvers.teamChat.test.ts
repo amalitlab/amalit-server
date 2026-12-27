@@ -136,7 +136,7 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
   await db.session.create({
     data: { id: sessionId, appId: app.id, userId, agentId: teamAgent.id, workerId: worker.id },
   });
-  return { workerId: worker.id, workerName: worker.name, sessionId };
+  return { workerId: worker.id, workerName: worker.name!, sessionId };
 }
 
 /**

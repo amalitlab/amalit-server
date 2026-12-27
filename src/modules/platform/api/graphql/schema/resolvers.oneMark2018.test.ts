@@ -55,8 +55,8 @@ let app: { id: string; urn: string };
 let otherApp: { id: string };
 let agentId: string;
 let manager: { id: string };
-let kit: { id: string; name: string };
-let rook: { id: string; name: string };
+let kit: { id: string; name: string | null };
+let rook: { id: string; name: string | null };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 let hostKey: { id: string };   // attention:deliver + host:operate(orca1)
 let otherHostKey: { id: string }; // attention:deliver + host:operate(orca2)

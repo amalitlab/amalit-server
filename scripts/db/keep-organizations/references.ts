@@ -7,6 +7,7 @@
 
 /** Columns that look like an id or a person and are neither: an outside id, a free text, a date, an own key. */
 const NOT_A_REFERENCE = new Set([
+  'workers.run_by', // #8827: who runs the Worker (HOST or PLATFORM), an enum, not an actor
   'agent_tasks.external_id',
   'agent_tasks.finish_by',
   'agent_tasks.start_by',
@@ -111,6 +112,8 @@ const CLEARED_IS_SAFE: Readonly<Record<string, string>> = {
   'sessions.selected_scope_id': 'a selection, authorized again on every use',
   'agent_schedules.scope_id': "empty is the App's own scope, and every schedule is switched off",
   'tickers.channel_ids': 'empty is the channels the worker watches already; not a grant',
+  'apps.main_agent_id': 'empty is an App with no main Agent (#8827); no gate reads it',
+  'workers.via_import_of_agent_id': 'empty reads the Worker as installed directly (#8827); not a grant',
 };
 /** Who did something. */
 const ACTOR = /(_by|^actor|^reporter)_agent_id$/;

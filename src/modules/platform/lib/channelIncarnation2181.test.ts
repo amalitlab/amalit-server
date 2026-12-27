@@ -32,7 +32,7 @@ let otherApp: { id: string; urn: string };
 let agent: { id: string };
 let memory: { id: string; urn: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
-let worker: { id: string; name: string };
+let worker: { id: string; name: string | null };
 let sessionId: string;
 
 

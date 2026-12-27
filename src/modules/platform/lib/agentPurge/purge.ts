@@ -88,6 +88,7 @@ export const AGENT_PURGE_LEFT_IN_PLACE: readonly string[] = [
   'Usage events on a node of the purged memory keep their rows; the foreign key clears usage_events.node_id and the event keeps its memory and node address (#6626).',
   'Plain id and URN columns with no foreign key are left as they are: attribution (nodes.created_by_agent_id, node_revisions.edited_by_agent_id, agent_tasks and agent_team_events actor columns, tickers), agents.cloned_from_agent_ref, agent_clone_audits, grants.agent_id and other history rows.',
   'URN aliases that point at the memory\'s nodes or edges are left as they are; they forward nowhere once their entity is gone.',
+  'An App naming the Agent as its main Agent keeps its row; the foreign key clears apps.main_agent_id, so the App has no main Agent (#8827).',
 ];
 
 /** How a purge answers one `SetNull` key: a blocker kind, or history that keeps its row. */
@@ -124,6 +125,8 @@ export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> 
   // Session state is a per-connection cache, not configuration: a cleared scope there means the next call resolves again.
   'mcp_session_state.scope_id': 'left-in-place',
   'usage_events.node_id': 'left-in-place',
+  // #8827: an App whose main Agent is purged is left with none (QAFU); an installed Agent already refuses (APP_INSTALL).
+  'apps.main_agent_id': 'left-in-place',
 };
 
 /** How a purge answers one `ON DELETE CASCADE` key: the `removes` kind that counts its rows, or a blocker kind. */

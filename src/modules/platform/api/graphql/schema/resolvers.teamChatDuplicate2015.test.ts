@@ -33,7 +33,7 @@ const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const MIN = 60_000;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 type Ch = { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 
 let org: { id: string; urn: string };
