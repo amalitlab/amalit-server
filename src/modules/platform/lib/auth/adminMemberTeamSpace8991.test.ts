@@ -1,0 +1,113 @@
+/**
+ * #8991 — a platform ADMIN who is an App member keeps the user-owned team space (cor:acl:010:01: every App member at any
+ * role reads and writes it; an admin role "adds nothing" and takes nothing away). The same person with READER and with
+ * ADMIN must get the same read, write, list and search answers on the team space; an admin who is not a member gets none.
+ * Three copies of the admin branch dropped it: MCP and GraphQL `getAccessibleMemoryIds` (via `foreignIdentityScopedMemoryFilter`)
+ * and the global search that reads those lists.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds as gqlIds, canOpenMemoryRecordById } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as mcpIds, canReadMemory, canWriteToMemory } from '../../../core/mcp/access-control.js';
+import { computeEffectiveAccess } from './effectiveAccess.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+
+const Q = resolvers.Query as any;
+const ctx = (userId: string, roles: string[], extra: Partial<Context> = {}): Context => ({ db, userId, roles, ...extra }) as Context;
+const auth = (userId: string, roles: string[], extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles, ...extra }) as AuthContext;
+
+let owner: { id: string }; let pat: { id: string }; let stranger: { id: string };
+let app: { id: string; urn: string }; let teamSpace: { id: string }; let installMemory: { id: string };
+let workerMemory: { id: string }; let sessionMemory: { id: string }; let strictMemory: { id: string };
+const TOKEN = 'zebraspace8991';
+
+async function mkUser(n: number) {
+  return db.user.create({ data: { id: generateId(), githubId: 98_910 + n, githubUsername: `ats-${n}-${Date.now()}-${Math.floor(Math.random() * 1e5)}`, handle: `ats${n}${Date.now() % 100000}`, roles: ['READER'] }, select: { id: true } });
+}
+const searchIds = async (userId: string, roles: string[]) => {
+  const r = await Q.globalSearch({}, { query: TOKEN, entityTypes: ['memory'] }, ctx(userId, roles));
+  return (r.results ?? r.hits ?? []).map((h: any) => h.id ?? h.memory?.id ?? h.ref ?? h.urn);
+};
+
+beforeEach(async () => {
+  await cleanDb(db);
+  [owner, pat, stranger] = [await mkUser(1), await mkUser(2), await mkUser(3)];
+  const a = await db.app.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'mine', urn: `u${generateId().toLowerCase()}:mine` } });
+  app = a;
+  await db.appMember.create({ data: { appId: a.id, userId: owner.id, role: 'owner' } });
+  await db.appMember.create({ data: { appId: a.id, userId: pat.id, role: 'reader' } });
+  teamSpace = await db.memory.create({ data: { id: generateId(), class: 'app', appId: a.id, ownerUserId: owner.id, name: `${TOKEN} space`, urn: `${a.urn}-space` } });
+  strictMemory = await db.memory.create({ data: { id: generateId(), class: 'knowledge', ownerUserId: owner.id, name: `${TOKEN} strict`, urn: `own${generateId().toLowerCase()}:strict` } });
+  const agent = await db.agent.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'Mine', urn: `own${generateId().toLowerCase()}:agent`, visibility: 'ORGANIZATION' } as never });
+  await db.appAgent.create({ data: { appId: a.id, agentId: agent.id } });
+  installMemory = await db.memory.create({ data: { id: generateId(), class: 'system', appId: a.id, ownerUserId: owner.id, installOfAgentId: agent.id, isInstallMemory: true, name: `${TOKEN} install`, urn: `${a.urn}-install` } });
+  const workerAgent = await db.agent.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'W', urn: `own${generateId().toLowerCase()}:w`, visibility: 'ORGANIZATION' } as never });
+  workerMemory = await db.memory.create({ data: { id: generateId(), class: 'app', appId: a.id, ownerUserId: owner.id, name: `${TOKEN} worker`, urn: `${a.urn}-worker` } });
+  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: a.id, agentId: workerAgent.id, name: 'W', slug: 'w', memoryId: workerMemory.id } as never });
+  sessionMemory = await db.memory.create({ data: { id: generateId(), class: 'app', appId: a.id, ownerUserId: owner.id, userMemoryOfAgentId: workerAgent.id, name: `${TOKEN} session`, urn: `${a.urn}-session` } });
+});
+
+describe.each(['READER', 'ADMIN'])('the member with role %s', (role) => {
+  const r = [role];
+  // The user row carries the role too: some gates read the stored roles, not only the request context's.
+  beforeEach(async () => { await db.user.update({ where: { id: pat.id }, data: { roles: r as never } }); });
+  it('GraphQL: the readable set, the record gate and the audit answer the team space and the install memory', async () => {
+    const ids = await gqlIds(ctx(pat.id, r));
+    expect(ids).toContain(teamSpace.id);
+    expect(ids).toContain(installMemory.id);
+    expect(await canOpenMemoryRecordById(ctx(pat.id, r), teamSpace.id)).toBe(true);
+    const mem = await db.memory.findUniqueOrThrow({ where: { id: teamSpace.id }, include: { workerOf: { select: { id: true, appId: true, retiredAt: true, heldByUserId: true } } } });
+    const eff = await computeEffectiveAccess(db, { id: pat.id, roles: r as never }, { kind: 'memory', memory: mem as never });
+    expect(eff.canRead).toBe(true);
+    expect(eff.canWrite).toBe(true);
+  });
+  it('MCP: the list, the point read and the point write', async () => {
+    const ids = await mcpIds(db, auth(pat.id, r));
+    expect(ids).toContain(teamSpace.id);
+    expect(ids).toContain(installMemory.id);
+    expect(await canReadMemory(db, auth(pat.id, r), teamSpace.id)).toBe(true);
+    expect(await canWriteToMemory(db, auth(pat.id, r), teamSpace.id)).toBe(true);
+  });
+  it('search finds the team space', async () => {
+    expect(await searchIds(pat.id, r)).toContain(teamSpace.id);
+  });
+  it('what stays closed to a plain member stays closed: the owner\'s other memory and the Worker\'s memory', async () => {
+    for (const ids of [await gqlIds(ctx(pat.id, r)), await mcpIds(db, auth(pat.id, r))]) {
+      expect(ids).not.toContain(strictMemory.id);
+      expect(ids).not.toContain(workerMemory.id);
+      expect(ids).not.toContain(sessionMemory.id);
+    }
+  });
+  it('no reach under impersonation', async () => {
+    const imp = { orgId: 'x', adminUserId: 'a' } as never;
+    expect(await gqlIds(ctx(pat.id, r, { impersonation: imp }))).not.toContain(teamSpace.id);
+    expect(await mcpIds(db, auth(pat.id, r, { impersonation: imp }))).not.toContain(teamSpace.id);
+  });
+  it('no reach once the membership is removed or the App is deleted or uninstalled', async () => {
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    expect(await gqlIds(ctx(pat.id, r))).not.toContain(teamSpace.id);
+    expect(await mcpIds(db, auth(pat.id, r))).not.toContain(teamSpace.id);
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: null } });
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: pat.id } } });
+    expect(await gqlIds(ctx(pat.id, r))).not.toContain(teamSpace.id);
+    expect(await mcpIds(db, auth(pat.id, r))).not.toContain(teamSpace.id);
+  });
+});
+
+describe('an admin who is not a member gets nothing of it from the role', () => {
+  it('no read, write, list or search of the team space or the install memory', async () => {
+    const r = ['ADMIN'];
+    await db.user.update({ where: { id: stranger.id }, data: { roles: r as never } });
+    for (const ids of [await gqlIds(ctx(stranger.id, r)), await mcpIds(db, auth(stranger.id, r))]) {
+      expect(ids).not.toContain(teamSpace.id);
+      expect(ids).not.toContain(installMemory.id);
+    }
+    expect(await canReadMemory(db, auth(stranger.id, r), teamSpace.id)).toBe(false);
+    expect(await canWriteToMemory(db, auth(stranger.id, r), teamSpace.id)).toBe(false);
+    expect(await searchIds(stranger.id, r)).not.toContain(teamSpace.id);
+  });
+});
