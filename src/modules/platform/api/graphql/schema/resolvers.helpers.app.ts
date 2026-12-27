@@ -443,7 +443,7 @@ export function assertAppNotUninstalled(app: { id: string; uninstalledAt: Date |
 
 /** #8875: the App's main Agent from an eagerly loaded parent (`readPrimaryAppAgent`); `undefined` when not loaded. */
 export function readPrimaryAgentRecordFromEager(
-  parent: { mainAgent?: unknown },
+  parent: { appAgents?: unknown; mainAgentId?: unknown },
 ): unknown | undefined {
   return readPrimaryAppAgent(parent);
 }

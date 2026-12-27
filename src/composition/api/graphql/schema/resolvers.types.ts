@@ -262,13 +262,13 @@ function installationAuditField(field:'createdBy'|'updatedBy'|'updatedAt') {
  * #2640: the App's primary installed Agent as this caller may read it, or null (none, or withheld).
  * Every App field that names the primary Agent (`agentId`, `installedAgentUrn`, `agent`, `mainAgent`) goes through here so
  * none can disclose what `agent` withholds. #8875 (#6382 W2, QAFU = a): the primary Agent is the App's main Agent
- * (`apps.main_agent_id`), on the eager path (`mainAgent` from APP_INCLUDE / ORG_INCLUDE) and the lazy one alike; null after
+ * (`apps.main_agent_id`), on the eager path (its row among `appAgents` from APP_INCLUDE / ORG_INCLUDE) and the lazy one alike; null after
  * it is uninstalled until `setAppMainAgent` names another. `withItems`: the Agent with AGENT_INCLUDE (`Agent.memoryItems` is
  * non-null in the schema), for the fields that return the Agent object.
  */
 async function readablePrimaryAgent(
   ctx: Context,
-  a: { id: string; mainAgent?: unknown },
+  a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
   withItems = false,
 ): Promise<(NestedAgentRow & { urn?: string } & Record<string, unknown>) | null> {
   const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & { urn?: string } & Record<string, unknown>) | null | undefined;
@@ -1243,7 +1243,7 @@ export const typeResolvers = {
     // both surface it), with a fallback to `getPrimaryAgent`. Returns
     // null when no Agent is installed.
     installedAgentUrn: async (
-      a: { id: string; urn: string; mainAgent?: unknown },
+      a: { id: string; urn: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
@@ -1272,13 +1272,13 @@ export const typeResolvers = {
     // `App.agents` returns every installed Agent.
     //
     // Agent.memoryItems is non-null in the schema, so the resolved
-    // value must include AGENT_INCLUDE — `mainAgent` from APP_INCLUDE /
+    // value must include AGENT_INCLUDE — `appAgents` from APP_INCLUDE /
     // ORG_INCLUDE already does, and the fallback re-fetch via
     // `getPrimaryAgent({ include: AGENT_INCLUDE })` does too.
     // #2640: `agentId` names the PRIMARY install's Agent, so it answers as that Agent's own read does: null for an
     // Agent the caller cannot read (never the first READABLE install's id, never the raw id).
     agentId: async (
-      a: { id: string; mainAgent?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ): Promise<string | null> => {
@@ -1286,7 +1286,7 @@ export const typeResolvers = {
       return (await readablePrimaryAgent(ctx, a))?.id ?? null;
     },
     agent: async (
-      a: { id: string; mainAgent?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
@@ -1296,7 +1296,7 @@ export const typeResolvers = {
     // #8875 (#6382 W2; plan 4.3, 4.4): the App's main Agent, withheld exactly when `agent` is (cor:acl:110:02): the same
     // roster gate and the same Agent read gate, one helper.
     mainAgent: async (
-      a: { id: string; mainAgent?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {

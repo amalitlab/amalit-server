@@ -26,6 +26,7 @@ import { APP_INCLUDE } from '../../modules/core/api/graphql/schema/resolvers.hel
 import { ensureAppMember, OrphanAppError } from '../../modules/platform/controller/operations/ensureAppMember.js';
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../modules/platform/controller/operations/joinApp.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const M = resolvers.Mutation as any;
@@ -265,6 +266,22 @@ describe('setAppMainAgent', () => {
     expect(absent).not.toBe('AGENT_NOT_INSTALLED');
   });
 
+  it('refuses an Agent whose uninstall commits while it waits for the App (the check on the locked row)', async () => {
+    const app = await bareApp();
+    const [a, b] = [await agent('A'), await agent('B')];
+    await install(app.id, a.id); await install(app.id, b.id);
+    let waiting!: Promise<string | undefined>;
+    await db.$transaction(async (tx) => {
+      const holderPid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR UPDATE`;
+      await tx.appAgent.delete({ where: { appId_agentId: { appId: app.id, agentId: b.id } } });
+      waiting = code(setMain(app.id, b.id)); // its first read still sees B's row: the delete is not committed
+      await waitForLockWaitersBlockedBy(db, holderPid);
+    }, { timeout: 30_000 });
+    expect(await waiting).toBe('AGENT_NOT_INSTALLED');
+    expect(await main(app.id)).toBe(a.id);
+  });
+
   it('refuses on an uninstalled App', async () => {
     const app = await bareApp();
     const [a, b] = [await agent('A'), await agent('B')];
@@ -292,6 +309,19 @@ describe('App.mainAgent is withheld exactly when App.agent is (cor:acl:110:02)',
     const readable = await agent('Readable');
     await db.appAgent.create({ data: { appId: own.id, agentId: readable.id } });
     expect((await gql(own.id, reader.id)).data).toMatchObject({ agent: { id: readable.id }, mainAgent: { id: readable.id } });
+  });
+});
+
+describe('App.mainAgent keeps the roster gate (#2089, #5761)', () => {
+  it('an outside member of an organization\'s App reads neither agent nor mainAgent, even of a PUBLIC Agent', async () => {
+    const app = await bareApp();
+    const outside = await db.user.create({ data: { id: generateId(), handle: `out-${generateId().slice(0, 8).toLowerCase()}` }, select: { id: true } });
+    await db.appMember.create({ data: { appId: app.id, userId: outside.id, role: 'member' } });
+    const pub = await agent('Pub', org, { visibility: 'PUBLIC' });
+    await install(app.id, pub.id);
+    expect(await main(app.id)).toBe(pub.id);
+    expect((await gql(app.id, outside.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null });
+    expect((await gql(app.id)).data).toMatchObject({ agent: { id: pub.id }, mainAgent: { id: pub.id } });
   });
 });
 

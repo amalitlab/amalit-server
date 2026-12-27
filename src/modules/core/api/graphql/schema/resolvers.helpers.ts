@@ -2339,7 +2339,7 @@ export const ORG_INCLUDE = {
   // memoryItems) so the GraphQL `App.agent` / `App.agents` /
   // `App.installedAgentUrn` field resolvers can compute their result
   // without re-querying. #8875: the primary Agent of the legacy
-  // single-Agent reads is the App's main Agent (`mainAgent`), not the first row.
+  // single-Agent reads is the row of the App's main Agent (`mainAgentId`), not the first row.
   apps: {
     where: { deletedAt: null },
     include: {
@@ -2348,8 +2348,6 @@ export const ORG_INCLUDE = {
         orderBy: { createdAt: 'asc' as const },
         include: { agent: { include: AGENT_INCLUDE } },
       },
-      // #8875 (#6382 W2): the main Agent, named on the App, is what `App.agent` answers (readPrimaryAppAgent).
-      mainAgent: { include: AGENT_INCLUDE },
     },
     orderBy: { name: 'asc' as const },
   },
@@ -2366,37 +2364,42 @@ export const ORG_INCLUDE = {
 // `App.agents` / `App.installedAgentUrn` field resolvers can compute
 // their result without re-querying. The legacy `agent: { ... }` key
 // is gone because the direct FK was dropped. #8875 (#6382 W2): consumers
-// that need the "primary" Agent read the App's main Agent, the eager
-// `mainAgent` below or `getPrimaryAgent` / `getPrimaryAgentId`, never
-// the first appAgents row.
+// that need the "primary" Agent read the App's main Agent: the row of
+// `mainAgentId` among the eager appAgents (readPrimaryAppAgent) or
+// `getPrimaryAgent` / `getPrimaryAgentId`, never the first appAgents row.
 export const APP_INCLUDE = {
   keys: { where: { revokedAt: null }, orderBy: { createdAt: 'desc' as const } },
   appAgents: {
     orderBy: { createdAt: 'asc' as const },
     include: { agent: { include: AGENT_INCLUDE } },
   },
-  mainAgent: { include: AGENT_INCLUDE },
 };
 
 // ─── 023-app-shape Phase 2b — App field-resolver helpers ────────────────
 //
 // `App.agent` / `App.agentId` / `App.installedAgentUrn` / `App.mainAgent`
 // are soft-deprecated convenience reads of the App's main Agent. They first
-// try the eager-loaded `mainAgent` (populated by APP_INCLUDE / ORG_INCLUDE)
-// and fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
+// try the main Agent's row among the eager-loaded `appAgents` (populated by
+// APP_INCLUDE / ORG_INCLUDE) and fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
 // the field-resolver is invoked on a parent that wasn't loaded with the
 // include.
 
 export type EagerAppAgentRow = { agent: { id: string; urn?: string } & Record<string, unknown> };
 
 /**
- * #8875 (#6382 W2, QAFU = a): the App's main Agent from an eagerly loaded parent: `undefined` when the parent was not loaded
- * with `mainAgent` (the caller re-reads `apps.main_agent_id`), `null` when the App has none. Never the first `appAgents` row:
- * the main Agent is named on the App, and after it is uninstalled the App has none until `setAppMainAgent` names one.
+ * #8875 (#6382 W2, QAFU = a): the App's main Agent from an eagerly loaded parent: the `appAgents` row of `mainAgentId`, `null`
+ * when the App has none, `undefined` when the parent does not carry both (the caller re-reads `apps.main_agent_id`). Never the
+ * first `appAgents` row: the main Agent is named on the App, and after it is uninstalled the App has none until
+ * `setAppMainAgent` names one. The main Agent always has its own row (the uninstall trigger clears it with the row, and
+ * `setAppMainAgent` names only a row install), so it is found among the rows the include already loads, at no statement of
+ * its own (#6293's budget); a row that is not there falls back to the re-read rather than answer from a guess.
  */
-export function readPrimaryAppAgent(parent: { mainAgent?: unknown }): EagerAppAgentRow['agent'] | null | undefined {
-  if (parent.mainAgent === undefined) return undefined;
-  return (parent.mainAgent ?? null) as EagerAppAgentRow['agent'] | null;
+export function readPrimaryAppAgent(parent: { appAgents?: unknown; mainAgentId?: unknown }): EagerAppAgentRow['agent'] | null | undefined {
+  const rows = parent.appAgents;
+  if (!Array.isArray(rows) || parent.mainAgentId === undefined) return undefined;
+  if (parent.mainAgentId === null) return null;
+  const row = (rows as Array<EagerAppAgentRow & { agentId?: string }>).find((r) => (r.agentId ?? r.agent?.id) === parent.mainAgentId);
+  return row ? row.agent : undefined;
 }
 
 // ─── 023-app-shape US3 — MemoryShare caller-authority guard ────────────
