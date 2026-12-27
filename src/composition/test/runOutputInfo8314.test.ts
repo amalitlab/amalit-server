@@ -165,6 +165,15 @@ describe('a node a run creates', () => {
     expect((await read(w.ctx, 'nulldata'))?.content).toBe(INCLUDE_SHAPED);
   });
 
+  it.each([['an empty string', ''], ['a number', 7], ['an object', { x: 1 }]])('an update that sets the stamp key to %s leaves the run\'s id there', async (_n, v) => {
+    const w = await world();
+    await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made4', name: 'made4', content: 'v1' });
+    await amalitUpdateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made4', content: INCLUDE_SHAPED, data: { appRunId: v } });
+    const row = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'made4', memoryId: w.memory.id } } });
+    expect((row.data as Record<string, unknown>).appRunId).toBe(w.run.id);
+    expect((await read(w.ctx, 'made4'))?.content).toBe(INCLUDE_SHAPED);
+  });
+
   it('a patch of the node\'s data by a later update does not remove the stamp', async () => {
     const w = await world();
     await amalitCreateNode.execute(toolCtx(w), { urn: 'hrn:node:plain.test:flow:made3', name: 'made3', content: 'v1' });
