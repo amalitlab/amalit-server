@@ -559,17 +559,16 @@ describe('guards inside the passes (acceptance 9)', () => {
     await say(['Kit']);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => { locked = r; });
-    let holderPid!: number;
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => { locked = r; });
     // The acknowledging transaction: it holds the App's wake-budget lock and has not yet committed.
     const acking = db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
-      holderPid = await backendPid(tx); locked();
+      locked(await backendPid(tx));
       await gate;
       await recordHostDeliveryAck(tx, app.id, 'orca1', after(10));
     }, { timeout: 120_000 });
-    await holding;
+    const holderPid = await holding;
     const pass = evaluateHostDelivery(db, after(11)); // its first read sees no acknowledgement
     await waitForLockWaitersBlockedBy(db, holderPid, 1, 60_000);
     release();

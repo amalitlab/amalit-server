@@ -1021,11 +1021,17 @@ const restTypeDefs = `#graphql
     #1880 — this session's credential, a bearer scoped to this one session (the draft rule
     hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
     Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
-    holds, or (#8997) of the reissueSessionCredential, or resumeSession with credentialLost, that issued it again; null on
-    every other read, and for a session with no worker, a host-launched session, or a bind with no person behind it. The
-    server keeps only its hash. Accepted only where WORKER_SESSION_CREDENTIAL_ENABLED is exactly true.
+    holds, of the redeemLaunchGrant that bound one on its holder's behalf (amalit-server#8996), or (#8997) of the
+    reissueSessionCredential, or resumeSession with credentialLost, that issued it again; null on every other read, and
+    for a session with no worker, a session launched with the holder's own token, or a bind with no person behind it. The
+    server keeps only its hash. Accepted only while the server accepts session credentials: see credentialAccepted.
     """
     credential: String
+    """
+    amalit-server#8996 — true when this answer carries a credential (see credential) and the server accepts session
+    credentials (WORKER_SESSION_CREDENTIAL_ENABLED); false otherwise. A client keeps using its own token while it is false.
+    """
+    credentialAccepted: Boolean!
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
     launchHostId: String
     "#1709 — the worker.start operation that launched it."
@@ -2239,9 +2245,13 @@ const restTypeDefs = `#graphql
 
     \`agentId\` and \`agent\` name the main Agent and answer as that Agent's own
     read does: both are null when the caller may not read it, even when another
-    install is readable. #8875: they are also null when the App has no main Agent,
-    which happens after the main Agent is uninstalled while other Agents stay
-    installed, until setAppMainAgent names one (no successor is picked). Null is
+    install is readable. #8875: they are also null when the App has no main Agent:
+    after the main Agent is hard-deleted (its owner's account erased), until
+    setAppMainAgent names another installed Agent (no successor is picked). They are
+    null, too, when the main Agent was deleted while the App was uninstalled: the App
+    still names it after a reinstall. #9011: uninstalling the main Agent is refused,
+    also when it is the App's only Agent, so an uninstall never leaves the App without
+    one. Null is
     not proof that nothing is installed; \`appAgents\` lists every install, an
     entry whose \`agent\` is null being an installed Agent withheld from this caller.
 
@@ -2254,8 +2264,12 @@ const restTypeDefs = `#graphql
     """
     #8875 (#6382 W2): the App's main Agent, named once on the App: by createApp (the
     Agent it installs), by the first install into an App with no installed Agent,
-    and by setAppMainAgent. Uninstalling it leaves null until setAppMainAgent names
-    another; nothing picks a successor. Withheld exactly when \`agent\` is: null for a
+    and by setAppMainAgent. #9011: it is never uninstalled (MAIN_AGENT_UNINSTALL_REFUSED),
+    also when it is the App's only Agent; name another installed Agent with
+    setAppMainAgent first. Null after the main Agent is hard-deleted, until
+    setAppMainAgent names another installed Agent (nothing picks a successor); and when
+    the main Agent was deleted while the App was uninstalled (the App still names it
+    after a reinstall). Withheld exactly when \`agent\` is: null for a
     caller who may not read that Agent, and WITHHELD (#2089) as \`agent\` is.
     Member capacity and self-join do not follow it: they read the oldest installed Agent.
     """
@@ -4075,8 +4089,9 @@ const restTypeDefs = `#graphql
     "#8827 (#6382 W1): who runs this Worker. HOST (a person's harness; every Worker cast so far) or PLATFORM."
     runBy: WorkerRunner!
     """
-    The URN atom, derived from the name at cast time and permanent thereafter
-    (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated
+    The URN atom, derived from the name (#991). #8884 (#6382 W10): re-minted from the new name by every renameWorker, so
+    the URN changes and the old URN resolves to nothing (no alias); store the id, not the URN, to find a worker again. A
+    worker with no name has its id as its slug. Retirement keeps it. Lowercased, sanitized to the URN slug charset, and iterated
     ('iris', 'iris-2', …) until free within the App — so deriving it NEVER
     refuses a cast, and the name collision stays the only allocation failure a
     caller sees (cor:agt:020:02).
@@ -7348,6 +7363,12 @@ const restTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:agt:070:07).
     """
     agentTeamHosts(appRef: String!): [AgentTeamHost!]!
+    """
+    amalit-server#8996 — the caller's own host launch permissions, given and withdrawn, newest first (limit: default 100,
+    at most 500; 0 returns none). Anyone not a person acting as themselves (a worker session, a run, an impersonation, an
+    App key, no credential) reads an empty list.
+    """
+    myHostLaunchConsents(limit: Int): [HostLaunchConsent!]!
     """
     #5259 — one live host of the App and its settings. HOST_NOT_FOUND for a host the App does not have or has removed. A
     host key reads only its own host: another host's id answers exactly as an unknown one, decided before any lookup
@@ -10887,6 +10908,36 @@ const restTypeDefs = `#graphql
     """
     startSession(input: SessionInput!): Session!
     """
+    amalit-server#8996 (S5 of #1880; hrn:node:hadronmemory.com:specs:cor:agt:020:03) — a host-launched agent's
+    start with NO bearer: the launch grant in input.launchGrant is the only credential, good for this one act, and
+    input.hostId names the host that runs it. The App, the worker and the holder are the grant's. It is checked as startSession with a launchGrant checks it, plus a live host launch
+    permission (giveHostLaunchConsent) of the grant's holder for that host; the session is bound on the holder's behalf in
+    the transaction that spends the grant, and its credential is answered once (Session.credential).
+    Refused with the grant unspent: LAUNCH_REDEEM_UNAVAILABLE while the server accepts no session credentials (start with
+    the holder's own token instead), and REDEEM_TAKES_NO_BEARER whenever any bearer is presented (a host key never
+    redeems). LAUNCH_GRANT_INVALID, one answer, for a grant that is unknown, used, expired, or for another host or worker.
+    A valid grant whose holder gave no permission for the host, or took it back (NO_HOST_PERMISSION), and a changed hold,
+    a holder who may no longer hold the worker (a deleted holder among them) or a worker already live, fail the start with
+    the reason: LAUNCH_REFUSED. A failed start revokes its grant: the host does not retry with it; a new start is issued
+    (after the permission is given, for NO_HOST_PERMISSION).
+    """
+    redeemLaunchGrant(input: RedeemLaunchGrantInput!): Session!
+    """
+    amalit-server#8996 — give host hostId of the App permission to start the workers the caller holds, with no personal
+    token on that host (redeemLaunchGrant). A person acting as themselves only: a worker session, a run, an impersonation
+    and an App key are refused (Forbidden). One permission per host of one App: a live one is answered as it is.
+    APP_NOT_FOUND for an App the caller may not hold workers of, HOST_NOT_FOUND for a host not in it. It ends when the
+    person takes it back, the host is removed from the App, the person may no longer hold the App's workers, or the App is
+    uninstalled.
+    """
+    giveHostLaunchConsent(input: GiveHostLaunchConsentInput!): HostLaunchConsent!
+    """
+    amalit-server#8996 — take a host launch permission of the caller's back. Final: giving it again is a new permission,
+    and nothing of this one comes back. The sessions started under it end, and their credentials. A person acting as
+    themselves only. Already withdrawn: answered as it stands. Unknown or another person's: HOST_LAUNCH_CONSENT_NOT_FOUND.
+    """
+    withdrawHostLaunchConsent(id: ID!): HostLaunchConsent!
+    """
     #931: update a live session's mutable provenance fields (a PR is usually
     opened after startSession already ran). Explicit null clears; omitted
     preserves; an empty update is a valid liveness touch (bumps updatedAt,
@@ -12556,13 +12607,14 @@ const restTypeDefs = `#graphql
     name stays bound to its worker within the App, so it is chosen and never
     derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
     an identifier nobody picked. The database's unique constraints ARE the
-    arbiter. Names are unique per App, case-insensitively, FOREVER (two Apps
-    may each have an Iris; retirement, uninstall and renameWorker never free a
-    name).
+    arbiter. Names are unique per App among live workers, case-insensitively
+    (two Apps may each have an Iris). #8884 (#6382 W10): a retired worker's
+    name is free again, and a name given up in a rename is free for another
+    worker; a retired worker keeps its slug, so a new Iris may be iris-2.
     Names whose mention token is a broadcast word are refused
     WORKER_NAME_RESERVED; choose a name whose token does not broadcast.
     #1677: NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and
-    caseless) must also be distinct within the App, including retired workers. A collision refuses
+    caseless) must also be distinct from the current names of the App's live workers (#8884). A collision refuses
     WORKER_NAME_CONFUSABLE and names the existing worker; the chosen display
     spelling is preserved. Existing workers are not renamed or invalidated.
 
@@ -12710,11 +12762,14 @@ const restTypeDefs = `#graphql
 
     """
     #1077 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): give a worker another name, to correct a badly chosen one. Always
-    allowed, whatever history the worker has; show the person workerHistoryCounts first. Only the name changes: the slug
-    and the URN stay, so every published link keeps working, and messages and work records already written keep the old name.
+    allowed, whatever history the worker has; show the person workerHistoryCounts first. Messages and work records
+    already written keep the old name.
 
-    The old name is not freed. It stays bound to this worker: anyone else who casts or renames to it is refused
-    WORKER_NAME_TAKEN, and this worker may take it back. The name is trimmed and otherwise kept as typed.
+    #8884 (#6382 W10): the slug is re-minted from the new name, so the worker's URN changes and the old URN resolves to
+    nothing (no alias; a slug freed so may later name another worker). Bound sessions, tasks and every other record
+    that holds the worker's id keep working. The old name is free for another worker to cast or rename to; until one
+    does, a lookup or a mention of it still reaches this worker, and this worker may take it back. A worker with no name
+    gets its first one here. The name is trimmed and otherwise kept as typed.
 
     Who: whoever manages the App, as themselves, or their held worker with an instruction
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A host-launched or uninstructed worker, an App key, an impersonation
@@ -13123,8 +13178,12 @@ const restTypeDefs = `#graphql
     is later reinstalled.
 
     Idempotent — succeeds whether or not the AppAgent row exists.
-    #8875: uninstalling the App's main Agent leaves the App with none
-    (\`App.mainAgent\` and \`App.agent\` null) until setAppMainAgent names one.
+    #9011: the App's main Agent (\`App.mainAgent\`) is refused with
+    MAIN_AGENT_UNINSTALL_REFUSED and nothing changes, also when it is the App's only
+    Agent. Name another Agent installed by its own row the main Agent with
+    setAppMainAgent (install one first if there is none), then uninstall it; an Agent
+    present only through another Agent's import cannot be named. To drop an App's last
+    Agent, uninstall or delete the App. The refusal carries only its code.
 
     Accepts the entity's ID or URN.
     """
@@ -13150,7 +13209,8 @@ const restTypeDefs = `#graphql
 
     """
     DEPRECATED: use uninstallAgentFromApp. Carried for source-compat
-    with pre-023 portal callers.
+    with pre-023 portal callers. Refuses the App's main Agent as
+    uninstallAgentFromApp does (#9011, MAIN_AGENT_UNINSTALL_REFUSED).
 
     Accepts the entity's ID or URN.
     """
@@ -15692,6 +15752,55 @@ const restTypeDefs = `#graphql
     deliveryEnabled: Boolean
   }
 
+  """
+  amalit-server#8996 — redeemLaunchGrant's input: the grant, the host that runs the start, and what the launched agent
+  reports about itself, as on SessionInput. No App, agent, parent or previous session and no reportsTo: those are the
+  grant's or the bind's. workerRef, when given, must name the grant's worker.
+  """
+  input RedeemLaunchGrantInput {
+    id: String!
+    launchGrant: String!
+    hostId: String!
+    workerRef: String
+    type: String
+    repo: String
+    branch: String
+    prNumber: Int
+    language: String
+    llmModel: String
+    transcriptPath: String
+    host: String
+    tool: String
+    family: String
+    effort: EffortLevel
+    accountLabel: String
+    startSettingsApplied: Boolean
+    plan: String
+  }
+
+  "amalit-server#8996 — giveHostLaunchConsent's input: the App (PK or URN) and the host's id within it."
+  input GiveHostLaunchConsentInput {
+    appRef: String!
+    hostId: String!
+  }
+
+  """
+  amalit-server#8996 — a person's standing permission for one host of one App to start the workers they hold with no
+  personal token on that host (redeemLaunchGrant). Each giving is its own record; a withdrawal is final.
+  """
+  type HostLaunchConsent {
+    id: ID!
+    appId: ID!
+    "The App's URN; null if the App is gone. Shown on the person's own record even after they lost access to the App."
+    appUrn: String
+    hostId: String!
+    givenAt: DateTime!
+    "When it ended; null while it is live."
+    withdrawnAt: DateTime
+    "Why it ended: withdrawn (by the person), host-removed, holder-may-not-hold or app-uninstalled; null while live."
+    withdrawnReason: String
+  }
+
   input RemoveAgentTeamHostInput {
     appRef: String!
     hostId: String!
@@ -16047,6 +16156,8 @@ const restTypeDefs = `#graphql
     multiple_terminals
     "#6402 (hadron-cli#3782): the host is holding a chat delivery because the prompt holds a draft. The host reports it with status locked, as it does no_screen and multiple_terminals; with dark it does not hold back a desired start. Like every reason, it is accepted with locked or dark (#7646)."
     draft_held
+    "#6513 (hadron-cli#3880): the host is holding delivery to a Claude Code session held in plan mode. This is a hold, not a fault: the roster shows why the worker is not getting messages, and nothing alarms. Like every reason, it is accepted with locked or dark."
+    plan_mode
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

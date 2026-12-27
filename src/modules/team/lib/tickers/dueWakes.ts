@@ -40,7 +40,8 @@ import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
-import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
+import { BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
+import { workerMentionTokens } from '../../../platform/lib/workerMentionTokens.js';
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
@@ -758,10 +759,11 @@ export async function computeDueWakes(args: {
       if (c.head > lo) floorOf.set(c.channelId, Math.min(floorOf.get(c.channelId) ?? Infinity, lo));
     }
   }
+  // #8884: every token that reaches each worker, a name it gave up included until another takes it.
+  const tokensOf = await workerMentionTokens(db, workers);
   const watchersOf = new Map<string, Watcher[]>();
   for (const w of workers) {
     if (!scanned(w.id)) continue;
-    const own = mentionTokenOf(w.name);
     const subsHere = subsOf.get(w.id) ?? [];
     const mentionsImmediate = (settingsOf.get(w.id)?.mentions ?? 'IMMEDIATE') === 'IMMEDIATE';
     for (const c of countedOf.get(w.id) ?? []) {
@@ -772,7 +774,7 @@ export async function computeDueWakes(args: {
       if (!mentionsImmediate && !subCovers) continue;
       watchersOf.set(c.channelId, [
         ...(watchersOf.get(c.channelId) ?? []),
-        { floor: Math.max(c.seen, c.delivered), workerId: w.id, tokens: own ? [own] : [], immediate: mentionsImmediate, subCovers, subAll },
+        { floor: Math.max(c.seen, c.delivered), workerId: w.id, tokens: tokensOf.get(w.id)!, immediate: mentionsImmediate, subCovers, subAll },
       ]);
     }
   }
@@ -809,8 +811,7 @@ export async function computeDueWakes(args: {
 
   for (const w of workers) {
     const ws = settingsOf.get(w.id);
-    const own = mentionTokenOf(w.name);
-    const workerTokens = own ? [own] : [];
+    const workerTokens = tokensOf.get(w.id)!;
     const inputs: ChannelInput[] = (countedOf.get(w.id) ?? []).map((c) => {
       const lo = Math.max(c.seen, c.delivered);
       return {

@@ -1,0 +1,414 @@
+/**
+ * amalit-server#8996 (S5 of #1880; QME A): a host-launched agent starts with NO personal token on the host. The launch
+ * grant is the ticket, the holder's host launch permission the standing; `redeemLaunchGrant` binds on the holder's behalf
+ * and answers the session credential once. Over the real HTTP server (GraphQL; the credential on GraphQL and MCP), with
+ * Xan's amended scope (gate 2026-12-27T11:46:17Z, items 1-7) pinned item by item.
+ */
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
+import { hashWorkerSessionCredential, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const M = resolvers.Mutation as any;
+const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
+const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP_SERVING_MODE };
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+
+let server: Server, baseUrl: string;
+let org: { id: string; urn: string }, app: { id: string; urn: string }, agentId: string;
+let manager: string, holder: string, holderKey: string;
+let kit: string, ada: string;
+let orca1: { id: string; raw: string };
+
+beforeAll(async () => {
+  server = createHttpServer(await createServerOnCleanDb());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => closeServerIfStarted(server));
+afterEach(() => {
+  for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+});
+
+async function mkKey(label: string) {
+  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  const row = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
+  return { id: row.id, raw };
+}
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+
+beforeEach(async () => {
+  process.env[SWITCH] = 'true';
+  await cleanDb(db);
+  resetCredentialSwitchOnMemo();
+  await recordCredentialSwitchOn(db);
+  const n = generateId().slice(-8).toLowerCase();
+  org = await db.organization.create({ data: { name: 'Consent', urn: `consent-${n}.example` }, select: { id: true, urn: true } });
+  manager = (await db.user.create({ data: { handle: `mgr-${n}`, roles: ['READER'] } })).id;
+  holder = (await db.user.create({ data: { handle: `hld-${n}`, roles: ['READER'] } })).id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager, role: 'ADMIN' } });
+  agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(manager))).id;
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
+  await db.appMember.create({ data: { appId: app.id, userId: holder, role: 'member' } });
+  kit = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Kit', slug: 'kit', heldByUserId: holder, heldAt: new Date() } })).id;
+  ada = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Ada', slug: 'ada', heldByUserId: holder, heldAt: new Date() } })).id;
+  orca1 = await mkKey('orca1');
+  await joinHostForKey(db, orca1.id, 'orca1');
+  await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager));
+  await M.registerHost({}, {
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [
+      { worker: kit, family: 'claude', worktrees: ['hadron-server/kit'] },
+      { worker: ada, family: 'claude', worktrees: ['hadron-server/ada'] },
+    ] },
+  }, keyCtx(orca1));
+  await serveEveryAgent(db);
+  holderKey = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
+});
+
+const http = async (path: string, token: string | null, body: unknown, headers: Record<string, string> = {}) => {
+  const res = await fetch(baseUrl + path, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+  });
+  const text = await res.text();
+  const data = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
+  let json: any = null;
+  try { json = JSON.parse(data.length ? data[data.length - 1] : text); } catch { /* not JSON */ }
+  return { status: res.status, json };
+};
+const gql = (token: string | null, query: string, variables: Record<string, unknown> = {}) => http('/graphql', token, { query, variables });
+const codeOf = (r: { json: any }) => r.json?.errors?.[0]?.extensions?.code;
+const STATUS = '{ authenticationStatus }';
+
+async function mcpSays(token: string, mode: 'sessionless' | 'sessionful'): Promise<number> {
+  const call = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_whoami', arguments: {} } };
+  if (mode === 'sessionless') { process.env.MCP_SERVING_MODE = 'sessionless'; return (await http('/mcp', token, call)).status; }
+  delete process.env.MCP_SERVING_MODE;
+  const init = await fetch(`${baseUrl}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+  });
+  await init.text();
+  if (init.status !== 200) return init.status;
+  return (await http('/mcp', token, call, { 'mcp-session-id': init.headers.get('mcp-session-id')! })).status;
+}
+
+/** A manager's start of `worker` on orca1, collected by the host: its operation and grant. */
+async function collectedStart(worker = kit) {
+  const op = await M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker, type: 'worker.start', args: { worktree: worker === kit ? 'hadron-server/kit' : 'hadron-server/ada', family: 'claude' } } }, ctx(manager));
+  const got = (await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1))).find((o: { id: string }) => o.id === op.id);
+  return { opId: op.id as string, grant: got.launchGrant as string };
+}
+
+const REDEEM = `mutation($input: RedeemLaunchGrantInput!) {
+  redeemLaunchGrant(input: $input) { id workerId userId launchHostId credential credentialAccepted } }`;
+const redeem = (grant: string, extra: Record<string, unknown> = {}, token: string | null = null, hostId = 'orca1') =>
+  gql(token, REDEEM, { input: { id: generateId(), tool: 'vitest', launchGrant: grant, hostId, ...extra } });
+const GIVE = 'mutation($appRef: String!, $hostId: String!) { giveHostLaunchConsent(input: { appRef: $appRef, hostId: $hostId }) { id appId appUrn hostId givenAt withdrawnAt withdrawnReason } }';
+const give = (token: string, hostId = 'orca1') => gql(token, GIVE, { appRef: app.urn, hostId });
+const WITHDRAW = 'mutation($id: ID!) { withdrawHostLaunchConsent(id: $id) { id withdrawnAt withdrawnReason } }';
+const withdraw = (token: string, id: string) => gql(token, WITHDRAW, { id });
+const spent = async (opId: string) => (await db.launchGrant.findFirstOrThrow({ where: { operationId: opId } })).consumedAt !== null;
+const opStatus = async (opId: string) => (await db.hostOperation.findUniqueOrThrow({ where: { id: opId } })).status;
+
+describe('the invariants files', () => {
+  it('ship verbatim in the migration, and post-push includes the new one', () => {
+    const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+    const migration = read('migrations/20261227120000_host_launch_consent/migration.sql');
+    expect(migration).toContain(read('host-launch-consent-invariants.sql'));
+    // #8997: the credential's invariants file ships whole in its newest migration since S6 (workerSessionCredential1880.test.ts).
+    expect(read('migrations/20261227130000_worker_session_credential_reissue/migration.sql')).toContain(read('worker-session-credential-invariants.sql'));
+    expect(read('post-push.sql')).toContain('\\ir host-launch-consent-invariants.sql');
+  });
+});
+
+describe('item 4: while the switch is off', () => {
+  it('redeemLaunchGrant refuses without spending the grant, and the holder\'s-token start still works', async () => {
+    process.env[SWITCH] = 'false';
+    expect((await give(holderKey)).json.data.giveHostLaunchConsent.hostId).toBe('orca1');
+    const { opId, grant } = await collectedStart();
+    expect(codeOf(await redeem(grant))).toBe('LAUNCH_REDEEM_UNAVAILABLE');
+    expect(await spent(opId)).toBe(false);
+    const s = await gql(holderKey, 'mutation($input: SessionInput!) { startSession(input: $input) { id workerId credential credentialAccepted } }', {
+      input: { id: generateId(), tool: 'vitest', launchGrant: grant },
+    });
+    expect(s.json.data.startSession).toMatchObject({ workerId: kit, credential: null, credentialAccepted: false });
+    expect(await spent(opId)).toBe(true);
+  });
+});
+
+describe('redemption with no personal token on the host', () => {
+  it('binds on the holder\'s behalf and answers the credential once; the server keeps its hash; it works on GraphQL and MCP', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id;
+    const { opId, grant } = await collectedStart();
+    const r = await redeem(grant);
+    expect(r.json.errors).toBeUndefined();
+    const s = r.json.data.redeemLaunchGrant;
+    expect(s).toMatchObject({ workerId: kit, userId: holder, launchHostId: 'orca1', credentialAccepted: true });
+    expect(s.credential).toMatch(/^hdr_wsc_[0-9a-f]{64}$/);
+    expect(await spent(opId)).toBe(true);
+    const row = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: s.id } });
+    expect(row).toMatchObject({ issuedVia: 'launch', lineageKind: 'launch-consent', lineageLaunchConsentId: consentId, holderUserId: holder, revokedAt: null });
+    expect(row.keyHash).toBe(hashWorkerSessionCredential(s.credential));
+    expect(JSON.stringify(row)).not.toContain(s.credential);
+    // Once: a read of the same session carries none.
+    const again = await gql(holderKey, 'query($id: ID!) { session(id: $id) { credential credentialAccepted } }', { id: s.id });
+    expect(again.json.data?.session ?? { credential: null, credentialAccepted: false }).toEqual({ credential: null, credentialAccepted: false });
+    expect((await gql(s.credential, STATUS)).json.data.authenticationStatus).toBe('AUTHENTICATED');
+    for (const mode of ['sessionless', 'sessionful'] as const) expect(await mcpSays(s.credential, mode), mode).toBe(200);
+  });
+
+  it('refuses any bearer without spending the grant: the host key, the holder\'s own key', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    expect(codeOf(await redeem(grant, {}, orca1.raw))).toBe('REDEEM_TAKES_NO_BEARER');
+    expect(codeOf(await redeem(grant, {}, holderKey))).toBe('REDEEM_TAKES_NO_BEARER');
+    // A worker session's credential too (refused at its surface, or here): never a redemption.
+    await give(holderKey);
+    const own = (await redeem((await collectedStart(ada)).grant)).json.data.redeemLaunchGrant.credential as string;
+    expect(['FORBIDDEN', 'REDEEM_TAKES_NO_BEARER']).toContain(codeOf(await redeem(grant, {}, own)));
+    expect(await spent(opId)).toBe(false);
+    expect((await redeem(grant)).json.data.redeemLaunchGrant.workerId).toBe(kit);
+  });
+
+  it('item 1: one refusal, the start untouched, for a grant unknown, used, for another host or another worker', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    expect(codeOf(await redeem(`hlg_${'0'.repeat(64)}`))).toBe('LAUNCH_GRANT_INVALID');
+    expect(codeOf(await redeem(grant, {}, null, 'orca2'))).toBe('LAUNCH_GRANT_INVALID');
+    expect(codeOf(await redeem(grant, { workerRef: ada }))).toBe('LAUNCH_GRANT_INVALID');
+    // A worker of another App, a URN that names nothing, a malformed ref: the same one answer, never WORKER_NOT_FOUND.
+    const elsewhere = await db.app.create({ data: { organizationId: org.id, name: 'Else', urn: `${org.urn}:else` }, select: { id: true } });
+    const stranger = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: elsewhere.id, agentId, name: 'Sam', slug: 'sam' } })).id;
+    for (const workerRef of [stranger, `hrn:worker:${org.urn}:else:nobody`, 'not a ref']) {
+      expect(codeOf(await redeem(grant, { workerRef })), workerRef).toBe('LAUNCH_GRANT_INVALID');
+    }
+    // The grant's own worker by id is fine (below, the redemption succeeds with none named).
+    expect(await spent(opId)).toBe(false);
+    expect(await opStatus(opId)).toBe('collected');
+    expect((await redeem(grant)).json.data.redeemLaunchGrant.workerId).toBe(kit);
+    expect(codeOf(await redeem(grant))).toBe('LAUNCH_GRANT_INVALID');
+  });
+
+  it('item 1: an expired grant is the same one refusal', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    await db.launchGrant.updateMany({ where: { operationId: opId }, data: { issuedAt: new Date(Date.now() - 2000), expiresAt: new Date(Date.now() - 1000) } });
+    expect(codeOf(await redeem(grant))).toBe('LAUNCH_GRANT_INVALID');
+  });
+
+  it('item 1: a valid grant with no permission fails the start with its reason', async () => {
+    const { opId, grant } = await collectedStart();
+    const r = await redeem(grant);
+    expect(codeOf(r)).toBe('LAUNCH_REFUSED');
+    expect(r.json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+    expect(await opStatus(opId)).toBe('failed');
+    expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+  });
+
+  it('item 1: a permission for another host of the App is no permission for this one', async () => {
+    const orca2 = await mkKey('orca2');
+    await joinHostForKey(db, orca2.id, 'orca2');
+    expect((await give(holderKey, 'orca2')).json.data.giveHostLaunchConsent.hostId).toBe('orca2');
+    const { grant } = await collectedStart();
+    expect((await redeem(grant)).json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+  });
+
+  it('item 1: a deleted holder with a live permission and grant fails the start (LAUNCH_REFUSED); nothing is bound', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    await db.user.update({ where: { id: holder }, data: { deletedAt: new Date() } });
+    const r = await redeem(grant);
+    expect(codeOf(r)).toBe('LAUNCH_REFUSED');
+    expect(await opStatus(opId)).toBe('failed');
+    expect(await db.session.count({ where: { workerId: kit } })).toBe(0);
+    expect(await db.workerSessionCredential.count()).toBe(0);
+  });
+
+  it('item 1: a changed hold still fails the start with its reason (LAUNCH_REFUSED)', async () => {
+    await give(holderKey);
+    const { opId, grant } = await collectedStart();
+    await db.worker.update({ where: { id: kit }, data: { heldAt: new Date(Date.now() + 5000) } });
+    const r = await redeem(grant);
+    expect(codeOf(r)).toBe('LAUNCH_REFUSED');
+    expect(await opStatus(opId)).toBe('failed');
+  });
+});
+
+describe('items 2 and 3: taking the permission back', () => {
+  async function launched(worker = kit) {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart(worker);
+    const s = (await redeem(grant)).json.data.redeemLaunchGrant;
+    return { consentId, sessionId: s.id as string, raw: s.credential as string };
+  }
+
+  it('ends the sessions started under it and their credentials, on GraphQL and MCP; a start after it is refused', async () => {
+    const { consentId, sessionId, raw } = await launched();
+    const w = await withdraw(holderKey, consentId);
+    expect(w.json.data.withdrawHostLaunchConsent).toMatchObject({ id: consentId, withdrawnReason: 'withdrawn' });
+    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
+    expect(await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } })).toMatchObject({ revokedReason: 'lineage-withdrawn' });
+    expect((await gql(raw, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+    for (const mode of ['sessionless', 'sessionful'] as const) expect(await mcpSays(raw, mode), mode).toBe(401);
+    const { opId, grant } = await collectedStart(ada);
+    expect((await redeem(grant)).json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+    expect(await opStatus(opId)).toBe('failed');
+  });
+
+  it('is final: given again is a new permission, and the old credential stays refused', async () => {
+    const { consentId, raw } = await launched();
+    await withdraw(holderKey, consentId);
+    const again = (await give(holderKey)).json.data.giveHostLaunchConsent;
+    expect(again.id).not.toBe(consentId);
+    expect(again.withdrawnAt).toBeNull();
+    expect((await gql(raw, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+    // And the earlier giving cannot be revived in the database either.
+    await expect(db.hostLaunchConsent.update({ where: { id: consentId }, data: { withdrawnAt: null, withdrawnReason: null } }))
+      .rejects.toThrow(/withdrawn once/);
+  });
+
+  it('a withdrawal the credential was not stamped for is still seen on the next request (checked every request)', async () => {
+    const { consentId, sessionId, raw } = await launched();
+    await db.$executeRaw`UPDATE host_launch_consents SET withdrawn_at = now(), withdrawn_reason = 'withdrawn' WHERE id = ${consentId}`;
+    expect((await gql(raw, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+    expect(await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } })).toMatchObject({ revokedReason: 'lineage-withdrawn' });
+  });
+
+  it('raced with a redemption, never leaves a live credential or an open session under a withdrawn permission', async () => {
+    for (const worker of [kit, ada, kit, ada]) {
+      await db.session.updateMany({ where: { endedAt: null }, data: { endedAt: new Date() } });
+      await db.hostOperation.updateMany({ where: { status: { in: ['issued', 'collected'] } }, data: { status: 'failed', failureReason: 'test' } }).catch(() => undefined);
+      const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+      const { grant } = await collectedStart(worker);
+      await Promise.all([redeem(grant), withdraw(holderKey, consentId)]);
+      expect(await db.workerSessionCredential.count({ where: { lineageLaunchConsentId: consentId, revokedAt: null } })).toBe(0);
+      const sessions = await db.workerSessionCredential.findMany({ where: { lineageLaunchConsentId: consentId }, select: { sessionId: true } });
+      expect(await db.session.count({ where: { id: { in: sessions.map((c) => c.sessionId) }, endedAt: null } })).toBe(0);
+    }
+  });
+
+  it('raced with the session\'s own end, both commit (no deadlock): the session ended, its credential revoked', async () => {
+    for (const worker of [kit, ada]) {
+      const { consentId, sessionId } = await launched(worker);
+      const end = gql(holderKey, 'mutation($id: ID!) { endSession(id: $id) { id } }', { id: sessionId });
+      const [w, e] = await Promise.all([withdraw(holderKey, consentId), end]);
+      expect(w.json.errors, JSON.stringify(w.json.errors)).toBeUndefined();
+      expect(e.json.errors, JSON.stringify(e.json.errors)).toBeUndefined();
+      expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
+      expect((await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } })).revokedAt).not.toBeNull();
+    }
+  });
+
+  it('another person\'s permission, or an unknown id, is one answer; withdrawing twice answers it as it stands', async () => {
+    const { consentId } = await launched();
+    const otherKey = (await mintUserApiKey(db, { userId: manager, label: 't', createdBy: manager, issuedVia: 'portal' })).rawKey;
+    expect(codeOf(await withdraw(otherKey, consentId))).toBe('HOST_LAUNCH_CONSENT_NOT_FOUND');
+    expect(codeOf(await withdraw(otherKey, 'nope'))).toBe('HOST_LAUNCH_CONSENT_NOT_FOUND');
+    expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).withdrawnAt).toBeNull();
+    await withdraw(holderKey, consentId);
+    expect((await withdraw(holderKey, consentId)).json.data.withdrawHostLaunchConsent.withdrawnReason).toBe('withdrawn');
+  });
+});
+
+describe('item 7: who gives it, and what else ends it', () => {
+  it('a worker session credential and an App key are refused giving and withdrawing it; they read none', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart();
+    const raw = (await redeem(grant)).json.data.redeemLaunchGrant.credential as string;
+    for (const token of [raw, orca1.raw]) {
+      expect(codeOf(await give(token))).toBe('FORBIDDEN');
+      expect(codeOf(await withdraw(token, consentId))).toBe('FORBIDDEN');
+    }
+    // The read: the credential is refused it at its surface (#7701's closed list), the App key reads none.
+    expect((await gql(raw, '{ myHostLaunchConsents { id } }')).json.errors[0].extensions).toMatchObject({ code: 'FORBIDDEN', reason: 'WORKER_CREDENTIAL_SURFACE' });
+    expect((await gql(orca1.raw, '{ myHostLaunchConsents { id } }')).json.data.myHostLaunchConsents).toEqual([]);
+    expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).withdrawnAt).toBeNull();
+  });
+
+  it('is refused for an App the person may not hold workers of, and for a host not in the App', async () => {
+    const outsider = (await db.user.create({ data: { handle: `out-${generateId().slice(-6).toLowerCase()}`, roles: ['READER'] } })).id;
+    const outsiderKey = (await mintUserApiKey(db, { userId: outsider, label: 't', createdBy: outsider, issuedVia: 'portal' })).rawKey;
+    expect(codeOf(await give(outsiderKey))).toBe('APP_NOT_FOUND');
+    expect(codeOf(await give(holderKey, 'orca9'))).toBe('HOST_NOT_FOUND');
+    expect(await db.hostLaunchConsent.count()).toBe(0);
+  });
+
+  it('one permission per host of one App: giving twice answers the live one', async () => {
+    const a = (await give(holderKey)).json.data.giveHostLaunchConsent;
+    const b = (await give(holderKey)).json.data.giveHostLaunchConsent;
+    expect(b.id).toBe(a.id);
+    await expect(db.hostLaunchConsent.create({ data: { appId: app.id, hostId: 'orca1', holderUserId: holder } })).rejects.toThrow(/host_launch_consents_live_uniq|Unique constraint/);
+  });
+
+  it('removing the host ends it, and its credentials', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart();
+    const s = (await redeem(grant)).json.data.redeemLaunchGrant;
+    expect(await M.removeAgentTeamHost({}, { input: { appRef: app.id, hostId: 'orca1', force: true } }, ctx(manager))).toBe(true);
+    expect(await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).toMatchObject({ withdrawnReason: 'host-removed' });
+    expect((await gql(s.credential, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+  });
+
+  it('the holder losing the App ends it', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    expect(await M.removeAppMember({}, { appRef: app.id, userRef: holder }, ctx(manager))).toBe(true);
+    expect(await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).toMatchObject({ withdrawnReason: 'holder-may-not-hold' });
+    // Rejoining does not bring it back.
+    await db.appMember.create({ data: { appId: app.id, userId: holder, role: 'member' } });
+    const { grant } = await collectedStart();
+    expect((await redeem(grant)).json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+  });
+});
+
+describe('item 5: the caller\'s own permissions', () => {
+  it('lists them, given and withdrawn, newest first, and nobody else\'s', async () => {
+    const first = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    await withdraw(holderKey, first);
+    const second = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const mine = (await gql(holderKey, '{ myHostLaunchConsents { id appId appUrn hostId givenAt withdrawnAt withdrawnReason } }')).json.data.myHostLaunchConsents;
+    expect(mine.map((c: { id: string }) => c.id)).toEqual([second, first]);
+    expect(mine[1]).toMatchObject({ appId: app.id, appUrn: app.urn, hostId: 'orca1', withdrawnReason: 'withdrawn' });
+    expect(mine[0].withdrawnAt).toBeNull();
+    const otherKey = (await mintUserApiKey(db, { userId: manager, label: 't', createdBy: manager, issuedVia: 'portal' })).rawKey;
+    expect((await gql(otherKey, '{ myHostLaunchConsents { id } }')).json.data.myHostLaunchConsents).toEqual([]);
+    expect((await gql(null, '{ myHostLaunchConsents { id } }')).json.data?.myHostLaunchConsents ?? []).toEqual([]);
+  });
+});
+
+describe('the credential row', () => {
+  it('keeps its launch lineage fixed, and a launch row must name one', async () => {
+    await give(holderKey);
+    const { grant } = await collectedStart();
+    const s = (await redeem(grant)).json.data.redeemLaunchGrant;
+    const row = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: s.id } });
+    await expect(db.workerSessionCredential.update({ where: { id: row.id }, data: { lineageLaunchConsentId: 'other' } }))
+      .rejects.toThrow(/written once/);
+    await expect(db.workerSessionCredential.create({
+      data: {
+        sessionId: s.id, workerId: kit, appId: app.id, holderUserId: holder, holdAt: null, revokedAt: new Date(), revokedReason: 'session-ended',
+        keyHash: 'e'.repeat(64), keyPreview: 'eeee', issuedVia: 'launch', lineageKind: 'launch-consent',
+      },
+    })).rejects.toThrow(/chk_worker_session_credential_shape/);
+    await expect(db.workerSessionCredential.create({
+      data: {
+        sessionId: s.id, workerId: kit, appId: app.id, holderUserId: holder, holdAt: null, revokedAt: new Date(), revokedReason: 'session-ended',
+        keyHash: 'f'.repeat(64), keyPreview: 'ffff', issuedVia: 'bind', lineageKind: 'token', lineageLaunchConsentId: row.lineageLaunchConsentId,
+      },
+    })).rejects.toThrow(/chk_worker_session_credential_shape/);
+  });
+});

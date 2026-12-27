@@ -155,6 +155,9 @@ export async function runConfigWrite(args: string[], options: ConfigWriteOptions
       hostId: currentHostId() ?? 'unknown', serverPid: process.pid, serverStartTime: processStartTime(process.pid),
       gitChildPid: null, gitChildStartTime: null, startedAt: Date.now(),
     };
+    // #8763: the lock that was already there when this writer started, if any. git never leaves such a lock behind for
+    // this writer, so after a kill it is not this writer's to claim.
+    const before = lockStat(cwd);
     writeRecord(cwd, record);
     try {
       const result = await execGit(args, {
@@ -167,8 +170,13 @@ export async function runConfigWrite(args: string[], options: ConfigWriteOptions
       // A child that was killed (the fence, a deadline) may have left its config lock behind: its record stays, naming
       // the now-dead writer and that lock's identity, so the next holder can judge it. Any other failure, or a kill that
       // left no lock, is git's own end: no record. (GitCommandError carries a signal only for a real signal.)
+      // #8763: a lock seen here is claimed only when it was not already there when this writer started (same device and
+      // inode): that one belongs to whoever left it, and claiming it would let the next holder unlink it once this
+      // server is gone. No other process can have made it since: under a hold the kill stopped git's whole group
+      // (#8760), and nothing outside the hold writes the checkout.
       const lock = typeof (error as { signal?: unknown }).signal === 'string' ? lockStat(cwd) : null;
-      if (lock && lock.isFile()) writeRecord(cwd, { ...readRecord(cwd) ?? record, lockDev: Number(lock.dev), lockIno: Number(lock.ino) });
+      const preexisting = !!lock && !!before && before.dev === lock.dev && before.ino === lock.ino;
+      if (lock && lock.isFile() && !preexisting) writeRecord(cwd, { ...readRecord(cwd) ?? record, lockDev: Number(lock.dev), lockIno: Number(lock.ino) });
       else dropRecord(cwd);
       throw error;
     }

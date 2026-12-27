@@ -137,7 +137,19 @@ describe('the invariants file', () => {
     // #4259 lines (its comment line and the two new failure reasons).
     // #6402: the reason list widened again (draft_held); 20261221060000 carries the current block, and every older
     // copy is compared with the block as it was before.
-    const widened = source.slice(source.indexOf(block));
+    const widenedNow = source.slice(source.indexOf(block));
+    // #6513: the list widened once more (plan_mode); 20261227120000 carries the current block, and the #6402 copy is compared
+    // with the block as it was before.
+    const L6513 = '-- #6513 (hadron-cli#3880) — the reason set gains plan_mode (a Claude session held in plan mode).\n-- Carried by migration 20261227120000_worker_terminal_plan_mode and by prisma/host-operation-invariants.sql.\n';
+    expect(widenedNow).toContain(L6513);
+    expect(widenedNow).toContain(", 'plan_mode'");
+    const planMode = readFileSync(new URL('../../../../../prisma/migrations/20261227120000_worker_terminal_plan_mode/migration.sql', import.meta.url), 'utf8');
+    expect(planMode.endsWith(`\n${widenedNow}`)).toBe(true);
+    // The rollback note gives the statement that clears plan_mode, and says the widened CHECK stays.
+    expect(planMode).toContain("UPDATE workers SET terminal = NULL WHERE terminal ->> 'reason' = 'plan_mode';");
+    expect(planMode).toContain('There is no down migration: the widened CHECK stays');
+    // Every plan_mode in the block goes, not only the first.
+    const widened = widenedNow.replace(L6513, '').split(", 'plan_mode'").join('');
     const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.\n';
     expect(widened).toContain(L6402);
     expect(widened).toContain(", 'draft_held'");

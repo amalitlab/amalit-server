@@ -164,11 +164,10 @@ async function revokeUserKeySubtree(tx: Prisma.TransactionClient, userId: string
 }
 
 /**
- * #974 / cor:agt:020:02: a soft-deleted App keeps reserving its workers'
- * names FOREVER — history (PR trailers, chat archives) references them, and
- * `Worker.appId` is onDelete: Cascade, so hard-deleting the tombstone would
- * silently take the castings with it and recycle their names. Every
- * tombstone-reclaim path must refuse instead when castings exist.
+ * #974: `Worker.appId` is onDelete: Cascade, so hard-deleting a soft-deleted App's tombstone would silently take its
+ * castings, and every record that names them by id, with it. Every tombstone-reclaim path refuses instead when
+ * castings exist. #8884 (#6382 W10; QAHL, Proposed): the NAMES of a soft-deleted App's workers are free, as a retired
+ * worker's are (names are per App, and the reclaimed App is a new row); what this guards is the castings' history.
  */
 async function assertNoWorkers(
   db: Context['db'],
@@ -179,7 +178,7 @@ async function assertNoWorkers(
   const workers = await db.worker.count({ where: { appId } });
   if (workers > 0) {
     throw new GraphQLError(
-      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose names are permanently reserved (cor:agt:020:02).`,
+      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose history a reclaim would delete.`,
       { extensions: { code: 'WORKER_NAMES_RESERVED', appId, workers } },
     );
   }
@@ -682,12 +681,10 @@ export const appMutations = {
       }) : null;
       if (existing) {
         if (existing.deletedAt) {
-          // #974 / cor:agt:020:02: a soft-deleted App keeps reserving all of
-          // its workers' names — history (PR trailers, chat archives)
-          // references them, and `Worker.appId` is onDelete: Cascade, so
-          // hard-deleting the tombstone here would silently take the castings
-          // with it and recycle their permanently-reserved names. Refuse
-          // instead.
+          // #974: `Worker.appId` is onDelete: Cascade, so hard-deleting the
+          // tombstone here would silently take the castings and their history
+          // with it. Refuse instead (assertNoWorkers; #8884: not a name
+          // reservation any more).
           await assertNoWorkers(ctx.db, existing.id, appUrn, 'reclaim');
           // #1468 — the delete cascades the App's memories: refused while one
           // is a stamped corpus still holding a spec.

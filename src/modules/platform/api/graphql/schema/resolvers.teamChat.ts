@@ -66,6 +66,8 @@ import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';
+import { mentionTokensOfWorkersWhere } from '../../../lib/workerMentionTokens.js';
+import { resolveWorkerIdByName } from '../../../lib/workerNameLookup.js';
 import { reachesWorker, mentionReachSql } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
@@ -686,20 +688,21 @@ export async function resolveMentionTokens(
   // case-insensitive name (never a LIKE-backed filter,
   // findings:prisma-string-filters-are-unescaped-like). The staff list of one
   // App is small by construction.
-  const staff = await ctx.db.worker.findMany({
-    where: { appId },
-    select: { id: true, name: true },
-  });
-  const refLower = mentionsRef.trim().toLowerCase();
-  const workerMatch = staff.find(
-    (w) => w.id === mentionsRef.trim() || (w.name != null && w.name.toLowerCase() === refLower),
-  );
+  // #8884: by id, the worker and every name that reaches it in one query (#7101's budget); by name, as everywhere else
+  // (resolveWorkerIdByName): the live holder, else the worker that took it last, so a name a worker gave up finds it
+  // until another takes it. Scoped to this App either way.
+  const ref = mentionsRef.trim();
+  let tokensOf = await mentionTokensOfWorkersWhere(ctx.db, Prisma.sql`w.app_id = ${appId} AND w.id = ${ref}`);
+  if (tokensOf.size === 0) {
+    const namedId = await resolveWorkerIdByName(ctx.db, appId, mentionsRef);
+    if (namedId) tokensOf = await mentionTokensOfWorkersWhere(ctx.db, Prisma.sql`w.app_id = ${appId} AND w.id = ${namedId}`);
+  }
+  const [workerMatch] = tokensOf.entries();
   if (workerMatch) {
     // A resolved worker whose name yields no token (e.g. "!!!") has no direct
     // name to match, but stamped broadcasts and replies-by-fold still reach it
     // (Riana §10 P2 on #2058) — so it is NOT the unresolved-ref empty page.
-    const token = mentionTokenOf(workerMatch.name);
-    return { tokens: token ? [token] : [], workerId: workerMatch.id };
+    return { tokens: workerMatch[1], workerId: workerMatch[0] };
   }
   // User path: accept an id, an hrn:user:<handle> URN, or (as a convenience
   // for the MCP tool) a BARE handle — resolveUserRef rejects a bare handle as
@@ -1692,7 +1695,13 @@ async function readChannelRoot(
       const reach = workerId !== null
         ? Prisma.sql`((n.data->'authorWorkerId') IS DISTINCT FROM to_jsonb(${workerId}::text) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`, own!)})`
         : Prisma.sql`(jsonb_typeof(n.data->'mentions') = 'array' AND (n.data->'mentions') ?| ${tokens}::text[])`;
-      const inRange = Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
+      // #8968: the channel's rows are found through the #992 index, as the plain read does (#7158): the chat key and the
+      // index's predicate come from `keyedMessageConditions`, the plain read's own text. `chatIndexKey` refuses a root whose
+      // key could name other rows; then today's prefix predicate is kept, with the same rows.
+      const chatKey = chatIndexKey(root.loc);
+      const inRange = chatKey !== null
+        ? Prisma.sql`${keyedMessageConditions(root, chatKey, { sinceSeq, beforeSeq })} AND ${reach}`
+        : Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
         AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
         ${sinceSeq != null || beforeSeq != null
           ? Prisma.sql`${sinceSeq != null ? Prisma.sql`AND n.seq > ${sinceSeq}` : Prisma.empty} ${beforeSeq != null ? Prisma.sql`AND n.seq < ${beforeSeq}` : Prisma.empty}`
@@ -1863,7 +1872,16 @@ export function chatIndexKey(rootLoc: string): string | null {
  * literals stay in the statement's text, where the planner can match them to the index's expression and predicate.
  */
 export function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
-  return Prisma.sql`WHERE memory_id = ${root.memoryId}
+  return Prisma.sql`WHERE ${keyedMessageConditions(root, key, range)}`;
+}
+
+/**
+ * #8968 — the conditions of {@link keyedMessageWhere} without the `WHERE`, so a statement that adds its own (the SQL mention
+ * count and its id page, which read `FROM nodes n`) carries the SAME key and index predicate from this one place. The
+ * columns are unqualified: they resolve against the one `nodes` in the statement.
+ */
+export function keyedMessageConditions(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
+  return Prisma.sql`memory_id = ${root.memoryId}
     AND split_part(loc, ':messages:', 1) = ${key} AND loc LIKE '%:messages:%'
     AND node_type = 'chat-message' AND seq IS NOT NULL AND deleted_at IS NULL
     AND starts_with(loc, ${`${root.loc}:messages:`})

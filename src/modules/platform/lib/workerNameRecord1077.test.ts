@@ -12,7 +12,7 @@ const file = (name: string) => readFileSync(new URL(`../../../../prisma/${name}`
 beforeEach(() => cleanDb(db));
 
 it('the migration ends with the invariants file verbatim, and post-push applies it after the fence it uses', () => {
-  expect(file('migrations/20261226200000_worker_schema_expand_8827/migration.sql').endsWith(file('worker-name-invariants.sql'))).toBe(true);
+  expect(file('migrations/20261227010000_worker_names_history_8884/migration.sql').endsWith(file('worker-name-invariants.sql'))).toBe(true);
   const postPush = file('post-push.sql');
   expect(postPush.indexOf('\\ir worker-name-invariants.sql')).toBeGreaterThan(postPush.indexOf('\\ir worker-reference-invariants.sql'));
 });
@@ -25,7 +25,7 @@ it('the backfill records each worker that has no row, retired ones too, and a se
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name, slug: name.toLowerCase(), retiredAt } });
   }
   await db.$executeRaw`DELETE FROM worker_names WHERE app_id = ${app.id}`;
-  const backfill = /INSERT INTO worker_names \(id, app_id, worker_id, name, created_at\)[\s\S]*?;/.exec(file('worker-name-invariants.sql'))![0];
+  const backfill = /INSERT INTO worker_names \(id, app_id, worker_id, name, created_at, taken_at\)[\s\S]*?;/.exec(file('worker-name-invariants.sql'))![0];
   await db.$executeRawUnsafe(backfill);
   await db.$executeRawUnsafe(backfill);
   const rows = await db.workerName.findMany({ where: { appId: app.id }, orderBy: { name: 'asc' }, include: { worker: true } });
@@ -41,7 +41,7 @@ it('#8827: the backfill skips a Worker with no name, and post-push can run it ag
   await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: agent.id, name: null, slug: id.toLowerCase() } });
   await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Cy', slug: 'cy' } });
   await db.$executeRaw`DELETE FROM worker_names WHERE app_id = ${app.id}`;
-  const backfill = /INSERT INTO worker_names \(id, app_id, worker_id, name, created_at\)[\s\S]*?;/.exec(file('worker-name-invariants.sql'))![0];
+  const backfill = /INSERT INTO worker_names \(id, app_id, worker_id, name, created_at, taken_at\)[\s\S]*?;/.exec(file('worker-name-invariants.sql'))![0];
   await db.$executeRawUnsafe(backfill);
   expect((await db.workerName.findMany({ where: { appId: app.id } })).map((r) => r.name)).toEqual(['Cy']);
   // The whole file, twice, as post-push runs it on every deploy: no error on the nameless row, and nothing more written.

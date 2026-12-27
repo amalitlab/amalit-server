@@ -81,6 +81,7 @@ import {
   AgentNotFoundError,
   AppNotFoundError,
   AmbiguousLegacyUrnError,
+  WorkerNotFoundError,
 } from '../../../../../shared/lib/entityRef/errors.js';
 import { assertLaunchEntryVisible, triggerManualRun } from './resolvers.appRun.js';
 import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -112,7 +113,12 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
-import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, reissueWorkerSessionCredential, whyNotTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
+import {
+  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, reissueWorkerSessionCredential, whyNotTakeWorkerOfApp,
+  workerSessionCredentialEnabled, type WorkerSessionCredentialLineage,
+} from '../../../lib/workerSessionCredential.js';
+import { hostLaunchConsentLive } from '../../../lib/hostLaunchConsent.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireAgentBindable, resolveBindableAgentRef } from '../../../lib/auth/agentSessionBind.js';
 import { readAgentBindBriefing } from '../../../lib/bootPrompt/agentBind.js';
@@ -252,6 +258,11 @@ type LaunchCtx = {
   grant: LoadedGrant; issuedBy: 'platform' | 'manager'; hold: { holdUserId: string | null; holdAt: Date | null };
   /** #4291: the settings the start named (`family`, and `model` and `effort` when it carried them): what a bind that reports none runs as. #4306: empty when the bind said the start did not apply them. */
   args: { family?: string; model?: string; effort?: string };
+  /**
+   * amalit-server#8996: set only on a redemption (`redeemLaunchGrant`, no bearer): the holder's live host launch permission
+   * for the grant's host when it was read, or null when there was none. Undefined on a holder's-token launch.
+   */
+  consentId?: string | null;
 };
 
 const launchGrantInvalid = () =>
@@ -408,7 +419,18 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
   APP_UNINSTALLED: 'The App was uninstalled.',
+  // amalit-server#8996 (FIT delta 1): a valid grant redeemed with no permission from its holder for its host fails the start
+  // with its reason, so whoever started the worker sees why.
+  NO_HOST_PERMISSION: 'The holder has not given this host permission to start their workers, or took it back.',
 };
+
+/** `RedeemLaunchGrantInput`: SessionInput's self-reported fields, the grant and the host; nothing that names an App or a link. */
+type RedeemLaunchGrantInput = Pick<SessionInput,
+  'id' | 'workerRef' | 'type' | 'repo' | 'branch' | 'prNumber' | 'language' | 'llmModel' | 'transcriptPath' | 'host' | 'tool' | 'family'
+  | 'effort' | 'accountLabel' | 'startSettingsApplied' | 'plan'> & { launchGrant: string; hostId: string };
+
+const noHostPermission = () =>
+  new GraphQLError('No host launch permission.', { extensions: { code: 'NO_HOST_PERMISSION' } });
 
 /**
  * cor:agt:070:08 / Holger's ruling A (Vera #10761): a host-launched agent binds with its HOLDER's own token and the
@@ -418,7 +440,10 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
  * reason and spends the grant; a grant that is unknown, expired, used or someone else's reads as one refusal and
  * changes nothing (no oracle, and no way to fail another's start).
  */
-async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>): Promise<T> {
+async function withLaunch<T>(
+  given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>,
+  redeemed?: { grant: LoadedGrant; consentId: string | null },
+): Promise<T> {
   // #7466: `type` is a String on the wire and a SessionType in the database. A value that is none of the four is the caller's
   // mistake, answered here, before anything is read or written (a working memory made for the bind, a launch grant spent), and
   // never quoting the value sent (#5225). Omitted or null still means DEVELOPER. The SDL type stays String: an enum would be a
@@ -437,7 +462,8 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     throw new GraphQLError('A launch cannot be forced: a worker with a live session is not started again.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   const now = new Date();
-  const grant = await loadLiveGrant(ctx.db, given.launchGrant, now);
+  // amalit-server#8996: a redemption's grant was loaded and judged by `redeemLaunchGrant`, and `ctx` is its holder's.
+  const grant = redeemed ? redeemed.grant : await loadLiveGrant(ctx.db, given.launchGrant, now);
   if (!grant || grant.holderUserId !== ctx.userId) throw launchGrantInvalid();
   const op = await ctx.db.hostOperation.findUniqueOrThrow({ where: { id: grant.operationId }, select: { issuedBy: true, holdUserId: true, holdAt: true, args: true } });
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -449,8 +475,10 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     // worker's last-used record and the task's applied stamp hold only what the bind itself reports. Emptied here, the
     // one place the start's args enter a bind, so no later read of `launch.args` can inherit by another path.
     args: given.startSettingsApplied === false ? {} : { family: str(opArgs.family), model: str(opArgs.model), effort: str(opArgs.effort) },
+    ...(redeemed ? { consentId: redeemed.consentId } : {}),
   };
   try {
+    if (launch.consentId === null) throw noHostPermission();
     return await run({ ...given, workerRef: given.workerRef ?? grant.workerId }, launch);
   } catch (e) {
     const code = e instanceof GraphQLError ? String(e.extensions?.code ?? '') : '';
@@ -1137,7 +1165,11 @@ export const sessionMutations = {
      * refused. It is not in the SDL, so no GraphQL caller can set or clear it; that door keeps `agentRef`'s read gate, where
      * the Agent is provenance and nothing is served.
      */
-    startSession: async (_: unknown, { input: given, agentBindGate }: { input: SessionInput; agentBindGate?: true }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
+    startSession: async (
+      _: unknown,
+      { input: given, agentBindGate, redeemed }: { input: SessionInput; agentBindGate?: true; redeemed?: { grant: LoadedGrant; consentId: string | null } },
+      ctx: Context,
+    ) => withLaunch(given, ctx, async (input, launch) => {
       // #928: optional persona link. `agentRef` (PK or URN, cor:api:140)
       // resolves to Session.agentId. Gate mirrors Query.agent's read gate —
       // a PUBLIC agent attaches for any caller, otherwise owner / org member
@@ -1711,7 +1743,9 @@ export const sessionMutations = {
       // Without them a loss could commit beside it: the door would not see the new credential, nor the bind the loss.
       // #7430: a bind over MCP gets no credential: its answer is a chat transcript, no place to hand a secret back once. It
       // rests on the same standing (the bind gate re-judges it below), so it holds the same anchors and rows.
-      const credentialLineage = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx) : null;
+      // amalit-server#8996: a redemption's credential descends from the host launch permission it was redeemed under.
+      const credentialLineage: WorkerSessionCredentialLineage | null = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx)
+        : workerId && appId && launch?.consentId ? { kind: 'launch-consent', consentId: launch.consentId } : null;
       const restsOnStanding = !!launch || credentialLineage !== null || (!!agentBindGate && agentId !== undefined);
       const launchAnchors: AuthorityAnchor[] = [];
       if (restsOnStanding && appId && ctx.userId) {
@@ -1738,6 +1772,10 @@ export const sessionMutations = {
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
         issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
+        // amalit-server#8996: a redemption holds the permission it is redeemed under FOR SHARE right after the anchors, before
+        // any row, as a withdrawal takes it FOR UPDATE before the sessions and credentials it ends: one commits wholly before
+        // the other.
+        if (launch?.consentId && !(await hostLaunchConsentLive(tx, launch.consentId, true))) throw noHostPermission();
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
         // checked lifecycle. Recheck the settled App in the transaction before
@@ -2116,6 +2154,8 @@ export const sessionMutations = {
             });
           }
         }
+        // amalit-server#8996: a redemption exists to answer its credential; one that would bind without it binds nothing.
+        if (launch?.consentId && issuedCredential === null) throw new Error('A redeemed launch issued no credential');
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
           const endedAt = new Date();
@@ -2134,7 +2174,54 @@ export const sessionMutations = {
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
       return attachIssuedCredential(bound, issuedCredential);
-    }),
+    }, redeemed),
+
+    /**
+     * amalit-server#8996 (S5 of #1880; QME A): a host-launched agent redeems its launch grant with NO bearer: the grant is
+     * the only credential, good for this one act. Checked as a holder's-token launch is (`withLaunch`), plus the holder's
+     * live permission for the grant's host; it binds on the holder's behalf in the transaction that spends the grant and
+     * answers the session's credential once (`issued_via = 'launch'`). Refused, the grant unspent, while the credential is
+     * not accepted (WORKER_SESSION_CREDENTIAL_ENABLED off: FIT delta 4) and whenever any bearer is presented (a host key
+     * never redeems). One refusal, LAUNCH_GRANT_INVALID, for a grant unknown, used, expired, or for another host or worker;
+     * a valid grant with no permission, or a changed world, fails the start with its reason (LAUNCH_REFUSED).
+     */
+    redeemLaunchGrant: async (_: unknown, { input: redeemInput }: { input: RedeemLaunchGrantInput }, ctx: Context) => {
+      if (!workerSessionCredentialEnabled()) {
+        throw new GraphQLError('Launch grants are not redeemed without a token yet: start the session with the holder\'s own token (startSession with launchGrant).', {
+          extensions: { code: 'LAUNCH_REDEEM_UNAVAILABLE' },
+        });
+      }
+      if (ctx.userId || ctx.appId || ctx.appKeyId || ctx.apiKeyId || ctx.workerCredential || ctx.impersonation || ctx.clientId) {
+        throw new GraphQLError('redeemLaunchGrant takes no bearer: the launch grant is its only credential.', { extensions: { code: 'REDEEM_TAKES_NO_BEARER' } });
+      }
+      const { hostId, ...given } = redeemInput ?? ({} as RedeemLaunchGrantInput);
+      if (typeof given.launchGrant !== 'string' || given.launchGrant === '' || typeof hostId !== 'string') {
+        throw new GraphQLError('redeemLaunchGrant needs input.launchGrant and input.hostId.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
+      const grant = await loadLiveGrant(ctx.db, given.launchGrant, new Date());
+      if (!grant || grant.hostId !== hostId) throw launchGrantInvalid();
+      // A worker named that is not the grant's is the same one refusal, judged on identity only, scoped to the grant's
+      // worker: no read of another worker or App, so the answer says nothing about either.
+      if (given.workerRef != null) {
+        const named = await resolveWorkerRefId(ctx.db, given.workerRef, { scope: { id: grant.workerId } }).catch((e: unknown) => {
+          if (e instanceof WorkerNotFoundError || e instanceof AppNotFoundError || e instanceof AmbiguousLegacyUrnError) return null;
+          throw e;
+        });
+        if (!named) throw launchGrantInvalid();
+      }
+      const consent = await ctx.db.hostLaunchConsent.findFirst({
+        where: { appId: grant.appId, hostId: grant.hostId, holderUserId: grant.holderUserId, withdrawnAt: null }, select: { id: true },
+      });
+      // On the holder's behalf: their user id and their platform roles as the user row holds them now, and nothing of this
+      // request's (no caches, no credential). The bind re-reads their standing under its locks (liveTxContext).
+      const holder = await ctx.db.user.findUnique({ where: { id: grant.holderUserId }, select: { roles: true, deletedAt: true } });
+      const holderCtx = {
+        ...withoutRequestCaches(ctx), userId: grant.holderUserId, roles: holder && !holder.deletedAt ? holder.roles : [],
+        // Nothing this anonymous request named about a session stands for the holder.
+        sessionId: undefined, sessionBindingRefused: undefined,
+      } as unknown as Context;
+      return sessionMutations.startSession({}, { input: given as SessionInput, redeemed: { grant, consentId: consent?.id ?? null } }, holderCtx);
+    },
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
     // usually gets opened AFTER startSession already ran, so prNumber needs a

@@ -199,17 +199,15 @@ describe('G: the database guard\'s person arm, against a real guarded UPDATE (ba
 describe('expiry while the door waits on the grant row', () => {
   it('a grant expiring while the org leave waits on its row is not stamped', async () => {
     const id = await active({ user_id: w.user2Id, app_id: w.appId, activated_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const blocker = db.$transaction(async (tx) => {
       const pid = await backendPid(tx);
-      holderPid = pid;
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
-      locked();
+      locked(pid);
       await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const p = remove();
     try { await waitForLockWaitersBlockedBy(db as any, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await blocker; await p;
@@ -222,17 +220,15 @@ describe('expiry while the door waits on the grant row', () => {
 describe('#4210 interleaves: a move racing an org leave that is in flight', () => {
   /** Start the leave and hold it at its grant lock phase (a blocker holds `blockerId`). */
   async function leaveHeldAtGrantLocks(blockerId: string) {
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const blocker = db.$transaction(async (tx) => {
       const pid = await backendPid(tx);
-      holderPid = pid;
       await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerId} FOR UPDATE`;
-      locked();
+      locked(pid);
       await releaseP;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = remove();
     await waitForLockWaitersBlockedBy(db as any, holderPid);
     return { pid: holderPid, done: async () => { release(); await blocker; return door; } };
@@ -240,16 +236,14 @@ describe('#4210 interleaves: a move racing an org leave that is in flight', () =
 
   it('USE first: a use holding the grant row counts, and the leave then ends the grant', async () => {
     const g = await active({ user_id: w.user2Id, app_id: w.appId, max_uses: 3 });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    let holderPid = 0;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const use = db.$transaction(async (tx) => {
       const pid = await backendPid(tx);
-      holderPid = pid;
-      const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
+      const live = await readGrantForUpdate(tx, g); locked(pid); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = remove();
     try { await waitForLockWaitersBlockedBy(db as any, holderPid); } finally { release(); }
     expect(await use).toBe(true);

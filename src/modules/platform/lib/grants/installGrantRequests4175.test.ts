@@ -19,6 +19,7 @@ import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../..
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { upsertPlatformActions } from './actions.js';
+import { releaseMainAgent } from '../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
@@ -124,6 +125,7 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     await request(a, 'daily', entry);
     await install(a);
     const [old] = await grantsOf(a.id);
+    await releaseMainAgent(db, appId, a.id); // #9011: the subject is the uninstall, not the main Agent
     await M.uninstallAgentFromApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
     expect((await db.grant.findUniqueOrThrow({ where: { id: old.id } })).holderDepartedAt).not.toBeNull();
     await install(a);

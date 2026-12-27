@@ -265,8 +265,10 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       ['failOperation', 'failOperation(tx, grant.operationId, new Date(), reason)'],
     ] as const) {
       expect(count(session, call), call).toBe(1);
-      expect((session.match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length, fn).toBe(1);
+      // amalit-server#8996: `redeemLaunchGrant` reads the grant once more, itself, before it has a holder to act as.
+      expect((session.match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length, fn).toBe(fn === 'loadLiveGrant' ? 2 : 1);
     }
+    expect(count(session, 'await loadLiveGrant(ctx.db, given.launchGrant, new Date())')).toBe(1);
     // `sameHold` is `team`'s function out of the slot's record, read just before, and it answers at once.
     expect(count(session, "const { sameHold } = await platformNeeds.use('launchGrants')();")).toBe(1);
     // No other file of `platform` asks about a launch grant.

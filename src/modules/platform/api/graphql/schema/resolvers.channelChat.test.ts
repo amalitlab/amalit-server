@@ -17,6 +17,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { expectFreshStamp } from '../../../test/freshSessionStamp.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
@@ -362,16 +363,12 @@ describe('#1540 — authoring through a live session keeps it live', () => {
     };
     const heartbeat = async (id: string) =>
       (await db.session.findUniqueOrThrow({ where: { id } })).updatedAt!.getTime();
-    // #8740: the resume touch writes the DATABASE clock, and only the app clock is faked here, so "touched now" is measured
-    // against the database's own clock (`updated_at` is a timestamp without time zone, UTC), not against `Date.now()`.
-    const heartbeatAgeMs = async (id: string) =>
-      Number((await db.$queryRaw<Array<{ d: unknown }>>`SELECT EXTRACT(EPOCH FROM ((clock_timestamp() AT TIME ZONE 'UTC') - updated_at)) * 1000 AS d FROM sessions WHERE id = ${id}`)[0]!.d);
 
     it('a post through it resumes it under the SAME id, and it reads live again', async () => {
       await hold();
       const session = await lapsedSession();
       await expect(post(session.id, 'back after a quiet night')).resolves.toBeTruthy();
-      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
+      await expectFreshStamp(session.id); // the app clock is 30 h ahead here
       await expect(post(session.id, 'and again')).resolves.toBeTruthy();
     });
 
@@ -379,7 +376,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await Q.channelMessages({}, { channelRef: release.id, sinceSeq: 0 }, { ...ctx(admin.id), sessionId: session.id });
-      expect(await heartbeatAgeMs(session.id)).toBeLessThan(2000);
+      await expectFreshStamp(session.id); // the app clock is 30 h ahead here
     });
 
     it('is refused when the caller does not hold the name', async () => {
@@ -432,17 +429,16 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const before = await heartbeat(session.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid!: number;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        holderPid = await backendPid(tx); locked();
+        locked(await backendPid(tx));
         await gate;
         // Raw SQL, so the test's own write does not bump `updatedAt` (Prisma's @updatedAt).
         await tx.$executeRaw`UPDATE sessions SET expires_at = now() WHERE id = ${session.id}`;
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'racing my own deadline').catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid); // the resume is parked on the Worker lock, pre-check already passed
       unblock();
@@ -456,16 +452,15 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const session = await lapsedSession();
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
-      let holderPid!: number;
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        holderPid = await backendPid(tx); locked();
+        locked(await backendPid(tx));
         await gate;
         await tx.worker.update({ where: { id: workerA.id }, data: { heldByUserId: null, heldAt: null } });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'released under me').catch((e: unknown) => e);
       await waitForLockWaitersBlockedBy(db, holderPid);
       unblock();

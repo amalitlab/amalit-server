@@ -133,6 +133,31 @@ describe('the admin asks about themselves', () => {
   });
 });
 
+describe('#8773: the contrasts the first pins left open', () => {
+  it('person-owned and organization-owned side by side: the manage-only answer depends on a PERSON owning the memory', async () => {
+    const orgK = await memory('knowledge', 'ok', { ownerUserId: null, organizationId: org.id });
+    const orgG = await memory('group', 'og', { ownerUserId: null, organizationId: org.id });
+    for (const ref of [mem('k'), mem('g')]) expect([ref, await audit(ref, asPat())]).toEqual([ref, expect.objectContaining(MANAGE_ONLY)]);
+    // An organization-owned memory is the platform role's bypass: full read, write and manage, not the manage-only subset.
+    for (const [ref, row] of [[mem('ok'), orgK], [mem('og'), orgG]] as const) {
+      expect(row.id).toBeTruthy();
+      const seen = await audit(ref, asPat());
+      expect([ref, seen]).toEqual([ref, expect.objectContaining({ canRead: true, canWrite: true, canManage: true })]);
+      expect(seen.grants.map((g: { source: string }) => g.source)).toEqual(['PLATFORM_ROLE']);
+    }
+  });
+
+  it('a chat and an asset of the memory, asked directly: NOT_FOUND, as the node is', async () => {
+    const chat = await db.node.create({ data: { memoryId: K.id, loc: 'chats:c1', name: 'C', content: 'secret', createdBy: lee.id } as never, select: { id: true } });
+    const assetId = generateId();
+    await db.asset.create({ data: { id: assetId, memoryId: K.id, filename: 's.txt', mimeType: 'text/plain', sizeBytes: 1, storageKey: `k/${assetId}.txt`, scanStatus: 'CLEAN' } });
+    const probes = ['hrn:node:lee8701:k:chats:c1', `hrn:asset:lee8701:k:assets:${assetId}`, chat.id, assetId];
+    for (const ref of probes) expect([ref, await refusal(audit(ref, asPat()))]).toEqual([ref, NOT_FOUND]);
+    // The memory itself, asked in the same call, still answers manage.
+    expect(await auditMany([mem('k'), ...probes], asPat())).toEqual([expect.objectContaining(MANAGE_ONLY), null, null, null, null]);
+  });
+});
+
 describe('only as themselves, on the role they hold now', () => {
   it('not under impersonation', async () => {
     const imp = asPat({ impersonation: { orgId: org.id, actorUserId: kim.id, sessionId: 's' } as never });

@@ -16,6 +16,7 @@ import type { Context, ContextBase } from '../../../core/api/graphql/schema/reso
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
+import { workerMentionTokens } from '../../../platform/lib/workerMentionTokens.js';
 import { reachEnvelopeOf, mentionReachSql } from '../../../platform/lib/mentionReach.js';
 import { renderBatch, type BatchMessage } from '../messaging/renderBatch.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
@@ -113,6 +114,8 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
   // rows from these, so its channels, marks and predicates are the ones its own reads gave.
   const readers = await readDeliveryReaders(ctx);
   const tokenOf = new Map(page.map((w) => [w.id, mentionTokenOf(w.name)]));
+  // #8884: every token that reaches the worker, a name it gave up included until another takes it.
+  const tokensOf = await workerMentionTokens(db, page);
   const named = page.filter((w) => tokenOf.get(w.id));
   const registers = await collectWorkersRegisterRows(db, named.map((w) => w.id));
   const channelIdsOf = new Map(named.map((w) => [w.id, [...new Set((registers.get(w.id) ?? []).filter((r) => r.role !== 'POST').map((r) => r.channelId))]]));
@@ -143,7 +146,7 @@ export async function loadDeliveryEligibility(args: DeliverySelectionArgs): Prom
       eligibleChannels.push({ channelId: ch.id, incarnation: ch.incarnation, mark, lo,
         predicate: Prisma.sql`n.message_channel_id = ${ch.id}
           AND n.node_type = 'chat-message' AND n.deleted_at IS NULL AND n.seq > ${lo}
-          AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${[token]}::text[]`)}` });
+          AND ${reachedSql(Prisma.sql`n.data`, Prisma.sql`${JSON.stringify(w.id)}::jsonb`, Prisma.sql`${tokensOf.get(w.id)!}::text[]`)}` });
     }
     selected.push({ workerId: w.id, workerName: workerDisplayName(w, appUrn), token, channels: eligibleChannels });
   }

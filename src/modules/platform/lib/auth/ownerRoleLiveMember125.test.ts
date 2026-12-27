@@ -178,17 +178,16 @@ describe('a removal racing a manage call', () => {
   it('a manage check holding the owner row FOR SHARE delays the removal; once it commits the removal ends the role and the next check refuses', async () => {
     let release!: () => void;
     const hold = new Promise<void>((r) => { release = r; });
-    let checked!: () => void;
-    const checkedP = new Promise<void>((r) => { checked = r; });
-    let holderPid!: number;
+    let checked!: (pid: number) => void;
+    const checkedP = new Promise<number>((r) => { checked = r; });
     const check = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${appId} AND user_id = ${member} FOR SHARE`;
       const ok = await managesApp({ db: tx as never, userId: member, roles: ['READER'], workerCredential: null }, await appRow(appId));
-      holderPid = await backendPid(tx); checked();
+      checked(await backendPid(tx));
       await hold;
       return ok;
     });
-    await checkedP;
+    const holderPid = await checkedP;
     const removal = remove(member);
     await waitForLockWaitersBlockedBy(db, holderPid);
     release();
@@ -247,7 +246,7 @@ describe('the owner arm of listableInstallMemoryIds', () => {
     })).id;
     await db.app.update({ where: { id: appId }, data: { deletedAt: new Date() } });
   });
-  const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [] } as never);
+  const listed = (userId: string) => listableInstallMemoryIds(db, { userId, roles: [], workerCredential: null });
 
   it('lists the retained install memory of the deleted App to a live-member owner, and not to a legacy non-member owner or a stranger', async () => {
     expect(await listed(member)).toContain(installId);
@@ -258,6 +257,13 @@ describe('the owner arm of listableInstallMemoryIds', () => {
   it('a member who leaves the organization stops listing it, the owner row left in place', async () => {
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: member } }, data: { deletedAt: new Date() } });
     expect(await roleOf(appId, member)).toBe('owner');
+    expect(await listed(member)).not.toContain(installId);
+  });
+
+  it('only the owner row lists it: the same live member with the owner row deleted stops listing it, so no organization-membership arm admits them', async () => {
+    expect(await listed(member)).toContain(installId);
+    await db.appMember.delete({ where: { appId_userId: { appId, userId: member } } });
+    expect(await db.orgMember.count({ where: { organizationId: orgId, userId: member, deletedAt: null } })).toBe(1);
     expect(await listed(member)).not.toContain(installId);
   });
 });

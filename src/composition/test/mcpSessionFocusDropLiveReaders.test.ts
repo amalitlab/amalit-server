@@ -168,23 +168,44 @@ function contentEvents(text: string): string[] {
   });
 }
 
-/** Open the session's GET stream and collect what it delivers until `stop()`; the first read waits for the headers. */
+/**
+ * Open the session's GET stream and collect what it delivers until `stop()`; the first read waits for the headers.
+ * `endedEarly()` says the stream closed or broke before `stop()` (an ended stream delivers nothing, which would pass a
+ * "delivers no payload" pin for the wrong reason, #8975 F1).
+ */
 async function openGetStream(token: string, sid: string) {
   const abort = new AbortController();
   const res = await fetch(`${baseUrl}/mcp`, { method: 'GET', headers: { accept: 'text/event-stream', authorization: `Bearer ${token}`, 'mcp-session-id': sid }, signal: abort.signal });
   let text = '';
+  let stopping = false;
+  let endedEarly = false;
   const reading = (async () => {
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) return;
+        if (done) {
+          endedEarly = !stopping;
+          return;
+        }
         text += decoder.decode(value, { stream: true });
       }
-    } catch { /* aborted by stop() */ }
+    } catch {
+      endedEarly = !stopping; // an abort by stop() is the only expected end
+    }
   })();
-  return { status: res.status, contentType: res.headers.get('content-type') ?? '', received: () => text, stop: async () => { abort.abort(); await reading; } };
+  return {
+    status: res.status,
+    contentType: res.headers.get('content-type') ?? '',
+    received: () => text,
+    endedEarly: () => endedEarly,
+    stop: async () => {
+      stopping = true;
+      abort.abort();
+      await reading;
+    },
+  };
 }
 
 describe('the long-lived GET stream carries no content (the one route the per-call judgment skips)', () => {
@@ -206,7 +227,9 @@ describe('the long-lived GET stream carries no content (the one route the per-ca
     expect(await call(r.token, sid, 'amalit_server_info', {})).not.toMatch(/^ERROR/);
     await new Promise((resolve) => setTimeout(resolve, 750));
     const seen = stream.received();
+    const endedEarly = stream.endedEarly(); // read BEFORE stop(): the pin below means nothing on a stream that has already ended
     await stream.stop();
+    expect(endedEarly, 'the GET stream was still open when the wait ended (an ended stream delivers nothing)').toBe(false);
     expect(contentEvents(seen), `the GET stream delivered: ${seen.slice(0, 300)}`).toEqual([]);
   }, 30_000);
 });
