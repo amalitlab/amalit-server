@@ -25,9 +25,10 @@ async function fixture() {
   const unreadable = await entry('oflp:loose', { class: 'knowledge' });
   const encrypted = await entry('oflp:enc', { class: 'app', appId: app.id, isEncrypted: true });
   const foreign = await entry('xflp:flow', { class: 'app', appId: app.id, organizationId: other.id });
+  const encryptedUnreadable = await entry('oflp:encloose', { class: 'knowledge', isEncrypted: true });
   const softDeleted = await entry('oflp:gone', { class: 'app', appId: app.id }, { deletedAt: new Date() });
   const principal = runAuthContext({ id: 'flp', appId: app.id, userId: null, organizationId: org.id });
-  return { org, readable, unreadable, encrypted, foreign, softDeleted, principal, tenant: { organizationId: org.id } };
+  return { org, readable, unreadable, encrypted, encryptedUnreadable, foreign, softDeleted, principal, tenant: { organizationId: org.id } };
 }
 
 describe('loadFlowNode and canLoadFlowNode answer from one lookup', () => {
@@ -38,6 +39,7 @@ describe('loadFlowNode and canLoadFlowNode answer from one lookup', () => {
       ['memory the tenant does not own', f.foreign.urn, /^Flow memory not found for "hrn:node:xflp:flow:entry"\.$/],
       ['no such memory', 'hrn:node:oflp:nomemory:entry', /^Flow memory not found for /],
       ['encrypted memory', f.encrypted.urn, /^Headless runs are unavailable on encrypted memories — flow routed into /],
+      ['encrypted memory the principal cannot read either: the encryption is judged first', f.encryptedUnreadable.urn, /^Headless runs are unavailable on encrypted memories — flow routed into /],
       ['memory the run principal cannot read', f.unreadable.urn, /^Flow memory not readable under the run principal\.$/],
       ['soft-deleted node', f.softDeleted.urn, /^Flow node not found: /],
       ['no such node', 'hrn:node:oflp:appmem:nope', /^Flow node not found: "hrn:node:oflp:appmem:nope"\.$/],
@@ -57,6 +59,22 @@ describe('loadFlowNode and canLoadFlowNode answer from one lookup', () => {
     try {
       await expect(canLoadFlowNode(db, f.readable.urn, f.tenant, f.principal)).rejects.toThrow('connection lost');
       await expect(loadFlowNode(db, f.readable.urn, f.tenant, f.principal)).rejects.toThrow('connection lost');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('the yes-or-no form reads the node\'s flags, not its content; the loading form reads the content', async () => {
+    const f = await fixture();
+    const spy = vi.spyOn(db.node, 'findUnique');
+    try {
+      await canLoadFlowNode(db, f.readable.urn, f.tenant, f.principal);
+      const asked = spy.mock.calls.map(([args]) => (args as { select?: Record<string, boolean> }).select);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).not.toHaveProperty('content');
+      expect(asked[0]).not.toHaveProperty('data');
+      spy.mockClear();
+      expect((await loadFlowNode(db, f.readable.urn, f.tenant, f.principal)).node.content).toBe('ok');
     } finally {
       spy.mockRestore();
     }
