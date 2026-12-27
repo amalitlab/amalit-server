@@ -311,7 +311,7 @@ describe('retired_reason: the backfill, the old image\'s retire, and the CHECK (
 
   it('the migration applies worker-retirement-invariants.sql verbatim, and post-push applies it', () => {
     const file = (p: string) => readFileSync(new URL(`../../../../../../prisma/${p}`, import.meta.url), 'utf8');
-    expect(file('migrations/20261226230000_worker_retired_reason_8876/migration.sql').endsWith(file('worker-retirement-invariants.sql'))).toBe(true);
+    expect(file('migrations/20261227130000_worker_retired_reason_8876/migration.sql').endsWith(file('worker-retirement-invariants.sql'))).toBe(true);
     expect(file('post-push.sql')).toContain('\\ir worker-retirement-invariants.sql');
   });
 });

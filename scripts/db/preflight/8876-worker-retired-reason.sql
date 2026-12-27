@@ -1,4 +1,4 @@
--- hadron-server#8876 (#6382 W3): read-only production preflight for migration 20261226230000_worker_retired_reason_8876.
+-- hadron-server#8876 (#6382 W3): read-only production preflight for migration 20261227130000_worker_retired_reason_8876.
 -- Counts and catalog facts only; no names, no content.
 --   workers                  : the rows the migration scans (the backfill and the CHECK's validation).
 --   retired_workers          : the rows the backfill sets to MANUAL (only retireWorker retires today).
