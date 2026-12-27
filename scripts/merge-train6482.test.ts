@@ -115,11 +115,19 @@ describe('#6482 a stalled run', () => {
     } finally { bystander.kill('SIGKILL'); }
   });
 
-  it('a child that ignores SIGTERM is ended by the kill after the grace', async () => {
-    const stubborn = standIn(`process.on('SIGTERM',()=>{});w(P,0,0,['a']);setInterval(()=>{},1000);`);
-    const r = await suite(stubborn, { stallSeconds: FAST.stallSeconds });
-    expect(r.stalled).toBe(true);
-  });
+  it('a child that ignores SIGTERM is ended by the SIGKILL after the grace, and is gone when the run returns', async () => {
+    const pidFile = join(dir, 'stubborn.pid');
+    const stubborn = standIn(`process.on('SIGTERM',()=>{});fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));w(P,0,0,['a']);setInterval(()=>{},1000);`);
+    const started = Date.now();
+    try {
+      const r = await suite(stubborn, { stallSeconds: FAST.stallSeconds });
+      expect(r.stalled).toBe(true);
+      expect(Date.now() - started).toBeGreaterThan(FAST.stallSeconds * 1000 + FAST.killGraceMs - 100); // it waited out the grace
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      await new Promise((resolve) => setTimeout(resolve, 200)); // the kernel reaps it
+      expect(() => process.kill(pid, 0), 'the stubborn child is gone').toThrow(/ESRCH/);
+    } finally { try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* gone */ } }
+  }, 30_000);
 
   it('a descendant that holds the pipes open does not keep a stalled run from returning (F1)', async () => {
     const started = Date.now();
@@ -229,7 +237,7 @@ describe('#6482 the progress record the batch writes is read strictly', () => {
     expect(read(good)).toEqual({ total: 3, finished: 1, tests: 4, open: ['a'], running: ['b'], updatedAt: 1_700_000_000_000 });
     expect(read({ ...good, running: undefined, updatedAt: undefined })).toEqual({ total: 3, finished: 1, tests: 4, open: ['a'], running: [], updatedAt: undefined });
     expect(read({ ...good, open: undefined })).toBeUndefined(); // the record of an older reporter shape names its open files
-    for (const bad of [{ ...good, total: -1 }, { ...good, finished: -1 }, { ...good, tests: -1 }, { ...good, finished: 4 }, { ...good, tests: 1.5 }, { ...good, version: 2 }, 'not json', '[]', 'null']) expect(read(bad as never), JSON.stringify(bad)).toBeUndefined();
+    for (const bad of [{ ...good, total: -1 }, { ...good, finished: -1 }, { ...good, tests: -1 }, { ...good, finished: 4 }, { ...good, tests: 1.5 }, { ...good, total: 2.5 }, { ...good, total: '3' }, { ...good, version: 2 }, 'not json', '[]', 'null']) expect(read(bad as never), JSON.stringify(bad)).toBeUndefined();
     expect(readProgress(join(dir, 'missing.json'))).toBeUndefined();
   });
   it('an unspawnable command is an error result, not a stall or a throw', async () => {
