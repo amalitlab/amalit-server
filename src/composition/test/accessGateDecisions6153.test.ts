@@ -262,10 +262,25 @@ function crossCheck(table: Table): { unexplained: string[]; stale: string[] } {
 
 let table: Table;
 
+/**
+ * The budget of the setup hook below. `buildTable` asks about a dozen gate functions of every caller about every memory, one
+ * after another (29 callers x 43 memories), so that hook is this file's whole cost: about 125 s on an idle host and, in CI's
+ * full shards, 250 to 350 s (the file took 283 to 387 s in the four merge-train runs of 2026-12-27, 206 s on 2026-12-16: it
+ * still grows with the world). The 600 s the hook had was only 1.7 to 2.4 times that. Shard 11 of run 52220052133 ran 1.4 to
+ * 2.1 times slower than the same shard in healthy runs (1353 s against 659 to 981 s) and cut the hook at 600 s (Postgres's
+ * log shows no statement over 2 s in that window). 1200 s is 3.4 times the slowest healthy hook and stays under the shard's
+ * 40-minute watchdog. The hook asserts no time, so its budget has to catch a hang, not a slowdown.
+ */
+const SETUP_BUDGET_MS = 1_200_000;
+
 beforeAll(async () => {
+  const start = Date.now();
   await seedWorld();
+  const seeded = Date.now();
   table = await buildTable();
-}, 600_000);
+  // One line per run: a hook that creeps toward its budget, or hits it, can then be judged from the CI log.
+  console.log(`[accessGate6153] setup: seedWorld ${seeded - start} ms, buildTable ${Date.now() - seeded} ms`);
+}, SETUP_BUDGET_MS);
 
 afterAll(async () => {
   await cleanDb(db);

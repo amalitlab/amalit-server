@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { forgetSignIns } from '../../lib/signIns/records.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -431,6 +432,9 @@ async function runDeletionTxn(
         WHERE owner_id = ${targetUserId}`;
       // Ceremony state carries no history worth keeping: a deleted user can't confirm, register or revoke.
       await tx.freshSignIn.deleteMany({ where: { userId: targetUserId } });
+      // amalit-server#9061: when and how each sign-in came to the account goes with the account.
+      await forgetSignIns(tx, targetUserId);
+      await tx.providerLinkLeg.deleteMany({ where: { userId: targetUserId } });
       await tx.passkeyCeremony.deleteMany({ where: { userId: targetUserId } });
       // An unsent notice can no longer be delivered (the address is erased); settle it without its cancel token.
       await tx.passkeyRegistrationNotice.updateMany({
