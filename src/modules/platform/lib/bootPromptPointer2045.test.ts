@@ -386,7 +386,9 @@ describe('#2045 surfaces and code inventory', () => {
     const S9 = ['BOOT_PROMPT_COMPILE_NOT_PERMITTED', 'BOOT_PROMPT_TARGET_RETIRED', 'BOOT_PROMPT_NO_SOURCE', 'BOOT_PROMPT_SOURCE_INVALID',
       'BOOT_PROMPT_INCLUDE_UNAVAILABLE', 'BOOT_PROMPT_INCLUDE_RETIRED', 'BOOT_PROMPT_INCLUDE_REVISION_UNAVAILABLE', 'BOOT_PROMPT_INCLUDE_CYCLE',
       'BOOT_PROMPT_INCLUDE_TOO_DEEP', 'BOOT_PROMPT_INCLUDE_SOURCE_DISALLOWED', 'BOOT_PROMPT_GRANT_REQUIRED', 'BOOT_PROMPT_INCLUDE_MALFORMED',
-      'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED'];
+      'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED',
+      // amalit-server#9015 (QAIS = A; cor:dmo:150:03, Proposed): an included literal node holding template syntax.
+      'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'];
     // #2973 PR2: the organisation signing switch's own codes (not serve refusals): a stale preview token, and an unset token signer.
     const SWITCH = ['BOOT_PROMPT_SIGNING_PREVIEW_STALE', 'BOOT_PROMPT_SIGNING_NOT_CONFIGURED'];
     const allowed = new Set([...S6, ...S9, ...SERVE, ...SWITCH, ...BOOT_PROMPT_POINTER_CODES]);

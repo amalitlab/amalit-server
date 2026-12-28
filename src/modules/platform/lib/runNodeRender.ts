@@ -13,6 +13,7 @@
  */
 
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
 import { isRoutingName, routingNameOf } from './runner/selectNextEdge.js';
 import { assertTemplateArgsDepth, templateArgs } from './templateArgs.js';
 
@@ -22,6 +23,12 @@ export interface RenderableRunNode {
   name: string | null;
   content: string | null;
   memoryId: string;
+  /**
+   * amalit-server#9015 (QAIS = A): the node's type and decrypted `data`, required so no surface can render a literal
+   * node (record, chat-message, run-written `data.appRunId`) as a template by leaving them out.
+   */
+  nodeType: string | null;
+  data: unknown;
   outgoingEdges: Array<{
     /** Needed by the routing-edge check in assembleRunNodePrompt. */
     name?: string | null;
@@ -93,7 +100,9 @@ export async function assembleRunNodePrompt(
 ): Promise<string> {
   assertTemplateArgsDepth(args);
   let actionContent = node.content || '';
-  if (actionContent.includes('{{')) {
+  // #9015 (QAIS = A; Victor, issuecomment-8125670462): a literal node runs as written. Its include tags and its
+  // variables reach the prompt as text, and the caller's arguments fill nothing in it.
+  if (actionContent.includes('{{') && !isIncludeLiteralNode(node)) {
     actionContent = await deps.compileTemplate(actionContent, templateArgs(args), node.memoryId);
   }
 
