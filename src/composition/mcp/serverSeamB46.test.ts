@@ -91,6 +91,11 @@ const FAMILIES: Record<string, Family> = {
       amalit_whoami: 'server.tool',
     },
   },
+  // Slice 2 (#46): the session tools, two register functions (the resume and suspend tools are registered between them).
+  'sessionTools.ts': {
+    register: ['registerStartSessionTool', 'registerEndSessionTool'],
+    tools: { amalit_start_session: 'server.tool', amalit_end_session: 'server.tool' },
+  },
   '../../modules/core/mcp/edgeTools.ts': {
     register: 'registerEdgeTools',
     tools: { amalit_create_edge: 'server.tool', amalit_update_edge: 'server.tool', amalit_delete_edge: 'server.tool' },

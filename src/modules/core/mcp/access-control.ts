@@ -43,6 +43,8 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
+import { callerSessionAppId } from '../../../shared/lib/callSessionApp.js';
+import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
 import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
@@ -302,7 +304,18 @@ async function strictOwnerCallAppId(
   ) {
     return memory.appId;
   }
-  return auth.appId;
+  return gateAppId(auth);
+}
+
+/**
+ * amalit-server#9074 (QGV = A; cor:aut:020:02): the App an own personal or private memory's per-App isolation judges this call by.
+ * The selected App, except that a user's call in a session of ANOTHER App is judged as that session's App (the session decides).
+ * Narrowing only: with no App selected it returns nothing (see {@link refusedBySessionApp}, the one refusal), and the field is
+ * set over MCP only, so a GraphQL call reads `auth.appId` as it always has.
+ */
+export function gateAppId(auth: AuthContext): string | undefined {
+  const sessionAppId = callerSessionAppId(auth);
+  return sessionAppId && auth.appId && sessionAppId !== auth.appId ? sessionAppId : auth.appId;
 }
 
 /** No session is bound to the call and no binding was refused: the same reading directMemoryOwner takes. */
@@ -539,6 +552,8 @@ async function canWriteToMemoryRowAsHolder(
     // #6352: a `writer` MemoryShare grantee acting as themselves (shareAdmits decides who may ask; granteeShareAccess answers).
     if (await shareAdmits(db, auth, { ...memory, id: memoryId }, opts, true)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
+    // #9074: another App's own personal or private memory is not written from a session of this one.
+    if (refusedBySessionApp(auth, memory)) return false;
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
     if (memory.class === 'private' && isRunPrincipal(auth)) return false;
@@ -856,6 +871,8 @@ async function canReadMemoryRowAsHolder(
     // #6352: a MemoryShare grantee acting as themselves, at either role (see shareAdmits).
     if (await shareAdmits(db, auth, memory, opts, false)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
+    // #9074: another App's own personal or private memory is not read from a session of this one.
+    if (refusedBySessionApp(auth, memory)) return false;
 
     if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
 
@@ -1079,7 +1096,7 @@ export async function filterReadableMemoryIds(
     ? await memoryAccessRules().ownAppIdMemory.reach({ db, caller: auth, onlyIds: ownCandidates.map((memory) => memory.id) }) : undefined;
   // #6153: the strict owner's hold, loaded once for the batch by the rule `strictOwnerHold` (core/needs.ts).
   const strictOwnerHold = auth.appId && auth.userId
-    ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
+    ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: gateAppId(auth) ?? auth.appId, userId: auth.userId, rows: memories })
     : undefined;
   // #6352, #6958: the caller's live shares among the batch's other people's personal memories and the caller's live
   // memberships, read once for the batch (or handed in), so the share arm makes no lookup per row.
