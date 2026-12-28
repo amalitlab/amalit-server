@@ -277,8 +277,13 @@ export async function compiledPromptPartChanges(
     if (settings.rev !== undefined && settings.rev > node.revSeq) return Promise.resolve(null);
     if (!settings.approved && !settings.signed) {
       if (settings.rev === undefined) return Promise.resolve(node.revSeq);
-      // A pin whose revision is still stored gives that revision, however many newer ones there are.
-      if (settings.rev === o.revNo && (node.revSeq === o.revNo || history.has(at(node.id, o.revNo)))) return Promise.resolve(o.revNo);
+      // A pin whose revision is still stored gives that revision, however many newer ones there are. Stored as the
+      // compile's lookup reads it: a snapshot with its text, captured in the node's own memory; else the live revision.
+      const snapshot = history.get(at(node.id, o.revNo));
+      const stored = snapshot
+        ? (snapshot.memoryId === null || snapshot.memoryId === node.memoryId) && snapshot.content !== null
+        : node.revSeq === o.revNo;
+      if (settings.rev === o.revNo && stored) return Promise.resolve(o.revNo);
     }
     const key = `${node.id} ${settings.rev ?? ''} ${!!settings.approved} ${!!settings.signed}`;
     let hit = selections.get(key);

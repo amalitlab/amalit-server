@@ -337,7 +337,7 @@ describe('compiledPromptPartChanges (#9117)', () => {
     const { app, install } = await appWith(f.agent.id);
     const worker = await db.worker.create({ data: { id: generateId(), appId: app.id, agentId: f.agent.id, name: 'Iris', slug: 'iris', signature: '', trailer: '' } });
     const own = await node(install.id, `boot:workers:${worker.id}:source`, 'You are Iris.', { role: 'boot-prompt' });
-    const { nodeId } = await compileBootPrompt(ctxOf(f.admin), { kind: 'WORKER', agentId: f.agent.id, appId: app.id, workerId: worker.id });
+    const { nodeId } = await compileBootPrompt(ctxOf(f.admin), { kind: 'WORKER', workerId: worker.id });
     expect(await one(f.admin, nodeId)).toMatchObject({ change: 'UNCHANGED' });
     await revise(own.id, 'You are Iris, now.');
     expect(changes(await one(f.admin, nodeId))[own.id]).toBe('CHANGED');
@@ -367,6 +367,24 @@ describe('compiledPromptPartChanges (#9117)', () => {
     const { nodeId } = await f.compile();
     await db.memory.update({ where: { id: base.memory.id }, data: { isEncrypted: true } });
     expect(changes(await one(f.admin, nodeId))[inherited.id]).toBe('CHANGED');
+  });
+
+  it('a pin whose snapshot the compile would no longer serve is changed, never unchanged', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    await revise(f.pinned.id, 'pinned moved on');
+    // The revision the pin names was captured while the node lived in another memory the caller can read: the compile refuses it.
+    const elsewhere = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'elsewhere', urn: 'pc-org:elsewhere', organizationId: orgId } });
+    await db.nodeRevision.updateMany({ where: { nodeId: f.pinned.id, revNo: 1 }, data: { memoryId: elsewhere.id } });
+    await expect(f.compile()).rejects.toMatchObject({ extensions: { code: 'BOOT_PROMPT_INCLUDE_UNAVAILABLE' } });
+    expect(changes(await one(f.admin, nodeId))[f.pinned.id]).toBe('CHANGED');
+  });
+
+  it('a source whose role no longer makes it a source is changed', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    await db.node.update({ where: { id: f.src.id }, data: { role: null } });
+    expect(changes(await one(f.admin, nodeId))[f.src.id]).toBe('CHANGED');
   });
 
   it('a full list of 34 prompts takes as many queries as one of 2', async () => {
