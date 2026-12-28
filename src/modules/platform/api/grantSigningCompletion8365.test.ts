@@ -684,10 +684,26 @@ describe('#8365 item 1 (QAAH = A, cor:acl:140:07): completion re-judges that the
 });
 
 describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own nonce', () => {
-  it('a new request pins v2; the record keeps the attempt (the signing ceremony\'s id) and re-verifies from what it keeps', async () => {
+  /**
+   * A request pinned to `tag`, inserted as an image that pins it writes one (a request is never updated: its guard). #9224 split
+   * (Xabat, issuecomment-8165185861): this release accepts v2 and keeps pinning amalit v1; the follow-up flips new requests to v2.
+   */
+  async function requestPinned(g: string, tag: string, id: string): Promise<{ id: string }> {
+    const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
+    const [row] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT * FROM grants WHERE id = $1', g);
+    const terms = grantTermsHashForPayload(grantTermsFromRow({
+      appId: row!.app_id as string, userId: null, agentId: null, workerId: row!.worker_id as string, granteeAppId: null,
+      action: row!.action as string, values: row!.action_values, startsAt: null, expiresAt: null, maxUses: row!.max_uses as number, reason: row!.reason as string,
+    }), tag);
+    await db.$executeRawUnsafe(`WITH n AS (SELECT hadron_signing_now() AS t)
+      INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at)
+      SELECT $1, $2, 1, $3, $4, $5, n.t, n.t + interval '1 hour' FROM n`, id, g, terms, tag, requester.id);
+    return { id };
+  }
+
+  it('a v2 request (as the follow-up image pins it) completes; the record keeps the attempt (the signing ceremony\'s id) and re-verifies from what it keeps', async () => {
     const g = await insertGrant();
-    const req = await openRequest(g);
-    expect(req.payloadVersion).toBe(V2);
+    const req = await requestPinned(g, V2, 'V2pinnedRequest0000001');
     const p = await prove(req.id, owner);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
     expect(r.status).toBe(200);
@@ -707,20 +723,10 @@ describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own
     expect(await grantSignatureRecordVerifies({ ...kept, id: `${kept.id}-x`, attempt: 'A'.repeat(43) }, verifier, RP)).toBe(false);
   });
 
-  it('a request opened on v1 before the deploy still completes on v1 bytes (mid-flight); its record keeps no attempt', async () => {
+  it('this release: a new request still pins amalit v1 and completes on v1 bytes; its record keeps no attempt', async () => {
     const g = await insertGrant();
-    // A request is never updated (its guard), so the v1 request an old image made is inserted as that image wrote it.
-    const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
-    const [row] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT * FROM grants WHERE id = $1', g);
-    const terms = grantTermsHashForPayload(grantTermsFromRow({
-      appId: row!.app_id as string, userId: null, agentId: null, workerId: row!.worker_id as string, granteeAppId: null,
-      action: row!.action as string, values: row!.action_values, startsAt: null, expiresAt: null, maxUses: row!.max_uses as number, reason: row!.reason as string,
-    }), 'amalit-grant-signature-v1');
-    const reqId = 'V1midFlightRequest0001';
-    await db.$executeRawUnsafe(`WITH n AS (SELECT hadron_signing_now() AS t)
-      INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at)
-      SELECT $1, $2, 1, $3, 'amalit-grant-signature-v1', $4, n.t, n.t + interval '1 hour' FROM n`, reqId, g, terms, requester.id);
-    const req = { id: reqId };
+    const req = await openRequest(g);
+    expect(req.payloadVersion).toBe('amalit-grant-signature-v1');
     const p = await prove(req.id, owner);
     const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
     expect(r.status).toBe(200);

@@ -35,8 +35,12 @@ export function isAcceptedGrantSignaturePayloadVersion(version: string): version
   return (ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS as readonly string[]).includes(version);
 }
 
-/** The grant payload version new grant signing requests pin: v2 since #8365. A request and its record keep the tag they pinned. */
-export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V2;
+/**
+ * The grant payload version new grant signing requests pin. A request and its record keep the tag they pinned. Still amalit v1:
+ * #9224 teaches the server v2 (it builds, verifies and records it); the follow-up of #8365 flips this to v2 once every image running
+ * accepts it, as #8231 then #8431 did for the amalit-* tags (rolling deploys and rollbacks stay safe).
+ */
+export const CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION: GrantSignaturePayloadVersion = GRANT_SIGNATURE_PAYLOAD_V1_AMALIT;
 
 /** True for a tag whose bytes carry an `attempt` line (#8365): today only v2. */
 export function grantPayloadHasAttempt(version: string): boolean {
