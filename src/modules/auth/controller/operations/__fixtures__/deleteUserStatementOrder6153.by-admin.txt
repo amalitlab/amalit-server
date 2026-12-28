@@ -71,6 +71,7 @@ MemoryShare.deleteMany {"where":{"OR":[{"granteeId":"<ANA>"},{"grantorId":"<ANA>
 MemoryMember.deleteMany {"where":{"userId":"<ANA>"}}
 AppMember.deleteMany {"where":{"userId":"<ANA>"}}
 AgentSubscription.deleteMany {"where":{"userId":"<ANA>"}}
+ChannelMember.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}

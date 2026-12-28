@@ -130,6 +130,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
     'agent_id?': 'agents',
     'app_id?': 'apps',
   }),
+  // #8885: a member is a person or a Worker of a kept Channel; a row whose person or Worker is gone goes with it.
+  channel_members: need({ channel_id: 'channels', 'user_id?': 'full_users', 'worker_id?': 'workers' }),
 
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
