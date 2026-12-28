@@ -143,6 +143,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   node_role_rules: ['created_by', 'updated_by'],
   memory_config_templates: ['created_by', 'updated_by', 'deleted_by'],
   channels: ['created_by', 'updated_by', 'deleted_by'],
+  // #8885: who added a Channel member and who removed one; the member rows themselves move in platform's `usersMerged` handler.
+  channel_members: ['added_by', 'removed_by'],
   dashboard_widgets: ['created_by', 'updated_by'],
   organizations: ['created_by', 'updated_by', 'deleted_by'],
   register_entries: ['created_by', 'updated_by', 'deleted_by'],
@@ -571,7 +573,7 @@ async function runMergeTxn(
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
-    // #9068 (cor:api:010:02, Proposed: build as stated): each approval judged again against its account as it is now,
+    // #9068 (cor:api:010:02, Decided): each approval judged again against its account as it is now,
     // on the rows held FOR UPDATE above. A refusal rolls the whole transaction back, the spent proof included, so
     // nothing moves and the account approves again.
     if (!(await mergeApprovalsStillEnough(tx, source, target, consent.consentReceipt))) throw strongSignInRequired();

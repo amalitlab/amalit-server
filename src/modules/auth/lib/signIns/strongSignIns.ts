@@ -20,8 +20,8 @@ export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 export type SignInColumns = Pick<User, 'id' | 'identityProvider' | 'appleId' | 'googleId' | 'githubId' | 'githubUsername'>;
 
 /**
- * GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. `!= null`: a column
- * missing from a partial select reads as not connected, never as connected.
+ * GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. `!= null` reads a
+ * column that is `null` as not connected; a column that is missing is refused first ({@link assertFullRow}).
  */
 const HAS: Record<SignInProvider, (u: Omit<SignInColumns, 'id' | 'identityProvider'>) => boolean> = {
   apple: (u) => u.appleId != null,
@@ -29,8 +29,24 @@ const HAS: Record<SignInProvider, (u: Omit<SignInColumns, 'id' | 'identityProvid
   github: (u) => u.githubId != null || u.githubUsername != null,
 };
 
+const PROVIDER_COLUMNS = ['appleId', 'googleId', 'githubId', 'githubUsername'] as const;
+const COLUMNS = ['id', 'identityProvider', ...PROVIDER_COLUMNS] as const;
+
+/**
+ * amalit-server#9133 (BLIND F4 of #9095): every column must be present, null or not. Prisma answers a selected column as
+ * `null`, never `undefined`, so `undefined` means the caller selected only some columns, and an absent column would read
+ * as "not connected" and accept a weak approval for an account that holds a strong sign-in. The type refuses a partial
+ * select at compile time; this refuses one that got past it (a cast, a spread) at run time, loudly.
+ */
+function assertFullRow(user: object, columns: readonly string[]): void {
+  for (const column of columns) {
+    if ((user as Record<string, unknown>)[column] === undefined) throw new Error(`SignInColumns: ${column} is missing; select every sign-in column.`);
+  }
+}
+
 /** The provider sign-ins connected to the account now. */
 export function connectedSignIns(user: Omit<SignInColumns, 'id' | 'identityProvider'>): SignInProvider[] {
+  assertFullRow(user, PROVIDER_COLUMNS);
   return SIGN_IN_PROVIDERS.filter((p) => HAS[p](user));
 }
 
@@ -42,6 +58,7 @@ export function isStrongSignIn(addedVia: string | undefined, provider: SignInPro
 
 /** The account's strong sign-ins, read as the account is now, in the caller's transaction where it holds the account. */
 export async function strongSignIns(db: PrismaClient | Prisma.TransactionClient, user: SignInColumns): Promise<SignInProvider[]> {
+  assertFullRow(user, COLUMNS);
   const records = await db.providerSignInRecord.findMany({ where: { userId: user.id }, select: { provider: true, addedVia: true } });
   return connectedSignIns(user).filter((p) =>
     isStrongSignIn(records.find((r) => r.provider === p)?.addedVia, p, user.identityProvider));
@@ -52,6 +69,7 @@ export async function strongSignIns(db: PrismaClient | Prisma.TransactionClient,
  * strong one; with none, an emailed link or any provider sign-in connected to it.
  */
 export async function signInIsEnough(db: PrismaClient | Prisma.TransactionClient, user: SignInColumns, method: LoginMethod): Promise<boolean> {
+  assertFullRow(user, COLUMNS);
   const strong = await strongSignIns(db, user);
   if (strong.length > 0) return method !== 'email' && strong.includes(method);
   return method === 'email' || connectedSignIns(user).includes(method);

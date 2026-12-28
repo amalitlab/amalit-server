@@ -13370,6 +13370,12 @@ const restTypeDefs = `#graphql
     refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
     definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
 
+    Publishing an import that already exists (#9156), after every check above:
+    the same position and required answers the existing import unchanged and
+    requests no grants; another position or required is refused with
+    AGENT_IMPORT_ALREADY_EXISTS, and nothing is written. required left out
+    means true.
+
     Accepts the entity's ID or URN for both Agent ids.
     """
     publishAgentImport(

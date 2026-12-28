@@ -1,4 +1,5 @@
 OrgMember.findMany {"select":{"organizationId":true},"where":{"deletedAt":null,"userId":"<ANA>"}}
+$queryRaw {"sql":"SELECT k.id, hashtext(k.id) AS h FROM jsonb_array_elements_text(?::jsonb) AS k(id)","values":["[\"<ANA>\",\"<ADMIN>\"]"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:org","<SOLO_ORG>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ANA>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ADMIN>"]}
@@ -71,6 +72,7 @@ MemoryShare.deleteMany {"where":{"OR":[{"granteeId":"<ANA>"},{"grantorId":"<ANA>
 MemoryMember.deleteMany {"where":{"userId":"<ANA>"}}
 AppMember.deleteMany {"where":{"userId":"<ANA>"}}
 AgentSubscription.deleteMany {"where":{"userId":"<ANA>"}}
+ChannelMember.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}

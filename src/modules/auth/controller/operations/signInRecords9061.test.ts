@@ -45,7 +45,8 @@ describe('merge and erasure', () => {
       { userId: source, provider: 'apple', addedVia: 'signup' },
       { userId: target, provider: 'apple', addedVia: 'signup' },
     ] });
-    await mergeUsers(db, { sourceUserId: source, targetUserId: target });
+    // Both accounts hold a strong sign-in (a signup record): each approves with one (#9133: written out, not derived).
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target, approvalMethods: { source: 'google', target: 'apple' } });
     expect(await via(target)).toEqual([['apple', 'signup'], ['google', 'merge']]);
     expect(await via(source)).toEqual([]);
   });
@@ -64,7 +65,8 @@ describe('merge and erasure', () => {
   it('a merge leaves an account that says what made it as it was', async () => {
     const source = (await db.user.create({ data: { handle: 'src9061c', roles: [], identityProvider: 'GOOGLE' } })).id;
     const target = (await db.user.create({ data: { handle: 'tgt9061c', roles: [], appleId: 'a-c', identityProvider: 'APPLE' } })).id;
-    await mergeUsers(db, { sourceUserId: source, targetUserId: target });
+    // The target made the account with Apple, so Apple is its strong sign-in; the source has none.
+    await mergeUsers(db, { sourceUserId: source, targetUserId: target, approvalMethods: { target: 'apple' } });
     expect(await via(target)).toEqual([]);
   });
 

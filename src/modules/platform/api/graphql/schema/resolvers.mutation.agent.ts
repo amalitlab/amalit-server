@@ -48,6 +48,7 @@ import {
   AgentImportUserParentUnsupportedError,
   MissingGrantError,
   PositionConflictError,
+  AgentImportAlreadyExistsError,
 } from '../../../controller/operations/publishAgentImport.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { assertMaySubscribeOrgToPublicAgent } from '../../../controller/operations/subscribeOrgToPublicAgent.js';
@@ -1880,7 +1881,8 @@ export const agentMutations = {
           e instanceof MultiLevelImportError ||
           e instanceof AgentImportUserParentUnsupportedError ||
           e instanceof MissingGrantError ||
-          e instanceof PositionConflictError
+          e instanceof PositionConflictError ||
+          e instanceof AgentImportAlreadyExistsError
         ) {
           throw new GraphQLError((e as Error).message, {
             extensions: { code: (e as Error).name },

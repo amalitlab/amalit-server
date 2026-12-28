@@ -268,8 +268,9 @@ let table: Table;
  * full shards, 250 to 350 s (the file took 283 to 387 s in the four merge-train runs of 2026-12-27, 206 s on 2026-12-16: it
  * still grows with the world). The 600 s the hook had was only 1.7 to 2.4 times that. Shard 11 of run 52220052133 ran 1.4 to
  * 2.1 times slower than the same shard in healthy runs (1353 s against 659 to 981 s) and cut the hook at 600 s (Postgres's
- * log shows no statement over 2 s in that window). 1200 s is 3.4 times the slowest healthy hook and stays under the shard's
- * 40-minute watchdog. The hook asserts no time, so its budget has to catch a hang, not a slowdown.
+ * log shows no statement over 2 s in that window). 1200 s is 3.4 times the slowest healthy hook, and the hook alone stays under
+ * the shard's 40-minute watchdog (which counts the whole step, so a hang late in a shard can still end at the watchdog first).
+ * The hook asserts no time, so its budget has to catch a hang, not a slowdown.
  */
 const SETUP_BUDGET_MS = 1_200_000;
 
