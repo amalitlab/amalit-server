@@ -41,9 +41,14 @@ beforeEach(async () => {
   vi.stubEnv('GOOGLE_CLIENT_ID', 'google-client');
   vi.stubEnv('GOOGLE_CLIENT_SECRET', 'google-secret');
   vi.stubEnv('APPLE_PRIVATE_KEY', '');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'github-client');
+  vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'github-secret');
+  vi.stubEnv('GITHUB_ORG', '');
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith(base)) return realFetch(input, init);
+    if (url === 'https://github.com/login/oauth/access_token') return Response.json({ access_token: 'gho_test' });
+    if (url === 'https://api.github.com/user') return Response.json({ id: 4242, login: 'octo-route', name: 'Octo', avatar_url: '' });
     if (url.includes('/certs')) return Response.json({ keys: [google.jwk] });
     const idToken = await new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'google-kid' })
       .setIssuer('https://accounts.google.com').setAudience('google-client').setIssuedAt().setExpirationTime('5m').sign(google.key);
@@ -171,19 +176,33 @@ describe('connect', () => {
     expect(connectableProviders()).toEqual([]);
   });
 
-  it('serves no GitHub page, and publishes only the addresses it serves', async () => {
-    expect((await new Browser().send('GET', '/passkeys/sign-ins/connect/github')).status).toBe(404);
+  it('connects GitHub through its own round trip, and attaches only on the confirmation', async () => {
+    const id = await user('ana', { appleId: 'a-1' });
+    const me = await new Browser().confirm(id);
+    const page = '/passkeys/sign-ins/connect/github';
+    expect((await me.send('GET', `${page}?account=${id}`)).text).toContain('@ana');
+    const start = await me.send('POST', page);
+    expect(start.location).toContain('github.com/login/oauth/authorize');
+    const back = await me.send('GET', `/auth/github/callback?code=c&state=${new URL(start.location!).searchParams.get('state')}`);
+    expect(back.text).toContain('octo-route');
+    expect((await db.user.findUniqueOrThrow({ where: { id } })).githubId).toBeNull();
+    expect((await me.send('POST', `${page}/confirm`)).text).toContain('signIn=connected&amp;provider=github');
+    expect(await db.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ githubId: 4242, githubUsername: 'octo-route' });
+  });
+
+  it('serves a connect page only for a configured provider, and publishes only the addresses it serves', async () => {
+    expect((await new Browser().send('GET', '/passkeys/sign-ins/connect/apple')).status).toBe(404);
     const at = 'https://api.example.test/passkeys/sign-ins';
     expect(signInPages('https://api.example.test')).toEqual([
       { provider: 'APPLE', connectUrl: null, disconnectUrl: `${at}/disconnect/apple` },
       { provider: 'GOOGLE', connectUrl: `${at}/connect/google`, disconnectUrl: `${at}/disconnect/google` },
-      { provider: 'GITHUB', connectUrl: null, disconnectUrl: `${at}/disconnect/github` },
+      { provider: 'GITHUB', connectUrl: `${at}/connect/github`, disconnectUrl: `${at}/disconnect/github` },
     ]);
   });
 });
 
 describe('disconnect', () => {
-  it('removes GitHub though it cannot be connected here', async () => {
+  it('removes GitHub', async () => {
     const id = await user('ana', { githubId: 9, githubUsername: 'ana-gh', email: 'a@example.test' });
     vi.stubEnv('RESEND_API_KEY', 'r');
     vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');

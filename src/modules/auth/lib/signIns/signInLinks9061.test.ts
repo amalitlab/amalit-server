@@ -176,6 +176,48 @@ describe('connect', () => {
   });
 });
 
+// The GitHub leg (after #9058): the subject is GitHub's numeric id and the login, `<id>:<login>`.
+describe('connect GitHub', () => {
+  const github = async (userId: string, subject: string) => {
+    await fresh(userId, 'apple');
+    const legBrowserNonceHash = h(`gh-${randomBytes(8).toString('hex')}`);
+    const begun = await beginConnect(db, { userId, provider: 'github', browserNonceHash: BROWSER, legBrowserNonceHash });
+    if (!('ok' in begun)) return begun;
+    const back = await recordConnectCallback(db, { legBrowserNonceHash, provider: 'github', subject });
+    if (typeof back === 'string') throw new Error(back);
+    return finishConnect(db, { legSecret: back.legSecret, legBrowserNonceHash, provider: 'github' });
+  };
+  const person = () => user({ appleId: 'a-gh', identityProvider: 'APPLE' });
+
+  it('attaches the id and the login', async () => {
+    const id = await person();
+    expect(await github(id, '41:octo-new')).toEqual({ ok: true });
+    expect(await row(id)).toMatchObject({ githubId: 41, githubUsername: 'octo-new', identityProvider: 'APPLE' });
+    expect((await records(id)).map((r) => [r.provider, r.addedVia])).toEqual([['github', 'provider_fresh_sign_in']]);
+    expect(await spent(id)).toEqual(['connect:github']);
+  });
+
+  it('takes the login over from a row that signs in by its own GitHub id', async () => {
+    const stale = await user({ githubId: 5, githubUsername: 'renamed' });
+    const id = await person();
+    expect(await github(id, '42:renamed')).toEqual({ ok: true });
+    expect(await row(stale)).toMatchObject({ githubId: 5, githubUsername: null });
+    expect((await row(id)).githubUsername).toBe('renamed');
+  });
+
+  it.each([
+    ['another account holds the GitHub id', { githubId: 43, githubUsername: 'x' }, '43:fresh-login'],
+    ['another account, with no id yet, is claimed by that login', { githubUsername: 'seeded' }, '44:seeded'],
+  ])('is refused when %s', async (_c, holder, subject) => {
+    const other = await user(holder);
+    const before = await row(other);
+    const id = await person();
+    expect(await github(id, subject)).toEqual({ refused: 'PROVIDER_ACCOUNT_TAKEN' });
+    expect(await row(other)).toEqual(before);
+    expect(await row(id)).toMatchObject({ githubId: null, githubUsername: null });
+  });
+});
+
 describe('disconnect', () => {
   it('removes the provider and its record, leaving email and identityProvider', async () => {
     const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
