@@ -136,7 +136,7 @@ describe('#8877 backfill of the installs that predate W3', () => {
     await preW3Row(B.id, closed.id); // #9127 LOCAL P3: a row install in a deleted App gets no Worker
     const [delta, eli] = [await db.worker.findUniqueOrThrow({ where: { id: deltaWorker.id } }), await liveOf(E.id, closed.id)];
     const { lines } = await run(['--apply']);
-    expect(lines[1]).toBe(`${TAG} applied pairs=4 made=1 revived=0 stranded=1 derived_skipped=1`);
+    expect(lines[1]).toBe(`${TAG} applied pairs=4 made=1 revived=0 stranded=1 derived_skipped=1 deleted_meanwhile=0`);
     expect(await db.worker.findUniqueOrThrow({ where: { id: deltaWorker.id } })).toEqual(delta);
     expect(await liveOf(E.id, closed.id)).toEqual(eli);
     expect(await workersOf(B.id, closed.id)).toHaveLength(0);
@@ -148,7 +148,7 @@ describe('#8877 backfill of the installs that predate W3', () => {
     const again = await run(['--apply']);
     expect(again.lines).toEqual([
       `${TAG} before pairs=3 ${zero} derived_skipped=1 deleted_app_skipped=1`,
-      `${TAG} applied pairs=3 made=0 revived=0 stranded=0 derived_skipped=1`,
+      `${TAG} applied pairs=3 made=0 revived=0 stranded=0 derived_skipped=1 deleted_meanwhile=0`,
     ]);
     expect(await db.worker.findMany({ orderBy: { id: 'asc' } })).toEqual(after);
   });
@@ -198,12 +198,21 @@ describe('#8877 backfill of the installs that predate W3', () => {
     await importEdge(p.id, phi.id);
     await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: org.id, agentId: phi.id } }, data: { revokedAt: new Date() } });
     await preW3Worker(phi.id, 'Fay');
+    // #9127 SECOND P3: a no-witness pair with one stranded and one unstranded Worker strands only the second; a deleted App's
+    // pair that has both a row and a Worker is counted once in deleted_app_skipped, and one with only a row is counted too (with
+    // Eps's leftover Worker: 3).
+    const om = await agent('Omi');
+    await preW3Worker(om.id, 'Ola', { strandedAt: new Date() });
+    await preW3Worker(om.id, 'Oto');
+    await preW3Row(r.id, closed.id);
+    await preW3Worker(r.id, 'Ria', {}, closed.id);
+    await preW3Row(s.id, closed.id);
     const { lines } = await run([]);
     const fields = Object.fromEntries(lines[0].split(' ').slice(2).map((kv) => kv.split('=')).map(([k, v]) => [k, Number(v)]));
     const sql = readFileSync(new URL('./preflight/8877-install-workers-backfill.sql', import.meta.url), 'utf8');
     const [row] = await db.$queryRawUnsafe<Array<Record<string, bigint | number>>>(sql);
     expect(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Number(v)]))).toEqual(fields);
-    expect(fields).toMatchObject({ revive: 1, remark: 1, strand: 4, strand_live_grants: 1, derived_skipped: 2 });
+    expect(fields).toMatchObject({ revive: 1, remark: 1, strand: 5, strand_live_grants: 1, derived_skipped: 2, deleted_app_skipped: 3 });
   });
 
   it('an uninstalled App is in scope (#9127 BLIND F2: its reinstall reads its pairs installed again); its import-only Workers are not stranded', async () => {
@@ -247,6 +256,28 @@ describe('#8877 backfill of the installs that predate W3', () => {
       await other.end();
     }
     expect(await liveOf(A.id, solo.id)).toHaveLength(0);
+  });
+
+  it('re-checks the App under the install lock (#9127 SECOND P3): an App deleted while the backfill waits gets no Worker', async () => {
+    const doomed = await db.app.create({ data: { organizationId: org.id, name: 'Doomed', urn: `${org.urn}:doomed` } });
+    await preW3Row(A.id, doomed.id);
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    let result: { code: number; lines: string[] };
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT id FROM apps WHERE id = $1 FOR UPDATE', [doomed.id]);
+      const running = run(['--apply']);
+      await new Promise((r) => setTimeout(r, 1500));
+      await other.query('UPDATE apps SET deleted_at = now() WHERE id = $1', [doomed.id]);
+      await other.query('COMMIT');
+      result = await running;
+    } finally {
+      await other.end();
+    }
+    expect(result.code).toBe(0);
+    expect(result.lines[1]).toMatch(/ deleted_meanwhile=1$/);
+    expect(await workersOf(A.id, doomed.id)).toHaveLength(0);
   });
 
   it('refuses unknown arguments and a missing URL', async () => {

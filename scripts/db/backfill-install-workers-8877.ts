@@ -52,7 +52,7 @@ export async function main(argv: readonly string[], io: BackfillIo): Promise<num
     return 2;
   }
   let db: PrismaClient | undefined;
-  const out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0 };
+  const out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0, deletedMeanwhile: 0 };
   try {
     db = new PrismaClient({ datasourceUrl: io.env.DATABASE_URL });
     const plan = await db.$transaction(async (tx) => {
@@ -62,7 +62,7 @@ export async function main(argv: readonly string[], io: BackfillIo): Promise<num
     io.log(`${TAG} ${apply ? 'before' : 'dry_run'} ${planLine(plan)}`);
     if (!apply) return 0;
     await applyInstallWorkersBackfill(db, out);
-    io.log(`${TAG} applied pairs=${out.pairs} made=${out.made} revived=${out.revived} stranded=${out.stranded} derived_skipped=${out.derivedSkipped}`);
+    io.log(`${TAG} applied pairs=${out.pairs} made=${out.made} revived=${out.revived} stranded=${out.stranded} derived_skipped=${out.derivedSkipped} deleted_meanwhile=${out.deletedMeanwhile}`);
     return 0;
   } catch (error) {
     // The class and code only, never the message: it can carry the URL.

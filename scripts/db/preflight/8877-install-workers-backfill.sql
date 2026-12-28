@@ -8,7 +8,7 @@
 --   remark              : non-retired Workers of row installs whose import marker or stranded mark is rewritten
 --   strand ... strand_host, strand_live_grants : (b) Workers stranded (QAGM = b receipt), and the live grants they hold (kept)
 --   derived_skipped     : pairs with no row and an import edge into the App (W5, #8878)
---   deleted_app_skipped : pairs with a live Worker and no row in a deleted App
+--   deleted_app_skipped : pairs in a deleted App that a live App would have judged (a row, or a non-retired unstranded Worker)
 -- Witnesses as the backfill judges them: a row whose Agent is live; else an import edge to the live Agent from a live Agent
 -- with a row in the App, one hop and licence-free (loadUnfilteredAppInstallationPage: no recursive fold), whatever the App's
 -- or organization's state. Run it read-only (the standing preflight row: default_transaction_read_only=on).
@@ -60,6 +60,8 @@ SELECT
            OR (x.lifetime_seconds IS NOT NULL
                AND g.activated_at + make_interval(secs => x.lifetime_seconds) <= (clock_timestamp() AT TIME ZONE 'UTC'))))) AS strand_live_grants,
   (SELECT count(*) FROM judged WHERE NOT row_witness AND import_witness)                     AS derived_skipped,
-  (SELECT count(DISTINCT (w.app_id, w.agent_id)) FROM workers w JOIN apps a ON a.id = w.app_id
-     WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM app_agents aa WHERE aa.app_id = w.app_id AND aa.agent_id = w.agent_id)) AS deleted_app_skipped;
+  (SELECT count(*) FROM (
+     SELECT aa.app_id, aa.agent_id FROM app_agents aa JOIN apps a ON a.id = aa.app_id WHERE a.deleted_at IS NOT NULL
+     UNION
+     SELECT w.app_id, w.agent_id FROM workers w JOIN apps a ON a.id = w.app_id
+       WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL) dp) AS deleted_app_skipped;

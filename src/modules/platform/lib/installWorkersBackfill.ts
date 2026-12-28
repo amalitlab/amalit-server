@@ -47,11 +47,15 @@ export type InstallWorkersBackfillPlan = {
   strandLiveGrants: number;
   /** Pairs with no row and an import edge from an Agent installed by row in the App: left to W5 (#8878). */
   derivedSkipped: number;
-  /** Pairs with a non-retired unstranded Worker and no row, in a deleted App: left alone. */
+  /** Pairs a live App would have put in `pairs` (a row install, or a non-retired unstranded Worker) in a deleted App: left alone. */
   deletedAppSkipped: number;
 };
 
-export type InstallWorkersBackfillOutcome = { pairs: number; made: number; revived: number; stranded: number; derivedSkipped: number };
+export type InstallWorkersBackfillOutcome = {
+  pairs: number; made: number; revived: number; stranded: number; derivedSkipped: number;
+  /** Candidates whose App was deleted between the candidate read and the pair's transaction: left alone, as the plan does. */
+  deletedMeanwhile: number;
+};
 
 const IN_SCOPE_APP = Prisma.sql`a.deleted_at IS NULL`;
 /** One transaction per pair, short; the plan's read-only snapshot is one transaction over every pair, so it gets room. */
@@ -69,11 +73,14 @@ async function candidatePairs(db: Db): Promise<Pair[]> {
   return rows.map((r) => ({ appId: r.app_id, agentId: r.agent_id }));
 }
 
+/** The candidate rule of `candidatePairs`, in the deleted Apps instead: what a live App would have judged. */
 async function deletedAppPairs(db: Db): Promise<number> {
   const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
-    SELECT count(DISTINCT (w.app_id, w.agent_id))::bigint AS n FROM workers w JOIN apps a ON a.id = w.app_id
-      WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM app_agents aa WHERE aa.app_id = w.app_id AND aa.agent_id = w.agent_id)`;
+    SELECT count(*)::bigint AS n FROM (
+      SELECT aa.app_id, aa.agent_id FROM app_agents aa JOIN apps a ON a.id = aa.app_id WHERE a.deleted_at IS NOT NULL
+      UNION
+      SELECT w.app_id, w.agent_id FROM workers w JOIN apps a ON a.id = w.app_id
+        WHERE a.deleted_at IS NOT NULL AND w.retired_at IS NULL AND w.stranded_at IS NULL) p`;
   return Number(n);
 }
 
@@ -141,18 +148,22 @@ export async function planInstallWorkersBackfill(db: Db): Promise<InstallWorkers
  */
 export async function applyInstallWorkersBackfill(
   db: PrismaClient,
-  out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0 },
+  out: InstallWorkersBackfillOutcome = { pairs: 0, made: 0, revived: 0, stranded: 0, derivedSkipped: 0, deletedMeanwhile: 0 },
 ): Promise<InstallWorkersBackfillOutcome> {
   for (const pair of await candidatePairs(db)) {
     const done = await db.$transaction(async (tx) => {
       // Judged under the install structure's locks (the reconcile takes them again, a no-op wait), so a row or edge an act
       // adds or removes meanwhile is seen as committed: the skip and `make` are never decided on a witness that is gone.
+      // The App row is held FOR SHARE from here on, so a deletion either committed before (seen) or waits for this pair.
       await lockAppInstallation(tx, pair.appId, pair.agentId);
+      const [app] = await tx.$queryRaw<Array<{ deleted: boolean }>>`SELECT deleted_at IS NOT NULL AS deleted FROM apps WHERE id = ${pair.appId}`;
+      if (!app || app.deleted) return 'deleted' as const;
       const witness = await judge(tx, pair);
       if (witness === 'skip') return null;
       return reconcileInstallWorkers(tx, { ...pair, byUserId: null, make: witness !== null, onNoWitness: 'strand' });
     }, PAIR_TX);
     out.pairs += 1;
+    if (done === 'deleted') { out.deletedMeanwhile += 1; continue; }
     if (!done) { out.derivedSkipped += 1; continue; }
     if (done.created) out.made += 1;
     out.revived += done.revived.length;
