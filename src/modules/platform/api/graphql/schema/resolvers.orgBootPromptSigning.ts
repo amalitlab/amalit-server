@@ -106,6 +106,11 @@ export const orgBootPromptSigningMutations = {
   ) => {
     if (typeof required !== 'boolean') throw new GraphQLError('required must be true or false.', { extensions: { code: 'BAD_USER_INPUT' } });
     const { userId, orgId } = await audienceOrgId(ctx, orgRef);
+    // hadron-internal#284 (cor:agt:040:09): the whole audience is judged first, on the pooled client and unlocked, so a
+    // caller who may not turn the switch is refused before the organisation's exclusive anchor is taken. It answers the
+    // same FORBIDDEN as every other refusal of the audience. It only decides whether to open the transaction: the
+    // locked gate inside `authorize` stays the authority.
+    await requireSigningSwitchAudience(ctx.db, userId, orgId);
     return retryOnSerializationFailure(() => withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: orgId }],
