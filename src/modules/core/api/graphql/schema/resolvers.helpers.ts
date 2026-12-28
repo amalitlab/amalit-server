@@ -1716,24 +1716,29 @@ function userSessionConfines(ctx: ContextBase): boolean {
 async function outsideSessionApp(
   ctx: ContextBase,
   memory: { class: string; userId: string | null; appId: string | null; userMemoryOfAgentId: string | null },
+  // A list passes the batched answer, so the App's installations are read once for all its legacy rows.
+  legacyRowHeld: (userMemoryOfAgentId: string) => boolean | Promise<boolean> = (userMemoryOfAgentId) =>
+    memoryAccessRules().strictOwnerHold.legacyRowHeld({ db: ctx.db, callAppId: ctx.appId!, userMemoryOfAgentId }),
 ): Promise<boolean> {
   if (!userSessionConfines(ctx) || (memory.class !== 'personal' && memory.class !== 'private') || !isStrictOwner(ctx, memory.userId)) return false;
   if (memory.appId !== null) return memory.appId !== ctx.appId;
   // A free-standing memory (no App, no Agent) is owner-only with no App scope; a legacy Agent-scoped row is the call App's
   // only when that App has the Agent installed.
   if (memory.userMemoryOfAgentId === null) return false;
-  return !(await memoryAccessRules().strictOwnerHold.legacyRowHeld({ db: ctx.db, callAppId: ctx.appId!, userMemoryOfAgentId: memory.userMemoryOfAgentId }));
+  return !(await legacyRowHeld(memory.userMemoryOfAgentId));
 }
 
 /** `ids` without the session user's own memory of another App ({@link outsideSessionApp}); `ids` itself for any other caller. */
 async function narrowToSessionApp(ctx: ContextBase, ids: string[]): Promise<string[]> {
   if (ids.length === 0 || !userSessionConfines(ctx)) return ids;
   const own = await ctx.db.memory.findMany({
-    where: { userId: ctx.userId, class: { in: ['personal', 'private'] }, deletedAt: null },
+    where: { id: { in: ids }, userId: ctx.userId, class: { in: ['personal', 'private'] }, deletedAt: null },
     select: { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true },
   });
+  const legacy = own.filter((row) => row.appId === null && row.userMemoryOfAgentId !== null);
+  const held = legacy.length === 0 ? undefined : await memoryAccessRules().strictOwnerHold.batch({ db: ctx.db, appId: ctx.appId!, userId: ctx.userId!, rows: legacy });
   const out = new Set<string>();
-  for (const row of own) if (await outsideSessionApp(ctx, row)) out.add(row.id);
+  for (const row of own) if (await outsideSessionApp(ctx, row, held && ((agentId) => held.legacyRowHeld(agentId)))) out.add(row.id);
   return out.size === 0 ? ids : ids.filter((id) => !out.has(id));
 }
 

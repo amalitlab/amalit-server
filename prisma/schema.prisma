@@ -4847,6 +4847,15 @@ enum WorkerRunner {
   PLATFORM
 }
 
+/// #8876 (#6382 W3): why a Worker was retired. MANUAL: a person retired it (`retireWorker`). UNINSTALL: the platform retired it
+/// when its Agent left the App with no witness of the install left; the only reason a reinstall revives (QAGK = a).
+/// AGENT_DELETED: its Agent was deleted (written from W5).
+enum WorkerRetiredReason {
+  MANUAL
+  UNINSTALL
+  AGENT_DELETED
+}
+
 /// A named member of a team: one Agent that is installed in an App, cast under a name of its own (for example
 /// "Iris"). The Agent carries the reusable part, its persona role and compiled boot prompt. The Worker is the local
 /// identity that work is attributed to: sessions, chat posts, agent tasks and commit trailers name the Worker.
@@ -4990,6 +4999,13 @@ model Worker {
   /// retirement at post time) and refuses new session bindings.
   retiredAt         DateTime? @map("retired_at")
   retiredBy         String?   @map("retired_by")
+  /// #8876 (#6382 W3): why it was retired; set exactly when `retiredAt` is (chk_workers_retired_reason,
+  /// prisma/worker-retirement-invariants.sql). A reinstall revives only the UNINSTALL ones (QAGK = a).
+  retiredReason     WorkerRetiredReason? @map("retired_reason")
+  /// #8876 (#6382 W3, QAGL = b): set on a non-retired Worker whose pair lost its last witness through an import's removal.
+  /// The Worker is left alone (not retired; its name and grants stay); a returning witness or a reinstall clears it.
+  /// "Installed" reads a non-retired Worker with this NULL (from W6a).
+  strandedAt        DateTime? @map("stranded_at")
   /// #1726 — the one Worker this worker reports to (Holger, 2026-10-09): a
   /// non-retired Worker of the same App, never itself, and never a cycle. Null
   /// reports to nobody (the top of a team, or an unclaimed worker). A property

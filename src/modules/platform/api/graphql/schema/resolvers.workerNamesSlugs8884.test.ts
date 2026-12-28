@@ -17,6 +17,7 @@ import { resolveWorkerIdByName, resolveWorkerIdsByName } from './resolvers.worke
 import { attendeeMentionTokens } from '../../../lib/channelReadState.js';
 import { resolveMentionTokens } from './resolvers.teamChat.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any;
@@ -46,6 +47,8 @@ beforeEach(async () => {
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
   agent = await M.createAgent({}, { orgRef: org.id, name: 'Backend', personaRole: 'backend-engineer' }, ctx());
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8876: the install's own nameless Worker, as an install makes it, so retiring a cast one is not WORKER_LAST_OF_INSTALL.
+  await addInstallWorker(db, app.id, agent.id);
   await serveAgentBootPrompt(db, agent.id, 'You are {{worker.name}}.');
 });
 

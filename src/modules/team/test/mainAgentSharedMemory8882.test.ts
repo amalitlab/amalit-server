@@ -8,6 +8,7 @@
  * same prefix, `Worker.stateNoteUrn` names the note, and a missing shared memory is find-or-created at bind.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addInstallWorker } from '../../platform/test/installWorker.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -54,6 +55,8 @@ beforeEach(async () => {
   // W2's trigger: the first installed Agent becomes the main Agent.
   await db.appAgent.create({ data: { appId, agentId: mainAgentId } });
   await db.appAgent.create({ data: { appId, agentId: otherAgentId } });
+  // #8876: each install's own Worker, so deleting a cast one is not deleting the Agent's last (WORKER_LAST_OF_INSTALL).
+  for (const a of [mainAgentId, otherAgentId]) await addInstallWorker(db, appId, a);
   expect((await db.app.findUniqueOrThrow({ where: { id: appId } })).mainAgentId).toBe(mainAgentId);
   await db.appMember.create({ data: { appId, userId: memberId, role: 'member' } });
   sharedUrn = `${orgUrn}:w8-shared`;

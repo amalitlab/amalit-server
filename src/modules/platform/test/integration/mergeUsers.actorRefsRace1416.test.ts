@@ -10,6 +10,7 @@ import { approvedMergeProof } from '../../../auth/test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { mergeUsers } from '../../../auth/controller/operations/mergeUsers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { addInstallWorker } from '../installWorker.js';
 
 let org: { id: string; urn: string };
 let source: { id: string };
@@ -182,6 +183,8 @@ describe('retirement around a merge', () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'A', urn: `${org.urn}:a` } });
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'T', urn: `${org.urn}:t`, visibility: 'ORGANIZATION' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, agent.id);
     await db.orgMember.create({ data: { organizationId: org.id, userId: source.id, role: 'ADMIN' } });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Wy', slug: 'wy' } });
     return worker;

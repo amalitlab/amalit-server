@@ -23,6 +23,9 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { endRetiredWorkersGrants, reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { lockAppReportsTo } from '../../../lib/workerReportsTo.js';
+import { lockAppTickers, lockStopFence } from '../../../lib/workerWriteNeeds.js';
 
 /** #4142 (S6 chunk F) — the collapsed single-ref agent form (revokeAgentSubscription's pair is gone). */
 export const resolveRequiredAgentRef = (
@@ -246,6 +249,14 @@ export async function installAgentIntoAppCore(
         agentId: resolvedAgentId,
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
+      // #8876 (#6382 W3, plan 4.2): the install makes the pair's default Worker, or revives the ones its last uninstall retired,
+      // under the install lock and the pair lock, before the grant requests (whose rows are the last locks this act takes).
+      await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+      // #8920 E003 P2: the agents this one imports are installed here by derivation again (or still), so their Workers record it
+      // and a strand a previous uninstall of this parent left is cleared. Marker and strand only: W5 (#8878) makes derived Workers.
+      for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+      }
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
       fullReport = await writeInstallGrantRequests(tx, {
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
@@ -352,11 +363,26 @@ export async function uninstallAgentFromAppCore(
       const importedHere = removedRow.count > 0 ? await importedPairsOfParent(tx, resolvedAgentId, [resolvedAppId]) : [];
       // #4180: the uninstalled agent records AGENT_UNINSTALLED; an agent it imported, which lost its derived install here, records
       // AGENT_IMPORTER_UNINSTALLED (it was not uninstalled itself).
+      // #8876 (#6382 W3, plan 4.2): with no witness left the Agent's Workers are retired (UNINSTALL); with one left (a derived
+      // install) they stay and record the importer. Before the grant step: their own grants end last, below.
+      const workers = await reconcileInstallWorkers(tx, { appId: resolvedAppId, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'retire' });
+      // #8920 E003 P1: an agent this one imports keeps its Workers (QAGL = b: losing a derived install strands, never retires); with
+      // another witness left they record it, with none they are stranded. Their grants stay the departure judge's below (AGENT_IMPORTER_UNINSTALLED), as before.
+      for (const pair of [...importedHere].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+        await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: false, onNoWitness: 'strand' });
+      }
       await endGrantsOfAgentsNoLongerInstalled(
         tx, [{ appId: resolvedAppId, agentId: resolvedAgentId }, ...importedHere], ctx.userId ?? null,
         (p) => (p.agentId === resolvedAgentId ? 'AGENT_UNINSTALLED' : 'AGENT_IMPORTER_UNINSTALLED'));
+      // #3690 / cor:acl:140:03: the grants the retired Workers held end with them; a reinstall does not bring them back.
+      await endRetiredWorkersGrants(tx, workers.retired);
     },
     { lockMode: 'exclusive', afterLock: async (tx) => {
+      // #8876: a retirement's locks, in retireWorker's order (the stop fence, the reports-to graph, the App tickers), before
+      // the App row and any Worker row.
+      await lockStopFence(tx, resolvedAppId, 'exclusive');
+      await lockAppReportsTo(tx, resolvedAppId);
+      await lockAppTickers(tx, resolvedAppId);
       // NO KEY UPDATE, not SHARE (#4210 F1): two uninstalls of different agents in one App delete their own app_agents rows and then
       // scan each other's FOR SHARE; the fence makes the second wait before it deletes anything.
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR NO KEY UPDATE`;

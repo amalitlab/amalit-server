@@ -164,7 +164,8 @@ table-write	src/modules/platform/api/graphql/schema/resolvers.mutation.session.t
 table-write	src/modules/platform/api/graphql/schema/resolvers.orgBootPromptSigning.ts	1
 table-write	src/modules/platform/api/graphql/schema/resolvers.questions.ts	1
 table-write	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	2
-table-write	src/modules/platform/api/graphql/schema/resolvers.worker.ts	3
+table-write	src/modules/platform/api/graphql/schema/resolvers.worker.ts	1
+table-write	src/modules/platform/lib/installWorkers.ts	2
 table-write	src/modules/platform/controller/operations/detachAppOwnerMemories.ts	1
 table-write	src/modules/platform/lib/agentPurge/purge.ts	1
 table-write	src/modules/platform/lib/agentSkeleton.ts	1
