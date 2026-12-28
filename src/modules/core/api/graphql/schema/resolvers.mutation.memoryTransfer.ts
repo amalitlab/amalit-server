@@ -19,6 +19,7 @@ import { type Context,
   requireOrgRole,
   requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { generateId } from '../../../../../shared/lib/id.js';
 import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.js';
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
@@ -247,6 +248,10 @@ async function transferPreview(
   add('Channels', await tx.channel.count({ where: { memoryId: id, deletedAt: null } }), 'REFUSE');
   add('Marketplace listing', Number(memory.listedOnMarketplace), 'REFUSE');
   add('Active sessions', await tx.session.count({ where: { memoryId: id, endedAt: null } }), 'REFUSE');
+  // #9197 (cor:dmo:060:01): a transfer turns authored remote images OFF, whatever the old value (the readers and writers change with the
+  // owner, and the class default could turn them on). Not a blocker: REMOVE names that the setting is switched off as part of the move
+  // (count 1 when the stored value is not already off); the new manager can turn it on again.
+  add('Remote images', memory.authoredRemoteImages === false ? 0 : 1, 'REMOVE');
   // Trigger records retain the entry node's URN rather than a Memory FK. A
   // transfer changes their authorization scope, so the owner must detach them.
   const oldAliases = await tx.urnAlias.findMany({
@@ -411,11 +416,19 @@ export const memoryTransferMutations = {
             visibility: plan.targetClass === 'group' ? 'GROUP' : plan.targetClass === 'knowledge'
               ? (current.class === 'knowledge' ? current.visibility : 'ORGANIZATION') : null,
             listedOnMarketplace: false,
+            // #9197: off on every transfer, in this transaction (see the 'Remote images' dependent above).
+            authoredRemoteImages: false,
             urn: plan.newUrn,
             legacyUrn: current.urn,
             updatedBy: ctx.userId ?? ctx.clientId ?? null,
           },
         });
+        if (current.authoredRemoteImages !== false) {
+          // The usual audit row when the stored value changes (none when it was already off); the person who made the transfer is the actor.
+          await tx.memoryRemoteImagesAudit.create({
+            data: { id: generateId(), memoryId: id, actorUserId: ctx.userId!, previousValue: current.authoredRemoteImages, newValue: false },
+          });
+        }
         if (plan.targetClass === 'group') {
           await tx.memoryMember.create({
             data: { memoryId: id, userId: ctx.userId!, role: 'owner', createdBy: ctx.userId },
