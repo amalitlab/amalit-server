@@ -285,7 +285,7 @@ jobs:
             set +e
             trap 'kill "$nap" 2>/dev/null; exit 0' TERM
             while :; do
-              echo "[sampler] $(date -u +%FT%TZ)"; free -m; df -h /; ps -eo rss,comm --sort=-rss | head -5
+              echo "[sampler] $(date -u +%FT%TZ)"; free -m; df -h /; ps -eo rss,comm --sort=-rss | head -5; cat /proc/loadavg; vmstat 1 2 | tail -n 3
               sleep 60 >/dev/null 2>&1 & nap=$!; wait "$nap"
             done
           ) &
@@ -525,7 +525,7 @@ jobs:
             set +e
             trap 'kill "$nap" 2>/dev/null; exit 0' TERM
             while :; do
-              echo "[sampler] $(date -u +%FT%TZ)"; free -m; df -h /; ps -eo rss,comm --sort=-rss | head -5
+              echo "[sampler] $(date -u +%FT%TZ)"; free -m; df -h /; ps -eo rss,comm --sort=-rss | head -5; cat /proc/loadavg; vmstat 1 2 | tail -n 3
               sleep 60 >/dev/null 2>&1 & nap=$!; wait "$nap"
             done
           ) &
