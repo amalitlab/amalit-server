@@ -19,6 +19,7 @@ import { dispatchChatToolTeardown, softDeleteChatToolConnections } from '../../l
 import { deleteToolConnection } from '../../lib/emailClient.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { deleteSecretsForOwner } from '../../lib/secrets.js';
+import { eraseChannelMembersOfUser } from '../../lib/channelMemberPerson.js';
 import { detachAppOwnerMemories } from './detachAppOwnerMemories.js';
 
 /**
@@ -133,6 +134,7 @@ export async function erasePersonMemberships(tx: Prisma.TransactionClient, userI
   await erasePersonMemoryLinks(tx, userId);
   await tx.appMember.deleteMany({ where: { userId } });
   await tx.agentSubscription.deleteMany({ where: { userId } });
+  await eraseChannelMembersOfUser(tx, userId); // #8885: the person's Channel memberships go with the account.
   await tx.dashboardWidget.deleteMany({ where: { userId } });
   await tx.dashboardWidgetPreset.deleteMany({ where: { userId } });
   await erasePersonConfigTemplates(tx, userId);
