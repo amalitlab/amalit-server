@@ -23,6 +23,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { db } from '../../../shared/integrations/db/client.js';
+import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 function reviewDemoConfig(): { email: string; code: string } | null {
@@ -64,13 +65,13 @@ export async function reviewDemoUserFor(email: string, submitted: string) {
 /**
  * The code is a shared secret in review notes, so it may sign in only a plain account: the answer for any other is the
  * refusal of a wrong code. Refused: a platform role other than READER (ADMIN, OWNER, BILLING, CONTRIBUTOR) and a live
- * OWNER or ADMIN membership of an organization. A misconfigured address (a platform admin's, say) then cannot be
+ * OWNER or ADMIN membership of a live organization (`LIVE_ORG_MEMBERSHIP`, #1370). A misconfigured address (a platform admin's, say) then cannot be
  * opened with the code, whatever the deployment's notes say. An App's own member roles live in the platform module's
  * table, above this one, so they are not read here.
  */
 async function holdsNoPowerBeyondTheDemo(user: { id: string; roles: readonly string[] }): Promise<boolean> {
   if (user.roles.some((r) => r !== 'READER')) return false;
-  const org = await db.orgMember.findFirst({ where: { userId: user.id, deletedAt: null, role: { in: ['OWNER', 'ADMIN'] } }, select: { userId: true } });
+  const org = await db.orgMember.findFirst({ where: { userId: user.id, ...LIVE_ORG_MEMBERSHIP, role: { in: ['OWNER', 'ADMIN'] } }, select: { userId: true } });
   return !org;
 }
 

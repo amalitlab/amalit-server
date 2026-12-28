@@ -257,6 +257,15 @@ describe('the code signs in a plain account only', () => {
     expect((await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE))?.id).toBe(user.id);
   });
 
+  it('an ADMIN membership of a deleted organization does not count, as at every other gate (#1370)', async () => {
+    const user = await give(['READER']);
+    const o = await org();
+    await db.orgMember.create({ data: { organizationId: o.id, userId: user.id, role: 'ADMIN' } });
+    expect(await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE)).toBeNull();
+    await db.organization.update({ where: { id: o.id }, data: { deletedAt: new Date() } });
+    expect((await (await importReviewDemo())(DEMO_EMAIL, DEMO_CODE))?.id).toBe(user.id);
+  });
+
   it('an organization READER or CONTRIBUTOR membership is ordinary', async () => {
     const user = await give(['READER']);
     const o = await org();
