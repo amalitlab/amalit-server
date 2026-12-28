@@ -71,7 +71,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
-import { callerReachesApp, requireUpdateAppTarget } from './appUpdateAccess.js';
+import { appOwnerLive, callerReachesApp, requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
@@ -327,7 +327,7 @@ async function removeAppMemberWithAdmission(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
   // cor:api:140:02 r10 (QAAQ A): removing oneself is judged on the App first, before any anchor: a caller who cannot reach it
   // gets the answer a ref that names no App gets. Removing someone else keeps its answers below (not covered by that ruling).
-  if (!(await callerReachesApp(ctx, app)) && ctx.userId) {
+  if (ctx.userId && !(await callerReachesApp(ctx, app))) {
     const target = await resolveRequiredUserRef(ctx.db, userRef).catch((e: unknown) => {
       if (e instanceof GraphQLError && e.extensions?.code === 'NOT_FOUND') return null;
       throw e;
@@ -415,11 +415,6 @@ async function findExistingDependencyApp(db: Context['db'], organizationId: stri
 }
 
 /**
- * #6602 / cor:dmo:050:12: the one refusal `leaveApp` gives a worker session that is not admitted. It states the
- * requirement, not what the caller holds, and is identical for every cause (no grant, expired, spent, revoked, a signer
- * who no longer manages the App, a refused principal): the text must never reveal whether a grant exists.
- */
-/**
  * cor:api:140:02 r10 (QAAR A; "reaches" for the joiner, Proposed, cor:api:140:02): whether `joinApp` may answer this caller about
  * the App at all. They reach it as `updateApp` reads reach, they may read it, or the App admits their self-join today: live, not uninstalled, its
  * owner (organization or person) live, and the self-join decision `joinApp` makes (`resolveSelfJoinRole`). Nothing here admits a
@@ -433,10 +428,7 @@ async function joinerReachesApp(ctx: Context, appId: string): Promise<boolean> {
   // A caller who may read the App already knows it exists (the `App.selfJoin` read answers them, #4490).
   if ((await callerReachesApp(ctx, app)) || (await canReadApp(ctx, app))) return true;
   if (app.uninstalledAt) return false;
-  const ownerLive = app.organizationId
-    ? await ctx.db.organization.findFirst({ where: { id: app.organizationId, deletedAt: null }, select: { id: true } })
-    : await ctx.db.user.findFirst({ where: { id: app.ownerUserId ?? '', deletedAt: null }, select: { id: true } });
-  if (!ownerLive) return false;
+  if (!(await appOwnerLive(ctx.db, app))) return false;
   try {
     await resolveSelfJoinRole(ctx.db, app.id);
     return true;
@@ -446,6 +438,11 @@ async function joinerReachesApp(ctx: Context, appId: string): Promise<boolean> {
   }
 }
 
+/**
+ * #6602 / cor:dmo:050:12: the one refusal `leaveApp` gives a worker session that is not admitted. It states the
+ * requirement, not what the caller holds, and is identical for every cause (no grant, expired, spent, revoked, a signer
+ * who no longer manages the App, a refused principal): the text must never reveal whether a grant exists.
+ */
 export const LEAVE_APP_REFUSAL = "Forbidden: a worker session needs its holder's instruction, or a live signed app.members grant held by the worker or its role Agent, to leave an App. A host-launched session needs the grant.";
 
 export const appMutations = {

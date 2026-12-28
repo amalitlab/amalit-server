@@ -10,6 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 
 const M = resolvers.Mutation as any;
 
@@ -106,10 +107,91 @@ describe('cor:api:140:02 r10: one answer for an App the caller cannot reach', ()
   });
 });
 
+describe('detachMemoryFromApp by appRef: a memory linked in each App state', () => {
+  const link = (appId: string, memoryId: string, attachedBy: string) => db.appMemoryLink.create({ data: { appId, memoryId, attachedBy } });
+
+  it('a caller with no say over the link gets the unknown-App answer in every state, and the link stays', async () => {
+    // An organization memory I read (READER of home) but neither own, administer nor attached.
+    const theirs = await db.memory.create({ data: { id: generateId(), organizationId: home.id, urn: `${home.urn}:theirs`, name: 'theirs', class: 'knowledge', visibility: 'ORGANIZATION' } as never });
+    const rows = await unreachable();
+    for (const [, ref] of rows.slice(0, 3)) await link(ref, theirs.id, colleague);
+    const unknown = rows.at(-1)![1];
+    const expected = await answer(M.detachMemoryFromApp(null, { memoryRef: theirs.id, appRef: unknown }, asUser(me)), unknown);
+    expect(expected.code).not.toBe('OK');
+    for (const [what, ref] of rows) {
+      expect({ what, ...(await answer(M.detachMemoryFromApp(null, { memoryRef: theirs.id, appRef: ref }, asUser(me)), ref)) }).toEqual({ what, ...expected });
+    }
+    expect(await db.appMemoryLink.count({ where: { memoryId: theirs.id } })).toBe(3);
+  });
+
+  it('the memory\'s owner detaches a link in a live App they cannot reach; a deleted App and a deleted organization\'s App answer as an unknown one', async () => {
+    const rows = await unreachable();
+    for (const [, ref] of rows.slice(0, 3)) await link(ref, mine.id, colleague);
+    const [[, live], [, deleted], [, inGone], [, unknown]] = rows;
+    expect(await M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: live }, asUser(me))).toBe(true);
+    const expected = await answer(M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: unknown }, asUser(me)), unknown);
+    expect(expected.code).not.toBe('OK');
+    expect(await answer(M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: deleted }, asUser(me)), deleted)).toEqual(expected);
+    expect(await answer(M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: inGone }, asUser(me)), inGone)).toEqual(expected);
+    expect(await db.appMemoryLink.count({ where: { memoryId: mine.id } })).toBe(2);
+  });
+
+  it('a deleted organization\'s App is refused before any anchor: the answer does not wait for its organization\'s anchor', async () => {
+    const rows = await unreachable();
+    const [, , [, inGone], [, unknown]] = rows;
+    await link(inGone, mine.id, colleague);
+    const gone = (await db.app.findUniqueOrThrow({ where: { id: inGone }, select: { organizationId: true } })).organizationId!;
+    let release!: () => void;
+    let held!: () => void;
+    const holding = new Promise<void>((r) => { held = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'org', id: gone }], 'exclusive');
+      held();
+      await new Promise<void>((r) => { release = r; });
+    }, { timeout: 20_000 });
+    await holding;
+    try {
+      const expected = await answer(M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: unknown }, asUser(me)), unknown);
+      const got = await Promise.race([
+        answer(M.detachMemoryFromApp(null, { memoryRef: mine.id, appRef: inGone }, asUser(me)), inGone),
+        new Promise<'waited'>((r) => setTimeout(() => r('waited'), 3_000)),
+      ]);
+      expect(got).toEqual(expected);
+    } finally {
+      release();
+      await holder;
+    }
+  }, 20_000);
+});
+
+describe('joinApp: an App open to self-join that the caller could not join today', () => {
+  const open = { maxMembers: 'unlimited', memberRoles: ['owner', 'member'], selfJoinRole: 'member' };
+  it('an uninstalled open App and an open App of a deleted organization answer as an unknown one', async () => {
+    await db.agent.update({ where: { id: otherAgent.id }, data: { installationPolicy: open as never } });
+    const uninstalled = await orgApp(other.id, `${other.urn}:open-uninstalled`, { uninstalledAt: new Date() });
+    const gone = await db.organization.create({ data: { id: generateId(), name: 'gone-open', urn: `gone-open-${generateId().slice(-6)}.example`, deletedAt: new Date() } });
+    const inGone = await orgApp(gone.id, `${gone.urn}:open`);
+    const unknown = generateId();
+    const expected = await answer(M.joinApp(null, { appRef: unknown }, asUser(me)), unknown);
+    expect(await answer(M.joinApp(null, { appRef: uninstalled.id }, asUser(me)), uninstalled.id)).toEqual(expected);
+    expect(await answer(M.joinApp(null, { appRef: inGone.id }, asUser(me)), inGone.id)).toEqual(expected);
+    expect(await db.appMember.count({ where: { userId: me, appId: { in: [uninstalled.id, inGone.id] } } })).toBe(0);
+  });
+});
+
 describe('a caller who reaches the App keeps today\'s answers', () => {
   it('a member leaves their App', async () => {
     expect(await M.removeAppMember(null, { appRef: homeApp.id, userRef: me }, asUser(me))).toBe(true);
     expect(await db.appMember.findUnique({ where: { appId_userId: { appId: homeApp.id, userId: me } } })).toBeNull();
+  });
+
+  it('a caller who does not reach the App, removing someone else, keeps today\'s refusal (not covered by the ruling)', async () => {
+    const live = await orgApp(other.id, `${other.urn}:others`);
+    const member = await person('member');
+    await db.appMember.create({ data: { appId: live.id, userId: member, role: 'member' } });
+    await expect(M.removeAppMember(null, { appRef: live.id, userRef: member }, asUser(me)))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.appMember.count({ where: { appId: live.id, userId: member } })).toBe(1);
   });
 
   it('a member still may not remove another member', async () => {
