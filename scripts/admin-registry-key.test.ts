@@ -49,6 +49,14 @@ describe('#8921 admin:registry-key', () => {
     expect(fake.directory().servers[0].keys.find((k) => k.kid === first.kid)).toMatchObject({ state: 'retired' });
   });
 
+  it('retire refuses the key that signs while a second one is in the keyring, and calls nothing', async () => {
+    const { first, envWith } = await joined();
+    const next = await generateServerKeyPair();
+    const { code, out } = await run(['retire', '--kid', first.kid], envWith([first, { ...next.privateJwk, kid: next.kid }]), noCall);
+    expect(code).toBe(1);
+    expect(out.join(' ')).toContain('first');
+  });
+
   it('retire of the last active key prints LAST_ACTIVE_KEY', async () => {
     const { fake, first, envWith } = await joined();
     expect(await run(['retire', '--kid', first.kid], envWith([first]), fake.fetch)).toEqual({ code: 1, out: ['LAST_ACTIVE_KEY'] });

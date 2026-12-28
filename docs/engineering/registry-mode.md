@@ -13,6 +13,9 @@ A name registry is a separate service that makes a user handle or an organizatio
 servers that joined it. A server that has not joined is an **island**: the three settings below are unset, it makes no
 registry call, and it behaves as it did before there was a registry.
 
+The **memory-only server** has no registry support. It refuses a half-set configuration as the full server does; with all
+three set it boots, warns `registry.config_ignored` and stays an island.
+
 ## The three settings
 
 All set or all unset; production refuses to boot otherwise.

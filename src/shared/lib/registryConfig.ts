@@ -65,7 +65,11 @@ function parseKeyring(raw: string): RegistryConfig['keys'] {
   // A JSON parse error quotes the text it failed on.
   try { parsed = JSON.parse(raw); } catch { throw bad; }
   if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 2) throw bad;
-  return parsed.map(parseKey);
+  const keys = parsed.map(parseKey);
+  if (keys.length === 2 && keys[0].kid === keys[1].kid) {
+    throw new RegistryConfigError('REGISTRY_SERVER_KEYRING holds the same key twice.');
+  }
+  return keys;
 }
 
 /** null = island (all three unset). Throws {@link RegistryConfigError} when only some are set or a value is malformed. */

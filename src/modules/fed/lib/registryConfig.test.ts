@@ -90,6 +90,7 @@ describe('#8921 registry settings', () => {
       JSON.stringify([{ ...first, d: second.d }]),
       JSON.stringify([{ ...first, kid: second.kid }]),
       JSON.stringify([first, { ...second, kid: 'x' }]),
+      JSON.stringify([first, first]),
     ];
     for (const keyring of cases) {
       expect(messageOf(full({ REGISTRY_SERVER_KEYRING: keyring })), keyring.slice(0, 12)).toContain('REGISTRY_SERVER_KEYRING');

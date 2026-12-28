@@ -52,6 +52,11 @@ export async function runRegistryKeyCommand(argv: readonly string[], deps: Regis
       fetch: deps.fetch,
       allowInsecureHttp: config.url.startsWith('http:'),
     });
+    // With a second key in the keyring the change is under way: retiring the signing one would leave nothing to sign with.
+    if (retireKid && config.keys.length > 1 && retireKid === config.keys[0].kid) {
+      out('That key is first in REGISTRY_SERVER_KEYRING, so it signs. Move the new key first, restart, then retire.');
+      return 1;
+    }
     if (retireKid) {
       await client.retireKey(retireKid);
       out(`Retired ${retireKid}. Now drop it from REGISTRY_SERVER_KEYRING.`);
@@ -75,5 +80,7 @@ export async function runRegistryKeyCommand(argv: readonly string[], deps: Regis
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // The servers load `.env` at their entry; this script has its own.
+  await import('dotenv/config');
   process.exitCode = await runRegistryKeyCommand(process.argv.slice(2));
 }

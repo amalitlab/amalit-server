@@ -87,6 +87,17 @@ describe('#8921 the registry settings and a server', () => {
     warn.mockRestore();
   });
 
+  it('the memory-only server boots with the three set, stays off the registry and says so, with no value', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await join(new FakeRegistry());
+    await createMemoryOnlyServer();
+    const lines = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('registry.config_ignored'));
+    expect(lines).toHaveLength(1);
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_KEYRING']) expect(lines[0]).not.toContain(process.env[name]!);
+    expect(outbound).toEqual([]);
+    warn.mockRestore();
+  });
+
   it.each([['the full server', createServer], ['the memory-only server', createMemoryOnlyServer]])(
     '%s refuses a half-set configuration in production', async (_name, boot) => {
       vi.stubEnv('NODE_ENV', 'production');

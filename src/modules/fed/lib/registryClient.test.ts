@@ -69,6 +69,15 @@ describe('#8921 callRegistry', () => {
     expect(adminCodes()).toEqual([['error', code]]);
   });
 
+  it('the admin line carries the code and nothing else of the error', async () => {
+    await refused(callRegistry(async () => {
+      throw Object.assign(new RegistryClientError('KEY_NOT_ACTIVE'), { detail: 'MARKER' });
+    }));
+    const [line] = lines.filter((l) => l.includes('fed.registry.refused'));
+    expect(line).not.toContain('MARKER');
+    expect(Object.keys(JSON.parse(line)).filter((k) => !['level', 'time', 'msg', 'release', 'service'].includes(k)).sort()).toEqual(['code', 'event']);
+  });
+
   it('a key the registry does not know as this server\'s is REGISTRY_UNAVAILABLE, not a raw refusal', async () => {
     const { privateJwk, kid } = await generateServerKeyPair();
     setRegistryClientForTests(new RegistryClient({ registryUrl: fake.url, serverId: 'eu', key: { kid, privateJwk }, fetch: fake.fetch }));
