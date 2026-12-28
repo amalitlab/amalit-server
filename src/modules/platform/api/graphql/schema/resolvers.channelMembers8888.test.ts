@@ -4,7 +4,7 @@
  * gate as QAGQ = A set it (read access; Vera, team chat #213338 and #213345). The reader-only member is Proposed, for
  * Holger to confirm (Vera writes it in the membership rule); a No re-gates item 2 only.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, Kind, type ObjectTypeDefinitionNode } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -15,6 +15,10 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
+import { recordCredentialSwitchOn } from '../../../lib/workerSessionCredential.js';
+import { resolveCredentialContextWithStatus } from '../../../../auth/middleware/auth.js';
+import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import type { Request } from 'express';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -149,6 +153,47 @@ describe('#8888 joining is read access (QAGQ = A)', () => {
       extensions: { code: expect.stringMatching(/^(CHANNEL_MEMBER_REMOVED|CHANNEL_NOT_FOUND)$/) },
     });
     expect((await db.channelMember.findUniqueOrThrow({ where: { id: row.id } })).removedBy).toBe(writer.id);
+  });
+
+  describe('#9199: a REAL worker-session credential, whose reach covers the host memory', () => {
+    const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
+    let saved: string | undefined;
+    beforeEach(() => { saved = process.env[SWITCH]; process.env[SWITCH] = 'true'; });
+    afterEach(() => { if (saved === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = saved; });
+
+    /**
+     * The context the token step builds for the credential `startSession` issued to `owner` for Ada: not built by hand, so
+     * it carries what a live credential carries (the holder's id, the App, the session, the narrowed reach). The Channel's
+     * host memory is an App memory of that App, which the credential reaches.
+     */
+    async function credentialContext() {
+      await recordCredentialSwitchOn(db);
+      await serveAgentBootPrompt(db, agentA.id, 'Test boot prompt.');
+      const host = await db.memory.create({ data: { organizationId: org.id, appId: app.id, urn: `${org.urn}:appmem`, name: 'appmem', class: 'app' as never } });
+      const { channel } = await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:desk', name: 'desk', createdBy: owner.id });
+      const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerA.id, appRef: app.id } }, ctx(owner.id));
+      const raw = (resolvers as any).Session.credential(session) as string;
+      const req = { headers: { authorization: `Bearer ${raw}` }, ip: '127.0.0.1', get: () => undefined } as unknown as Request;
+      const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+      expect(credentialStatus).toBe('authenticated');
+      expect(auth.workerCredential).toMatchObject({ workerId: workerA.id });
+      expect(auth.userId).toBe(owner.id);
+      return { channel, wctx: { ...auth, db } as unknown as Context };
+    }
+
+    it('the session cannot add its removed holder back: exactly CHANNEL_MEMBER_REMOVED, and the row stays removed', async () => {
+      const { channel, wctx } = await credentialContext();
+      // Another App member, who may write the host memory: the one who removed the holder, and who may add them back.
+      await db.appMember.create({ data: { appId: app.id, userId: writer.id, role: 'admin' } });
+      const row = await db.channelMember.create({ data: { channelId: channel.id, userId: owner.id, canPost: true, addedBy: writer.id } });
+      await db.channelMember.update({ where: { id: row.id }, data: { removedAt: new Date(), removedBy: writer.id } });
+      await code(M.addChannelMember({}, { channelRef: channel.id, userRef: owner.id }, wctx), 'CHANNEL_MEMBER_REMOVED');
+      const after = await db.channelMember.findUniqueOrThrow({ where: { id: row.id } });
+      expect(after.removedAt).not.toBeNull();
+      expect(after.removedBy).toBe(writer.id);
+      // Another writer's add (not a session of the removed person) still restores the row: the refusal is the self-add's.
+      expect(await M.addChannelMember({}, { channelRef: channel.id, userRef: owner.id }, ctx(writer.id))).toMatchObject({ id: row.id, removedAt: null });
+    });
   });
 
   it('#6382 Q17: a person who removed their own row may re-join', async () => {
