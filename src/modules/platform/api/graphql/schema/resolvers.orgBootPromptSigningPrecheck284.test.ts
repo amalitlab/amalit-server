@@ -1,11 +1,10 @@
 /**
- * hadron-internal#284 (cor:agt:040:09): `setOrgBootPromptSigning` judges its whole audience on the pooled connection
- * before it takes the organisation's authority anchor, and the in-transaction gate still decides.
+ * hadron-internal#284 (cor:agt:040:09): the order of checks at `setOrgBootPromptSigning`. The audience is judged first,
+ * unlocked; the locked gate inside `authorize` decides (its pin: the revoker-during-anchor-wait test in
+ * `resolvers.orgBootPromptSigning2973.test.ts`).
  *
- * Each pin holds the organisation's anchor exclusively on a raw connection (as a revoker of the organisation would)
- * and runs the door. A caller outside the audience must be answered while the anchor is still held, with the same
- * refusal it gets with the anchor free; an admitted caller must queue behind the holder, which shows the holder
- * really holds the anchor the door takes. A wait is observed with `pg_blocking_pids`, never inferred from timing.
+ * Each pin holds the organisation's anchor on a raw connection and runs the door; a wait is observed with
+ * `pg_blocking_pids`, never inferred from timing.
  */
 import { Client } from 'pg';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -35,7 +34,9 @@ const status = () => db.organization.findUniqueOrThrow({ where: { id: org.id }, 
 let holder: Client | null = null;
 /** Hold the organisation's authority anchor exclusively on its own connection; returns that backend's pid. */
 async function holdAnchor(orgId: string): Promise<number> {
-  holder = new Client({ connectionString: process.env.DATABASE_URL });
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error('DATABASE_URL is unset: the holder must use the per-worker test database');
+  holder = new Client({ connectionString: url });
   await holder.connect();
   await holder.query('BEGIN');
   await holder.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [authorityAnchorDomain('org'), orgId]);
@@ -107,8 +108,11 @@ const doors: Array<[string, (c: Context, orgRef: string) => Promise<unknown>]> =
   ['switch-off', (c, orgRef) => M.setOrgBootPromptSigning({}, { orgRef, required: false }, c)],
 ];
 
-describe.each(doors)('%s: a caller outside the audience takes no lock on the organisation', (_door, door) => {
+describe.each(doors)('%s: the order of checks for a caller outside the audience', (_door, door) => {
   it.each(refused)('%s is refused while the anchor is held, with the same refusal as with it free', async (_who, mk, ref) => {
+    // Start from the state the door would change, so a wrongly applied change shows.
+    const before = _door === 'switch-off';
+    await db.organization.update({ where: { id: org.id }, data: { bootPromptSigningRequired: before } });
     const free = await outcome(door(mk(), ref()));
     expect(free).toEqual({ ok: false, message: 'Forbidden', extensions: JSON.stringify({ code: 'FORBIDDEN' }) });
 
@@ -118,7 +122,7 @@ describe.each(doors)('%s: a caller outside the audience takes no lock on the org
     await result;
     expect(first).not.toBe('BLOCKED');
     expect(first).toEqual(free);
-    expect(await status()).toBe(false);
+    expect(await status()).toBe(before);
   });
 });
 
