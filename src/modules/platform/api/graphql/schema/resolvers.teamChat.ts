@@ -88,6 +88,7 @@ import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/li
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
+import { unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import {
   reportOwnChannelRead,
   READ_MARK_FAILED,
@@ -1203,7 +1204,8 @@ async function postToChannelRoot(
       throw new GraphQLError('Cannot post team metadata for an unavailable App.', { extensions: { code: 'APP_UNINSTALLED' } });
     }
     if (useTeamTags) {
-      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
+      // #8878 (plan 4.4, BLIND of #9144): a derived Worker the App's licence cannot use is on no team a message names.
+      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id, id: { notIn: [...(await unlicensedDerivedWorkerIds(tx, app.id))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
       Object.assign(envelope, buildTeamSnapshot(workers, typeof envelope.authorWorkerId === 'string' ? envelope.authorWorkerId : null, opts.system ? [] : mentions));
     }
     // #1617 B — resume the author's lapsed session in THIS transaction, so it
@@ -1545,7 +1547,7 @@ async function readChannelRoot(
   let selectedHeads: string[] = [];
   if (teamHeadRefs != null) {
     // Each entry passes the single-head check; one bad entry refuses the whole call with the same text.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     for (const ref of new Set(teamHeadRefs)) {
       if (!workers.some(w => w.id === ref)
         || !(isReadableTeamHead(workers, ref) || await channelHoldsHeadStamp(ctx, root, ref))) throw teamHeadInvalid();
@@ -1555,7 +1557,7 @@ async function readChannelRoot(
   if (teamHeadRef != null) {
     // The wire accepts stable IDs only, including authorized retired identities.
     // A leaf or unknown id refuses the same way (byte-identical, App-scoped), through the write path's head predicate.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     // Reparenting keeps no history, so a head whose reports are gone is still one when this Channel holds a message stamped with it.
     if (!workers.some(w => w.id === teamHeadRef)
       || !(isReadableTeamHead(workers, teamHeadRef) || await channelHoldsHeadStamp(ctx, root, teamHeadRef))) throw teamHeadInvalid();

@@ -369,6 +369,21 @@ describe('an unlicensed derived Worker is a row that an ordinary reader does not
     expect(await codeOf(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: w.id }, asReader))).toBe('WORKER_NOT_FOUND');
   });
 
+  it('the account-use read treats it as absent (BLIND door, #9144)', async () => {
+    {
+      const { w } = await unlicensedDerived();
+      const [p2, b2] = [await agent('Parent2'), await agent('Beta2')];
+      await install(p2.id);
+      await licence(b2.id);
+      await publish(p2.id, b2.id);
+      const [licensed] = await liveOf(b2.id);
+      const use = (workerRef: string) => codeOf(Q.accountUseByWorker({}, { appRef: app.id, from: new Date(Date.now() - 3600_000), to: new Date(), workerRef }, ctx()));
+      expect(await use(w.id)).toBe(await use(generateId()));
+      expect(await use(w.id)).toBe('BAD_USER_INPUT');
+      expect(await use(licensed.id)).not.toBe('BAD_USER_INPUT');
+    }
+  });
+
   it('a licensed one is shown, and so is a stranded named Worker the App\'s own people cast (not an unlicensed derived install)', async () => {
     const [p, b] = [await agent('Parent'), await agent('Beta')];
     await install(p.id);
