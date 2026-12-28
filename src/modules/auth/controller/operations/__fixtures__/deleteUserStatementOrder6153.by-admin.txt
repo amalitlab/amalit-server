@@ -1,4 +1,5 @@
 OrgMember.findMany {"select":{"organizationId":true},"where":{"deletedAt":null,"userId":"<ANA>"}}
+$queryRaw {"sql":"SELECT k.id, hashtext(k.id) AS h FROM jsonb_array_elements_text(?::jsonb) AS k(id)","values":["[\"<ANA>\",\"<ADMIN>\"]"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:org","<SOLO_ORG>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ANA>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ADMIN>"]}
