@@ -127,10 +127,15 @@ describe('read-state', () => {
     expect(await advanceReadState(db, { workerId: worker.id }, channel.id, 4)).toBe(4);
     expect(await advanceReadState(db, { workerId: worker.id }, channel.id, 2)).toBe(4);
     expect(await advanceReadState(db, { workerId: worker.id }, channel.id, 7)).toBe(7);
-    // The Worker's Agent-in-App keeps its own cursor.
-    expect((await readStatesFor(db, { agentId: agent.id, appId: app.id }, [channel.id])).size).toBe(0);
-    expect(await advanceReadState(db, { agentId: agent.id, appId: app.id }, channel.id, 1)).toBe(1);
+    // #8886 (C3a): the Agent-in-App's cursor is the member row of the Agent's first Worker in the App, so it reads the Worker's mark and a
+    // lower write of its own never moves it back.
+    expect(await readStatesFor(db, { agentId: agent.id, appId: app.id }, [channel.id])).toEqual(new Map([[channel.id, 7]]));
+    expect(await advanceReadState(db, { agentId: agent.id, appId: app.id }, channel.id, 1)).toBe(7);
     expect(await db.channelReadState.count()).toBe(2);
+    // Start the Agent's own run of marks from none, in both homes.
+    await db.channelReadState.deleteMany();
+    await db.channelMember.deleteMany();
+    expect(await advanceReadState(db, { agentId: agent.id, appId: app.id }, channel.id, 1)).toBe(1);
     await post('one'); await post('two');
     const view = await resolveRegister(db, { attendee: { agentId: agent.id, appId: app.id }, actor: ctx(admin.id) });
     expect(view!.rows[0].readState).toEqual({ lastSeenSeq: 1 });

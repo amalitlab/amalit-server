@@ -187,7 +187,7 @@ export async function loadWorkerCheckStatuses(
       _max: { assignedAt: true },
     }),
     teamChannelId
-      ? db.channelReadState.findMany({ where: { workerId: { in: ids }, channelId: teamChannelId }, select: { workerId: true, lastCheckedAt: true } })
+      ? db.channelMember.findMany({ where: { workerId: { in: ids }, channelId: teamChannelId }, select: { workerId: true, lastCheckedAt: true } })
       : Promise.resolve([]),
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, pausedUntil: true, exemptEndedAt: true } }),
     loadPendingReasons(db, appId, ids, now),
