@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { retryOnSerializationFailure, TransactionRetrySignal } from '../../../../shared/lib/serializableRetry.js';
-import { AuthoritySnapshotStale, lockAuthorityAnchors } from './authorityAnchors.js';
+import { AuthoritySnapshotStale, authorityAnchorDomain, lockAuthorityAnchors, lockAuthorityAnchorsMixed } from './authorityAnchors.js';
 
 describe('authorization anchor locks', () => {
   it.each(['org', 'memory', 'app', 'user', 'connection', 'agent', 'invitation'] as const)(
@@ -68,5 +68,76 @@ describe('AuthoritySnapshotStale', () => {
     class Custom extends TransactionRetrySignal {}
     expect(new TransactionRetrySignal().name).toBe('TransactionRetrySignal');
     expect(new Custom().name).toBe('Custom');
+  });
+});
+
+/**
+ * #7802 PR 2 (plan revision 4, §5.2; pin P5e): anchors of one kind are taken in the order of their RESOLVED key, `hashtext(id)`,
+ * not of their ids. Two ids that hash alike are one lock, so an id order can take the same two keys in opposite orders in two
+ * transactions: {P, Z} takes H then hash(Z) while {Q, Z} takes hash(Z) then H, when P < Z < Q and hashtext(P) = hashtext(Q) = H.
+ * The pair below was found once with a search (`'p5e-user-' || n`, n up to 300000, on PostgreSQL 17); the first test says so if
+ * `hashtext` ever changes, rather than letting the race pass vacuously.
+ */
+describe('#7802 same-kind anchors are ordered by resolved hash (P5e)', () => {
+  const P = 'p5e-user-126850';
+  const Q = 'p5e-user-228968';
+  const Z = 'p5e-user-15';
+
+  it('the fixture: P and Q hash alike, Z does not, and Z sorts between them', async () => {
+    const [r] = await db.$queryRaw<Array<{ p: number; q: number; z: number }>>`SELECT hashtext(${P}) AS p, hashtext(${Q}) AS q, hashtext(${Z}) AS z`;
+    expect(r.p).toBe(r.q);
+    expect(r.z).not.toBe(r.p);
+    expect([P, Q, Z].sort((a, b) => a.localeCompare(b))).toEqual([P, Z, Q]);
+  });
+
+  it('two transactions taking colliding user anchors in opposite id order both commit, with no 40P01', async () => {
+    let held!: () => void;
+    let release!: () => void;
+    const holding = new Promise<void>((resolve) => { held = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    // The gate holds the shared key H, so A queues on it first and B arrives second, which makes the id order's cycle certain.
+    const gateTx = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${authorityAnchorDomain('user')}), hashtext(${P}))`;
+      held();
+      await gate;
+    }, { timeout: 20_000 });
+    await holding;
+    try {
+      const a = db.$transaction(async (tx) => { await lockAuthorityAnchors(tx, [{ kind: 'user', id: P }, { kind: 'user', id: Z }], 'exclusive'); }, { timeout: 20_000 });
+      await waitForLockWaitersOfType(db, 'advisory', 1, 5_000);
+      const b = db.$transaction(async (tx) => { await lockAuthorityAnchors(tx, [{ kind: 'user', id: Q }, { kind: 'user', id: Z }], 'exclusive'); }, { timeout: 20_000 });
+      await waitForLockWaitersOfType(db, 'advisory', 2, 5_000);
+      release();
+      const outcomes = await Promise.allSettled([a, b]);
+      const errors = outcomes.flatMap((o) => o.status === 'rejected' ? [String((o.reason as Error)?.message ?? o.reason)] : []);
+      expect(errors, errors.join('\n')).toEqual([]);
+    } finally {
+      release();
+      await gateTx.catch(() => undefined);
+    }
+  }, 40_000);
+
+  it('two ids of one kind that hash alike are taken as ONE lock, exclusive when either is exclusive (no shared-then-exclusive upgrade)', async () => {
+    const issued: string[] = [];
+    const tx = {
+      $executeRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        issued.push(`${/_shared\(/.test(strings.join('')) ? 'shared' : 'exclusive'} ${values.join(' ')}`);
+        return 0;
+      },
+      $queryRaw: db.$queryRaw.bind(db),
+    };
+    await lockAuthorityAnchorsMixed(tx as never, [{ kind: 'user', id: P }], [{ kind: 'user', id: Q }]);
+    const [{ h }] = await db.$queryRaw<Array<{ h: number }>>`SELECT hashtext(${P}) AS h`;
+    expect(issued).toEqual([`exclusive authorization:user ${h}`]);
+  });
+
+  it('a kind with one anchor asks for no hash: no extra round trip on the common path', async () => {
+    const asked: string[] = [];
+    const tx = {
+      $executeRaw: async () => 0,
+      $queryRaw: async () => { asked.push('queryRaw'); return []; },
+    };
+    await lockAuthorityAnchors(tx as never, [{ kind: 'user', id: P }, { kind: 'org', id: 'o-1' }, { kind: 'app', id: 'a-1' }], 'shared');
+    expect(asked).toEqual([]);
   });
 });
