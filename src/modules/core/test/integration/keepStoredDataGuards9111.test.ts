@@ -13,7 +13,7 @@ import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-const AUTHORING = { kind: 'carry' } as const;
+const OPTS = { authoring: { kind: 'carry' }, ownerLimit: 'count-only', sizeCeiling: 'skip' } as const;
 const STAMP = { appRunId: 'run-9111', generatedAt: '2026-01-01T00:00:00.000Z' };
 
 async function world(isEncrypted: boolean) {
@@ -32,7 +32,7 @@ type World = Awaited<ReturnType<typeof world>>;
 
 /** The run output writer's update: the stamp, laid over what the node holds. */
 const stampNode = (w: World) => writeNodeCore(
-  { memoryId: w.memoryId, loc: 'n', content: 'new', data: STAMP } as never, w.ctx as never, 'update', { keepStoredData: true, authoring: AUTHORING },
+  { memoryId: w.memoryId, loc: 'n', content: 'new', data: STAMP } as never, w.ctx as never, 'update', { keepStoredData: true, ...OPTS },
 );
 const dataOf = async (w: World) => (await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'n', memoryId: w.memoryId } } })).data;
 
@@ -55,7 +55,7 @@ describe('keepStoredData (#9111)', () => {
 
   it('an encrypted memory\'s sealed data is not merged: the stored value stays one envelope, with no plaintext beside it', async () => {
     const w = await world(true);
-    await writeNodeCore({ memoryId: w.memoryId, loc: 'n', name: 'n', content: 'old', data: { secret: 's' } } as never, w.ctx as never, 'create', { authoring: AUTHORING });
+    await writeNodeCore({ memoryId: w.memoryId, loc: 'n', name: 'n', content: 'old', data: { secret: 's' } } as never, w.ctx as never, 'create', OPTS);
     expect(isAuthenticatedDataEnvelope(await dataOf(w), w.key), 'the node was sealed').toBe(true);
     await stampNode(w);
     const after = await dataOf(w);
