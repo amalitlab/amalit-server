@@ -83,7 +83,6 @@ export async function compiledPromptPartChanges(
   nodeIds: readonly string[],
   canReadMemory: (memoryId: string) => boolean,
 ): Promise<PromptPartChanges[]> {
-  if (nodeIds.length > MAX_PART_CHANGE_PROMPTS) throw new PartChangesTooLarge();
   const asked = [...new Set(nodeIds)];
   if (asked.length === 0) return [];
 
