@@ -1234,6 +1234,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_workers_retired_reason",
+      "kind": "check-constraint",
+      "file": "worker-retirement-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_workers_terminal_shape",
       "kind": "check-constraint",
       "file": "host-operation-invariants.sql",
@@ -2209,6 +2215,12 @@
       "name": "hadron_user_deletion_audit_immutable",
       "kind": "function",
       "file": "post-push.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_worker_retired_reason_default",
+      "kind": "function",
+      "file": "worker-retirement-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -4045,6 +4057,12 @@
       "name": "workers.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "workers.worker_retired_reason_default",
+      "kind": "trigger",
+      "file": "worker-retirement-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

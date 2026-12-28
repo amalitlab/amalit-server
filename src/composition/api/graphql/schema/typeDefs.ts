@@ -4066,11 +4066,10 @@ const restTypeDefs = `#graphql
     ownerName: String
     agentId: ID!
     """
-    The worker's name ('Iris') — the identity every surface renders. #8827 (#6382 W1): a Worker may come to have no
-    name (from W3, an installed Agent's nameless Worker); until W3 makes this field nullable, a nameless Worker answers
-    its displayName here. Clients should read displayName to show a Worker.
+    The worker's name ('Iris'). #8876 (#6382 W3): null for a nameless Worker, the capacity an install makes for an
+    installed Agent (runBy PLATFORM). Clients show a Worker by displayName, which is never null.
     """
-    name: String!
+    name: String
     """
     #8827 (#6382 W1): what to show for this Worker. Its name, or for a Worker with no name its URN
     (hrn:worker:<root>:<app-slug>:<slug>), or its slug when the App's URN cannot carry one. Never null. Ungated, as urn is.

@@ -9,6 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;
@@ -26,6 +27,8 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Repair team', urn: `${org.urn}:team` } });
   appId = app.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, appId, agentId);
 });
 afterEach(() => sessionKeyCache.clear());
 

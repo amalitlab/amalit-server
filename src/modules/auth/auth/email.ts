@@ -463,15 +463,17 @@ function logMagicLinkSend(
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
 /** What a ceremony sign-in link leads to (amalit-server#8429): the step its confirmation is for. */
-export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke' | 'connect' | 'disconnect';
+export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke' | 'connect' | 'disconnect' | 'confirm';
 
 /** What the step after the email is, in the words the email, the confirm page and the register page share. */
-export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string> = {
+export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string | null> = {
   register: 'add your passkey',
   window: "end your first passkey's cooling-off window",
   revoke: 'remove a passkey',
   connect: 'add a sign-in to your account',
   disconnect: 'remove a sign-in from your account',
+  // amalit-server#9063: the legs are served with no passkey step behind them (registration off): nothing is named.
+  confirm: null,
 };
 
 /**
@@ -480,11 +482,11 @@ export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string> = {
  * browser), so the email says so; `verifyUrl` is built by the server from its own base URL and a random token.
  */
 export function ceremonySignInLinkContent(verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): { subject: string; html: string } {
-  const next = CEREMONY_LINK_NEXT_STEP[purpose] ?? CEREMONY_LINK_NEXT_STEP.register;
+  const next = Object.hasOwn(CEREMONY_LINK_NEXT_STEP, purpose) ? CEREMONY_LINK_NEXT_STEP[purpose] : CEREMONY_LINK_NEXT_STEP.register;
   return {
-    subject: `Confirm this is your email, then ${next}`,
+    subject: next ? `Confirm this is your email, then ${next}` : 'Confirm this is your email',
     html: `
-      <p>You asked to confirm this email address on ${brandNameHtml()}, so that you can ${next}.</p>
+      <p>You asked to confirm this email address on ${brandNameHtml()}${next ? `, so that you can ${next}` : ''}.</p>
       <p><a href="${verifyUrl}">Confirm this is your email</a></p>
       <p>Open the link in the same browser where you asked for it. The link works for ${TOKEN_EXPIRY_MINUTES} minutes.</p>
       <p>If you didn't ask for this, you can ignore this email: nothing changes.</p>

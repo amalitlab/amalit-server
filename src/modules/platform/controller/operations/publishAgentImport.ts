@@ -28,6 +28,7 @@ import { requireAgentDefinitionAccess } from '../../lib/auth/agentDefinitionAcce
 import { liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
 import { collectInstallGrantReport, writeInstallGrantRequests } from '../../lib/grants/installRequests.js';
 import { resolveAppInstallation } from '../../lib/appInstallations.js';
+import { reconcileInstallWorkers } from '../../lib/installWorkers.js';
 import { classifyOrgAgentLicense, type OrgAgentLicense } from '../../lib/auth/orgAgentInstallLicense.js';
 import { ensureAgentOrgGrant } from './ensureAgentOrgGrant.js';
 
@@ -231,6 +232,12 @@ export async function publishAgentImport(
           createdBy: actorId,
         },
       });
+      // #8920 E003 P2 (#8876, plan 4.2): in each App where the parent is installed, the imported agent's Workers record the importer
+      // (unless a row install witnesses them) and a strand an earlier import removal left is cleared. Marker and strand only, before
+      // the grant rows: W5 (#8878) makes the derived Workers.
+      for (const appId of parentApps) {
+        await reconcileInstallWorkers(tx, { appId, agentId: importedAgentId, byUserId: actorId ?? null, make: false, onNoWitness: 'strand' });
+      }
       // #4175 (cor:acl:140:01): each App that now installs the imported agent by derivation gets its grant requests as pending grants.
       // AgentImport! carries no report: a stated limit of #4175, follow-up #5525.
       for (const appId of newlyDerivedIn) {

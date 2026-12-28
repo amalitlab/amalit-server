@@ -11,6 +11,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { miscastHasReferences } from '../../../lib/workerMiscastRepair.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;
@@ -30,6 +31,8 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Repair team', urn: `${org.urn}:team` } });
   appId = app.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so deleting the cast one is not deleting the Agent's last (WORKER_LAST_OF_INSTALL).
+  await addInstallWorker(db, appId, agentId);
   // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
   // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
   await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });

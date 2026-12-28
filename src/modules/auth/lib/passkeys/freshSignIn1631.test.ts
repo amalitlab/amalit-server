@@ -151,7 +151,7 @@ describe('guard', () => {
     // amalit-server#9061 widened consumed_for: its migration carries the file's shape check verbatim (not the trigger
     // function, whose later search_path pin a re-create would drop).
     const shape = /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_shape";[\s\S]*?\n\);\n/.exec(guard)![0];
-    expect(readFileSync('prisma/migrations/20261227130000_provider_sign_in_records/migration.sql', 'utf8')).toContain(shape);
+    expect(readFileSync('prisma/migrations/20261227140000_provider_sign_in_records/migration.sql', 'utf8')).toContain(shape);
     expect(readFileSync('prisma/post-push.sql', 'utf8')).toContain('\\ir fresh-sign-in-invariants.sql');
     // #434: post-push.sql (above) is the test template's only path; the vitest global setup no longer re-applies it.
     expect(readFileSync('src/shared/test/globalSetup.ts', 'utf8')).not.toContain('fresh-sign-in-invariants.sql');
