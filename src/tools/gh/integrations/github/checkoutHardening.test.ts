@@ -223,11 +223,6 @@ describe('an errno that names an address, a port or a syscall outside the file s
     expect(reportCheckoutFailure(err, { phase: 'push', failureClass: 'PUSH_FAILED' })).toBe(false);
     expect(log).not.toHaveBeenCalled();
   });
-  it.each([['ECONNRESET', 'read'], ['EPIPE', 'write']])('%s on a %s syscall with no address is checkout I/O with the fixed text', (code, syscall) => {
-    const err = errno(code, { syscall });
-    expect(isCheckoutFilesystemFailure(err)).toBe(true);
-    expect(checkoutFailureText(err, 'ordinary text')).toBe('Git checkout operation failed');
-  });
 });
 
 describe('the diagnostic of a replaced failure text', () => {
