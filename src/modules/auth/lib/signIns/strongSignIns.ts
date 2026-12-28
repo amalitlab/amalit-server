@@ -28,8 +28,8 @@ export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 export type SignInColumns = Pick<User, 'identityProvider' | 'appleId' | 'googleId' | 'githubId' | 'githubUsername'>;
 
 /**
- * GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. `!= null` (BLIND F2): a
- * column missing from a partial select reads as not connected, never as connected.
+ * GitHub sign-in also finds an account by its username, so either column is a GitHub sign-in. `!= null` reads a
+ * column that is `null` as not connected; a column that is missing is refused first ({@link assertFullRow}).
  */
 const HAS: Record<SignInProvider, (u: SignInColumns) => boolean> = {
   apple: (u) => u.appleId != null,
@@ -37,8 +37,23 @@ const HAS: Record<SignInProvider, (u: SignInColumns) => boolean> = {
   github: (u) => u.githubId != null || u.githubUsername != null,
 };
 
+const COLUMNS = ['identityProvider', 'appleId', 'googleId', 'githubId', 'githubUsername'] as const;
+
+/**
+ * amalit-server#9133 (BLIND F4 of #9095): every column must be present, null or not. Prisma answers a selected column as
+ * `null`, never `undefined`, so `undefined` means the caller selected only some columns, and an absent column would read
+ * as "not connected" and accept a weak approval for an account that holds a strong sign-in. The type refuses a partial
+ * select at compile time; this refuses one that got past it (a cast, a spread) at run time, loudly.
+ */
+function assertFullRow(user: SignInColumns): void {
+  for (const column of COLUMNS) {
+    if (user[column] === undefined) throw new Error(`SignInColumns: ${column} is missing; select every sign-in column.`);
+  }
+}
+
 /** The provider sign-ins connected to the account now. */
 export function connectedSignIns(user: SignInColumns): SignInProvider[] {
+  assertFullRow(user);
   return SIGN_IN_PROVIDERS.filter((p) => HAS[p](user));
 }
 
@@ -47,6 +62,7 @@ export function connectedSignIns(user: SignInColumns): SignInProvider[] {
  * the account's row, so the record half (S1) reads under those locks.
  */
 export async function strongSignIns(_db: PrismaClient | Prisma.TransactionClient, user: SignInColumns): Promise<SignInProvider[]> {
+  assertFullRow(user);
   return connectedSignIns(user).filter((p) => user.identityProvider === p.toUpperCase());
 }
 
@@ -56,6 +72,7 @@ export async function strongSignIns(_db: PrismaClient | Prisma.TransactionClient
  * provider sign-in connected to it. A passkey sign-in carries the method `email` and is no stronger than one.
  */
 export async function signInIsEnough(db: PrismaClient | Prisma.TransactionClient, user: SignInColumns, method: LoginMethod): Promise<boolean> {
+  assertFullRow(user);
   const strong = await strongSignIns(db, user);
   if (strong.length > 0) return method !== 'email' && strong.includes(method);
   return method === 'email' || connectedSignIns(user).includes(method);
