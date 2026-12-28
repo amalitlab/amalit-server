@@ -39,6 +39,7 @@ import { testContext } from '../../modules/core/test/testContext.js';
 import { resolveAuthContextWithStatus } from '../../modules/platform/lib/requestSessionBinding.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { COMMENT_SUMMARIES, GET_NODE, LIVE_REVISIONS, RESOLVE_URN } from './nodeGetStatements7053.fixture.js';
+import { expandRulesToMembers } from '../../modules/platform/test/expandRules.js';
 import {
   ACK_DELIVERY_BATCHES, CHAT_READ_HEAD, CHAT_READ_PAGE, DELIVERY_BATCHES, DUE_WAKES, EVENTS_PAGE, TASK_LIST, TEAM_ROSTER,
 } from './dbOpsBudget7101.documents.js';
@@ -210,6 +211,7 @@ export async function addWorkers(world: World, count: number, holderOf: (i: numb
     } });
   }
   world.workers = from + count;
+  await expandRulesToMembers(db); // #8887: the Workers that join after the team rule is written are members of what it names
   const keyCtx = await contextOf(world.keys['host-key']);
   await M.registerHost({}, { input: {
     appRef: world.appId, label: 'Orca 1', pollIntervalSeconds: 60,
