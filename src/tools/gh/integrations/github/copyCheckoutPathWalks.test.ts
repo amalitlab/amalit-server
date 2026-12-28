@@ -224,7 +224,7 @@ it.skipIf(!canMkfifo)('a destination leaf that became a pipe with no reader is r
   writeFileSync(script, NO_READER_CHILD(fileURLToPath(new URL('../localFs/confinedCheckoutPath.ts', import.meta.url))));
   let out: string;
   try {
-    out = execFileSync(join(process.cwd(), 'node_modules', '.bin', 'tsx'), [script, root, join(top, 'f0.md'), dst], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' });
+    out = execFileSync(process.execPath, ['--import', 'tsx', script, root, join(top, 'f0.md'), dst], { encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL' });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ETIMEDOUT') throw new Error('the copy waited on a pipe with no reader (the destination open lost O_NONBLOCK?): killed after 30 s');
     throw e;
