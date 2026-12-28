@@ -108,6 +108,34 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
     expect(isNotStrong(await revokeBind())).toBe(true);
   });
 
+  describe('an older sign-in with no record, on an account that was a merge target (go-live line; BLIND F1)', () => {
+    async function mergedInto(target: string, sourceIdp: 'GOOGLE' | 'GITHUB' | null) {
+      const src = (await db.user.create({ data: { handle: `s9067-src-${Math.random().toString(36).slice(2, 8)}`, roles: [], identityProvider: sourceIdp } })).id;
+      await db.userMerge.create({ data: { sourceUserId: src, targetUserId: target } });
+    }
+    for (const [name, sourceIdp, strong] of [
+      ['a source with the same identityProvider', 'GOOGLE', false],
+      ['a source that says nothing any more (erased)', null, false],
+      ['a source with another identityProvider', 'GITHUB', true],
+    ] as const) {
+      it(`${name}: ${strong ? 'still strong' : 'not strong'}`, async () => {
+        ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
+        await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
+        await mergedInto(ana, sourceIdp);
+        await idp(ana, 'google');
+        expect(isNotStrong(await revokeBind())).toBe(!strong);
+      });
+    }
+
+    it('a recorded signup sign-in stays strong after a merge', async () => {
+      ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
+      await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
+      await mergedInto(ana, 'GOOGLE');
+      await idp(ana, 'google');
+      expect(isNotStrong(await revokeBind())).toBe(false);
+    });
+  });
+
   it('an emailed link still never removes a passkey', async () => {
     ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
     await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });

@@ -21,10 +21,29 @@ export interface NotStrong { notStrong: true }
 export const NOT_STRONG: NotStrong = { notStrong: true };
 export const isNotStrong = (v: unknown): v is NotStrong => typeof v === 'object' && v !== null && (v as NotStrong).notStrong === true;
 
-/** The provider sign-ins of `userId` that are strong. Empty for an account with none, an email-only one included. */
+/**
+ * The provider sign-ins of `userId` that are strong for a passkey step. Stricter than S1's `strongSignIns` in one place, the
+ * reading `connectedVia` already takes for what is stored for good: a sign-in with no record (or 'unknown') is strong only
+ * through `identityProvider`, and a past merge may have filled that in (the account was the target of one whose source had
+ * the same value, or none any more: erased). Such a sign-in still signs in but approves no passkey step. Empty for an
+ * account with none, an email-only one included.
+ */
 export async function strongProviders(db: Prisma.TransactionClient | PrismaClient, userId: string): Promise<SignInProvider[]> {
   const user = await db.user.findFirst({ where: { id: userId, deletedAt: null } });
-  return user ? strongSignIns(db, user) : [];
+  if (!user) return [];
+  const strong = await strongSignIns(db, user);
+  if (strong.length === 0) return strong;
+  const records = await db.providerSignInRecord.findMany({ where: { userId }, select: { provider: true, addedVia: true } });
+  const unrecorded = strong.filter((p) => {
+    const via = records.find((r) => r.provider === p)?.addedVia;
+    return via === undefined || via === 'unknown';
+  });
+  if (unrecorded.length === 0) return strong;
+  const merged = await db.userMerge.findFirst({
+    where: { targetUserId: userId, source: { OR: [{ identityProvider: user.identityProvider }, { identityProvider: null }] } },
+    select: { sourceUserId: true },
+  });
+  return merged ? strong.filter((p) => !unrecorded.includes(p)) : strong;
 }
 
 /** Whether a fresh sign-in by `method` is strong: an emailed link never is, a provider only if it is among the strong ones. */

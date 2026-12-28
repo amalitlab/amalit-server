@@ -92,7 +92,7 @@ export async function bindFirstRegistration(
     // Nothing is written before this point, so every refusal above leaves the sign-in unspent.
     const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'register' });
     if (!spent) throw new RegistrationRefused();
-    // #9067 (Proposed, Holger may change it): a first passkey registered with a provider sign-in that is not strong is recorded as
+    // #9067 (decided, D-2026-12-27-001 point 4): a first passkey registered with a provider sign-in that is not strong is recorded as
     // registered by an emailed link, so an emailed link cannot end its waiting period either.
     const registeredBy = spent.method === 'email' || (await isStrongMethod(tx, userId, spent.method)) ? spent.method : 'email';
     const userHandle = randomBytes(32);
