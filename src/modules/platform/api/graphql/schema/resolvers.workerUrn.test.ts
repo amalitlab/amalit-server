@@ -23,6 +23,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { workerSlugBase } from '../../../lib/workerSlug.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -126,6 +127,8 @@ describe('#991 — slug minting', () => {
   });
 
   it('reserves the slug through retirement — the URN keeps resolving', async () => {
+    // #8876: the install's own Worker, so retiring the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, roleAgent.id);
     const w = await cast('Iris');
     const urn = await W.urn(w, {}, ctx(admin.id));
     await M.retireWorker({}, { workerRef: w.id }, ctx(admin.id));
@@ -203,6 +206,8 @@ describe('#991 — resolveUrn dispatch', () => {
   });
 
   it('resolves a RETIRED worker (history must keep resolving)', async () => {
+    // #8876: the install's own Worker, so retiring the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, roleAgent.id);
     const w = await cast('Iris');
     const urn = await W.urn(w, {}, ctx(admin.id));
     await M.retireWorker({}, { workerRef: w.id }, ctx(admin.id));

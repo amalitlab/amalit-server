@@ -58,7 +58,12 @@ const main = async (appId: string) => (await db.app.findUniqueOrThrow({ where: {
 const install = (appId: string, agentId: string) => M.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx(admin.id));
 const uninstall = (appId: string, agentId: string) => M.uninstallAgentFromApp({}, { appRef: appId, agentRef: agentId }, ctx(admin.id));
 /** #9011: the main Agent is no longer uninstalled while others stay, so a null is reached the way that is left: a hard delete. */
-const hardDelete = (agentId: string) => db.agent.delete({ where: { id: agentId } });
+// #8876 (#6382 W3): an install makes a Worker, and `Worker.agentId` is ON DELETE RESTRICT (#974), so the delete sweeps the
+// Agent's Workers first, as the account erasure does (erasePersonData).
+const hardDelete = async (agentId: string) => {
+  await db.worker.deleteMany({ where: { agentId } });
+  return db.agent.delete({ where: { id: agentId } });
+};
 const setMain = (appId: string, agentRef: string, userId = admin.id) => M.setAppMainAgent({}, { appRef: appId, agentRef }, ctx(userId));
 async function code(p: Promise<unknown>): Promise<string | undefined> {
   try { await p; } catch (e) { return e instanceof GraphQLError ? String(e.extensions.code) : `THROWN:${(e as Error).name}`; }
@@ -205,8 +210,11 @@ describe('a stranded Worker installs nothing (item 5)', () => {
     const id = generateId();
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id, appId: app.id, agentId: x.id, name: 'Iris', slug: 'iris' } });
     await releaseMainAgent(db, app.id, x.id); // #9011: the main Agent is never uninstalled; the subject is the stranded Worker
-    await uninstall(app.id, x.id); // the Worker stays, not retired: stranded
-    expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredAt: true } })).toEqual({ retiredAt: null });
+    await uninstall(app.id, x.id);
+    // #8876 (#6382 W3): an uninstall now retires the Agent's Workers (UNINSTALL). The Worker this item is about is the one an
+    // uninstall before W3 left live (W4 (b), #8877, retires those): put the row back in that state by hand.
+    expect(await db.worker.findUniqueOrThrow({ where: { id }, select: { retiredReason: true } })).toEqual({ retiredReason: 'UNINSTALL' });
+    await db.worker.update({ where: { id }, data: { retiredAt: null, retiredReason: null } });
     expect((await gql(app.id)).data).toMatchObject({ agentId: null, agent: null, mainAgent: null, agents: [] });
     await expect(ensureAppMember(db, app.id, joiner.id, 'member', { actorId: admin.id })).rejects.toBeInstanceOf(OrphanAppError);
     await expect(resolveSelfJoinRole(db, app.id)).rejects.toBeInstanceOf(SelfJoinNotAllowedError);

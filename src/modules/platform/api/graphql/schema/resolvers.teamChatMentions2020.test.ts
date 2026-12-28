@@ -337,7 +337,7 @@ describe('S3 filter audience and transport boundaries', () => {
     // A retired head whose report is still attached keeps working.
     await db.worker.update({where: {id: rook.id}, data: {retiredAt: new Date()}});
     expect(await read(rook.id)).toMatchObject({items: [], total: 0});
-    await db.worker.update({where: {id: rook.id}, data: {retiredAt: null}});
+    await db.worker.update({where: {id: rook.id}, data: {retiredAt: null, retiredReason: null}}); // #8876: the reason goes with it (CHECK)
     // Mutual exclusivity and the metadata-forbidden refusal keep their order ahead of the head check.
     await expect(Q.teamChatMessages({}, {appRef: app.id, teamHeadRef: liam.id, untagged: true, limit: 0}, ctx(holderA.id))).rejects.toMatchObject({extensions: {code: 'BAD_USER_INPUT'}});
   });

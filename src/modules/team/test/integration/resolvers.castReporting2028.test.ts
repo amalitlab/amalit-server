@@ -6,6 +6,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../platform/test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -375,12 +376,13 @@ describe('S12 head casts while standby is inert (Ada36559)', () => {
     }
   });
   it('refuses retired heads in preview and cast with no partial Worker or event', async () => {
+    await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
     const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
     await M.retireWorker({}, { workerRef: head.id }, ctx());
     for (const operation of [M.castWorker, Q.castWorkerPreview]) {
       await expect(operation({}, args({ reportsTo: head.id }), ctx())).rejects.toMatchObject({ extensions: { code: 'WORKER_REPORTS_TO_RETIRED' } });
     }
-    expect(await db.worker.count()).toBe(1);
+    expect(await db.worker.count({ where: { runBy: 'HOST' } })).toBe(1);
     expect(await db.agentTeamEvent.count({ where: { type: 'worker.reports-to' } })).toBe(0);
   });
 });
@@ -433,6 +435,7 @@ it('a late template failure rolls back reporting and S6 coverage/notices togethe
 });
 
 it('retirement winning the shared App anchor refuses the later head cast without residue', async () => {
+    await addInstallWorker(db, app.id, agent.id); // #8876: the head is not the Agent's last Worker
   const head = await M.castWorker({}, args({ name: 'Head' }), ctx());
   let release!: () => void; let ready!: () => void;
   const held = new Promise<void>(r => { release = r; }); const started = new Promise<void>(r => { ready = r; });
@@ -447,7 +450,7 @@ it('retirement winning the shared App anchor refuses the later head cast without
     await waitForAdvisoryWaiter(db, { pid, key: { form: 'int-pair', first: 'authorization:app', second: app.id } }, 2500);
   } finally { release(); await retiring; }
   expect(await result).toBe('WORKER_REPORTS_TO_RETIRED');
-  expect(await db.worker.count()).toBe(1);
+  expect(await db.worker.count({ where: { runBy: 'HOST' } })).toBe(1);
   expect(await db.agentTeamEvent.count({ where: { type: 'worker.reports-to' } })).toBe(0);
 });
 

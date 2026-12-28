@@ -18,6 +18,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const W = resolvers.Worker as any;
@@ -78,6 +79,8 @@ beforeEach(async () => {
     },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: roleAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, roleAgent.id);
   await serveEveryAgent(db); // #2712: binds need a served prompt
 });
 

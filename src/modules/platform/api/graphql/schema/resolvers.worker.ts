@@ -1,4 +1,4 @@
-import { endHeldGrants } from '../../../lib/grants/departure.js';
+import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
 import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
@@ -1204,7 +1204,10 @@ export const workerMutations = {
             if (freshApp.uninstalledAt) {
               throw new GraphQLError('Cannot cast a worker in an uninstalled App.', { extensions: { code: 'APP_UNINSTALLED', appId } });
             }
-            if (!(await lockAppInstallation(tx, appId, agent.id))) throw workerAgentNotInstalled(appId);
+            const castInstall = await lockAppInstallation(tx, appId, agent.id);
+            if (!castInstall) throw workerAgentNotInstalled(appId);
+            // #8876 (#6382 W3, plan 4.2): a cast makes a Worker of the pair, so it takes the pair lock too (QAFT = b).
+            await lockInstallWorkers(tx, appId, agent.id);
             const freshTarget = await resolveCastTarget(txCtx, args, agent.id);
             if (freshTarget.agent.id !== agent.id) throw castTargetChanged();
             if (freshTarget.reportingHeadId !== reportingHeadId) throw castTargetChanged();
@@ -1236,6 +1239,9 @@ export const workerMutations = {
                 name: candidate,
                 slug,
                 role: castRole,
+                // #8876 (plan 4.2, review blocker 2): direct or imported is read from the witnesses at this moment, never from
+                // how the Worker was made; the reconcile keeps it true afterwards.
+                viaImportOfAgentId: importMarkerOf(castInstall),
                 createdBy: ctx.userId ?? null,
                 // #1050 — casting does NOT hold. A name is held by the person
                 // who WORKS as it, and the canonical setup flow is a coordinator
@@ -1377,42 +1383,23 @@ export const workerMutations = {
         await lockStaffingAct(tx, app, admission, ctx.sessionId, [worker.id]);
         // #6549 / QKD A: admitted, not yet spent: a use is spent only when THIS call retires the worker (below).
         admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
+        // #8876 (#6382 W3, plan 4.2): an installed Agent's last Worker is retired only by an uninstall.
+        await requireNotLastOfInstall(tx, worker);
         const retiredAt = new Date();
         const retired = await tx.worker.updateMany({
           where: { id: worker.id, retiredAt: null },
-          data: { retiredAt, retiredBy: ctx.userId ?? null },
+          // #8876: a person's retirement, never revived by a reinstall (QAGK = a).
+          data: { retiredAt, retiredBy: ctx.userId ?? null, retiredReason: 'MANUAL', strandedAt: null },
         });
-        // #1726: a retired worker reports to nobody. Workers that report TO it
-        // keep their value; the roster flags them (`reportsToRetired`) rather
-        // than the platform silently clearing a structure someone set.
         if (retired.count > 0) {
           await spendAdmittedGrant(tx, admission, app.id, ctx.sessionId, forbidden);
-          // #3690 / ruling 0259 ("Retire ends grants too"): the grants this worker HOLDS end with it, in this transaction, after the
-          // worker row lock (lockStaffingAct, step 5): the grant row lock is the last one taken. Only when THIS call retired it.
-          await endHeldGrants(tx, 'worker', worker.id, 'WORKER_RETIRED');
-          await appendWorkerRetiredEvent(tx, { appId: worker.appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: worker.id });
-          await writeReportsTo(tx, { workerId: worker.id, appId: worker.appId, to: null, actor: staffingActActor(admission), setBy: 'retirement' });
-          // #1747 / cor:agt:080:02: a retired worker's ticker subscriptions end
-          // with it, reason WORKER_RETIRED (history kept, never deleted).
-          const actor = currentActor();
-          await tx.tickerSubscription.updateMany({
-            where: { workerId: worker.id, endedAt: null },
-            data: {
-              endedAt: new Date(), endedReason: 'WORKER_RETIRED',
-              endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
-            },
+          // #3690 / ruling 0259, #1726, #1747, #5899, #2024: the grants it holds (after the worker row lock, lockStaffingAct step
+          // 5: the grant row lock is the last one taken), the event, its reporting line, its ticker subscriptions and opt-outs and
+          // its generated tickers end with it. Shared with the uninstall's reconcile (#8876). Only when THIS call retired it.
+          await retireWorkerEffects(tx, {
+            workerId: worker.id, appId: worker.appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission),
+            byUserId: ctx.userId ?? null, at: retiredAt, endGrants: true,
           });
-          // #5899: its own opt-outs end with it, history kept.
-          await tx.workerTickerExclusion.updateMany({
-            where: { workerId: worker.id, endedAt: null },
-            data: {
-              endedAt: new Date(), endedReason: 'WORKER_RETIRED',
-              endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
-            },
-          });
-          // #2024 (S8): the tickers generated for this worker end with it (and the subscriptions others hold to
-          // them). Nothing else is touched.
-          await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: retiredAt });
           await reconcileStopCoverage(tx, worker.appId, new Date());
         } else {
           await appendStaffingInstructionClaim(tx, { appId: app.id, admission, operation: 'worker.retire', workerId: worker.id });
@@ -1428,6 +1415,10 @@ export const workerMutations = {
           // #2024 (S8): the App ticker lock after the graph and BEFORE any worker row, the order the cast and every
           // ticker write use (a ticker edit holds it while it reads its subscribers' workers).
           await lockAppTickers(tx, worker.appId);
+          // #8876: the install structure, then the pair lock, before any Worker row: the last-Worker judgement waits for a
+          // second retirer, an uninstall or an import removal of the same pair, and then sees its result.
+          await lockAppInstallation(tx, worker.appId, worker.agentId);
+          await lockInstallWorkers(tx, worker.appId, worker.agentId);
         },
       },
     );
@@ -2081,6 +2072,9 @@ export const workerMutations = {
           ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
         ], 'shared');
         await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR SHARE`;
+        // #8876: the install structure and the pair lock before any Worker row, as retireWorker.
+        await lockAppInstallation(tx, app.id, worker.agentId);
+        await lockInstallWorkers(tx, app.id, worker.agentId);
         const txCtx = await liveTxContext(ctx, tx);
         let admission = await admitWorkerStaffAct(txCtx, app, instruction, initial);
         await lockStaffingAct(tx, app, admission, ctx.sessionId, [worker.id]);
@@ -2093,6 +2087,8 @@ export const workerMutations = {
           ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
         const current = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!current) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+        // #8876 (#6382 W3, plan 4.2): an installed Agent's last Worker is not deleted either; only an uninstall retires it.
+        await requireNotLastOfInstall(tx, current);
         if (await miscastHasReferences(tx, current)) throw refuse();
         await deletePristineGeneratedTickers(tx, worker.id);
         await tx.session.deleteMany({ where: { workerId: worker.id } });
@@ -3277,16 +3273,8 @@ export const workerFieldResolvers = {
       ctx: Context,
       info?: { operation?: { operation?: string } },
     ) => resolveWorkerUrnField(worker, ctx, info),
-    /**
-     * #8827 (#6382 W1): `name` stays non-null in the schema until W3 writes the first nameless Worker. Should a NULL
-     * reach this field before then, it answers the display name, so the type never lies.
-     */
-    name: async (
-      worker: { appId: string; slug: string; name: string | null },
-      _: unknown,
-      ctx: Context,
-      info?: { operation?: { operation?: string } },
-    ): Promise<string> => worker.name ?? (await resolveWorkerUrnField(worker, ctx, info)) ?? worker.slug,
+    /** #8876 (#6382 W3): null for a nameless Worker; `displayName` is what to show. */
+    name: (worker: { name: string | null }): string | null => worker.name,
     /** #8827 (#6382 W1, D-2026-12-11-005): the name, or for a nameless Worker its URN. Ungated, as `urn` is. */
     displayName: async (
       worker: { appId: string; slug: string; name: string | null },

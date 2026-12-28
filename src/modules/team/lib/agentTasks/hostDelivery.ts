@@ -31,7 +31,7 @@ import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
-import { defaultWakeBudget } from '../tickers/dueWakes.js';
+import { defaultWakeBudget, wakeBudgetRosterWhere } from '../tickers/dueWakes.js';
 import { WAKE_PROOF_MAX_AGE_MS } from '../tickers/wakeProof.js';
 import { activeInsideWindow, EXEMPT_PENDING, unackedWakeAges } from './darkWorker.js';
 import { loadLastGapEnd } from '../../../proj/lib/agentTasks/stallGap.js';
@@ -177,7 +177,7 @@ async function countedWakeAges(db: DbClient, app: AppRow, workerIds: string[], n
     db.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day: new Date(day.getTime() - 86_400_000) } } }),
     db.$queryRaw<{ workerId: string }[]>`SELECT worker_id AS "workerId" FROM app_wake_reservations
       WHERE app_id = ${app.id} AND reserved_at > ${toNaiveUtc(new Date(now.getTime() - WAKE_PROOF_MAX_AGE_MS))}::timestamp`,
-    db.worker.count({ where: { appId: app.id, retiredAt: null } }),
+    db.worker.count({ where: wakeBudgetRosterWhere(app.id) }),
   ]);
   const budget = settings.wakeDailyBudget ?? defaultWakeBudget(roster, settings.tickerSelfSubscribeCadenceSeconds);
   const reserved = new Set(reservations.map((r) => r.workerId));

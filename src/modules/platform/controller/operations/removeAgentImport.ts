@@ -14,6 +14,8 @@
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { endGrantsOfAgentsNoLongerInstalled, fenceAppsForWitnessDelete, liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
+import { lockAppInstallationsFenced } from '../../lib/appInstallations.js';
+import { reconcileInstallWorkers } from '../../lib/installWorkers.js';
 
 /**
  * #4318 test seam: runs between the first fence and the re-read (no-op in production). A concurrency pin parks two removals
@@ -42,5 +44,15 @@ export async function removeAgentImport(
   // installed in a new App between the reads is not missed (#4210 §10 P3-2). Extra candidates are harmless, each is judged.
   const after = await liveAppsWhereInstalled(tx, parentAgentId);
   const pairs = [...new Set([...apps, ...after])].map((appId) => ({ appId, agentId: importedAgentId }));
+  // #8876 (#6382 W3, QAGL = b): the imported Agent's Workers in each App are left alone. With another witness left they record
+  // it (NULL for a row install, else the other importer); with none they are stranded, not retired, and keep their grants. The
+  // departure judge's locks first (every App's structure, then the agents in one pass, #4715), so the reconcile adds only the
+  // pair and Worker locks, before the grant rows the judge ends last.
+  const byApp = new Map<string, string[]>();
+  for (const p of pairs) byApp.set(p.appId, [importedAgentId]);
+  await lockAppInstallationsFenced(tx, byApp);
+  for (const p of [...pairs].sort((a, b) => a.appId.localeCompare(b.appId))) {
+    await reconcileInstallWorkers(tx, { ...p, byUserId: removedBy, make: false, onNoWitness: 'strand' });
+  }
   await endGrantsOfAgentsNoLongerInstalled(tx, pairs, removedBy, 'AGENT_IMPORT_REMOVED');
 }
