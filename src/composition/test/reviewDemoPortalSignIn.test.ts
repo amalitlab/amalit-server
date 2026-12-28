@@ -141,6 +141,16 @@ describe('/auth/email/code', () => {
     expect(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub).toBe(user.id);
   });
 
+  it('the sign-in is recorded with method email, as an emailed link is, and writes no fresh_sign_ins row (a passkey or sign-in step never accepts it)', async () => {
+    const user = await createDemoUser();
+    const session = await redeem(handoffCode(await submitCode(DEMO_CODE)), NONCE);
+    const { token } = (await session.json()) as { token: string };
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()) as { sub: string; login?: { method?: string } };
+    expect(claims.sub).toBe(user.id);
+    expect(claims.login?.method).toBe('email');
+    expect(await db.freshSignIn.count()).toBe(0);
+  });
+
   it('the session is fresh enough to delete the account', async () => {
     const user = await createDemoUser();
     const session = await redeem(handoffCode(await submitCode(DEMO_CODE)), NONCE);
