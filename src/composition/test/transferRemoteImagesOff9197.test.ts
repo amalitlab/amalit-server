@@ -79,8 +79,24 @@ describe('#9197 a transfer turns remote images off', () => {
     const mem = await make('private');
     await set(mem.id, true);
     await toOrgKnowledge(mem.id);
+    expect(await view(mem.id, ctxOf(newManager.id)), 'the transfer ran and turned it off').toEqual({ enabled: false, isSet: true });
     await set(mem.id, true, ctxOf(newManager.id));
     expect(await view(mem.id, ctxOf(newManager.id))).toEqual({ enabled: true, isSet: true });
+  });
+
+  it('the audit actor is always a real person: a transfer with no user, or by an impersonation, is refused first and writes nothing', async () => {
+    // authorizeSource (outer and again inside the transaction) refuses a call with no userId or with an impersonation (the latter
+    // concealed as not found, like any caller who may not move the memory), so the
+    // audit insert (actor_user_id NOT NULL) never sees a missing or impersonated actor. A bound worker or run acts as a user and is
+    // recorded as that user, as for every other write at this door.
+    const mem = await make('private');
+    await set(mem.id, true);
+    const noUser = { workerCredential: null, db, roles: ['READER'] } as unknown as Context;
+    await expect(R.Mutation.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org2.id, targetClass: 'knowledge' }, noUser)).rejects.toBeTruthy();
+    await expect(R.Mutation.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org2.id, targetClass: 'knowledge' }, ctxOf(owner.id, { impersonation: { actorUserId: newManager.id } } as never))).rejects.toMatchObject({ name: 'MemoryNotFoundError' });
+    expect(await view(mem.id)).toEqual({ enabled: true, isSet: true });
+    expect((await audits(mem.id)).length).toBe(1);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: mem.id } })).userId).toBe(owner.id);
   });
 
   it('a dryRun names it in the preview and changes nothing; a refused transfer changes nothing', async () => {

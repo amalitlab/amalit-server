@@ -4782,7 +4782,7 @@ export const coreTypeDefs = `#graphql
     moved with no targetClass. Moving a memory for someone else works as before.
     #9197 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): a transfer turns the memory's authored remote images OFF, whatever
     their old value and the target class (the new manager can turn them on again); dryRun lists it as the dependent
-    "Remote images" (handling REMOVE; count 0 when they were already off).
+    "Remote images" (handling REMOVE; count 0 when the stored value is already off, 1 otherwise, a never-set memory included).
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 

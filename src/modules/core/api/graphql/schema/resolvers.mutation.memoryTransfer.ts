@@ -250,7 +250,7 @@ async function transferPreview(
   add('Active sessions', await tx.session.count({ where: { memoryId: id, endedAt: null } }), 'REFUSE');
   // #9197 (cor:dmo:060:01): a transfer turns authored remote images OFF, whatever the old value (the readers and writers change with the
   // owner, and the class default could turn them on). Not a blocker: REMOVE names that the setting is switched off as part of the move
-  // (count 1 when the stored value is not already off); the new manager can turn it on again.
+  // (count 1 when the stored value is not already off, a never-set memory included); the new manager can turn it on again.
   add('Remote images', memory.authoredRemoteImages === false ? 0 : 1, 'REMOVE');
   // Trigger records retain the entry node's URN rather than a Memory FK. A
   // transfer changes their authorization scope, so the owner must detach them.
