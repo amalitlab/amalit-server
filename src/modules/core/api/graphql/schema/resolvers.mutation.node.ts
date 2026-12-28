@@ -439,6 +439,12 @@ async function writeNodeCoreRaw(
      * other writer. Read on an update; a create makes a new node, which a run stamps literal.
      */
     includeTagPolicy?: IncludeTagPolicy;
+    /**
+     * #9096 (cor:agt:010:03): on an update, `input.data`'s entries are laid over what the LOCKED row's `data` holds, so the
+     * write removes none of it. A stored `data` that is not an object gives just the input's. Set by the run output writer,
+     * which never writes an encrypted memory (there the stored `data` is ciphertext).
+     */
+    keepStoredData?: boolean;
     guardRevSeq?: number;
     /**
      * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
@@ -1581,9 +1587,17 @@ async function writeNodeCoreRaw(
               ? decryptNodeFields({ ...current }, memEncInfo)
               : current;
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
+            // #9096 — merged here, on the row this write holds, so an edit made since the caller's read is kept too.
+            const stored = current.data;
+            const keptData = opts?.keepStoredData && input.data !== undefined && !memEncInfo.isEncrypted
+              && stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+              ? { ...stored, ...(input.data as Prisma.JsonObject) }
+              : undefined;
+            const writtenData = keptData ?? input.data;
             // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
               ...asStoredByFamily(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
+              ...(keptData ? { data: keptData } : {}),
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1646,7 +1660,7 @@ async function writeNodeCoreRaw(
                 { nodeType: current.nodeType, data: current.data, content: currentForDiff.content },
                 {
                   nodeType: input.nodeType === undefined ? current.nodeType : input.nodeType,
-                  data: input.data === undefined ? current.data : input.data,
+                  data: writtenData === undefined ? current.data : writtenData,
                   content: input.content === undefined ? currentForDiff.content : input.content,
                 },
                 input.content !== undefined,
@@ -1701,6 +1715,7 @@ async function writeNodeCoreRaw(
 
             const data = {
               ...updatePayload,
+              ...(keptData ? { data: keptData } : {}),
               // The snapshot above keeps the old author. The new live content
               // has the author just verified, or none (a person's stamp is #1336).
               ...(authoredContentChanged(changes) ? (authoredStamp ?? clearNodeAuthorship()) : {}),

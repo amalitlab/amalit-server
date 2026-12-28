@@ -141,6 +141,9 @@ async function fingerprint(tx: Prisma.TransactionClient, plan: Plan) {
          WHERE n.memory_id = ${plan.systemMemoryId} AND e.deleted_at IS NULL) AS edge_ids,
       (SELECT coalesce(string_agg(p.id, ',' ORDER BY p.id), '') FROM pending_edges p JOIN nodes n ON n.id = p.source_id
          WHERE n.memory_id = ${plan.systemMemoryId} AND p.deleted_at IS NULL) AS pending_ids,
+      -- #9075: the same live predicate as the links hash above and as the copy's read. Deliberately redundant: the whole row is compared,
+      -- so an organization deleted between the baseline and the copy, or between the copy and this read, changes this column and
+      -- the links hash alike; either one alone retries the clone. Both keep consumed judged against the set the copy read.
       (SELECT coalesce(string_agg(l.id, ',' ORDER BY l.id), '') FROM agent_memory_items l JOIN memories m ON m.id = l.memory_id
          WHERE l.agent_id = ${plan.sourceId} AND l.deleted_at IS NULL AND m.deleted_at IS NULL AND (m.organization_id IS NULL OR EXISTS (SELECT 1 FROM organizations o WHERE o.id = m.organization_id AND o.deleted_at IS NULL))) AS link_ids,
       (SELECT coalesce(string_agg(i.position || ':' || i.imported_agent_id, ',' ORDER BY i.position), '')
