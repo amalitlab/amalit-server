@@ -1,4 +1,5 @@
 import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
+import { callerReachesApp } from './appUpdateAccess.js';
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
  * App-scoped memory mutations — add a memory to an App.
@@ -787,6 +788,12 @@ export const appMemoryMutations = {
       where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
     });
     if (!app || app.deletedAt) return missingApp();
+    // cor:api:140:02 r10 (QAAQ A): an App named by `appRef` is judged first, before any anchor. It is reached when the caller
+    // reaches it as `updateApp` reads reach, or when this memory has a link in it (the memory-side arms detach that link,
+    // cor:dmo:060:22; a caller with no say over it is answered below exactly as for an unknown App). Otherwise the caller gets
+    // the answer an unknown App gets. A `linkHandle` names the App without disclosing it, and keeps its own rules above.
+    if (linkHandle == null && !(await callerReachesApp(ctx, app))
+      && !(await ctx.db.appMemoryLink.findFirst({ where: { appId: app.id, memoryId }, select: { appId: true } }))) return missingApp();
     const first = await ctx.db.memory.findUniqueOrThrow({
       where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true },
     });
